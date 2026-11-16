@@ -48,6 +48,9 @@ catalogs:
     '@types/semver':
       specifier: ^7.8.0
       version: 7.8.0
+    '@types/ungap__structured-clone':
+      specifier: ^1.2.0
+      version: 1.2.0
     '@types/ws':
       specifier: ^8.18.2
       version: 8.18.2
@@ -57,6 +60,9 @@ catalogs:
     '@typescript/typescript6':
       specifier: ^6.0.2
       version: 6.0.2
+    '@ungap/structured-clone':
+      specifier: ^1.4.0
+      version: 1.4.0
     '@unocss/reset':
       specifier: ^66.13.0
       version: 66.13.0
@@ -563,9 +569,15 @@ importers:
       '@types/pngjs':
         specifier: ^6.0.5
         version: 6.0.5
+      '@types/ungap__structured-clone':
+        specifier: 'catalog:'
+        version: 1.2.0
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      '@ungap/structured-clone':
+        specifier: 'catalog:'
+        version: 1.4.0
       '@vitest/snapshot':
         specifier: workspace:*
         version: link:../snapshot
@@ -1040,9 +1052,15 @@ importers:
       '@types/prompts':
         specifier: ^2.4.9
         version: 2.4.9
+      '@types/ungap__structured-clone':
+        specifier: 'catalog:'
+        version: 1.2.0
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      '@ungap/structured-clone':
+        specifier: 'catalog:'
+        version: 1.4.0
       '@vitest/expect':
         specifier: workspace:*
         version: link:../expect
@@ -1123,10 +1141,10 @@ importers:
         version: link:../vitest
     devDependencies:
       '@types/ungap__structured-clone':
-        specifier: ^1.2.0
+        specifier: 'catalog:'
         version: 1.2.0
       '@ungap/structured-clone':
-        specifier: ^1.4.0
+        specifier: 'catalog:'
         version: 1.4.0
 
   test/browser:

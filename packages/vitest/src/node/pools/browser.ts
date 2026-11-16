@@ -8,8 +8,8 @@ import type { TestSpecification } from '../test-specification'
 import type { BrowserProviderCloseOptions, CDPSession } from '../types/browser'
 import crypto from 'node:crypto'
 import { statfsSync } from 'node:fs'
+import { stringify as stringifyContext } from '@ungap/structured-clone/json'
 import { createDefer } from '@vitest/utils/helpers'
-import { stringify } from 'flatted'
 import { createDebugger } from '../../utils/debugger'
 import { getSpecificationDocblock } from '../../utils/test-helpers'
 import { BrowserConnectionError } from '../errors'
@@ -484,7 +484,7 @@ class BrowserWorker {
     // decided once per instance: the budget can add pages later, and a provider
     // that cannot share state between pages (persistent context) needs to know upfront
     this._parallel = this._maxPages > 1
-    this._providedContext = stringify(this.project.getProvidedContext())
+    this._providedContext = stringifyContext(this.project.getProvidedContext())
 
     for (const sessionId of [...this.readySessions]) {
       if (!this._queue.length) {
@@ -715,7 +715,7 @@ class BrowserWorker {
               files: [file],
               // this will be parsed by the test iframe, not the orchestrator
               // so we need to stringify it first to avoid double serialization
-              providedContext: this._providedContext || '[{}]',
+              providedContext: this._providedContext || stringifyContext({}),
               otelCarrier: this._traces.getContextCarrier(),
               concurrencyId,
               // in the browser there is a single tab per orchestrator,

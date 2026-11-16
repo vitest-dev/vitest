@@ -44,7 +44,7 @@
     "obug": "catalog:"
   },
   "devDependencies": {
-    "@types/ungap__structured-clone": "^1.2.0",
-    "@ungap/structured-clone": "^1.4.0"
+    "@types/ungap__structured-clone": "catalog:",
+    "@ungap/structured-clone": "catalog:"
   }
 }

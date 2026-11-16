@@ -61,9 +61,11 @@ catalog:
   '@types/estree': ^1.0.10
   '@types/node': 26.6.6
   '@types/semver': ^7.8.0
+  '@types/ungap__structured-clone': ^1.2.0
   '@types/ws': ^8.18.2
   '@types/yauzl': ^3.4.0
   '@typescript/typescript6': ^6.0.2
+  '@ungap/structured-clone': ^1.4.0
   '@unocss/reset': ^66.13.0
   '@vitejs/plugin-vue': ^6.0.11
   '@vitest/istanbul-lib-coverage': ^2.1.1
