@@ -825,6 +825,63 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s reuses a worker when GC brings heap below vmMemoryLimit',
+  async (pool) => {
+    const testFile = `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      import { dirname, join } from 'node:path'
+      import { threadId } from 'node:worker_threads'
+      import { expect, test } from 'vitest'
+
+      test('runs in the same worker across files', () => {
+        const log = join(dirname(expect.getState().testPath), 'workers.log')
+        appendFileSync(log, process.pid + ':' + threadId + '\\n')
+        // Keep more than vmMemoryLimit alive until the context is released.
+        globalThis.garbage = new Array(20_000_000).fill(0)
+        expect(new Set(readFileSync(log, 'utf8').trim().split('\\n')).size).toBe(1)
+      })
+    `
+    const { stderr, exitCode } = await runInlineTests(
+      {
+        'a.test.js': testFile,
+        'b.test.js': testFile,
+        'c.test.js': testFile,
+      },
+      {
+        pool,
+        maxWorkers: 1,
+        vmMemoryLimit: '100MB',
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+  },
+)
+
+test('vmThreads collects garbage in several workers at once', async () => {
+  const testFile = `
+    import { expect, test } from 'vitest'
+
+    test('keeps more than vmMemoryLimit alive', () => {
+      globalThis.garbage = new Array(20_000_000).fill(0)
+      expect(globalThis.garbage.length).toBe(20_000_000)
+    })
+  `
+  const { stderr, exitCode } = await runInlineTests(
+    Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i}.test.js`, testFile])),
+    {
+      pool: 'vmThreads',
+      maxWorkers: 4,
+      vmMemoryLimit: '100MB',
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+})
+
 // changing V8 flags at runtime invalidates the module code cache shared across
 // files on a worker: via the context's `node:v8` the cache is cleared up front,
 // via anything else (here the worker realm's binding) the rejection is caught

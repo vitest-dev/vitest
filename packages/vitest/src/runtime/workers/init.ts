@@ -5,6 +5,7 @@ import type { VitestWorker } from './types'
 // default import: `flushCompileCache` only exists since Node 22.10, a named
 // import would fail to link on older versions
 import Module from 'node:module'
+import { measureMemory } from 'node:vm'
 import { serializeError } from '@vitest/utils/error'
 import { disableDefaultColors } from 'tinyrainbow'
 import { Traces } from '../../utils/traces'
@@ -47,6 +48,37 @@ interface Options extends VitestWorker {
 const __vitest_worker_response__ = true
 const memoryUsage = process.memoryUsage.bind(process)
 let reportMemory = false
+let memoryLimit: number | null = null
+
+async function getUsedMemory(): Promise<number | undefined> {
+  if (!reportMemory) {
+    return undefined
+  }
+  const usedMemory = memoryUsage().heapUsed
+  if (!memoryLimit || usedMemory < memoryLimit) {
+    return usedMemory
+  }
+  // The finished file's context may still be on the heap.
+  try {
+    await collectGarbage()
+  } catch {
+    return usedMemory
+  }
+  return memoryUsage().heapUsed
+}
+
+// An eager memory measurement runs a full GC of this isolate without exposing
+// `gc`, so no process-wide V8 flag changes while other vmThreads workers run.
+// Node warns once per worker that `vm.measureMemory` is experimental.
+function collectGarbage(): Promise<unknown> {
+  const emitWarning = process.emitWarning
+  process.emitWarning = () => {}
+  try {
+    return measureMemory({ execution: 'eager' })
+  } finally {
+    process.emitWarning = emitWarning
+  }
+}
 
 const streams = [
   { write: process.stdout.write.bind(process.stdout) },
@@ -104,6 +136,7 @@ export function init(worker: Options): void {
         process.env.VITEST_POOL_ID = String(message.poolId)
         process.env.VITEST_WORKER_ID = String(message.workerId)
         reportMemory = message.options.reportMemory
+        memoryLimit = message.options.memoryLimit ?? null
         poolId = message.poolId
 
         if (message.context.config.disableColors) {
@@ -162,7 +195,7 @@ export function init(worker: Options): void {
             type: 'testfileFinished',
             __vitest_worker_response__,
             error: serializeError(error),
-            usedMemory: reportMemory ? memoryUsage().heapUsed : undefined,
+            usedMemory: await getUsedMemory(),
           })
         }
 
@@ -194,7 +227,7 @@ export function init(worker: Options): void {
             type: 'testfileFinished',
             __vitest_worker_response__,
             error,
-            usedMemory: reportMemory ? memoryUsage().heapUsed : undefined,
+            usedMemory: await getUsedMemory(),
           })
         } finally {
           runPromise = undefined
@@ -222,7 +255,7 @@ export function init(worker: Options): void {
             type: 'testfileFinished',
             __vitest_worker_response__,
             error: serializeError(error),
-            usedMemory: reportMemory ? memoryUsage().heapUsed : undefined,
+            usedMemory: await getUsedMemory(),
           })
         }
 
@@ -258,7 +291,7 @@ export function init(worker: Options): void {
             type: 'testfileFinished',
             __vitest_worker_response__,
             error,
-            usedMemory: reportMemory ? memoryUsage().heapUsed : undefined,
+            usedMemory: await getUsedMemory(),
           })
         } finally {
           runPromise = undefined
