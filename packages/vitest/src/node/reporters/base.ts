@@ -87,6 +87,7 @@ export abstract class BaseReporter implements Reporter {
   private _timeStart = formatTimeString(new Date())
   private _perProjectBenchmarks = new Map<string, Map<string, TestBenchmarkTask>>()
   private _printedSuites = new Set<string>()
+  private _runsTests = false
 
   constructor(options: BaseOptions = {}) {
     this.isTTY = options.isTTY ?? isTTY
@@ -98,6 +99,14 @@ export abstract class BaseReporter implements Reporter {
     this.silent ??= this.ctx.config.silent
 
     this.ctx.logger.printBanner()
+    // a run that the process exits during prints no summary, so print its seed to repeat it
+    this.ctx.logger.onTerminalCleanup(() => {
+      if (this._runsTests) {
+        this._runsTests = false
+        this.log()
+        this.printSeedSummary()
+      }
+    })
   }
 
   log(...messages: any): void {
@@ -113,6 +122,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   onTestRunStart(_specifications: ReadonlyArray<TestSpecification>): void {
+    this._runsTests = true
     this.start = performance.now()
     this._timeStart = formatTimeString(new Date())
     this._perProjectBenchmarks.clear()
@@ -123,6 +133,7 @@ export abstract class BaseReporter implements Reporter {
     unhandledErrors: ReadonlyArray<SerializedError>,
     _reason: TestRunEndReason,
   ): void {
+    this._runsTests = false
     const files = testModules.map((testModule) => testModule.task)
     const errors = [...unhandledErrors]
 
@@ -688,7 +699,26 @@ export abstract class BaseReporter implements Reporter {
     if (!result) {
       return
     }
-    this.log(padSummaryTitle('Last Failed'), `${result.selected} of ${result.total} test files`)
+    const files = `${result.selected} of ${result.total} test files`
+    const otherSeeds = result.otherSeeds.map(
+      ([seed, count]) => `${count} failed with --seed ${seed}`,
+    )
+    this.log(
+      padSummaryTitle('Last Failed'),
+      otherSeeds.length ? `${files} ${c.dim(`(${otherSeeds.join(', ')})`)}` : files,
+    )
+  }
+
+  private printSeedSummary(): void {
+    const blobs = this.ctx.state.blobs?.seeds
+    const seeds = new Set(blobs ? blobs.map(({ seed }) => seed) : [this.ctx.getSeed()])
+    if (!blobs || seeds.size === 1) {
+      this.log(padSummaryTitle('Seed'), [...seeds][0])
+      return
+    }
+    blobs.forEach(({ file, seed }, index) => {
+      this.log(padSummaryTitle(index === 0 ? 'Seed' : ''), seed, c.dim(`(${file})`))
+    })
   }
 
   reportTestSummary(files: File[], errors: unknown[], leakCount: number): void {
@@ -736,6 +766,7 @@ export abstract class BaseReporter implements Reporter {
       )
     }
 
+    this.printSeedSummary()
     this.log(padSummaryTitle('Start at'), this._timeStart)
 
     const collectTime = sum(files, (file) => file.collectDuration)
