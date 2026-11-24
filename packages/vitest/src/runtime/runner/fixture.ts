@@ -1,7 +1,9 @@
+import type { FixtureRandom } from './test-state'
 import type { File, FixtureFn, FixtureOptions, Suite, TestContext, VitestRunner } from './types'
 import { createDefer, filterOutComments, isObject, ordinal } from '@vitest/utils/helpers'
 import { FixtureAccessError, FixtureDependencyError, FixtureParseError } from './errors'
 import { getTestFixtures } from './map'
+import { createFixtureRandom, setFixtureRandom } from './seed'
 import { getCurrentSuite } from './suite'
 import { runInCurrentContext } from './test-state'
 
@@ -518,14 +520,16 @@ async function resolveScopeFixtureValue(
   const cleanupFnFileArray = cleanupFnArrayMap.get(fixtureContext)!
 
   const fixtureFn = fixture.value
+  const fixtureRandom = createFixtureRandom(fixture, suite.file)
   // shared by many tests, so what it starts belongs to no test,
   // and doesn't keep the first test that used it in memory
-  const promise = runInCurrentContext({ task: undefined }, () =>
+  const promise = runInCurrentContext({ task: undefined, fixtureRandom }, () =>
     resolveFixtureFunction(
       fixtureFn,
       fixture.name,
       fixture.scope === 'file' ? { ...workerContext, ...fileContext } : fixtureContext,
       cleanupFnFileArray,
+      fixtureRandom,
     ),
   )
     .then((value) => {
@@ -544,6 +548,7 @@ async function resolveFixtureFunction(
   fixtureName: string,
   context: unknown,
   cleanupFnArray: (() => void | Promise<void>)[],
+  random?: FixtureRandom,
 ): Promise<unknown> {
   // wait for `use` call to extract fixture value
   const useFnArgPromise = createDefer()
@@ -553,7 +558,8 @@ async function resolveFixtureFunction(
       : undefined
   let isUseFnArgResolved = false
 
-  const fixtureReturn = fixtureFn(context, async (useFnArg: unknown) => {
+  const fixtureReturn = callFixture(random, fixtureFn, context, async (useFnArg: unknown) => {
+    setFixtureRandom(undefined)
     // extract `use` argument
     isUseFnArgResolved = true
     useFnArgPromise.resolve(useFnArg)
@@ -561,6 +567,7 @@ async function resolveFixtureFunction(
     // suspend fixture teardown by holding off `useReturnPromise` resolution until cleanup
     const useReturnPromise = createDefer<void>()
     cleanupFnArray.push(async () => {
+      setFixtureRandom(random)
       // start teardown by resolving `use` Promise
       useReturnPromise.resolve()
       // wait for finishing teardown
@@ -589,8 +596,25 @@ async function resolveFixtureFunction(
       // otherwise re-throw to avoid silencing error during cleanup
       throw e
     })
+    .finally(() => setFixtureRandom(undefined))
 
   return useFnArgPromise
+}
+
+// `vi.useFakeRandom` takes values from `random` while the code of the fixture runs
+function callFixture(
+  random: FixtureRandom | undefined,
+  fixtureFn: (context: unknown, useFn: (arg: unknown) => Promise<void>) => Promise<void>,
+  context: unknown,
+  useFn: (arg: unknown) => Promise<void>,
+): Promise<void> {
+  setFixtureRandom(random)
+  try {
+    return fixtureFn(context, useFn)
+  } catch (error) {
+    setFixtureRandom(undefined)
+    throw error
+  }
 }
 
 function resolveDeps(

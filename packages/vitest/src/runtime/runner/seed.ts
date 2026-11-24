@@ -1,15 +1,21 @@
 import type { RandomSource } from '@vitest/utils/random-source'
-import type { Suite, Task, Test, VitestRunner, WriteableTestContext } from './types'
+import type { FixtureRandom } from './test-state'
+import type { File, Suite, Task, Test, VitestRunner, WriteableTestContext } from './types'
 import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
+import { getCurrentContext, runInCurrentContext, tracksCurrentTask } from './test-state'
 
 interface AttemptRandom {
   builtin?: RandomSource
+  globals?: RandomSource
   user?: { value: unknown }
 }
 
 const attemptRandoms = new WeakMap<Test, AttemptRandom>()
+const taskGlobalsRandoms = new WeakMap<Task, RandomSource>()
 const duplicateIndexes = new WeakMap<Task, number>()
 const taskKeys = new WeakMap<Task, string>()
+let currentFixtureRandom: FixtureRandom | undefined
+let parallelHooks = 0
 
 export function defineRandomContext(
   context: WriteableTestContext,
@@ -36,6 +42,72 @@ export function startSeedAttempt(test: Test): void {
 
 export function getAttemptSeed(test: Test): string | undefined {
   return attemptRandoms.get(test)?.builtin?.seed
+}
+
+// `vi.useFakeRandom` takes the values of a test attempt from its `random`, the values of a file
+// or worker fixture from the fixture, and the values of other code from the suite or the file
+export function getGlobalsRandom(
+  task: Task | undefined,
+  seed: string,
+  fixture?: FixtureRandom,
+): RandomSource | undefined {
+  if (fixture) {
+    return (fixture.source ??= createRandomSource(fixture.getKey(seed)))
+  }
+  if (!task) {
+    return undefined
+  }
+  if (task.type === 'test') {
+    const attempt = getAttemptRandom(task)
+    return (attempt.globals ??= getBuiltinRandom(task, seed, attempt).fork('vitest:globals'))
+  }
+  let random = taskGlobalsRandoms.get(task)
+  if (!random) {
+    random = createRandomSource(getTaskKey(task, seed)).fork('vitest:globals')
+    taskGlobalsRandoms.set(task, random)
+  }
+  return random
+}
+
+export function createFixtureRandom(
+  fixture: { name: string; scope: string },
+  file: File,
+): FixtureRandom {
+  return {
+    getKey: (seed) =>
+      fixture.scope === 'worker'
+        ? deriveSeed(['fixture', seed, file.projectName ?? '', fixture.name])
+        : deriveSeed(['fixture', getTaskKey(file, seed), fixture.name]),
+  }
+}
+
+export function setFixtureRandom(random: FixtureRandom | undefined): void {
+  currentFixtureRandom = random
+}
+
+// the fixture whose code runs now, also while other tests run at the same time
+export function getCurrentFixtureRandom(): FixtureRandom | undefined {
+  return tracksCurrentTask() ? getCurrentContext()?.fixtureRandom : currentFixtureRandom
+}
+
+export async function runParallelHooks<T>(count: number, run: () => Promise<T>): Promise<T> {
+  if (count < 2) {
+    return run()
+  }
+  if (tracksCurrentTask()) {
+    const context = getCurrentContext()
+    return runInCurrentContext({ task: context?.task, ...context, parallelHooks: true }, run)
+  }
+  parallelHooks++
+  try {
+    return await run()
+  } finally {
+    parallelHooks--
+  }
+}
+
+export function isRunningParallelHooks(): boolean {
+  return tracksCurrentTask() ? !!getCurrentContext()?.parallelHooks : parallelHooks > 0
 }
 
 function getBuiltinRandom(test: Test, seed: string, attempt: AttemptRandom): RandomSource {
