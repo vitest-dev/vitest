@@ -209,6 +209,25 @@ export function createRandomSource(seed: string): RandomSource {
 }
 
 /**
+ * Gives values to the outer `span` and `many` calls of a random source and its forks. `path`
+ * has the labels of the forks. A call without a value calls `run`.
+ * @internal
+ */
+export interface RandomExampleLookup {
+  call: <T>(path: readonly string[], method: 'span' | 'many', label: string, run: () => T) => T
+}
+
+/**
+ * The outer `span` and `many` calls of `source` and of the forks that it creates from now on
+ * take their values from the example.
+ */
+export function setRandomExample(source: RandomSource, example: RandomExampleLookup): void {
+  if (source instanceof SeededRandom) {
+    source._example = example
+  }
+}
+
+/**
  * Keeps the forks that `source` and its forks create from now on, so that `getRandomStates`
  * can read their states. `false` releases the forks.
  */
@@ -242,6 +261,12 @@ function assertLabel(label: unknown, method: string): void {
       `random.${method}() expects a string label, received ${label === null ? 'null' : typeof label}.`,
     )
   }
+  // `$label` is the key of the values of a label that runs more than 1 time in an example
+  if (label.startsWith('$')) {
+    throw new TypeError(
+      `random.${method}() expects a label that does not start with "$", received "${label}".`,
+    )
+  }
 }
 
 // the values that other code reads during an `await` would join the part
@@ -266,6 +291,10 @@ export class SeededRandom implements RandomSource {
   private readonly generator: GeneratorState
   private forks: Set<string> | undefined
   private tracksForks = false
+  /** @internal */
+  _example: RandomExampleLookup | undefined
+  // the labels of the forks, as the keys of an example have them
+  private examplePath: readonly string[] = []
 
   constructor(seed: string) {
     this.generator = createGeneratorState(seed)
@@ -523,12 +552,17 @@ export class SeededRandom implements RandomSource {
       this.generator.forks ??= new Map()
       this.generator.forks.set(label, fork.generator)
     }
+    if (this._example) {
+      fork._example = this._example
+      fork.examplePath = [...this.examplePath, label]
+    }
     return fork
   }
 
   span = <T>(label: string, fn: () => T): T => {
     assertLabel(label, 'span')
-    return this.withSpan(label, () => assertNotAsync(fn(), `random.span("${label}")`))
+    const run = () => this.withSpan(label, () => assertNotAsync(fn(), `random.span("${label}")`))
+    return this._example ? this._example.call(this.examplePath, 'span', label, run) : run()
   }
 
   many = <T>(label: string, fn: (index: number) => T, options: RandomManyOptions<T> = {}): T[] => {
@@ -551,7 +585,8 @@ export class SeededRandom implements RandomSource {
         `${name} expects a boolean or a function as the "unique" option, received ${unique === null ? 'null' : typeof unique}.`,
       )
     }
-    return this.withSpan(label, () => this.readItems(name, range, fn, unique))
+    const run = () => this.withSpan(label, () => this.readItems(name, range, fn, unique))
+    return this._example ? this._example.call(this.examplePath, 'many', label, run) : run()
   }
 
   private readItems<T>(
