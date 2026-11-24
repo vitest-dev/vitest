@@ -4,7 +4,7 @@ import { relative } from 'node:path'
 import { Writable } from 'node:stream'
 import { getSafeTimers } from '@vitest/utils/timers'
 import c from 'tinyrainbow'
-import { getCurrentTask } from './runner/test-state'
+import { getCurrentTask, isShrinkSearchRun } from './runner/test-state'
 import { EnvironmentTeardownError, getWorkerState } from './utils'
 
 const RealDate = globalThis.Date
@@ -130,7 +130,12 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
   const stdout = new Writable({
     write(data, encoding, callback) {
       const s = state()
-      const id = (getCurrentTask() ?? s.current)?.id || getTaskIdByStack(s.config.root)
+      const current = getCurrentTask() ?? s.current
+      if (isShrinkSearchRun(current)) {
+        callback()
+        return
+      }
+      const id = current?.id || getTaskIdByStack(s.config.root)
       let timer = timers.get(id)
       if (timer) {
         timer.stdoutTime = timer.stdoutTime || RealDate.now()
@@ -163,7 +168,12 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
   const stderr = new Writable({
     write(data, encoding, callback) {
       const s = state()
-      const id = (getCurrentTask() ?? s.current)?.id || getTaskIdByStack(s.config.root)
+      const current = getCurrentTask() ?? s.current
+      if (isShrinkSearchRun(current)) {
+        callback()
+        return
+      }
+      const id = current?.id || getTaskIdByStack(s.config.root)
       let timer = timers.get(id)
       if (timer) {
         timer.stderrTime = timer.stderrTime || RealDate.now()
