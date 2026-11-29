@@ -51,7 +51,16 @@ function getResolver(environment: DevEnvironment): Resolve {
   let resolve = resolvers.get(config)
   if (!resolve) {
     const resolveFn = config.createResolver({ tryIndex: true })
-    resolve = (id, importer) => resolveFn(id, importer, false, true)
+    const resolved = new Map<string, Promise<string | undefined>>()
+    resolve = (id, importer) => {
+      const key = `${importer}\0${id}`
+      let result = resolved.get(key)
+      if (!result) {
+        result = resolveFn(id, importer, false, true).catch(() => undefined)
+        resolved.set(key, result)
+      }
+      return result
+    }
     resolvers.set(config, resolve)
   }
   return resolve
@@ -69,33 +78,19 @@ async function checkGraph(file: string, resolve: Resolve, visited: Set<string>):
     return false
   }
   visited.add(file)
-  const code = await readFile(file, 'utf-8').catch(() => null)
-  if (code == null) {
+  const analysis = await analyzeFile(file)
+  if (!analysis) {
     return false
   }
-  // es-module-lexer plus a separate top-level `await` check would be faster than a full parse
-  const parsed = parseSync(file, code, { lang: 'js', sourceType: 'module' })
-  // the AST is read only if the code can have top-level `await`
-  if (code.includes('await') && hasOwnTopLevelAwait(parsed.program)) {
+  if (analysis.topLevelAwait) {
     return true
   }
-  const specifiers = new Set<string>()
-  for (const statement of parsed.module.staticImports) {
-    specifiers.add(statement.moduleRequest.value)
-  }
-  for (const statement of parsed.module.staticExports) {
-    for (const entry of statement.entries) {
-      if (entry.moduleRequest) {
-        specifiers.add(entry.moduleRequest.value)
-      }
-    }
-  }
   const children = await Promise.all(
-    Array.from(specifiers, async (specifier) => {
+    analysis.specifiers.map(async (specifier) => {
       if (isBuiltin(specifier)) {
         return false
       }
-      const resolved = await resolve(specifier, file).catch(() => undefined)
+      const resolved = await resolve(specifier, file)
       return resolved ? checkGraph(cleanUrl(resolved), resolve, visited) : false
     }),
   )
@@ -153,7 +148,14 @@ interface FileExports {
   star: string[]
 }
 
-const fileExports = new Map<string, Promise<FileExports | undefined>>()
+interface FileAnalysis {
+  exports: FileExports
+  // the sources of static imports and re-exports
+  specifiers: string[]
+  topLevelAwait: boolean
+}
+
+const fileAnalyses = new Map<string, Promise<FileAnalysis | undefined>>()
 
 /**
  * Finds the files that declare the imported names of an external module
@@ -170,9 +172,10 @@ export async function findExternalProviders(
     return undefined
   }
   const resolve = getResolver(environment)
+  const found = await Promise.all(names.map((name) => findProvider(file, name, resolve, new Set())))
   const providers: Record<string, ExternalProvider> = {}
-  for (const name of names) {
-    const provider = await findProvider(file, name, resolve, new Set())
+  for (const [index, name] of names.entries()) {
+    const provider = found[index]
     if (typeof provider !== 'object') {
       return undefined
     }
@@ -199,7 +202,7 @@ async function findProvider(
     return 'missing'
   }
   visited.add(file)
-  const exports = await readExports(file)
+  const exports = (await analyzeFile(file))?.exports
   if (!exports) {
     return 'unknown'
   }
@@ -242,27 +245,32 @@ async function resolveFile(
   if (isBuiltin(specifier)) {
     return undefined
   }
-  const resolved = await resolve(specifier, importer).catch(() => undefined)
+  const resolved = await resolve(specifier, importer)
   return resolved && isAbsolute(cleanUrl(resolved)) ? cleanUrl(resolved) : undefined
 }
 
-function readExports(file: string): Promise<FileExports | undefined> {
-  let exports = fileExports.get(file)
-  if (!exports) {
-    exports = readFile(file, 'utf-8').then(
-      (code) => collectExports(file, code),
+// both analyses read the same files, so each file is parsed once
+function analyzeFile(file: string): Promise<FileAnalysis | undefined> {
+  let analysis = fileAnalyses.get(file)
+  if (!analysis) {
+    analysis = readFile(file, 'utf-8').then(
+      (code) => parseFile(file, code),
       () => undefined,
     )
-    fileExports.set(file, exports)
+    fileAnalyses.set(file, analysis)
   }
-  return exports
+  return analysis
 }
 
-function collectExports(file: string, code: string): FileExports {
-  const { module } = parseSync(file, code, { lang: 'js', sourceType: 'module' })
+function parseFile(file: string, code: string): FileAnalysis {
+  // es-module-lexer plus a separate top-level `await` check would be faster than a full parse
+  const parsed = parseSync(file, code, { lang: 'js', sourceType: 'module' })
+  const module = parsed.module
+  const specifiers = new Set<string>()
   // `import { a } from './a'; export { a }` re-exports the binding of './a'
   const imports = new Map<string, { specifier: string; name: string }>()
   for (const statement of module.staticImports) {
+    specifiers.add(statement.moduleRequest.value)
     for (const entry of statement.entries) {
       imports.set(entry.localName.value, {
         specifier: statement.moduleRequest.value,
@@ -280,6 +288,7 @@ function collectExports(file: string, code: string): FileExports {
     for (const entry of statement.entries) {
       const exportName = entry.exportName.kind === 'Default' ? 'default' : entry.exportName.name
       if (entry.moduleRequest) {
+        specifiers.add(entry.moduleRequest.value)
         if (entry.importName.kind === 'AllButDefault') {
           exports.star.push(entry.moduleRequest.value)
         } else if (exportName) {
@@ -298,5 +307,10 @@ function collectExports(file: string, code: string): FileExports {
       }
     }
   }
-  return exports
+  return {
+    exports,
+    specifiers: Array.from(specifiers),
+    // the AST is read only if the code can have top-level `await`
+    topLevelAwait: code.includes('await') && hasOwnTopLevelAwait(parsed.program),
+  }
 }

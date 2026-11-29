@@ -5,6 +5,7 @@ import type {
   LinkedExternal,
   LinkedModule,
   LinkedModuleGraph,
+  LinkedProvider,
 } from '../../types/linker'
 import type { ExternalAnalysisStore } from './externalAnalysis'
 import type { ModuleSideEffectsResolver } from './moduleSideEffects'
@@ -42,6 +43,20 @@ export async function fetchLinkedModuleGraph(
   const modules: LinkedModule[] = []
   const seen = new Set(known)
   const pending: Promise<void>[] = []
+  // a url resolves to the same module for every importer
+  const fetched = new Map<string, ReturnType<Fetch>>()
+
+  function fetchUrl(specifier: string, importer: string | undefined): ReturnType<Fetch> {
+    if (specifier[0] !== '/') {
+      return fetch(specifier, importer)
+    }
+    let result = fetched.get(specifier)
+    if (!result) {
+      result = fetch(specifier, importer)
+      fetched.set(specifier, result)
+    }
+    return result
+  }
 
   async function resolve(
     specifier: string,
@@ -58,7 +73,7 @@ export async function fetchLinkedModuleGraph(
     if (mockedId) {
       return { mocked: mockedId, url: specifier }
     }
-    const result = await fetch(specifier, importer)
+    const result = await fetchUrl(specifier, importer)
     if ('externalize' in result) {
       const external: LinkedExternal = { externalize: result.externalize, type: result.type }
       const providers =
@@ -66,13 +81,17 @@ export async function fetchLinkedModuleGraph(
           ? await findExternalProviders(environment, result.externalize, names)
           : undefined
       if (providers) {
-        external.providers = {}
-        for (const [name, provider] of Object.entries(providers)) {
-          external.providers[name] = { externalize: provider.file, name: provider.name }
-          if (await hasTopLevelAwait(environment, provider.file, externalStore)) {
-            external.providers[name].topLevelAwait = true
-          }
-        }
+        const linkedProviders: Record<string, LinkedProvider> = {}
+        await Promise.all(
+          Object.entries(providers).map(async ([name, provider]) => {
+            const linked: LinkedProvider = { externalize: provider.file, name: provider.name }
+            linkedProviders[name] = linked
+            if (await hasTopLevelAwait(environment, provider.file, externalStore)) {
+              linked.topLevelAwait = true
+            }
+          }),
+        )
+        external.providers = linkedProviders
       } else if (
         result.type === 'module' &&
         (await hasTopLevelAwait(environment, result.externalize, externalStore))

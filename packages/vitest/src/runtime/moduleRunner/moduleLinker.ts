@@ -95,6 +95,7 @@ class ModuleLinker implements LinkedMockLoader {
   private records = new Map<string, LinkRecord>()
   private files = new Map<string, LinkRecord>()
   private links = new Map<string, LinkedDependency>()
+  private pendingLinks = new Map<string, Promise<LinkedDependency>>()
   private states = new Map<string, LinkState>()
   private externals = new Map<string, any>()
   private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
@@ -143,6 +144,23 @@ class ModuleLinker implements LinkedMockLoader {
       this.addReplaced(dependency, importer ?? url)
       return dependency
     }
+    const pendingKey = original ? `${key}\0original` : key
+    let pending = this.pendingLinks.get(pendingKey)
+    if (!pending) {
+      pending = this.fetchLink(url, importer, key, original).finally(() =>
+        this.pendingLinks.delete(pendingKey),
+      )
+      this.pendingLinks.set(pendingKey, pending)
+    }
+    return pending
+  }
+
+  private async fetchLink(
+    url: string,
+    importer: string | undefined,
+    key: string,
+    original: boolean,
+  ): Promise<LinkedDependency> {
     const resolvingModules = this.options.getWorkerState().resolvingModules
     resolvingModules.add(url)
     try {

@@ -94,6 +94,7 @@ export class FileSystemModuleCache {
   private manifests = new Map<string, ManifestState>()
   private linkExternals: Promise<Map<string, boolean>> | undefined
   private linkExternalsWrite: Promise<void> = Promise.resolve()
+  private pendingLinkExternals = new Map<string, boolean>()
   private manifestEntries = new WeakMap<DevEnvironment, ManifestEntries>()
 
   private createdCachePath: string | undefined
@@ -262,6 +263,10 @@ export class FileSystemModuleCache {
    * The lockfile does not change while the result is stored, a change clears the cache.
    */
   async getLinkExternal(file: string): Promise<boolean | undefined> {
+    return (await this.loadLinkExternals()).get(file)
+  }
+
+  private loadLinkExternals(): Promise<Map<string, boolean>> {
     this.linkExternals ??= readFile(join(this.rootCache, LINK_EXTERNALS_FILE), 'utf-8')
       .then((content) => {
         const stored: unknown = JSON.parse(content)
@@ -276,15 +281,25 @@ export class FileSystemModuleCache {
         return externals
       })
       .catch(() => new Map<string, boolean>())
-    return (await this.linkExternals).get(file)
+    return this.linkExternals
   }
 
   saveLinkExternal(file: string, topLevelAwait: boolean): void {
+    const pending = this.pendingLinkExternals
+    const scheduled = pending.size > 0
+    pending.set(file, topLevelAwait)
+    // the results that arrive before the next write are written together
+    if (scheduled) {
+      return
+    }
     this.linkExternalsWrite = this.linkExternalsWrite
       .then(async () => {
-        await this.getLinkExternal(file)
-        const externals = await this.linkExternals!
-        externals.set(file, topLevelAwait)
+        const entries = Array.from(pending)
+        pending.clear()
+        const externals = await this.loadLinkExternals()
+        for (const [file, topLevelAwait] of entries) {
+          externals.set(file, topLevelAwait)
+        }
         mkdirSync(this.rootCache, { recursive: true })
         await atomicWriteFile(
           join(this.rootCache, LINK_EXTERNALS_FILE),
@@ -292,7 +307,7 @@ export class FileSystemModuleCache {
         )
       })
       .catch((error) => {
-        debugFs?.(`failed to save the analysis of ${file}: ${error}`)
+        debugFs?.(`failed to save the analysis of external modules: ${error}`)
       })
   }
 

@@ -443,11 +443,18 @@ function addOriginalLocations(
     lineStarts.push(index + 1)
   }
   for (const test of tests) {
-    let line = 1
-    while (line < lineStarts.length && lineStarts[line] <= test.start) {
-      line++
+    let low = 0
+    let high = lineStarts.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (lineStarts[middle] <= test.start) {
+        low = middle
+      } else {
+        high = middle - 1
+      }
     }
-    const column = test.start - lineStarts[line - 1]
+    const line = low + 1
+    const column = test.start - lineStarts[low]
     if (!map) {
       test.location = { line, column: column + 1 }
       continue
