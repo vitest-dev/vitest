@@ -7,37 +7,53 @@ import type { VitestModuleEvaluator } from './moduleEvaluator'
 import type { VitestMockerOptions } from './moduleMocker'
 import type { VitestTransportOptions } from './moduleTransport'
 import type { TestModuleRunner } from './testModuleRunner'
+import { pathToFileURL } from 'node:url'
+import { dirname } from 'pathe'
 import * as viteModuleRunner from 'vite/module-runner'
 import { Traces } from '../../utils/traces'
+import { createImportMetaEnvProxy } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { VitestTransport } from './moduleTransport'
 import { injectQuery } from './utils'
+
+const isWindows = process.platform === 'win32'
+const metaEnv = createImportMetaEnvProxy()
 
 export type CreateImportMeta = (
   modulePath: string,
 ) => viteModuleRunner.ModuleRunnerImportMeta | Promise<viteModuleRunner.ModuleRunnerImportMeta>
 export const createNodeImportMeta: CreateImportMeta = (modulePath: string) => {
-  if (!viteModuleRunner.createDefaultImportMeta) {
-    throw new Error(`createNodeImportMeta is not supported in this version of Vite.`)
-  }
-
-  const defaultMeta = viteModuleRunner.createDefaultImportMeta(modulePath)
-  const href = defaultMeta.url
-
-  const importMetaResolver = createImportMetaResolver() ?? defaultMeta.resolve
+  // unlike the global `URL`, `pathToFileURL` keeps working when a test stubs `URL`
+  const href = pathToFileURL(modulePath).href
+  const directory = dirname(modulePath)
+  const importMetaResolver = createImportMetaResolver()
 
   return {
-    ...defaultMeta,
+    url: href,
+    filename: isWindows ? toWindowsPath(modulePath) : modulePath,
+    dirname: isWindows ? toWindowsPath(directory) : directory,
+    env: metaEnv,
     main: false,
     resolve(id: string, parent?: string) {
       return importMetaResolver(id, parent ?? href)
     },
+    glob() {
+      throw new Error(
+        '[vitest] "import.meta.glob" is statically replaced during file transformation. Make sure to reference it by the full name.',
+      )
+    },
   }
+}
+
+function toWindowsPath(path: string) {
+  return path.replace(/\//g, '\\')
 }
 
 function createImportMetaResolver() {
   if (!import.meta.resolve) {
-    return
+    return () => {
+      throw new Error('[vitest] "import.meta.resolve" is not supported.')
+    }
   }
 
   return (specifier: string, importer: string) => import.meta.resolve(specifier, importer)

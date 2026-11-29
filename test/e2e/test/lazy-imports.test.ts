@@ -832,6 +832,46 @@ test('a dynamic import does not run a lazy module', async () => {
   `)
 })
 
+test('a lazy module runs after a test stubs the global URL', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/static.ts': `export function url() { return import.meta.url }`,
+    'src/dynamic.ts': `export function url() { return import.meta.url }`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+      import { url } from './src/static'
+      import { evaluated } from './utils'
+
+      const src = new URL('./src/', import.meta.url).href
+
+      beforeEach(() => {
+        vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:stub' })
+      })
+
+      afterEach(() => {
+        vi.unstubAllGlobals()
+      })
+
+      test('reads import.meta.url', async () => {
+        expect(evaluated()).toEqual([])
+        expect(url()).toBe(src + 'static.ts')
+        const dynamic = await import('./src/dynamic')
+        expect(dynamic.url()).toBe(src + 'dynamic.ts')
+        expect(evaluated()).toEqual(['dynamic.ts', 'static.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "reads import.meta.url": "passed",
+      },
+    }
+  `)
+})
+
 const sideEffectFiles = {
   'src/keep.ts': `export const keep: string[] = []\nkeep.push('keep')`,
   'src/drop.ts': `export const drop: string[] = []\ndrop.push('drop')`,
