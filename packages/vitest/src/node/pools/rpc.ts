@@ -49,7 +49,7 @@ export function createMethodsRPC(
     duration: {},
   }
 
-  // the module graphs of the linkers in this worker
+  // the module graphs of the module loaders in this worker
   const linkSessions = new Map<string, LinkSession>()
 
   function getEnvironment(environmentName: string): DevEnvironment {

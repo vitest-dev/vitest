@@ -26,7 +26,7 @@ const cacheCommentLength = cacheComment.length
 
 const METADATA_FILE = '_metadata.json'
 const LINK_EXTERNALS_FILE = '_link-externals.json'
-// changes when the stored analysis of the linker changes
+// changes when the stored analysis of the module loader changes
 const LINK_ANALYSIS_VERSION = 5
 
 interface CacheManifest extends ManifestContent {
@@ -474,7 +474,7 @@ export class FileSystemModuleCache {
           consumer: config.consumer,
           resolve: config.resolve,
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
-          // Vitest transforms these modules itself for the linker
+          // Vitest transforms these modules itself for the module loader
           lazyImports: isLinkedDevEnvironment(environment) ? LINK_ANALYSIS_VERSION : false,
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it

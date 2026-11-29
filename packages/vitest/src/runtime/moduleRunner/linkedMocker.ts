@@ -1,7 +1,7 @@
 import type { ManualMockedModule, MockedModule, MockerRegistry } from '@vitest/mocker'
 import type { LinkedMockPath } from '../../types/linker'
 import type { MockFactory, MockOptions } from '../../types/mocker'
-import type { ModuleLinker } from './moduleLinker'
+import type { ModuleLoader } from './moduleLoader/loader'
 import type { PendingFactory } from './moduleMocker'
 import { isAbsolute } from 'node:path'
 import { normalizeModuleId } from './bareModuleMocker'
@@ -12,13 +12,13 @@ import { VitestMocker } from './moduleMocker'
  */
 export class VitestLinkedMocker extends VitestMocker {
   // the runners that share this mocker share the modules
-  public linker?: ModuleLinker
+  public loader?: ModuleLoader
 
-  private getLinker(): ModuleLinker {
-    if (!this.linker) {
-      throw new Error('[vitest] The module linker is not initialized.')
+  private getLoader(): ModuleLoader {
+    if (!this.loader) {
+      throw new Error('[vitest] The module loader is not initialized.')
     }
-    return this.linker
+    return this.loader
   }
 
   private registryVersion = 0
@@ -58,11 +58,11 @@ export class VitestLinkedMocker extends VitestMocker {
   // the server resolved the paths of static calls, so they apply before the next import
   private registerResolvedMocks(): void {
     const pending = VitestMocker.pendingIds
-    if (this.registeringMocks || !this.linker) {
+    if (this.registeringMocks || !this.loader) {
       return
     }
-    const linker = this.linker
-    const paths = pending.map((mock) => linker.getResolvedMock(mock.importer, mock.id))
+    const loader = this.loader
+    const paths = pending.map((mock) => loader.getResolvedMock(mock.importer, mock.id))
     if (paths.includes(undefined)) {
       return
     }
@@ -93,7 +93,7 @@ export class VitestLinkedMocker extends VitestMocker {
     return { id: normalizeModuleId(resolved.id), url: resolved.url, external }
   }
 
-  // the ids and urls of the mocks, the linker checks them for every import
+  // the ids and urls of the mocks, the loader checks them for every import
   private getMockedKeys(): Set<string> {
     const registry = this.getMockerRegistry()
     if (registry !== this.mockedKeysRegistry || this.registryVersion !== this.mockedKeysVersion) {
@@ -210,18 +210,18 @@ export class VitestLinkedMocker extends VitestMocker {
   }
 
   public override importActual<T>(rawId: string, importer: string): Promise<T> {
-    return this.getLinker().importActual(rawId, importer)
+    return this.getLoader().importActual(rawId, importer)
   }
 
   public override importMock(rawId: string, importer: string): Promise<any> {
-    return this.getLinker().importMock(rawId, importer)
+    return this.getLoader().importMock(rawId, importer)
   }
 
   public requireActual<T>(rawId: string, importer: string): T {
-    return this.getLinker().requireActual(rawId, importer)
+    return this.getLoader().requireActual(rawId, importer)
   }
 
   public requireMock(rawId: string, importer: string): any {
-    return this.getLinker().requireMock(rawId, importer)
+    return this.getLoader().requireMock(rawId, importer)
   }
 }

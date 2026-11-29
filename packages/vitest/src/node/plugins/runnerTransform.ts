@@ -2,7 +2,7 @@ import type { DevEnvironment, UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
 import { resolveOptimizerConfig } from './utils'
 
-// Vitest transforms the modules of these environments itself, so the linker
+// Vitest transforms the modules of these environments itself, so the module loader
 // gets the analysis from the same parse
 export function isLinkedEnvironment(
   name: string,

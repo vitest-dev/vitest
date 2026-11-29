@@ -60,7 +60,7 @@ export interface RuntimeRPC {
     options: FetchModuleGraphOptions,
   ) => Promise<LinkedModuleGraph>
   /**
-   * Removes the modules that the server keeps for the session of a linker.
+   * Removes the modules that the server keeps for the session of a module loader.
    */
   closeModuleGraph: (session: string) => Promise<void>
   transform: (id: string) => Promise<{ code?: string }>

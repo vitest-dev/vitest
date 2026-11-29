@@ -134,7 +134,7 @@ const INTRINSICS = new Set([
 
 /**
  * Transforms an ES module into the format of the module runner, like Vite's
- * `ssrTransform`, and analyzes it for the linker with the same parse.
+ * `ssrTransform`, and analyzes it for the module loader with the same parse.
  */
 export function linkTransform(
   code: string,

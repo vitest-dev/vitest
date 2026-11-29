@@ -10,7 +10,8 @@ import { EvaluatedModules, ModuleRunner } from 'vite/module-runner'
 import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
 import { VitestModuleEvaluator } from '../../runtime/moduleRunner/moduleEvaluator'
-import { LinkRecords, ModuleLinker } from '../../runtime/moduleRunner/moduleLinker'
+import { ModuleLoader } from '../../runtime/moduleRunner/moduleLoader/loader'
+import { ModuleRecords } from '../../runtime/moduleRunner/moduleLoader/records'
 import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
 import { VitestTransport } from '../../runtime/moduleRunner/moduleTransport'
 import { closeModuleGraph } from '../../runtime/moduleRunner/utils'
@@ -26,8 +27,8 @@ const _loaders = new Map<string, ModuleRunner>()
 
 // with `experimental.lazyImports`, the modules of the `__vitest__` environment are linked
 class LinkedEnvironmentModuleRunner extends ModuleRunner {
-  private linker: ModuleLinker
-  private records: LinkRecords
+  private loader: ModuleLoader
+  private records: ModuleRecords
 
   constructor(root: string, rpc: WorkerRPC, transport: VitestTransport) {
     const evaluatedModules = new VitestEvaluatedModules()
@@ -36,8 +37,8 @@ class LinkedEnvironmentModuleRunner extends ModuleRunner {
       { hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport, evaluatedModules },
       evaluator,
     )
-    this.records = new LinkRecords((session) => closeModuleGraph(rpc, session))
-    this.linker = new ModuleLinker({
+    this.records = new ModuleRecords((session) => closeModuleGraph(rpc, session))
+    this.loader = new ModuleLoader({
       records: this.records,
       evaluator,
       evaluatedModules,
@@ -50,7 +51,7 @@ class LinkedEnvironmentModuleRunner extends ModuleRunner {
   }
 
   override import(url: string): Promise<any> {
-    return this.linker.import(url)
+    return this.loader.import(url)
   }
 
   override async close(): Promise<void> {

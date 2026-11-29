@@ -322,7 +322,7 @@ export async function astCollectFileInformation(
       definitions: [],
     }
   }
-  // the module was transformed by the linker, which found the calls already
+  // the transform for the module loader found the calls already
   if (request.__vitestTestCalls && options?.pool !== 'typescript') {
     const definitions: LocalCallDefinition[] = request.__vitestTestCalls.map((call) => ({
       ...call,

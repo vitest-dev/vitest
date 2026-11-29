@@ -1,0 +1,97 @@
+import type { EvaluatedModuleNode, EvaluatedModules } from 'vite/module-runner'
+import type { ResolveFunctionResult } from '../../../types/general'
+import type {
+  LinkedDependency,
+  LinkedExternal,
+  LinkedModule,
+  LinkedModuleGraph,
+  LinkRequest,
+} from '../../../types/linker'
+import type { VitestLinkedMocker } from '../linkedMocker'
+import type { VitestModuleEvaluator } from '../moduleEvaluator'
+import type { CreateImportMeta } from '../moduleRunner'
+import type { ModuleRecords } from './records'
+
+export interface ModuleRecord {
+  module: LinkedModule
+  dependencies: Map<string, LinkedDependency>
+  // the static graph has a module with top-level `await` or an external that loads with `import()`
+  async: boolean
+  // like a deferred import, a module without top-level `await` can stay lazy
+  // after the async modules of its graph run
+  lazy: boolean
+  // a lazy module that imports modules with side effects
+  walk: boolean
+  dynamicImports?: Map<string, LinkedDependency>
+  knownNames?: boolean
+  names?: string[]
+  source?: { code: string; sourceMap: string | undefined }
+}
+
+export interface ModuleInstance {
+  record: ModuleRecord
+  node: EvaluatedModuleNode
+  // the evaluator of the runner that requested the module first
+  evaluator: LoaderEvaluator
+  exports: Record<string, any>
+  status: 'linked' | 'evaluating' | 'evaluated' | 'failed'
+  error?: unknown
+  promise?: Promise<Record<string, any>>
+  walked: boolean
+  walking?: boolean
+  // the async modules of the walk did not finish yet
+  walkPromise?: Promise<Record<string, any>>
+  // the module that requested the evaluation, it finds cycles of async modules
+  parent?: ModuleInstance
+}
+
+export type FetchModuleGraph = (
+  url: string,
+  importer: string | undefined,
+  options: LinkRequest,
+) => Promise<LinkedModuleGraph>
+
+export type LoaderEvaluator = Pick<VitestModuleEvaluator, 'runLinkedModule' | 'runInlinedModule'>
+
+export type LoaderMocks = Pick<
+  VitestLinkedMocker,
+  | 'addFactoryWaiter'
+  | 'findMock'
+  | 'findMockRedirect'
+  | 'getMockExports'
+  | 'getMockPath'
+  | 'getRegisteredMocks'
+  | 'hasRegisteredMocks'
+  | 'isExternalPath'
+  | 'isInFactory'
+  | 'isResolvingMock'
+  | 'isWaitingForFactory'
+  | 'isWalkWaitingForFactory'
+  | 'mockObject'
+  | 'resolveFactory'
+  | 'resolveId'
+  | 'resolvePendingMocks'
+>
+
+export interface ModuleLoaderOptions {
+  // the modules that the server sent, other loaders of the worker can share them
+  records: ModuleRecords
+  // runs the modules of runners that give no evaluator, and loads the externals
+  evaluator: LoaderEvaluator &
+    Pick<
+      VitestModuleEvaluator,
+      'requireExternalModule' | 'runExternalModule' | 'canRequireExternalModule'
+    >
+  evaluatedModules: EvaluatedModules
+  createImportMeta: CreateImportMeta
+  fetchModuleGraph: FetchModuleGraph
+  inlineSourceMap?: () => boolean
+  mocks?: LoaderMocks
+  getVitestExternal?: (id: string) => LinkedExternal | null
+  // the modules that are loading, and the modules that the current test file uses
+  tracking?: {
+    resolvingModules: () => Set<string>
+    dependencies: () => Set<string> | undefined
+  }
+  getResolvedId?: (id: string, importer?: string) => ResolveFunctionResult | null | undefined
+}

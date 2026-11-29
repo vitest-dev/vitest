@@ -1,9 +1,10 @@
-import type { FetchModuleGraph } from './moduleLinker'
+import type { FetchModuleGraph } from './moduleLoader/types'
 import type { VitestMocker, VitestMockerOptions } from './moduleMocker'
 import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
 import { getCachedVitestImport } from './cachedResolver'
 import { VitestLinkedMocker } from './linkedMocker'
-import { LinkRecords, ModuleLinker } from './moduleLinker'
+import { ModuleLoader } from './moduleLoader/loader'
+import { ModuleRecords } from './moduleLoader/records'
 import { VitestModuleRunner } from './moduleRunner'
 
 export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
@@ -15,14 +16,14 @@ export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptio
 
 // the runners of a worker (one for each vm context) share the modules that
 // the server sent, the server keeps them until the worker stops
-const workerRecords = new Map<string, LinkRecords>()
+const workerRecords = new Map<string, ModuleRecords>()
 
 /**
  * Loads the static import graph of a module in one request and evaluates it
  * synchronously, a module without side effects runs when its exports are read.
  */
 export class VitestLinkedModuleRunner extends VitestModuleRunner {
-  private linker: ModuleLinker
+  private loader: ModuleLoader
 
   constructor(options: VitestLinkedModuleRunnerOptions) {
     super(options)
@@ -31,14 +32,14 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
       throw new TypeError('[vitest] "experimental.lazyImports" does not support a custom mocker.')
     }
     // a web worker gets the mocker of the test, so it shares the modules of the test
-    if (!mocker.linker) {
+    if (!mocker.loader) {
       const state = options.getWorkerState
       let records = workerRecords.get(options.environment)
       if (!records) {
-        records = new LinkRecords()
+        records = new ModuleRecords()
         workerRecords.set(options.environment, records)
       }
-      mocker.linker = new ModuleLinker({
+      mocker.loader = new ModuleLoader({
         records,
         evaluator: options.evaluator,
         evaluatedModules: options.evaluatedModules,
@@ -54,7 +55,7 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
         getResolvedId: options.transport.getResolvedId,
       })
     }
-    this.linker = mocker.linker
+    this.loader = mocker.loader
   }
 
   protected override createMocker(options: VitestMockerOptions): VitestLinkedMocker {
@@ -70,7 +71,7 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
         this.evaluatedModules.invalidateModule(module)
       }
     }
-    return this.linker.import(url, this.vitestOptions.evaluator)
+    return this.loader.import(url, this.vitestOptions.evaluator)
   }
 }
 

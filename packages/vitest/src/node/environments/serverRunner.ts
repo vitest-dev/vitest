@@ -1,5 +1,5 @@
 import type { DevEnvironment, ViteDevServer } from 'vite'
-import type { ModuleLinker } from '../../runtime/moduleRunner/moduleLinker'
+import type { ModuleLoader } from '../../runtime/moduleRunner/moduleLoader/loader'
 import type { FetchCachedFileSystemResult, VitestFetchResult } from '../../types/general'
 import type { ResolvedConfig } from '../types/config'
 import type { ModuleTransformService } from './transformService'
@@ -15,7 +15,7 @@ import { getModuleSideEffectsResolver } from './moduleSideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 
 export class ServerModuleRunner extends ModuleRunner {
-  private linker: Promise<ModuleLinker> | undefined
+  private loader: Promise<ModuleLoader> | undefined
   private vitestEvaluator: VitestModuleEvaluator
 
   constructor(
@@ -67,15 +67,16 @@ export class ServerModuleRunner extends ModuleRunner {
     // instead of using an actual file path-like URL, so we resolve it here first
     const url = resolved ? normalizeResolvedIdToUrl(this.environment, resolved.id) : rawId
     if (isLinkedDevEnvironment(this.environment)) {
-      const linker = await (this.linker ??= this.createLinker())
-      return linker.import(url)
+      const loader = await (this.loader ??= this.createLoader())
+      return loader.import(url)
     }
     return super.import(url)
   }
 
-  private async createLinker(): Promise<ModuleLinker> {
-    const [{ LinkRecords, ModuleLinker }, { createNodeImportMeta }] = await Promise.all([
-      import('../../runtime/moduleRunner/moduleLinker'),
+  private async createLoader(): Promise<ModuleLoader> {
+    const [{ ModuleLoader }, { ModuleRecords }, { createNodeImportMeta }] = await Promise.all([
+      import('../../runtime/moduleRunner/moduleLoader/loader'),
+      import('../../runtime/moduleRunner/moduleLoader/records'),
       import('../../runtime/moduleRunner/moduleRunner'),
     ])
     const environment = this.environment
@@ -84,8 +85,8 @@ export class ServerModuleRunner extends ModuleRunner {
     const externalStore = this.transformService.getExternalAnalysisStore()
     const fetch = (url: string, importer: string | undefined) =>
       this.transformService.fetch(url, importer, environment, false)
-    return new ModuleLinker({
-      records: new LinkRecords(),
+    return new ModuleLoader({
+      records: new ModuleRecords(),
       evaluator: this.vitestEvaluator,
       evaluatedModules: this.evaluatedModules,
       createImportMeta: createNodeImportMeta,

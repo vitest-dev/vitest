@@ -27,7 +27,7 @@ export function MocksPlugins(options: MocksPluginOptions = {}): Plugin[] {
   })
   const transform = hoistMocks.transform
   if (typeof transform === 'function') {
-    // the linker transform hoists the mocks of linked environments and keeps their imports static
+    // `linkTransform` hoists the mocks of linked environments and keeps their imports static
     hoistMocks.transform = function (code, id, transformOptions) {
       const environment = this.environment
       if (

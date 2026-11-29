@@ -47,7 +47,7 @@ export function toModuleNotFoundError(
   return cause
 }
 
-// the server keeps the modules of each linker until it closes, the worker
+// the server keeps the modules of each module loader until it closes, the worker
 // does not wait for an answer because the pool does not answer while it stops
 export function closeModuleGraph(rpc: WorkerGlobalState['rpc'], session: string): void {
   rpc.closeModuleGraph.asEvent(session).catch(() => {})

@@ -33,13 +33,13 @@ const VITEST_SPECIFIER_RE = /^@?vitest(?:\/|$)/
 const normalizedDistDir = normalize(distDir)
 
 /**
- * The modules that a linker has, they are not sent or fetched again.
+ * The modules that a module loader has, they are not sent or fetched again.
  */
 export interface LinkSession {
   known: Set<string>
   // the id of each import url that resolves to a known module
   urls: Map<string, string>
-  // the modules of each response, until the linker adds them to its graph
+  // the modules of each response, until the module loader adds them to its graph
   responses: Map<number, { ids: string[]; urls: [url: string, id: string][] }>
   lastResponse: number
 }
