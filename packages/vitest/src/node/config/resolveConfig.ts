@@ -80,7 +80,8 @@ function parseInspector(inspect: string | undefined | boolean | number) {
   if (!port) {
     return { host }
   }
-  return { host, port: Number(port) || defaultInspectPort }
+  const parsedPort = Number(port)
+  return { host, port: Number.isFinite(parsedPort) ? parsedPort : defaultInspectPort }
 }
 
 export function resolveApiServerConfig(
