@@ -41,6 +41,8 @@ test('reports static mocks', () => {
   vi.doUnmock('./do-unmocked')
   vi.importActual('./actual')
   vi.doMock('./do-mocked', () => ({}))
+  vi.mock('./sync-original', () => ({ ...vi.requireActual('./sync-original') }))
+  vi.requireActual('./required')
   `,
     { onStaticMock: (call) => calls.push(call) },
   )
@@ -92,6 +94,25 @@ test('reports static mocks', () => {
         "hasFactory": false,
         "method": "importActual",
         "specifier": "./actual",
+      },
+      {
+        "automock": false,
+        "factoryLoadsOriginal": true,
+        "hasFactory": true,
+        "method": "mock",
+        "specifier": "./sync-original",
+      },
+      {
+        "factoryLoadsOriginal": false,
+        "hasFactory": false,
+        "method": "requireActual",
+        "specifier": "./sync-original",
+      },
+      {
+        "factoryLoadsOriginal": false,
+        "hasFactory": false,
+        "method": "requireActual",
+        "specifier": "./required",
       },
     ]
   `)

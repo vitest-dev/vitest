@@ -189,6 +189,7 @@
     "@antfu/install-pkg": "^2.1.0",
     "@bomb.sh/tab": "^0.0.23",
     "@edge-runtime/vm": "^5.0.0",
+    "@jridgewell/remapping": "catalog:",
     "@jridgewell/trace-mapping": "catalog:",
     "@opentelemetry/api": "^1.10.0",
     "@sinonjs/fake-timers": "15.4.0",

@@ -3,6 +3,7 @@ import type { PluginHarness } from '../config/pluginHarness'
 import { join, resolve } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin } from '../../utils/modules'
+import { isLinkedEnvironment } from './runnerTransform'
 
 export function VitestProjectResolver(harness: PluginHarness): Plugin {
   let browserEnabled = false
@@ -80,8 +81,15 @@ export function VitestBuiltinResolver(): Plugin {
     name: 'vitest:resolve-builtin',
     enforce: 'pre',
     applyToEnvironment(environment) {
+      const test = environment.getTopLevelConfig().test
       return (
-        environment.config.consumer === 'client' && environment.config.dev.moduleRunnerTransform
+        environment.config.consumer === 'client' &&
+        (environment.config.dev.moduleRunnerTransform ||
+          isLinkedEnvironment(
+            environment.name,
+            test?.experimental?.lazyImports,
+            !!test?.browser?.enabled,
+          ))
       )
     },
     async resolveId(id, importer, options) {

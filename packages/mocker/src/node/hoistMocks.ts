@@ -25,7 +25,7 @@ export interface StaticMockCall {
   method: string
   specifier: string
   hasFactory: boolean
-  /** the factory uses `importOriginal`/`importActual` */
+  /** the factory uses `importOriginal`, `importActual` or `requireActual` */
   factoryLoadsOriginal: boolean
   /** called without a factory or options, so the module is automocked or redirected to `__mocks__` */
   automock?: boolean
@@ -98,9 +98,9 @@ function getNodeTail(code: string, node: Node) {
 }
 
 const regexpHoistable =
-  /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted|doMock|doUnmock|importActual)\s*\(/
+  /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted|doMock|doUnmock|importActual|requireActual)\s*\(/
 // calls that load the original module even if it is mocked
-const originalLoadingMethodNames = ['doUnmock', 'importActual']
+const originalLoadingMethodNames = ['doUnmock', 'importActual', 'requireActual']
 const hashbangRE = /^#!.*\n/
 
 // Public redistributions of Vitest that re-export its mocking API (`vi`)
@@ -381,7 +381,9 @@ export function hoistMocks(
                 factoryLoadsOriginal:
                   factory != null &&
                   (factory.params.length > 0 ||
-                    code.slice(factory.start, factory.end).includes('importActual')),
+                    /\b(?:importActual|requireActual)\b/.test(
+                      code.slice(factory.start, factory.end),
+                    )),
               })
             }
           }

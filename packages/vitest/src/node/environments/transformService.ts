@@ -30,8 +30,10 @@ import { join } from 'pathe'
 import c from 'tinyrainbow'
 import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
+import { isLinkedEnvironment } from '../plugins/runnerTransform'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
+import { linkTransform } from './linkTransform'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 
@@ -409,6 +411,8 @@ export class ModuleTransformService {
       __vitestModuleType: moduleType,
       __vitestStaticMocks: cachedModule.staticMocks,
       __vitestSourceMap: cachedModule.sourceMap ?? null,
+      __vitestLinkAnalysis: cachedModule.link,
+      __vitestTestCalls: cachedModule.tests,
     }
 
     // we populate the module graph to make the watch mode work because it relies on importers
@@ -485,6 +489,21 @@ export class ModuleTransformService {
       ...options,
       inlineSourceMap: false,
     }).catch(handleRollupError)
+
+    if (
+      'code' in moduleRunnerModule &&
+      isLinkedEnvironment(
+        environment.name,
+        this.config.experimental.lazyImports,
+        this.config.browser.enabled,
+      )
+    ) {
+      try {
+        linkModule(moduleGraphModule, moduleRunnerModule)
+      } catch (error) {
+        handleRollupError(error)
+      }
+    }
 
     const result: VitestFetchResult = processResultSource(environment, moduleRunnerModule)
     if ('code' in result) {
@@ -618,6 +637,36 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
     code: node?.transformResult?.code || result.code,
     sourceMap,
   }
+}
+
+// Vite does not apply its module runner transform in these environments,
+// the transformed code of a module is updated in place only once
+function linkModule(node: EnvironmentModuleNode, fetchResult: { code: string }): void {
+  const transformResult = node.transformResult
+  if (!transformResult) {
+    fetchResult.code = linkTransform(fetchResult.code, null, node.url).code
+    return
+  }
+  if (transformResult.__vitestLinkAnalysis) {
+    return
+  }
+  const linked = linkTransform(transformResult.code, transformResult.map, node.url)
+  transformResult.code = linked.code
+  transformResult.map = linked.map
+  transformResult.deps = linked.deps
+  transformResult.dynamicDeps = linked.dynamicDeps
+  transformResult.ssr = true
+  transformResult.__vitestLinkAnalysis = linked.analysis
+  transformResult.__vitestTestCalls = linked.tests.length ? linked.tests : undefined
+}
+
+export function getTransformResultSource(result: TransformResult): {
+  code: string
+  sourceMap: string | undefined
+} {
+  // reads the source map first, it removes other source map comments from the code
+  const sourceMap = getSourceMap(result)
+  return { code: result.code, sourceMap }
 }
 
 const OTHER_SOURCE_MAP_REGEXP = new RegExp(

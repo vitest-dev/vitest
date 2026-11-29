@@ -4,18 +4,18 @@ import type { FetchCachedFileSystemResult, ResolveFunctionResult } from '../../t
 import type { WorkerGlobalState } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
-import type { CreateImportMeta } from './moduleRunner'
+import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
 import fs from 'node:fs'
-import { isBareImport } from '@vitest/utils/helpers'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { isInspectorOpen } from '../inspector'
 import { getSafeWorkerState } from '../utils'
 import { getCachedVitestImport } from './cachedResolver'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
+import { VitestLinkedModuleRunner } from './moduleLinker'
 import { VitestMocker } from './moduleMocker'
 import { VitestModuleRunner } from './moduleRunner'
-import { removeQuery } from './utils'
+import { removeQuery, toModuleNotFoundError } from './utils'
 
 const { readFileSync } = fs
 
@@ -104,6 +104,11 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     ResolveFunctionResult | null | Promise<ResolveFunctionResult | null>
   >()
 
+  function getResolvedId(id: string, importer?: string) {
+    const resolved = resolvedIds.get(`${environment()}\0${importer ?? ''}\0${id}`)
+    return resolved instanceof Promise ? undefined : resolved
+  }
+
   async function resolveId(id: string, importer?: string) {
     const key = `${environment()}\0${importer ?? ''}\0${id}`
     if (resolvedIds.has(key)) {
@@ -141,7 +146,27 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
       vm,
     )
 
-  const moduleRunner: VitestModuleRunner = new VitestModuleRunner({
+  const linkedOptions =
+    state().config.experimental.lazyImports && !vm && options.createImportMeta
+      ? {
+          createImportMeta: options.createImportMeta,
+          fetchModuleGraph: (
+            url: string,
+            importer: string | undefined,
+            known: string[],
+            original?: boolean,
+          ) =>
+            trackFetchTime(
+              rpc().fetchModuleGraph(url, importer, environment(), known, {
+                testFile: state().filepath,
+                original,
+              }),
+            ),
+        }
+      : undefined
+
+  let moduleRunner: VitestModuleRunner
+  const runnerOptions: VitestModuleRunnerOptions = {
     spyModule: options.spyModule,
     evaluatedModules: options.evaluatedModules,
     evaluator,
@@ -255,31 +280,21 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           }
           return result
         } catch (cause: any) {
-          // rethrow vite error if it cannot load the module because it's not resolved
-          if (
-            (typeof cause === 'object' && cause != null && cause.code === 'ERR_LOAD_URL') ||
-            (typeof cause?.message === 'string' && cause.message.includes('Failed to load url')) ||
-            (typeof cause?.message === 'string' && cause.message.startsWith("Cannot find module '"))
-          ) {
-            const error = new Error(
-              `Cannot find ${isBareImport(id) ? 'package' : 'module'} '${id}'${importer ? ` imported from ${importer}` : ''}`,
-              { cause },
-            ) as Error & { code: string }
-            error.code = 'ERR_MODULE_NOT_FOUND'
-            throw error
-          }
-
-          throw cause
+          throw toModuleNotFoundError(cause, id, importer)
         } finally {
           resolvingModules.delete(rawId)
         }
       },
       resolveId,
+      getResolvedId,
     },
     getWorkerState: state,
     vm,
     createImportMeta: options.createImportMeta,
-  })
+  }
+  moduleRunner = linkedOptions
+    ? new VitestLinkedModuleRunner({ ...runnerOptions, ...linkedOptions })
+    : new VitestModuleRunner(runnerOptions)
 
   return moduleRunner
 }

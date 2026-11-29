@@ -11,7 +11,9 @@ import type { VitestEvaluatedModules } from './evaluatedModules'
 import type { ModuleExecutionInfo } from './moduleDebug'
 import type { VitestVmOptions } from './moduleRunner'
 import { createRequire, isBuiltin } from 'node:module'
+import { isAbsolute } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { types } from 'node:util'
 import vm from 'node:vm'
 import {
   ssrDynamicImportKey,
@@ -24,6 +26,41 @@ import { Traces } from '../../utils/traces'
 import { ModuleDebug } from './moduleDebug'
 
 const isWindows = process.platform === 'win32'
+const nodeRequire = createRequire(import.meta.url)
+// Node.js 23 added the "module.exports" export to CommonJS namespaces
+const hasModuleExportsName = Number(process.versions.node.split('.')[0]) >= 23
+
+function toRequirePath(id: string): string {
+  if (id.startsWith('file://')) {
+    return fileURLToPath(id)
+  }
+  if (isAbsolute(id)) {
+    return id.split('?')[0]
+  }
+  // bare specifiers resolve like the `import()` of external modules
+  return fileURLToPath(import.meta.resolve(id))
+}
+
+function createCommonJsNamespace(value: unknown): Record<string, unknown> {
+  const namespace: Record<string, unknown> = Object.create(null)
+  Object.defineProperty(namespace, Symbol.toStringTag, { value: 'Module' })
+  if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
+    for (const key of Object.keys(value)) {
+      if (key !== 'default') {
+        Object.defineProperty(namespace, key, {
+          enumerable: true,
+          configurable: true,
+          get: () => Reflect.get(value, key),
+        })
+      }
+    }
+  }
+  namespace.default = value
+  if (hasModuleExportsName) {
+    namespace['module.exports'] = value
+  }
+  return namespace
+}
 
 // Compiled scripts of inlined modules, shared across vm contexts: vm pools
 // evaluate every module again in each fresh context, but the compiled script
@@ -162,6 +199,29 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         this.options.moduleExecutionInfo?.set(filename, finishModuleExecutionInfo())
       })
 
+    return this.interopExternalModule(file, namespace)
+  }
+
+  /**
+   * Loads an external module synchronously.
+   * @internal
+   */
+  requireExternalModule(id: string): any {
+    if (id in this.stubs) {
+      return this.stubs[id]
+    }
+    const file = this.convertIdToImportUrl(id)
+    if (isBuiltin(id)) {
+      return this.interopExternalModule(file, createCommonJsNamespace(process.getBuiltinModule(id)))
+    }
+    const required = nodeRequire(toRequirePath(id))
+    const namespace = types.isModuleNamespaceObject(required)
+      ? required
+      : createCommonJsNamespace(required)
+    return this.interopExternalModule(file, namespace)
+  }
+
+  private interopExternalModule(file: string, namespace: any): any {
     if (!this.shouldInterop(file, namespace)) {
       return namespace
     }
@@ -293,12 +353,11 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     }
   }
 
-  private async _runInlinedModule(
+  private _prepareInlinedModule(
     context: ModuleRunnerContext,
-    code: string,
     module: Readonly<EvaluatedModuleNode>,
     span: Span,
-  ): Promise<any> {
+  ): { argumentsList: string[]; argumentsValues: unknown[]; injectCjsGlobals: boolean } {
     const meta = context[ssrImportMetaKey]
     meta.env = this.env
 
@@ -393,10 +452,74 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
 
     span.setAttribute('vitest.module.arguments', argumentsList)
 
+    return { argumentsList, argumentsValues, injectCjsGlobals }
+  }
+
+  private async _runInlinedModule(
+    context: ModuleRunnerContext,
+    code: string,
+    module: Readonly<EvaluatedModuleNode>,
+    span: Span,
+  ): Promise<any> {
+    const { argumentsList, argumentsValues, injectCjsGlobals } = this._prepareInlinedModule(
+      context,
+      module,
+      span,
+    )
     // add 'use strict' since ESM enables it by default.
     // V8 compiles a function in parentheses eagerly, so the module code is parsed once
     const codeDefinition = `'use strict';(async function(${argumentsList.join(',')}){{`
-    const wrappedCode = `${codeDefinition}${code}\n}})`
+    const execution = this._compileInlinedModule(
+      module,
+      codeDefinition,
+      `${codeDefinition}${code}\n}})`,
+    )
+    try {
+      // top-level `this` is the global object, as in a script
+      await execution.initModule.call(this.globalObject, ...argumentsValues)
+    } catch (error: unknown) {
+      throw injectCjsGlobals ? error : enhanceMissingCjsGlobalsError(error)
+    } finally {
+      execution.finish()
+    }
+  }
+
+  /**
+   * Evaluates a module without top-level `await` synchronously.
+   * @internal
+   */
+  runLinkedModule(
+    context: ModuleRunnerContext,
+    code: string,
+    module: Readonly<EvaluatedModuleNode>,
+  ): void {
+    this._otel.$('vitest.module.inline', (span) => {
+      const { argumentsList, argumentsValues, injectCjsGlobals } = this._prepareInlinedModule(
+        context,
+        module,
+        span,
+      )
+      const codeDefinition = `'use strict';(function(${argumentsList.join(',')}){{`
+      const execution = this._compileInlinedModule(
+        module,
+        codeDefinition,
+        `${codeDefinition}${code}\n}})`,
+      )
+      try {
+        execution.initModule.call(this.vm?.context ?? globalThis, ...argumentsValues)
+      } catch (error: unknown) {
+        throw injectCjsGlobals ? error : enhanceMissingCjsGlobalsError(error)
+      } finally {
+        execution.finish()
+      }
+    })
+  }
+
+  private _compileInlinedModule(
+    module: Readonly<EvaluatedModuleNode>,
+    codeDefinition: string,
+    wrappedCode: string,
+  ): { initModule: (...args: unknown[]) => unknown; finish: () => void } {
     const options = {
       // use original id for auto spy module (vi.mock(..., { spy: true }))
       filename: module.id.startsWith('mock:') ? module.id.slice(5) : module.id,
@@ -422,6 +545,11 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         importer,
       },
     )
+    const finish = () => {
+      // moduleExecutionInfo needs to use Node filename instead of the normalized one
+      // because we rely on this behaviour in coverage-v8, for example
+      this.options.moduleExecutionInfo?.set(options.filename, finishModuleExecutionInfo())
+    }
 
     try {
       const initModule = this.vm
@@ -432,18 +560,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
             options,
           ).runInContext(this.vm.context)
         : vm.runInThisContext(wrappedCode, options)
-
-      // top-level `this` is the global object, as in a script
-      await initModule.call(this.globalObject, ...argumentsValues)
-    } catch (error: unknown) {
-      if (!injectCjsGlobals) {
-        throw enhanceMissingCjsGlobalsError(error)
-      }
+      return { initModule, finish }
+    } catch (error) {
+      finish()
       throw error
-    } finally {
-      // moduleExecutionInfo needs to use Node filename instead of the normalized one
-      // because we rely on this behaviour in coverage-v8, for example
-      this.options.moduleExecutionInfo?.set(options.filename, finishModuleExecutionInfo())
     }
   }
 

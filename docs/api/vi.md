@@ -51,6 +51,16 @@ If the `factory` function is defined, all imports will return its result. Vitest
 
 Unlike in `jest`, the factory can be asynchronous. You can use [`vi.importActual`](#vi-importactual) or a helper with the factory passed in as the first argument, and get the original module inside.
 
+With `experimental.lazyImports`, the helper also has a `sync` method that returns the original module synchronously, so the factory does not have to return a promise:
+
+```ts
+vi.mock('./example.js', (importOriginal) => {
+  const originalModule = importOriginal.sync()
+
+  return { ...originalModule, get: vi.fn() }
+})
+```
+
 You can also provide an object with a `spy` property instead of a factory function. If `spy` is `true`, then Vitest will automock the module as usual, but it won't override the implementation of exports. This is useful if you just want to assert that the exported method was called correctly by another method.
 
 ```ts
@@ -343,6 +353,30 @@ function importMock<T>(path: string): Promise<MaybeMockedDeep<T>>
 ```
 
 Imports a module with all of its properties (including nested properties) mocked. Follows the same rules that [`vi.mock`](#vi-mock) does. For the rules applied, see [algorithm](/guide/mocking/modules#automocking-algorithm).
+
+### vi.requireActual <Version type="experimental">5.2.0</Version> <Experimental /> {#vi-requireactual}
+
+```ts
+function requireActual<T>(path: string): T
+```
+
+Returns the original module synchronously, bypassing all checks if it should be mocked. It works only with `experimental.lazyImports`, and only for a module that the test already loaded, for example, a module that the test file imports or mocks. For other modules, use [`vi.importActual`](#vi-importactual).
+
+```ts
+vi.mock('./example.js', () => {
+  const originalModule = vi.requireActual('./example.js')
+
+  return { ...originalModule, get: vi.fn() }
+})
+```
+
+### vi.requireMock <Version type="experimental">5.2.0</Version> <Experimental /> {#vi-requiremock}
+
+```ts
+function requireMock<T>(path: string): MaybeMockedDeep<T>
+```
+
+Returns a module with all of its properties (including nested properties) mocked, like [`vi.importMock`](#vi-importmock), but synchronously. It works only with `experimental.lazyImports`, and only for a module that the test already loaded. If the `vi.mock` factory of the module returns a promise and the module was not imported yet, `vi.requireMock` throws an error.
 
 ### vi.unmock
 

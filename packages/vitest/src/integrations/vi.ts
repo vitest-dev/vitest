@@ -1,4 +1,5 @@
 import type { TemporalTimelike } from '@sinonjs/fake-timers'
+import type { ModuleMockImportOriginal, TestModuleMocker } from '@vitest/mocker'
 import type {
   MaybeMocked,
   MaybeMockedDeep,
@@ -338,6 +339,31 @@ export interface VitestUtils {
    * @returns Fully mocked module
    */
   importMock: <T = ESModuleExports>(path: string) => Promise<MaybeMockedDeep<T>>
+
+  /**
+   * Returns the original module synchronously, bypassing all checks if it should be mocked.
+   * Requires `experimental.lazyImports`.
+   * The module must be loaded already, for example, imported or mocked by the test file.
+   * @example
+   * ```ts
+   * vi.mock('./example.js', () => {
+   *  const original = vi.requireActual<typeof import('./example.js')>('./example.js')
+   *
+   *  return { ...original, get: vi.fn() }
+   * })
+   * ```
+   * @param path Path to the module. Can be aliased, if your config supports it
+   */
+  requireActual: <T = ESModuleExports>(path: string) => T
+
+  /**
+   * Returns a module with all of its properties and nested properties mocked synchronously.
+   * Requires `experimental.lazyImports`.
+   * The module must be loaded already, for example, imported or mocked by the test file.
+   * @param path Path to the module. Can be aliased, if your config supports it
+   * @returns Fully mocked module
+   */
+  requireMock: <T = ESModuleExports>(path: string) => MaybeMockedDeep<T>
 
   /**
    * Deeply mocks properties and methods of a given object
@@ -691,10 +717,7 @@ function createVitest(): VitestUtils {
         path,
         importer,
         typeof factory === 'function'
-          ? () =>
-              factory(() =>
-                _mocker().importActual(path, importer, _mocker().getMockContext().callstack),
-              )
+          ? () => factory(createImportOriginal(path, importer))
           : factory,
       )
     },
@@ -715,10 +738,7 @@ function createVitest(): VitestUtils {
         path,
         importer,
         typeof factory === 'function'
-          ? () =>
-              factory(() =>
-                _mocker().importActual(path, importer, _mocker().getMockContext().callstack),
-              )
+          ? () => factory(createImportOriginal(path, importer))
           : factory,
       )
 
@@ -747,6 +767,18 @@ function createVitest(): VitestUtils {
     async importMock<T>(path: string): Promise<MaybeMockedDeep<T>> {
       const importer = getImporter('importMock')
       return _mocker().importMock(path, importer)
+    },
+
+    requireActual<T = unknown>(path: string): T {
+      return requireOriginal<T>('vi.requireActual', path, getImporter('requireActual'))
+    },
+
+    requireMock<T>(path: string): MaybeMockedDeep<T> {
+      const mocker: TestModuleMocker = _mocker()
+      if (!mocker.requireMock) {
+        throw createSyncImportError('vi.requireMock')
+      }
+      return mocker.requireMock(path, getImporter('requireMock'))
     },
 
     mockObject<T>(value: T, options?: MockOptions) {
@@ -986,6 +1018,25 @@ function _mocker(): VitestMocker {
           )
         },
       })
+}
+
+function createImportOriginal(path: string, importer: string): ModuleMockImportOriginal {
+  return Object.assign(
+    <T>() => _mocker().importActual<T>(path, importer, _mocker().getMockContext().callstack),
+    { sync: <T>() => requireOriginal<T>('importOriginal.sync', path, importer) },
+  )
+}
+
+function requireOriginal<T>(api: string, path: string, importer: string): T {
+  const mocker: TestModuleMocker = _mocker()
+  if (!mocker.requireActual) {
+    throw createSyncImportError(api)
+  }
+  return mocker.requireActual<T>(path, importer)
+}
+
+function createSyncImportError(api: string) {
+  return new Error(`[vitest] "${api}" is supported only with "experimental.lazyImports".`)
 }
 
 function getImporter(name: string) {

@@ -1,0 +1,175 @@
+import type { DevEnvironment, FetchResult, TransformResult } from 'vite'
+import type { FetchCachedFileSystemResult } from '../../types/general'
+import type {
+  LinkedDependency,
+  LinkedExternal,
+  LinkedModule,
+  LinkedModuleGraph,
+} from '../../types/linker'
+import type { ExternalAnalysisStore } from './externalAnalysis'
+import type { ModuleSideEffectsResolver } from './moduleSideEffects'
+import type { ReplacedModules } from './staticMocks'
+import { readFileSync } from 'node:fs'
+import { normalize } from 'pathe'
+import { distDir } from '../../paths'
+import { removeImportAwaits } from '../../utils/importAwaits'
+import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
+import { splitSourceMap } from '../../utils/moduleSourceMap'
+import { findExternalProviders, hasTopLevelAwait } from './externalAnalysis'
+import { getTransformResultSource } from './transformService'
+
+type Fetch = (
+  url: string,
+  importer: string | undefined,
+) => Promise<FetchResult | FetchCachedFileSystemResult>
+
+type FetchedModule = Extract<FetchResult, { code: string }> | FetchCachedFileSystemResult
+
+const VITEST_SPECIFIER_RE = /^@?vitest(?:\/|$)/
+const normalizedDistDir = normalize(distDir)
+
+export async function fetchLinkedModuleGraph(
+  environment: DevEnvironment,
+  url: string,
+  importer: string | undefined,
+  known: Iterable<string>,
+  fetch: Fetch,
+  resolveSideEffects: ModuleSideEffectsResolver,
+  externalStore: ExternalAnalysisStore | undefined,
+  replaced: ReplacedModules | undefined,
+  original = false,
+): Promise<LinkedModuleGraph> {
+  const modules: LinkedModule[] = []
+  const seen = new Set(known)
+  const pending: Promise<void>[] = []
+
+  async function resolve(
+    specifier: string,
+    importer: string | undefined,
+    names?: string[] | null,
+    isRoot = false,
+  ): Promise<LinkedDependency> {
+    const external = getWorkerExternal(specifier)
+    if (external) {
+      return external
+    }
+    const canReplace = replaced && !(isRoot && original)
+    const mockedId = canReplace ? replaced.urls.get(specifier) : undefined
+    if (mockedId) {
+      return { mocked: mockedId, url: specifier }
+    }
+    const result = await fetch(specifier, importer)
+    if ('externalize' in result) {
+      const external: LinkedExternal = { externalize: result.externalize, type: result.type }
+      const providers =
+        names?.length && result.type === 'module'
+          ? await findExternalProviders(environment, result.externalize, names)
+          : undefined
+      if (providers) {
+        external.providers = {}
+        for (const [name, provider] of Object.entries(providers)) {
+          external.providers[name] = { externalize: provider.file, name: provider.name }
+          if (await hasTopLevelAwait(environment, provider.file, externalStore)) {
+            external.providers[name].topLevelAwait = true
+          }
+        }
+      } else if (
+        result.type === 'module' &&
+        (await hasTopLevelAwait(environment, result.externalize, externalStore))
+      ) {
+        external.topLevelAwait = true
+      }
+      return external
+    }
+    if (!('id' in result)) {
+      throw new Error(`[vitest] "${specifier}" was not fetched from the server.`)
+    }
+    if (canReplace && replaced.ids.has(result.id)) {
+      return { mocked: result.id, url: result.url }
+    }
+    if (!seen.has(result.id)) {
+      seen.add(result.id)
+      pending.push(add(result))
+    }
+    return result.id
+  }
+
+  async function add(result: FetchedModule): Promise<void> {
+    const transformResult = environment.moduleGraph.getModuleById(result.id)?.transformResult
+    const { code, sourceMap } = readSource(transformResult, result)
+    const analysis = transformResult?.__vitestLinkAnalysis
+    if (!analysis) {
+      throw new Error(`[vitest] "${result.id}" was not transformed for the linker.`)
+    }
+    const importer = result.file || result.id
+    const imports = await Promise.all(
+      analysis.imports.map(async (specifier): Promise<[string, LinkedDependency]> => {
+        try {
+          const names = analysis.importedNames?.[specifier]
+          return [
+            specifier,
+            await resolve(specifier, importer, Array.isArray(names) ? names : null),
+          ]
+        } catch (error) {
+          return [specifier, { error }]
+        }
+      }),
+    )
+    // like `fetchWarmModules`, the worker reads the code from disk if it is there
+    const tmp = transformResult?.__vitestTmp
+    const source =
+      typeof tmp === 'string'
+        ? { tmp, importAwaits: analysis.importAwaits }
+        : { code: removeImportAwaits(code, analysis.importAwaits), sourceMap }
+    modules.push({
+      id: result.id,
+      url: result.url,
+      file: result.file,
+      ...source,
+      moduleType:
+        transformResult?.__vitestModuleType ?? ('cached' in result ? result.moduleType : undefined),
+      topLevelAwait: analysis.topLevelAwait,
+      imports,
+      exports: analysis.exports,
+      eager:
+        analysis.readsGlobals ||
+        resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
+    })
+  }
+
+  const root = await resolve(url, importer, null, true)
+  while (pending.length) {
+    await Promise.all(pending.splice(0))
+  }
+  return { root, modules }
+}
+
+// the worker loads these without asking the server
+function getWorkerExternal(specifier: string): LinkedExternal | undefined {
+  if (isBuiltin(specifier)) {
+    return { externalize: specifier, type: 'builtin' }
+  }
+  if (isBrowserExternal(specifier)) {
+    return { externalize: toBuiltin(specifier), type: 'builtin' }
+  }
+  if (
+    VITEST_SPECIFIER_RE.test(specifier) ||
+    specifier.includes(distDir) ||
+    specifier.includes(normalizedDistDir)
+  ) {
+    return { externalize: specifier, type: 'module' }
+  }
+}
+
+function readSource(
+  transformResult: TransformResult | null | undefined,
+  result: FetchedModule,
+): { code: string; sourceMap: string | undefined } {
+  if (transformResult) {
+    return getTransformResultSource(transformResult)
+  }
+  if ('code' in result) {
+    return { code: result.code, sourceMap: undefined }
+  }
+  return splitSourceMap(readFileSync(result.tmp, 'utf-8'))
+}

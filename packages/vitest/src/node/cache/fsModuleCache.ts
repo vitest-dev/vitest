@@ -2,6 +2,8 @@ import type { StaticMockCall } from '@vitest/mocker/node'
 import type { DevEnvironment, TransformResult } from 'vite'
 import type { ModuleType, VitestFetchResult } from '../../types/general'
 import type { Vitest } from '../core'
+import type { LinkAnalysis } from '../environments/linkTransform'
+import type { TestCall } from '../testCalls'
 import type { ResolvedConfig } from '../types/config'
 import { hash } from 'node:crypto'
 import fs, { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -22,6 +24,9 @@ const cacheComment = '\n//# vitestCache='
 const cacheCommentLength = cacheComment.length
 
 const METADATA_FILE = '_metadata.json'
+const LINK_EXTERNALS_FILE = '_link-externals.json'
+// changes when the stored analysis of the linker changes
+const LINK_ANALYSIS_VERSION = 2
 
 interface CacheManifest extends ManifestContent {
   name: string
@@ -87,6 +92,8 @@ export class FileSystemModuleCache {
     Map<string, string | null>
   >()
   private manifests = new Map<string, ManifestState>()
+  private linkExternals: Promise<Map<string, boolean>> | undefined
+  private linkExternalsWrite: Promise<void> = Promise.resolve()
   private manifestEntries = new WeakMap<DevEnvironment, ManifestEntries>()
 
   private createdCachePath: string | undefined
@@ -134,6 +141,7 @@ export class FileSystemModuleCache {
       ...this.vitest.projects.map((r) => r.config.fsModuleCachePath || this.rootCache),
     ]
     const uniquePaths = Array.from(new Set(fsCachePaths))
+    this.linkExternals = undefined
     uniquePaths.forEach(forgetCacheDirTag)
     await Promise.all(uniquePaths.map((directory) => removeDirectory(directory)))
     if (log) {
@@ -202,6 +210,8 @@ export class FileSystemModuleCache {
       deps: meta.deps,
       dynamicDeps: meta.dynamicDeps,
       staticMocks: meta.staticMocks,
+      link: meta.link,
+      tests: meta.tests,
       hasCoverageData: meta.hasCoverageData,
       coverageData: meta.hasCoverageData ? await readCoverageData(cachedFilePath) : undefined,
     }
@@ -225,6 +235,8 @@ export class FileSystemModuleCache {
         deps: transformResult?.deps,
         dynamicDeps: transformResult?.dynamicDeps,
         staticMocks: transformResult?.__vitestStaticMocks,
+        link: transformResult?.__vitestLinkAnalysis,
+        tests: transformResult?.__vitestTestCalls,
         hasCoverageData: coverageData !== undefined,
       } satisfies Omit<CachedInlineModuleMeta, 'code' | 'coverageData'>
       debugFs?.(`${c.yellow('[write]')} ${fetchResult.id} is cached in ${cachedFilePath}`)
@@ -243,6 +255,45 @@ export class FileSystemModuleCache {
         ),
       ])
     }
+  }
+
+  /**
+   * Whether the ES module graph of an external module has top-level `await`.
+   * The lockfile does not change while the result is stored, a change clears the cache.
+   */
+  async getLinkExternal(file: string): Promise<boolean | undefined> {
+    this.linkExternals ??= readFile(join(this.rootCache, LINK_EXTERNALS_FILE), 'utf-8')
+      .then((content) => {
+        const stored: unknown = JSON.parse(content)
+        const externals = new Map<string, boolean>()
+        if (typeof stored === 'object' && stored !== null) {
+          for (const [key, value] of Object.entries(stored)) {
+            if (typeof value === 'boolean') {
+              externals.set(key, value)
+            }
+          }
+        }
+        return externals
+      })
+      .catch(() => new Map<string, boolean>())
+    return (await this.linkExternals).get(file)
+  }
+
+  saveLinkExternal(file: string, topLevelAwait: boolean): void {
+    this.linkExternalsWrite = this.linkExternalsWrite
+      .then(async () => {
+        await this.getLinkExternal(file)
+        const externals = await this.linkExternals!
+        externals.set(file, topLevelAwait)
+        mkdirSync(this.rootCache, { recursive: true })
+        await atomicWriteFile(
+          join(this.rootCache, LINK_EXTERNALS_FILE),
+          JSON.stringify(Object.fromEntries(externals)),
+        )
+      })
+      .catch((error) => {
+        debugFs?.(`failed to save the analysis of ${file}: ${error}`)
+      })
   }
 
   getCoverageData(environment: DevEnvironment, id: string): unknown {
@@ -407,6 +458,8 @@ export class FileSystemModuleCache {
           consumer: config.consumer,
           resolve: config.resolve,
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
+          // Vitest transforms these modules itself for the linker
+          lazyImports: vitestConfig.experimental.lazyImports ? LINK_ANALYSIS_VERSION : false,
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it
           plugins: config.plugins.filter((p) => !this.ignoresFsModuleCache(p)).map((p) => p.name),
@@ -712,6 +765,8 @@ export interface CachedInlineModuleMeta {
   deps?: string[]
   dynamicDeps?: string[]
   staticMocks?: StaticMockCall[] | null
+  link?: LinkAnalysis
+  tests?: TestCall[]
   hasCoverageData?: boolean
   coverageData?: unknown
 }

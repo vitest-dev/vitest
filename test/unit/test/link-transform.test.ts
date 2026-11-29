@@ -1,0 +1,211 @@
+import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
+import { moduleRunnerTransform, transformWithOxc } from 'vite'
+import { describe, expect, test } from 'vitest'
+import { linkTransform } from '../../../packages/vitest/src/node/environments/linkTransform'
+
+const cases: Record<string, string> = {
+  'named imports': `import { a, b as c } from './x'\nconsole.log(a, c)`,
+  'shorthand properties': `import { a } from './x'\nconst o = { a }\nconst { b = a } = o`,
+  'destructuring assignment': `import { a } from './x'\nlet b;\n({ a: b } = { a });`,
+  'class extends an import': `import { Base } from './x'\nclass A extends Base {}\nexport { A }`,
+  calls: `import { fn, obj } from './x'\nfn(1, 2)\nfn()\nfn?.()\nobj.m()\nnew fn()`,
+  'shadowed imports': `import { a } from './x'\nfunction f(a) { return a }\nconst g = () => { const a = 1; return a }\nexport const r = a`,
+  'default expression in parentheses': `export default (1, 2)`,
+  'named default function': `export default function foo() {}\nfoo()`,
+  'anonymous default function': `export default function () {}`,
+  'anonymous default class': `export default class {}`,
+  'import exported as default': `import { a } from './x'\nexport { a as default, a as b }`,
+  're-exports': `export { "a b" as c, d } from './x'\nexport * as ns from './y'\nexport * from './z'`,
+  'import.meta': `export const u = import.meta.url`,
+  'dynamic imports': `const m = import('./y')\nconst n = import(name)`,
+  hashbang: `#!/usr/bin/env node\nimport { a } from './x'\nexport const b = a`,
+  'top-level await': `import { a } from './x'\nawait a()`,
+  'import after code': `console.log(1)\nimport { a } from './x'\nexport { a }`,
+  'exported destructuring': `export let { x, y: [z] } = obj, w = 1`,
+  labels: `import { a } from './x'\na: for (;;) { break a }`,
+  'statements without semicolons': `import { a } from './x'\nconst b = 1\n;[a].forEach(x => x)`,
+  switch: `import { a } from './x'\nswitch (a) { case 1: a; }`,
+}
+
+describe('the code is the same as the output of Vite', () => {
+  test.for(Object.entries(cases))('%s', async ([, code]) => {
+    const vite = await moduleRunnerTransform(code, null, '/src/m.ts', code)
+    expect(linkTransform(code, null, '/src/m.ts').code).toBe(vite!.code)
+  })
+})
+
+function analyze(code: string) {
+  return linkTransform(code, null, '/src/m.ts').analysis
+}
+
+test('the analysis lists imports, exports and await offsets', () => {
+  const code = `import { a } from './a'\nexport * from './b'\nexport { c } from './c'\nexport const d = a`
+  const { code: transformed } = linkTransform(code, null, '/src/m.ts')
+  const analysis = analyze(code)
+  expect(analysis).toMatchInlineSnapshot(`
+    {
+      "exports": {
+        "names": [
+          "c",
+          "d",
+        ],
+        "star": [
+          "./b",
+        ],
+      },
+      "importAwaits": [
+        186,
+        275,
+        387,
+      ],
+      "importedNames": {
+        "./a": [
+          "a",
+        ],
+        "./b": null,
+        "./c": [
+          "c",
+        ],
+      },
+      "imports": [
+        "./a",
+        "./b",
+        "./c",
+      ],
+      "readsGlobals": false,
+      "sideEffects": false,
+      "topLevelAwait": false,
+    }
+  `)
+  expect(analysis.importAwaits.map((offset) => transformed.slice(offset, offset + 5))).toEqual([
+    'await',
+    'await',
+    'await',
+  ])
+})
+
+test('top-level await is found outside of functions only', () => {
+  expect(analyze(`await a()`).topLevelAwait).toBe(true)
+  expect(analyze(`for await (const x of y) {}`).topLevelAwait).toBe(true)
+  expect(analyze(`async function f() { await a() }`).topLevelAwait).toBe(false)
+  expect(analyze(`const f = async () => { for await (const x of y) {} }`).topLevelAwait).toBe(false)
+})
+
+test('side effects', () => {
+  expect(
+    analyze(`export const a = 1\nexport function f() {}\nexport class C { static x = 1 }`)
+      .sideEffects,
+  ).toBe(false)
+  expect(analyze(`export const a = /* @__PURE__ */ create()`).sideEffects).toBe(false)
+  expect(analyze(`export const a = Symbol('a')`).sideEffects).toBe(false)
+  expect(analyze(`export const a = create()`).sideEffects).toBe(true)
+  expect(analyze(`register()`).sideEffects).toBe(true)
+  expect(analyze(`export default create()`).sideEffects).toBe(true)
+  expect(analyze(`class C { static { run() } }`).sideEffects).toBe(true)
+})
+
+test('global reads at the top level', () => {
+  expect(analyze(`export const now = Date.now`).readsGlobals).toBe(true)
+  expect(analyze(`export const isBrowser = typeof window !== 'undefined'`).readsGlobals).toBe(true)
+  expect(analyze(`export const self = this`).readsGlobals).toBe(true)
+  expect(analyze(`export function now() { return Date.now() }`).readsGlobals).toBe(false)
+  expect(analyze(`export class C { now = Date.now() }`).readsGlobals).toBe(false)
+  expect(
+    analyze(`import { a } from './a'\nconst b = 1\nexport const c = [a, b, Object.keys]`)
+      .readsGlobals,
+  ).toBe(false)
+})
+
+test('CommonJS variables make the export names unknown', () => {
+  expect(analyze(`module.exports = {}`).exports).toBe(null)
+  expect(analyze(`exports.a = 1`).exports).toBe(null)
+  expect(analyze(`function f(module) { return module }\nexport { f }`).exports).not.toBe(null)
+})
+
+test('a parse error has the location and the code frame', () => {
+  let error: any
+  try {
+    linkTransform(`const a = 1\nconst b = ;\nconst c = 3\n`, null, '/src/m.ts')
+  } catch (thrown) {
+    error = thrown
+  }
+  expect({
+    name: error.name,
+    message: error.message,
+    loc: error.loc,
+    frame: error.frame,
+  }).toMatchInlineSnapshot(`
+    {
+      "frame": "1  |  const a = 1
+    2  |  const b = ;
+       |            ^
+    3  |  const c = 3
+    4  |  ",
+      "loc": {
+        "column": 10,
+        "file": "/src/m.ts",
+        "line": 2,
+      },
+      "message": "Unexpected token",
+      "name": "SyntaxError",
+    }
+  `)
+})
+
+test('the source map is the same as the map of Vite', async () => {
+  const source = [
+    `import { describe, test } from 'vitest'`,
+    `import { helper } from './helper'`,
+    ``,
+    `interface Options { name: string }`,
+    `const options: Options = { name: 'value' }`,
+    ``,
+    `describe('suite', () => {`,
+    `  test('uses helper', () => {`,
+    `    helper(options.name as string)`,
+    `  })`,
+    `})`,
+  ].join('\n')
+  const plugin = await transformWithOxc(source, '/src/m.test.ts')
+  const inMap = JSON.parse(JSON.stringify(plugin.map))
+  const vite = await moduleRunnerTransform(plugin.code, inMap, '/src/m.test.ts', source)
+  const linked = linkTransform(plugin.code, inMap, '/src/m.test.ts')
+  expect(linked.code).toBe(vite!.code)
+  const viteMap = new DecodedMap(JSON.parse(JSON.stringify(vite!.map)), '/src/m.test.ts')
+  const linkedMap = new DecodedMap(JSON.parse(JSON.stringify(linked.map)), '/src/m.test.ts')
+  const helperCall = linked.code.split('\n').findIndex((line) => line.includes('helper)('))
+  const position = {
+    line: helperCall + 1,
+    column: linked.code.split('\n')[helperCall].indexOf('(0,'),
+  }
+  expect(getOriginalPosition(linkedMap, position)).toEqual(getOriginalPosition(viteMap, position))
+  expect(getOriginalPosition(linkedMap, position)).toMatchObject({ line: 9, column: 4 })
+  expect(linked.tests.map((test) => [test.name, test.location])).toEqual([
+    ['suite', { line: 7, column: 1 }],
+    ['uses helper', { line: 8, column: 3 }],
+  ])
+})
+
+test('the analysis of exports', () => {
+  expect(
+    analyze(
+      `export * as ns from './a'\nexport { default } from './b'\nexport { default as c } from './c'`,
+    ).exports,
+  ).toEqual({
+    names: ['ns', 'default', 'c'],
+    star: [],
+  })
+  expect(analyze(`export default function named() {}\nexport class C {}`).exports).toEqual({
+    names: ['default', 'C'],
+    star: [],
+  })
+})
+
+test('global reads that make a module eager', () => {
+  expect(analyze(`export const url = import.meta.url`).readsGlobals).toBe(false)
+  expect(analyze(`export class C { static now = Date.now() }`).readsGlobals).toBe(true)
+  expect(analyze(`export const label = \`\${process.env.NAME}\``).readsGlobals).toBe(true)
+  expect(analyze(`const Date = 1\nexport const d = Date`).readsGlobals).toBe(false)
+  expect(analyze(`export function f(process) { return process }`).readsGlobals).toBe(false)
+  expect(analyze(`if (true) { const window = 1; console.log(window) }`).readsGlobals).toBe(true)
+})

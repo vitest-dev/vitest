@@ -1041,6 +1041,27 @@ export interface InlineConfig {
      */
     viteModuleRunner?: boolean
     /**
+     * Evaluate a module that has no side effects only when the code reads one of its exports.
+     * Vitest loads the static import graph of a test file in one request and evaluates
+     * the modules without top-level `await` synchronously.
+     *
+     * The option has no effect in the `vmThreads` and `vmForks` pools.
+     * @default false
+     */
+    lazyImports?:
+      | boolean
+      | {
+          /**
+           * Which modules have side effects if no plugin and no `package.json` tells it.
+           * An array lists the only modules with side effects, as globs relative to the `root`.
+           * With `true`, Vitest checks the top-level statements of the module.
+           */
+          moduleSideEffects?:
+            | boolean
+            | string[]
+            | ((id: string) => boolean | 'no-treeshake' | undefined | null)
+        }
+    /**
      * If module runner is disabled, Vitest uses a module loader to transform files to support
      * `import.meta.vitest` and `vi.mock`.
      *

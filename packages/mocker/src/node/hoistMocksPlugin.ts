@@ -28,8 +28,9 @@ export function hoistMocksPlugin(options: HoistMocksPluginOptions = {}): Plugin 
     ...hoistableMockMethodNames,
     ...hoistedMethodNames,
     ...dynamicImportMockMethodNames,
-    // reported as a static mock call, so the original is known to be loaded
+    // reported as static mock calls, so the original is known to be loaded
     'importActual',
+    'requireActual',
   ])
 
   const regexpHoistable = new RegExp(

@@ -22,6 +22,7 @@ export type {
   ModuleMockContext,
   ModuleMockFactory,
   ModuleMockFactoryWithHelper,
+  ModuleMockImportOriginal,
   ModuleMockOptions,
   ServerIdResolution,
   ServerMockResolution,

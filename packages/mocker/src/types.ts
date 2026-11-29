@@ -2,8 +2,16 @@
 
 type Awaitable<T> = T | PromiseLike<T>
 
+export interface ModuleMockImportOriginal<M = unknown> {
+  <T extends M = M>(): Promise<T>
+  /**
+   * Loads the original module synchronously.
+   * Vitest supports it only with `experimental.lazyImports`.
+   */
+  sync: <T extends M = M>() => T
+}
 export type ModuleMockFactoryWithHelper<M = unknown> = (
-  importOriginal: <T extends M = M>() => Promise<T>,
+  importOriginal: ModuleMockImportOriginal<M>,
 ) => Awaitable<Partial<M>>
 export type ModuleMockFactory = () => any
 export interface ModuleMockOptions {
@@ -40,6 +48,8 @@ export interface TestModuleMocker {
   queueUnmock(id: string, importer: string): void
   importActual<T>(rawId: string, importer: string, callstack?: string[] | null): Promise<T>
   importMock(rawId: string, importer: string): Promise<any>
+  requireActual?: <T>(rawId: string, importer: string) => T
+  requireMock?: (rawId: string, importer: string) => any
   mockObject(
     object: Record<string | symbol, any>,
     moduleType?: 'automock' | 'autospy',

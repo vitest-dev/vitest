@@ -1,5 +1,5 @@
 import type { ManualMockedModule, MockedModule, ModuleMockContext } from '@vitest/mocker'
-import type { EvaluatedModuleNode } from 'vite/module-runner'
+import type { EvaluatedModuleNode, EvaluatedModules } from 'vite/module-runner'
 import type { BareModuleMockerOptions } from './bareModuleMocker'
 import type { VitestModuleRunner } from './moduleRunner'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -16,12 +16,12 @@ export interface VitestMockerOptions extends BareModuleMockerOptions {
   context?: vm.Context
 }
 
-interface FactoryContext {
+export interface FactoryContext {
   mockId: string
   callstack: string[]
 }
 
-interface PendingFactory {
+export interface PendingFactory {
   promise: Promise<any>
   // ids of modules and mocks that wait for this factory
   waiting: Set<string>
@@ -30,8 +30,8 @@ interface PendingFactory {
 export class VitestMocker extends BareModuleMocker {
   private filterPublicKeys: (symbol | string)[]
   // factories that run in the current async context, the innermost is last
-  private factoryContexts = new AsyncLocalStorage<FactoryContext[]>()
-  private pendingFactories = new Map<string, PendingFactory>()
+  protected factoryContexts: AsyncLocalStorage<FactoryContext[]> = new AsyncLocalStorage()
+  protected pendingFactories: Map<string, PendingFactory> = new Map()
   private waitListeners = new Set<() => void>()
 
   constructor(
@@ -68,7 +68,7 @@ export class VitestMocker extends BareModuleMocker {
     ]
   }
 
-  private get evaluatedModules() {
+  protected get evaluatedModules(): EvaluatedModules {
     return this.moduleRunner.evaluatedModules
   }
 
@@ -165,7 +165,7 @@ export class VitestMocker extends BareModuleMocker {
     return false
   }
 
-  private ensureModule(id: string, url: string) {
+  protected ensureModule(id: string, url: string): EvaluatedModuleNode {
     const node = this.evaluatedModules.ensureModule(id, url)
     // TODO
     node.meta = { id, url, code: '', file: null, invalidate: false }
@@ -244,8 +244,13 @@ export class VitestMocker extends BareModuleMocker {
 
   private async resolveFunctionMock(node: EvaluatedModuleNode, mock: ManualMockedModule) {
     const exports = await mock.resolve()
+    const moduleExports = this.createMockExports(exports, mock)
+    node.exports = moduleExports
+    return moduleExports
+  }
 
-    const moduleExports = new Proxy(exports, {
+  protected createMockExports(exports: any, mock: ManualMockedModule): any {
+    return new Proxy(exports, {
       get: (target, prop) => {
         const val = target[prop]
 
@@ -275,10 +280,6 @@ export class VitestMocker extends BareModuleMocker {
         return val
       },
     })
-
-    node.exports = moduleExports
-
-    return moduleExports
   }
 
   public async importActual<T>(

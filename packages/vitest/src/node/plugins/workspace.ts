@@ -2,6 +2,7 @@ import type * as vite from 'vite'
 import type { UserConfig as ViteConfig, Plugin as VitePlugin } from 'vite'
 import type { PluginHarness } from '../config/pluginHarness'
 import { resolve } from 'pathe'
+import { ModuleSideEffectsPlugin } from '../environments/moduleSideEffects'
 import { ViteConfigPlugin } from './config'
 import { CoverageTransform } from './coverageTransform'
 import { CSSEnablerPlugin } from './cssEnabler'
@@ -68,6 +69,7 @@ export function WorkspaceVitestPlugin(
         config.server.watch = null
       },
     },
+    ModuleSideEffectsPlugin(),
     SsrRunnerFixerPlugin(harness),
     MetaEnvReplacerPlugin(),
     ...CSSEnablerPlugin(),

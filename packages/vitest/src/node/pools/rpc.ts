@@ -9,8 +9,10 @@ import type { ResolveSnapshotPathHandlerContext } from '../types/config'
 import { fileURLToPath } from 'node:url'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { isBuiltin, toBuiltin } from '../../utils/modules'
+import { fetchLinkedModuleGraph } from '../environments/linkedGraph'
+import { getModuleSideEffectsResolver } from '../environments/moduleSideEffects'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
-import { getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
+import { getReplacedModules, getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
 import { handleRollupError } from '../environments/transformService'
 
 interface MethodsOptions {
@@ -40,6 +42,12 @@ export function createMethodsRPC(
   const cacheFs = methodsOptions.cacheFs ?? false
   project.vitest.state.metadata[project.name] ??= {
     duration: {},
+  }
+
+  const fsCache = project.vitest.cache._modules
+  const externalStore = {
+    get: (file: string) => fsCache.getLinkExternal(file),
+    set: (file: string, topLevelAwait: boolean) => fsCache.saveLinkExternal(file, topLevelAwait),
   }
 
   function getEnvironment(environmentName: string): DevEnvironment {
@@ -157,6 +165,26 @@ export function createMethodsRPC(
       }
 
       return warm
+    },
+    async fetchModuleGraph(url, importer, environmentName, known, options) {
+      const environment = getEnvironment(environmentName)
+      const replaced = options?.testFile
+        ? await getReplacedModules(environment, project.config, [
+            ...project.config.setupFiles,
+            options.testFile,
+          ])
+        : undefined
+      return fetchLinkedModuleGraph(
+        environment,
+        url,
+        importer,
+        known,
+        (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
+        getModuleSideEffectsResolver(project.config),
+        project.config.fsModuleCache ? externalStore : undefined,
+        replaced,
+        options?.original,
+      )
     },
     async prewarmModuleGraph(environmentName, files) {
       const environment = getEnvironment(environmentName)

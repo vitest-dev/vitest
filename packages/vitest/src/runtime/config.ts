@@ -169,6 +169,7 @@ export interface SerializedConfig {
       }
     }
     viteModuleRunner: boolean
+    lazyImports: boolean
     nodeLoader: boolean
     recordDependencies: boolean
     traceTimeline: boolean

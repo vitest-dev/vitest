@@ -1,0 +1,841 @@
+import type { TestModule, TestSuite } from 'vitest/node'
+import { expect, onTestFinished, test } from 'vitest'
+import { createVitest } from 'vitest/node'
+import { runInlineTests, runVitest } from '#test-utils'
+
+// the files of `src/` that ran in this worker
+const evaluatedUtils = /* ts */ `
+export function evaluated() {
+  const modules = globalThis.__vitest_worker__.evaluatedModules.idToModuleMap
+  return Array.from(modules.values())
+    .filter((module) => module.evaluated && module.file.includes('/src/'))
+    .map((module) => module.file.split('/src/')[1])
+    .sort()
+}
+`
+
+test.for(['threads', 'forks'])(
+  'evaluates a module without side effects when its export is read (%s)',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests({
+      'vitest.config.js': { test: { pool, experimental: { lazyImports: true } } },
+      'src/a.ts': `export const a = 'a'`,
+      'src/b.ts': `export function b() { return 'b' }`,
+      'src/c.ts': `export default class C {}`,
+      'src/index.ts': `export * from './a'\nexport * from './b'\nexport { default as C } from './c'`,
+      'utils.ts': evaluatedUtils,
+      'basic.test.ts': /* ts */ `
+        import { expect, test } from 'vitest'
+        import * as barrel from './src/index'
+        import { b } from './src/index'
+        import { evaluated } from './utils'
+
+        test('reads an export', () => {
+          expect(evaluated()).toEqual([])
+          expect(Object.keys(barrel).sort()).toEqual(['C', 'a', 'b'])
+          expect('a' in barrel).toBe(true)
+          expect(evaluated()).toEqual([])
+          expect(b()).toBe('b')
+          expect(evaluated()).toEqual(['b.ts', 'index.ts'])
+        })
+      `,
+    })
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "reads an export": "passed",
+        },
+      }
+    `)
+  },
+)
+
+test('modules with side effects run when they are imported', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/log.ts': `export const log: string[] = []`,
+    'src/effect.ts': `import { log } from './log'\nlog.push('effect')`,
+    'src/lazy.ts': `import './effect'\nexport const lazy = 'lazy'`,
+    'src/global.ts': `export const now = Date.now`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { log } from './src/log'
+      import { lazy } from './src/lazy'
+      import './src/global'
+      import { evaluated } from './utils'
+
+      test('side effects', () => {
+        expect(log).toEqual(['effect'])
+        expect(evaluated()).toEqual(['effect.ts', 'global.ts', 'log.ts'])
+        expect(lazy).toBe('lazy')
+        expect(evaluated()).toEqual(['effect.ts', 'global.ts', 'lazy.ts', 'log.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "side effects": "passed",
+      },
+    }
+  `)
+})
+
+test('a module with top-level await runs in the order of ES modules', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/log.ts': `export const log: string[] = []`,
+    'src/tla.ts': /* ts */ `
+      import { log } from './log'
+      log.push('tla:start')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      log.push('tla:end')
+      export const tla = 'tla'
+    `,
+    'src/sibling.ts': `import { log } from './log'\nlog.push('sibling')`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { log } from './src/log'
+      import { tla } from './src/tla'
+      import './src/sibling'
+
+      test('order', async () => {
+        expect(tla).toBe('tla')
+        expect(log).toEqual(['tla:start', 'sibling', 'tla:end'])
+        const dynamic = await import('./src/tla')
+        expect(dynamic.tla).toBe('tla')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "order": "passed",
+      },
+    }
+  `)
+})
+
+// the example of the `import defer` proposal: `c` is lazy, and `d` with
+// top-level await and its import `e` run before the test file
+test('a lazy module stays lazy when its graph has top-level await', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/log.ts': `globalThis.log = []`,
+    'src/b.ts': `globalThis.log.push('b')`,
+    'src/c.ts': `import { d } from './d'\nimport { f } from './f'\nexport const value = d + f`,
+    'src/d.ts': /* ts */ `
+      import './e'
+      globalThis.log.push('d:start')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      globalThis.log.push('d:end')
+      export const d = 'd'
+    `,
+    'src/e.ts': `globalThis.log.push('e')`,
+    'src/f.ts': `export const f = 'f'`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import './src/log'
+      import './src/b'
+      import { value } from './src/c'
+      import { evaluated } from './utils'
+
+      test('order', () => {
+        expect(globalThis.log).toEqual(['b', 'e', 'd:start', 'd:end'])
+        expect(evaluated()).toEqual(['b.ts', 'd.ts', 'e.ts', 'log.ts'])
+        expect(value).toBe('df')
+        expect(evaluated()).toEqual(['b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'log.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "order": "passed",
+      },
+    }
+  `)
+})
+
+// Node evaluates an external with top-level await in `import()`, no module runs until it ends
+test('a package with top-level await runs before the next import and its importer stays lazy', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'node_modules/esm-tla/package.json': JSON.stringify({
+      name: 'esm-tla',
+      type: 'module',
+      exports: './index.js',
+    }),
+    'node_modules/esm-tla/index.js': /* js */ `
+      globalThis.log.push('package:start')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      globalThis.log.push('package:end')
+      export const ready = true
+    `,
+    'src/log.ts': `globalThis.log = []`,
+    'src/before.ts': `globalThis.log.push('before')`,
+    'src/uses-tla.ts': `import { ready } from 'esm-tla'\nexport const value = ready`,
+    'src/after.ts': `globalThis.log.push('after')`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import './src/log'
+      import './src/before'
+      import { value } from './src/uses-tla'
+      import './src/after'
+      import { evaluated } from './utils'
+
+      test('order', () => {
+        expect(globalThis.log).toEqual(['before', 'package:start', 'package:end', 'after'])
+        expect(evaluated()).toEqual(['after.ts', 'before.ts', 'log.ts'])
+        expect(value).toBe(true)
+        expect(evaluated()).toEqual(['after.ts', 'before.ts', 'log.ts', 'uses-tla.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "order": "passed",
+      },
+    }
+  `)
+})
+
+test('plugins, package.json and the config mark modules without side effects', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.ts': /* ts */ `
+      export default {
+        plugins: [
+          {
+            name: 'side-effects',
+            enforce: 'pre',
+            async resolveId(id, importer) {
+              if (id.endsWith('/hooked')) {
+                const resolved = await this.resolve(id, importer, { skipSelf: true })
+                return { ...resolved, moduleSideEffects: false }
+              }
+            },
+          },
+        ],
+        test: {
+          experimental: {
+            lazyImports: {
+              moduleSideEffects: (id) => (id.endsWith('/configured.ts') ? false : undefined),
+            },
+          },
+        },
+      }
+    `,
+    'src/package/package.json': JSON.stringify({ sideEffects: false }),
+    'src/package/registry.ts': `export const registry: string[] = []\nregistry.push('package')`,
+    'src/configured.ts': `export const items: string[] = []\nitems.push('config')`,
+    'src/hooked.ts': `export const hooks: string[] = []\nhooks.push('hook')`,
+    'src/analyzed.ts': `export const effects: string[] = []\neffects.push('analysis')`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { registry } from './src/package/registry'
+      import { items } from './src/configured'
+      import { hooks } from './src/hooked'
+      import { effects } from './src/analyzed'
+      import { evaluated } from './utils'
+
+      test('lazy', () => {
+        expect(evaluated()).toEqual(['analyzed.ts'])
+        expect([...registry, ...items, ...hooks, ...effects]).toEqual(['package', 'config', 'hook', 'analysis'])
+        expect(evaluated()).toEqual(['analyzed.ts', 'configured.ts', 'hooked.ts', 'package/registry.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "lazy": "passed",
+      },
+    }
+  `)
+})
+
+test('modules are evaluated once with isolate: false', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { isolate: false, experimental: { lazyImports: true } } },
+    'src/counter.ts': /* ts */ `
+      globalThis.count = (globalThis.count ?? 0) + 1
+      export const count = globalThis.count
+    `,
+    'src/lazy.ts': `export const lazy = 'lazy'`,
+    'first.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { count } from './src/counter'
+
+      test('first', () => {
+        expect(count).toBe(1)
+      })
+    `,
+    'second.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { count } from './src/counter'
+      import { lazy } from './src/lazy'
+
+      test('second', () => {
+        expect(count).toBe(1)
+        expect(lazy).toBe('lazy')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "first.test.ts": {
+        "first": "passed",
+      },
+      "second.test.ts": {
+        "second": "passed",
+      },
+    }
+  `)
+})
+
+test('a module that imports a mocked module stays lazy', async () => {
+  const { stderr, testTree, ctx } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/heavy.ts': `export const heavy = 'heavy'`,
+    'src/a.ts': `import { heavy } from './heavy'\nexport const a = () => heavy`,
+    'src/b.ts': `export const b = 'b'`,
+    'src/index.ts': `export * from './a'\nexport * from './b'`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { a, b } from './src/index'
+      import { evaluated } from './utils'
+
+      vi.mock('./src/heavy', async () => ({ heavy: 'mocked' }))
+
+      test('lazy', () => {
+        expect(evaluated()).toEqual([])
+        expect(b).toBe('b')
+        expect(evaluated()).toEqual(['b.ts', 'index.ts'])
+        expect(a()).toBe('mocked')
+        expect(evaluated()).toEqual(['a.ts', 'b.ts', 'index.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "lazy": "passed",
+      },
+    }
+  `)
+  const heavy = ctx!
+    .getRootProject()
+    .vite.environments.ssr.moduleGraph.getModulesByFile(`${ctx!.config.root}/src/heavy.ts`)
+  // the factory replaces the module, so the server does not transform it
+  expect(Array.from(heavy ?? [], (module) => module.transformResult)).toEqual([null])
+})
+
+test('vi.doMock applies when a lazy module runs after it', async () => {
+  const { errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/dep.ts': `export const value = 'real'`,
+    'src/sync.ts': `import { value } from './dep'\nexport const read = () => value`,
+    'src/async.ts': `import { value } from './dep'\nexport const read = () => value`,
+    'src/other.ts': `export const other = 'other'`,
+    'sync.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { read } from './src/sync'
+
+      test('sync factory', async () => {
+        vi.doMock('./src/dep', () => ({ value: 'mocked' }))
+        await import('./src/other')
+        expect(read()).toBe('mocked')
+      })
+    `,
+    'async.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { read } from './src/async'
+
+      test('async factory', async () => {
+        vi.doMock('./src/dep', async () => ({ value: 'mocked' }))
+        await import('./src/other')
+        expect(read()).toBe('mocked')
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "async.test.ts": {
+        "async factory": [
+          "[vitest] The factory of "./src/dep" returns a promise that did not resolve before "<root>/src/async.ts" read it. Import the module again after the mock is added, or return the exports from the factory without a promise.",
+        ],
+      },
+      "sync.test.ts": {
+        "sync factory": "passed",
+      },
+    }
+  `)
+})
+
+test('importOriginal.sync, vi.requireActual and vi.requireMock', async () => {
+  const { errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/math.ts': `export function add(a: number, b: number) { return a + b }\nexport const name = 'math'`,
+    'src/calc.ts': `import { add, name } from './math'\nexport const sum = (a: number, b: number) => name + ':' + add(a, b)`,
+    'src/auto.ts': `export function double(a: number) { return a * 2 }`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { sum } from './src/calc'
+      import * as auto from './src/auto'
+
+      vi.mock('./src/math', (importOriginal) => {
+        const original = importOriginal.sync<typeof import('./src/math')>()
+        return { ...original, add: vi.fn(() => 0) }
+      })
+
+      test('sync original', () => {
+        expect(sum(1, 2)).toBe('math:0')
+        const actual = vi.requireActual<typeof import('./src/math')>('./src/math')
+        expect(actual.add(1, 2)).toBe(3)
+        expect(vi.isMockFunction(vi.requireMock<typeof import('./src/math')>('./src/math').add)).toBe(true)
+      })
+
+      test('sync automock', () => {
+        const mocked = vi.requireMock<typeof auto>('./src/auto')
+        expect(vi.isMockFunction(mocked.double)).toBe(true)
+        expect(auto.double(2)).toBe(4)
+        expect(vi.requireActual('./src/auto')).toBe(auto)
+      })
+
+      test('a module that is not loaded', () => {
+        vi.requireActual('./src/missing')
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "a module that is not loaded": [
+          "[vitest] "vi.requireActual" cannot find "./src/missing" imported from "<root>/basic.test.ts". It works only with modules that are already loaded, use "vi.importActual" instead.",
+        ],
+        "sync automock": "passed",
+        "sync original": "passed",
+      },
+    }
+  `)
+})
+
+test('sync mock APIs need lazyImports', async () => {
+  const { errorTree } = await runInlineTests({
+    'src/math.ts': `export const name = 'math'`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      test('requireActual', () => {
+        vi.requireActual('./src/math')
+      })
+
+      test('requireMock', () => {
+        vi.requireMock('./src/math')
+      })
+
+      test('importOriginal.sync', async () => {
+        vi.doMock('./src/math', (importOriginal) => importOriginal.sync())
+        await import('./src/math')
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "importOriginal.sync": [
+          "[vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure there are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/api/vi.html#vi-mock",
+        ],
+        "requireActual": [
+          "[vitest] "vi.requireActual" is supported only with "experimental.lazyImports".",
+        ],
+        "requireMock": [
+          "[vitest] "vi.requireMock" is supported only with "experimental.lazyImports".",
+        ],
+      },
+    }
+  `)
+})
+
+test('the transform finds the tests for preParse', async () => {
+  const code = /* ts */ `
+import { describe, test as check } from 'vitest'
+import * as V from 'vitest'
+
+describe('suite', () => {
+  check('aliased', () => {})
+  V.test.skip('namespace', () => {})
+  check.each([1, 2])('each %s', () => {})
+})
+`
+  const vitest = await createVitest(
+    'test',
+    { config: false, includeTaskLocation: true, experimental: { lazyImports: true } },
+    {
+      plugins: [
+        {
+          name: 'lazy-imports-collect',
+          load(id) {
+            if (id === 'simple.test.ts') {
+              return code
+            }
+          },
+        },
+      ],
+    },
+  )
+  onTestFinished(() => vitest.close())
+  const testModule = await vitest.experimental_parseSpecification(
+    vitest.getRootProject().createSpecification('simple.test.ts'),
+  )
+  expect(testModule.moduleId).toBe('simple.test.ts')
+  expect(tree(testModule)).toMatchInlineSnapshot(`
+    {
+      "suite": {
+        "aliased": "run 6:3",
+        "each %s": "run 8:21",
+        "namespace": "skip 7:3",
+      },
+    }
+  `)
+})
+
+function tree(entity: TestModule | TestSuite): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const child of entity.children) {
+    result[child.name] =
+      child.type === 'suite'
+        ? tree(child)
+        : `${child.options.mode} ${child.location?.line}:${child.location?.column}`
+  }
+  return result
+}
+
+test('a lazy module that throws fails only the tests that read it', async () => {
+  const { testTree, errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/throws.ts': `export const value = (null as any).property`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { value } from './src/throws'
+
+      test('reads', () => {
+        expect(value).toBe(1)
+      })
+      test('reads again', () => {
+        expect(value).toBe(1)
+      })
+      test('does not read', () => {})
+    `,
+  })
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "does not read": "passed",
+        "reads": "failed",
+        "reads again": "failed",
+      },
+    }
+  `)
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "does not read": "passed",
+        "reads": [
+          "Cannot read properties of null (reading 'property')",
+        ],
+        "reads again": [
+          "Cannot read properties of null (reading 'property')",
+        ],
+      },
+    }
+  `)
+})
+
+test('a dynamic import does not run a lazy module', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/lazy.ts': `export const lazy = 'lazy'`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { evaluated } from './utils'
+
+      test('dynamic', async () => {
+        const ns = await import('./src/lazy')
+        expect(evaluated()).toEqual([])
+        expect(ns.lazy).toBe('lazy')
+        expect(evaluated()).toEqual(['lazy.ts'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "dynamic": "passed",
+      },
+    }
+  `)
+})
+
+const sideEffectFiles = {
+  'src/keep.ts': `export const keep: string[] = []\nkeep.push('keep')`,
+  'src/drop.ts': `export const drop: string[] = []\ndrop.push('drop')`,
+  'utils.ts': evaluatedUtils,
+  'basic.test.ts': /* ts */ `
+    import { expect, test } from 'vitest'
+    import { keep } from './src/keep'
+    import { drop } from './src/drop'
+    import { evaluated } from './utils'
+
+    test('evaluated', () => {
+      expect(evaluated()).toEqual(globalThis.expectedEvaluated)
+      expect([...keep, ...drop]).toEqual(['keep', 'drop'])
+    })
+  `,
+}
+
+test.for([
+  { moduleSideEffects: ['src/keep.ts'], expected: ['keep.ts'] },
+  { moduleSideEffects: false, expected: [] },
+  { moduleSideEffects: true, expected: ['drop.ts', 'keep.ts'] },
+])('moduleSideEffects: $moduleSideEffects', async ({ moduleSideEffects, expected }) => {
+  const { stderr, testTree } = await runInlineTests(
+    {
+      ...sideEffectFiles,
+      'vitest.config.js': {
+        test: { experimental: { lazyImports: { moduleSideEffects } } },
+      },
+      'setup.js': `globalThis.expectedEvaluated = ${JSON.stringify(expected)}`,
+    },
+    { setupFiles: ['./setup.js'] },
+  )
+  expect(stderr).toBe('')
+  expect(testTree()).toEqual({ 'basic.test.ts': { evaluated: 'passed' } })
+})
+
+test('sideEffects patterns in package.json and no-treeshake from a plugin', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.ts': /* ts */ `
+      export default {
+        plugins: [
+          {
+            name: 'no-treeshake',
+            enforce: 'pre',
+            async resolveId(id, importer) {
+              if (id.endsWith('/forced')) {
+                const resolved = await this.resolve(id, importer, { skipSelf: true })
+                return { ...resolved, moduleSideEffects: 'no-treeshake' }
+              }
+            },
+          },
+        ],
+        test: { experimental: { lazyImports: true } },
+      }
+    `,
+    'src/pkg/package.json': JSON.stringify({ sideEffects: ['*.css', './polyfill.ts'] }),
+    'src/pkg/polyfill.ts': `export const polyfill: string[] = []\npolyfill.push('polyfill')`,
+    'src/pkg/plain.ts': `export const plain: string[] = []\nplain.push('plain')`,
+    'src/forced.ts': `export const forced = 'forced'`,
+    'utils.ts': evaluatedUtils,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { polyfill } from './src/pkg/polyfill'
+      import { plain } from './src/pkg/plain'
+      import { forced } from './src/forced'
+      import { evaluated } from './utils'
+
+      test('evaluated', () => {
+        expect(evaluated()).toEqual(['forced.ts', 'pkg/polyfill.ts'])
+        expect([...polyfill, ...plain, forced]).toEqual(['polyfill', 'plain', 'forced'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "evaluated": "passed",
+      },
+    }
+  `)
+})
+
+const lazyCheck = {
+  'src/lazy.ts': `export const lazy = 'lazy'`,
+  'utils.ts': evaluatedUtils,
+  'basic.test.ts': /* ts */ `
+    import { expect, test } from 'vitest'
+    import { lazy } from './src/lazy'
+    import { evaluated } from './utils'
+
+    test('lazy', () => {
+      expect(evaluated()).toEqual([])
+      expect(lazy).toBe('lazy')
+    })
+  `,
+}
+
+test('the flag works as a CLI option', async () => {
+  const { stderr, testTree } = await runInlineTests(lazyCheck, {
+    $cliOptions: { experimental: { lazyImports: true } as any },
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "lazy": "passed",
+      },
+    }
+  `)
+})
+
+test('a project inherits the flag from the root config', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    ...lazyCheck,
+    'vitest.config.js': {
+      test: { experimental: { lazyImports: true }, projects: [{ test: { name: 'child' } }] },
+    },
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "lazy": "passed",
+      },
+    }
+  `)
+})
+
+test('a run with a warm fsModuleCache keeps modules lazy', async () => {
+  const structure = {
+    ...lazyCheck,
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+  }
+  const first = await runInlineTests(structure, { fsModuleCache: true })
+  expect(first.stderr).toBe('')
+  const second = await runVitest({ root: first.root, fsModuleCache: true })
+  expect(second.stderr).toBe('')
+  expect(second.testTree()).toEqual(first.testTree())
+  expect(second.testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "lazy": "passed",
+      },
+    }
+  `)
+})
+
+test('watch mode runs the edited lazy module', async () => {
+  const { fs } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/value.ts': `export const value = 1`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { value } from './src/value'
+
+      test('value', () => {
+        expect(value).toBe(1)
+      })
+    `,
+  })
+  const { vitest } = await runVitest({ root: fs.root, watch: true })
+  await vitest.waitForStdout('Tests  1 passed (1)')
+  fs.editFile('src/value.ts', () => 'export const value = 2')
+  await vitest.waitForStdout('RERUN')
+  await vitest.waitForStdout('Tests  1 failed (1)')
+})
+
+const rewritePackages = {
+  'node_modules/pure-lib/package.json': JSON.stringify({
+    name: 'pure-lib',
+    type: 'module',
+    sideEffects: false,
+    exports: './index.js',
+  }),
+  'node_modules/pure-lib/index.js': [
+    `export * from './a.js'`,
+    `export * from './b.js'`,
+    `export { default as C } from './c/index.js'`,
+    `export * as ns from './ns.js'`,
+  ].join('\n'),
+  'node_modules/pure-lib/a.js': `(globalThis.loaded ??= []).push('a')\nexport const a = 'a'`,
+  'node_modules/pure-lib/b.js': `(globalThis.loaded ??= []).push('b')\nexport const b = 'b'`,
+  'node_modules/pure-lib/c/index.js': `export { default } from './c.js'`,
+  'node_modules/pure-lib/c/c.js': `(globalThis.loaded ??= []).push('c')\nexport default 'c'`,
+  'node_modules/pure-lib/ns.js': `(globalThis.loaded ??= []).push('ns')\nexport const n = 'n'`,
+  'node_modules/effect-lib/package.json': JSON.stringify({
+    name: 'effect-lib',
+    type: 'module',
+    exports: './index.js',
+  }),
+  'node_modules/effect-lib/index.js': `export * from './a.js'\nexport * from './b.js'`,
+  'node_modules/effect-lib/a.js': `(globalThis.loaded ??= []).push('effect a')\nexport const ea = 'a'`,
+  'node_modules/effect-lib/b.js': `(globalThis.loaded ??= []).push('effect b')\nexport const eb = 'b'`,
+}
+
+test('imports from a package without side effects load only the files of the names', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    ...rewritePackages,
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { a, C, ns } from 'pure-lib'
+      import { ea } from 'effect-lib'
+
+      test('providers', () => {
+        expect(globalThis.loaded).toEqual(['effect a', 'effect b'])
+        expect([a, C, ns.n]).toEqual(['a', 'c', 'n'])
+        expect(globalThis.loaded).toEqual(['effect a', 'effect b', 'a', 'c', 'ns'])
+        expect(ea).toBe('a')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "providers": "passed",
+      },
+    }
+  `)
+})
+
+test('a namespace import of a package without side effects loads the package entry', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    ...rewritePackages,
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import * as lib from 'pure-lib'
+
+      test('entry', () => {
+        expect(globalThis.loaded).toEqual(['a', 'b', 'c', 'ns'])
+        expect(lib.b).toBe('b')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "entry": "passed",
+      },
+    }
+  `)
+})

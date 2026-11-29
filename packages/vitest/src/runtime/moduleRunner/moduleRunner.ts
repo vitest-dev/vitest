@@ -4,6 +4,7 @@ import type { WorkerGlobalState } from '../../types/worker'
 import type { ExternalModulesExecutor } from '../external-executor'
 import type { ModuleExecutionInfo } from './moduleDebug'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
+import type { VitestMockerOptions } from './moduleMocker'
 import type { VitestTransportOptions } from './moduleTransport'
 import type { TestModuleRunner } from './testModuleRunner'
 import * as viteModuleRunner from 'vite/module-runner'
@@ -49,7 +50,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
   private _otel: Traces
   private _callstacks: WeakMap<EvaluatedModuleNode, string[]>
 
-  constructor(private vitestOptions: VitestModuleRunnerOptions) {
+  constructor(protected vitestOptions: VitestModuleRunnerOptions) {
     const options = vitestOptions
     const evaluatedModules = options.evaluatedModules
     const callstacks = new WeakMap<EvaluatedModuleNode, string[]>()
@@ -69,7 +70,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
     this.moduleExecutionInfo = options.getWorkerState().moduleExecutionInfo
     this.mocker =
       options.mocker ||
-      new VitestMocker(this, {
+      this.createMocker({
         spyModule: options.spyModule,
         context: options.vm?.context,
         traces: this._otel,
@@ -94,6 +95,10 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         value: this.mocker,
       })
     }
+  }
+
+  protected createMocker(options: VitestMockerOptions): VitestMocker {
+    return new VitestMocker(this, options)
   }
 
   /**

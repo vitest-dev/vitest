@@ -972,6 +972,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
           },
         },
       },
+      lazyImports: null,
       viteModuleRunner: {
         description:
           "Control whether Vitest uses Vite's module runner to run the code or fallback to the native `import`. (default: `true`)",

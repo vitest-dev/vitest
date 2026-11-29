@@ -2,6 +2,7 @@ import type { Plugin as VitePlugin } from 'vite'
 import type { PluginHarness } from '../config/pluginHarness'
 import { resolve } from 'pathe'
 import { configDefaults } from '../../defaults'
+import { ModuleSideEffectsPlugin } from '../environments/moduleSideEffects'
 import { CoverageTransform } from './coverageTransform'
 import { CSSEnablerPlugin } from './cssEnabler'
 import { MetaEnvReplacerPlugin } from './metaEnvReplacer'
@@ -58,6 +59,7 @@ export function VitestCorePlugin(harness: PluginHarness): VitePlugin[] {
         },
       },
     },
+    ModuleSideEffectsPlugin(),
     ...CSSEnablerPlugin(),
     ...MocksPlugins(),
     CoverageTransform(harness),
