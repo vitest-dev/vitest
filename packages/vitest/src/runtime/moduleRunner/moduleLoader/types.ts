@@ -34,6 +34,8 @@ export interface ModuleInstance {
   // the evaluator of the runner that requested the module first
   evaluator: LoaderEvaluator
   exports: Record<string, any>
+  // the instances of the modules that this module imports, `vi.resetModules` starts a new map
+  scope: Map<string, ModuleInstance>
   status: 'linked' | 'evaluating' | 'evaluated' | 'failed'
   error?: unknown
   promise?: Promise<Record<string, any>>
@@ -82,7 +84,8 @@ export interface ModuleLoaderOptions {
       VitestModuleEvaluator,
       'requireExternalModule' | 'runExternalModule' | 'canRequireExternalModule'
     >
-  evaluatedModules: EvaluatedModules
+  // `resets` counts the `vi.resetModules` calls
+  evaluatedModules: EvaluatedModules & { resets?: number }
   createImportMeta: CreateImportMeta
   fetchModuleGraph: FetchModuleGraph
   inlineSourceMap?: () => boolean

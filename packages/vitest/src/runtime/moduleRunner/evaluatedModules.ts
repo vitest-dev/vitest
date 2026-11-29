@@ -4,6 +4,8 @@ import { dirname, resolve } from 'pathe'
 import { EvaluatedModules } from 'vite/module-runner'
 
 export class VitestEvaluatedModules extends EvaluatedModules {
+  public resets?: number = 0
+
   getModuleSourceMapById(id: string): any {
     const mod = this.getModuleById(id)
     const sourceMap = (mod?.meta as VitestFetchResult | undefined)?.sourceMap

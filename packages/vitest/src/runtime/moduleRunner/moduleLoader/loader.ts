@@ -56,6 +56,7 @@ type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
 export class ModuleLoader {
   private shared: ModuleRecords
   private instances = new Map<string, ModuleInstance>()
+  private resets = 0
   private externals = new Map<string, any>()
   // `require` throws for a file that Node loads for one of these
   private externalImports = new Set<Promise<unknown>>()
@@ -201,11 +202,16 @@ export class ModuleLoader {
     return this.shared.getResolvedMock(importer, rawId)
   }
 
-  private getInstance(record: ModuleRecord, evaluator: LoaderEvaluator): ModuleInstance {
+  private getInstance(
+    record: ModuleRecord,
+    evaluator: LoaderEvaluator,
+    scope: Map<string, ModuleInstance>,
+  ): ModuleInstance {
     const id = record.module.id
-    const current = this.instances.get(id)
+    const current = scope.get(id)
+    const isCurrentScope = scope === this.instances
     // `vi.resetModules` and the module invalidation remove the exports of the node
-    if (current && current.node.exports === current.exports) {
+    if (current && (!isCurrentScope || current.node.exports === current.exports)) {
       return current
     }
     const node = this.options.evaluatedModules.ensureModule(id, record.module.url)
@@ -215,22 +221,46 @@ export class ModuleLoader {
       enumerable: false,
       configurable: false,
     })
-    node.exports = exports
-    node.evaluated = false
-    node.promise = undefined
+    if (isCurrentScope) {
+      node.exports = exports
+      node.evaluated = false
+      node.promise = undefined
+    }
     const instance: ModuleInstance = {
       record,
       node,
       evaluator,
       exports,
+      scope,
       status: 'linked',
       walked: false,
     }
     if (record.lazy) {
       this.definePlaceholders(instance)
     }
-    this.instances.set(id, instance)
+    scope.set(id, instance)
     return instance
+  }
+
+  // like evaluated modules, the static imports of a module linked before
+  // `vi.resetModules` get the instances of its graph
+  private getScope(
+    importer: ModuleInstance | undefined,
+    mode: RequestMode,
+  ): Map<string, ModuleInstance> {
+    const resets = this.options.evaluatedModules.resets ?? 0
+    if (resets !== this.resets) {
+      this.resets = resets
+      const instances = new Map<string, ModuleInstance>()
+      // the modules that the reset keeps
+      for (const [id, instance] of this.instances) {
+        if (instance.node.exports === instance.exports) {
+          instances.set(id, instance)
+        }
+      }
+      this.instances = instances
+    }
+    return importer && (mode === 'static' || mode === 'walk') ? importer.scope : this.instances
   }
 
   // the evaluation replaces every placeholder with the getter of the binding
@@ -271,17 +301,19 @@ export class ModuleLoader {
   private request(
     id: string,
     importer: ModuleInstance | undefined,
+    mode: RequestMode,
     eager: boolean,
-    canWait: boolean,
     evaluator: LoaderEvaluator | undefined,
   ): any {
     const record = this.shared.records.get(id)
     if (!record) {
       throw new Error(`[vitest] Module "${id}" is not in the graph of the module loader.`)
     }
+    const canWait = mode !== 'static'
     const instance = this.getInstance(
       record,
       importer?.evaluator ?? evaluator ?? this.options.evaluator,
+      this.getScope(importer, mode),
     )
     if (importer) {
       instance.node.importers.add(importer.node.id)
@@ -737,7 +769,7 @@ export class ModuleLoader {
     evaluator?: LoaderEvaluator,
   ): any {
     const mock = this.findMock(dependency, specifier)
-    if (mock && !this.usesOriginal(mock)) {
+    if (mock && !this.usesOriginal(mock, this.getScope(importer, mode))) {
       return this.requestMock(mock, dependency, importer, mode)
     }
     return this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator)
@@ -751,7 +783,7 @@ export class ModuleLoader {
     evaluator?: LoaderEvaluator,
   ): any {
     if (typeof dependency === 'string') {
-      return this.request(dependency, importer, eager, mode !== 'static', evaluator)
+      return this.request(dependency, importer, mode, eager, evaluator)
     }
     if ('mocked' in dependency) {
       const original = this.originals.get(dependency.mocked)
@@ -822,7 +854,7 @@ export class ModuleLoader {
 
   // a factory imports the module that it mocks, or the original
   // module (or its `__mocks__` file) imports itself in a cycle
-  private usesOriginal(mock: MockedModule): boolean {
+  private usesOriginal(mock: MockedModule, scope: Map<string, ModuleInstance>): boolean {
     if (mock.type === 'automock' || mock.type === 'autospy') {
       return false
     }
@@ -830,12 +862,12 @@ export class ModuleLoader {
     if (mocker.isResolvingMock(mocker.getMockPath(mock.id))) {
       return true
     }
-    if (this.instances.get(mock.id)?.status === 'evaluating') {
+    if (scope.get(mock.id)?.status === 'evaluating') {
       return true
     }
     if (mock.type === 'redirect') {
       const redirect = this.redirects.get(mock.redirect)
-      return typeof redirect === 'string' && this.instances.get(redirect)?.status === 'evaluating'
+      return typeof redirect === 'string' && scope.get(redirect)?.status === 'evaluating'
     }
     return false
   }
@@ -1070,8 +1102,13 @@ export class ModuleLoader {
   ): Promise<void> | undefined {
     const mocker = this.mocks
     const pending: Promise<void>[] = []
+    const scope = this.getScope(waiter, 'static')
     for (const mock of factories) {
-      if (mocker.getMockExports(mock) || this.factoryErrors.has(mock) || this.usesOriginal(mock)) {
+      if (
+        mocker.getMockExports(mock) ||
+        this.factoryErrors.has(mock) ||
+        this.usesOriginal(mock, scope)
+      ) {
         continue
       }
       let exports: unknown

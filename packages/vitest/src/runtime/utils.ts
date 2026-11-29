@@ -43,7 +43,10 @@ export function isChildProcess(): boolean {
   return typeof process !== 'undefined' && !!process.send
 }
 
-export function resetModules(modules: EvaluatedModules, resetMocks = false): void {
+export function resetModules(
+  modules: EvaluatedModules & { resets?: number },
+  resetMocks = false,
+): void {
   const skipPaths = [
     // Vitest
     /\/vitest\/dist\//,
@@ -65,4 +68,7 @@ export function resetModules(modules: EvaluatedModules, resetMocks = false): voi
     node.importers.clear()
     node.imports.clear()
   })
+  if (modules.resets !== undefined) {
+    modules.resets++
+  }
 }

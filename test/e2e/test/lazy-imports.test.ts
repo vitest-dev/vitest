@@ -872,6 +872,61 @@ test('a lazy module runs after a test stubs the global URL', async () => {
   `)
 })
 
+test.for([true, false])(
+  'static imports keep one graph after vi.resetModules (lazyImports: %s)',
+  async (lazyImports) => {
+    const { stderr, testTree } = await runInlineTests({
+      'vitest.config.js': { test: { experimental: { lazyImports } } },
+      'src/registry.ts': /* ts */ `
+        const handlers: Array<() => void> = []
+        export function register(fn: () => void) { handlers.push(fn) }
+        export function dispatch() { for (const fn of handlers) fn() }
+      `,
+      'src/user.ts': /* ts */ `
+        import { register } from './registry'
+        export function use(fn: () => void) { register(fn) }
+      `,
+      'basic.test.ts': /* ts */ `
+        import { expect, test, vi } from 'vitest'
+        import { use } from './src/user'
+        import { dispatch } from './src/registry'
+
+        test('reset', () => {
+          vi.resetModules()
+        })
+
+        test('static imports share one registry', () => {
+          const fn = vi.fn()
+          use(fn)
+          dispatch()
+          expect(fn).toHaveBeenCalledOnce()
+        })
+
+        test('import() gets a new registry', async () => {
+          const user = await import('./src/user')
+          const fn = vi.fn()
+          user.use(fn)
+          dispatch()
+          expect(fn).not.toHaveBeenCalled()
+          const registry = await import('./src/registry')
+          registry.dispatch()
+          expect(fn).toHaveBeenCalledOnce()
+        })
+      `,
+    })
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "import() gets a new registry": "passed",
+          "reset": "passed",
+          "static imports share one registry": "passed",
+        },
+      }
+    `)
+  },
+)
+
 const sideEffectFiles = {
   'src/keep.ts': `export const keep: string[] = []\nkeep.push('keep')`,
   'src/drop.ts': `export const drop: string[] = []\ndrop.push('drop')`,
