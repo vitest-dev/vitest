@@ -41,8 +41,10 @@ import { toModuleNotFoundError } from './utils'
 interface LinkRecord {
   module: LinkedModule
   dependencies: Map<string, LinkedDependency>
-  // the module or one of its static imports has top-level `await`
+  // the static graph has a module with top-level `await` or an external that loads with `import()`
   async: boolean
+  // like a deferred import, a module without top-level `await` can stay lazy
+  // after the async modules of its graph run
   lazy: boolean
   // a lazy module that imports modules with side effects
   walk: boolean
@@ -63,6 +65,8 @@ interface LinkState {
   promise?: Promise<Record<string, any>>
   walked: boolean
   walking?: boolean
+  // the async modules of the walk did not finish yet
+  walkPromise?: Promise<Record<string, any>>
   // the module that requested the evaluation, it finds cycles of async modules
   parent?: LinkState
 }
@@ -99,6 +103,8 @@ class ModuleLinker implements LinkedMockLoader {
   private pendingLinks = new Map<string, Promise<LinkedDependency>>()
   private states = new Map<string, LinkState>()
   private externals = new Map<string, any>()
+  // `require` throws for a file that Node loads for one of these
+  private externalImports = new Set<Promise<unknown>>()
   private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
   // the `__mocks__` files that redirect mocks load
   private redirects = new Map<string, LinkedDependency>()
@@ -117,6 +123,7 @@ class ModuleLinker implements LinkedMockLoader {
     await this.resolveMocks()
     const root = await this.link(url, undefined)
     await this.prepareMocks()
+    await this.waitForExternals()
     return this.requestDependency(undefined, url, root, 'root')
   }
 
@@ -173,9 +180,8 @@ class ModuleLinker implements LinkedMockLoader {
         acks: this.acks.splice(0),
         original,
       })
-      const added = this.insert(graph.modules)
+      this.insert(graph.modules)
       this.acks.push(graph.response)
-      await this.preloadExternals(added)
       if (isMockedDependency(graph.root)) {
         this.addReplaced(graph.root, importer ?? url)
       }
@@ -188,35 +194,9 @@ class ModuleLinker implements LinkedMockLoader {
     }
   }
 
-  // `require` cannot load WebAssembly modules and module graphs with top-level `await`
-  private async preloadExternals(records: LinkRecord[]): Promise<void> {
-    const pending: Promise<unknown>[] = []
-    for (const record of records) {
-      for (const [specifier, dependency] of record.module.imports) {
-        if (
-          typeof dependency !== 'object' ||
-          !('externalize' in dependency) ||
-          this.findMock(dependency, specifier)
-        ) {
-          continue
-        }
-        const externals = dependency.providers ? Object.values(dependency.providers) : [dependency]
-        for (const external of externals) {
-          if (
-            (external.topLevelAwait || WASM_RE.test(external.externalize)) &&
-            !this.externals.has(external.externalize)
-          ) {
-            pending.push(this.importExternal({ externalize: external.externalize, type: 'module' }))
-          }
-        }
-      }
-    }
-    await Promise.all(pending)
-  }
-
   // the imports of known modules are known, so the flags of new modules
   // only depend on new modules and on the final flags of known modules
-  private insert(modules: LinkedModule[]): LinkRecord[] {
+  private insert(modules: LinkedModule[]): void {
     const added: LinkRecord[] = []
     for (const module of modules) {
       if (this.records.has(module.id)) {
@@ -225,7 +205,9 @@ class ModuleLinker implements LinkedMockLoader {
       const record: LinkRecord = {
         module,
         dependencies: new Map(module.imports),
-        async: module.topLevelAwait,
+        async:
+          module.topLevelAwait ||
+          module.imports.some(([, dependency]) => hasAsyncExternal(dependency)),
         lazy: false,
         walk: false,
       }
@@ -259,13 +241,15 @@ class ModuleLinker implements LinkedMockLoader {
 
     this.propagate(added, 'async')
     for (const record of added) {
-      record.lazy = !record.async && !record.module.eager && this.hasKnownNames(record, new Set())
+      record.lazy =
+        !record.module.topLevelAwait &&
+        !record.module.eager &&
+        this.hasKnownNames(record, new Set())
     }
     for (const record of added) {
       record.walk = this.someDependency(record, (dependency) => !dependency.lazy, true)
     }
     this.propagate(added, 'walk')
-    return added
   }
 
   // an importer gets the flag of any of its imports
@@ -451,15 +435,19 @@ class ModuleLinker implements LinkedMockLoader {
           : state.exports
     }
 
-    if (record.async) {
-      if (!canWait) {
+    const run = eager || !record.lazy
+    if (run && record.async) {
+      if (canWait) {
+        return this.evaluateAsync(state, importer)
+      }
+      // a lazy module runs synchronously after the async modules of its walk
+      if (!record.lazy || !state.walked || state.walkPromise) {
         throw new Error(
           `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await.`,
         )
       }
-      return this.evaluateAsync(state, importer)
+      return this.evaluate(state, importer)
     }
-    const run = eager || !record.lazy
     if (record.mocked) {
       return this.prepare(state, importer, run, canWait)
     }
@@ -467,29 +455,96 @@ class ModuleLinker implements LinkedMockLoader {
       return this.evaluate(state, importer)
     }
     if (record.walk && !state.walked) {
-      this.walk(state)
+      return this.walk(state, importer, canWait)
+    }
+    if (canWait && state.walkPromise && !isAncestor(state, importer)) {
+      return state.walkPromise
     }
     return state.exports
   }
 
-  // a lazy module runs later, but the modules with side effects in its
-  // graph run now, in the same order as without lazy modules
-  private walk(state: LinkState): void {
+  // a lazy module runs later, but the modules with side effects or top-level
+  // `await` in its graph run now, in the same order as without lazy modules
+  private walk(state: LinkState, importer: LinkState | undefined, canWait: boolean): any {
     state.walked = true
     state.walking = true
-    try {
-      for (const [specifier, dependency] of state.record.module.imports) {
-        if (typeof dependency === 'string') {
-          const record = this.records.get(dependency)
-          if (!record || (record.lazy && !record.walk)) {
-            continue
-          }
-        }
-        this.requestDependency(state, specifier, dependency, 'static')
+    state.parent = importer
+    const imports = state.record.module.imports.filter(([, dependency]) => {
+      if (typeof dependency !== 'string') {
+        return true
       }
-    } finally {
+      const record = this.records.get(dependency)
+      return !!record && (!record.lazy || record.walk)
+    })
+    const done = () => {
       state.walking = false
+      state.parent = undefined
+      state.walkPromise = undefined
     }
+    let pending: Promise<unknown> | undefined
+    try {
+      if (canWait && state.record.async) {
+        pending = this.requestAll(state, imports, 'walk')
+      } else {
+        for (const [specifier, dependency] of imports) {
+          this.requestDependency(state, specifier, dependency, 'static')
+        }
+      }
+    } catch (error) {
+      done()
+      throw error
+    }
+    if (!pending) {
+      done()
+      return state.exports
+    }
+    const promise = pending.then(
+      () => {
+        done()
+        return state.exports
+      },
+      (error) => {
+        done()
+        throw error
+      },
+    )
+    state.walkPromise = promise
+    return promise
+  }
+
+  // like ES modules, an import starts before the async imports before it finish,
+  // but no module runs while Node evaluates an external in `import()`
+  private requestAll(
+    state: LinkState,
+    imports: [string, LinkedDependency][],
+    mode: RequestMode,
+    start = 0,
+    pending: Promise<unknown>[] = [],
+  ): Promise<unknown> | undefined {
+    for (let index = start; index < imports.length; index++) {
+      const waiting = this.waitForExternals()
+      if (waiting) {
+        return waiting.then(() => this.requestAll(state, imports, mode, index, pending))
+      }
+      const [specifier, dependency] = imports[index]
+      const value = this.requestDependency(state, specifier, dependency, mode)
+      if (value instanceof Promise) {
+        pending.push(value)
+      }
+    }
+    return pending.length ? Promise.all(pending) : undefined
+  }
+
+  private waitForExternals(): Promise<void> | undefined {
+    if (!this.externalImports.size) {
+      return undefined
+    }
+    return Promise.allSettled(this.externalImports).then(() => this.waitForExternals())
+  }
+
+  private afterExternals<T>(fn: () => T): T | Promise<T> {
+    const waiting = this.waitForExternals()
+    return waiting ? waiting.then(fn) : fn()
   }
 
   // the imports run in source order before the module (or its walk), and the
@@ -539,7 +594,7 @@ class ModuleLinker implements LinkedMockLoader {
     if (!pending) {
       return done()
     }
-    const promise = pending.then(done, fail)
+    const promise = pending.then(() => this.afterExternals(done), fail)
     if (run) {
       state.promise = promise
       state.node.promise = promise
@@ -569,6 +624,10 @@ class ModuleLinker implements LinkedMockLoader {
       const [specifier, dependency] = imports[index]
       if (include && !include(specifier, dependency)) {
         continue
+      }
+      const waiting = mode === 'static' ? undefined : this.waitForExternals()
+      if (waiting) {
+        return waiting.then(() => this.requestInOrder(state, include, mode, index))
       }
       const value = this.requestDependency(state, specifier, dependency, mode)
       if (value instanceof Promise) {
@@ -605,23 +664,11 @@ class ModuleLinker implements LinkedMockLoader {
     state.parent = parent
     let evaluation: Promise<unknown>
     try {
-      if (state.record.mocked) {
-        const pending = this.requestInOrder(state, undefined, 'walk')
-        evaluation = pending
-          ? pending.then(() => this.runAsyncModule(state))
-          : Promise.resolve(this.runAsyncModule(state))
-      } else {
-        const pending: Promise<unknown>[] = []
-        for (const [specifier, dependency] of state.record.module.imports) {
-          const value = this.requestDependency(state, specifier, dependency, 'walk')
-          if (value instanceof Promise) {
-            pending.push(value)
-          }
-        }
-        evaluation = pending.length
-          ? Promise.all(pending).then(() => this.runAsyncModule(state))
-          : Promise.resolve(this.runAsyncModule(state))
-      }
+      const pending = state.record.mocked
+        ? this.requestInOrder(state, undefined, 'walk')
+        : this.requestAll(state, state.record.module.imports, 'walk')
+      const run = () => this.afterExternals(() => this.runAsyncModule(state))
+      evaluation = pending ? pending.then(run) : Promise.resolve(run())
     } catch (error) {
       evaluation = Promise.reject(error)
     }
@@ -734,6 +781,7 @@ class ModuleLinker implements LinkedMockLoader {
       ;(state.record.dynamicImports ??= new Map()).set(specifier, dependency)
     }
     await this.prepareMocks()
+    await this.waitForExternals()
     return this.requestDependency(state, specifier, dependency, 'dynamic')
   }
 
@@ -775,7 +823,31 @@ class ModuleLinker implements LinkedMockLoader {
     if (mode === 'dynamic' || mode === 'root') {
       return this.importExternal(dependency, importer)
     }
+    if (mode === 'walk' && 'externalize' in dependency) {
+      const pending = this.importAsyncExternal(dependency, importer)
+      if (pending) {
+        return pending
+      }
+    }
     return this.loadDependency(dependency, importer)
+  }
+
+  // `require` cannot load these externals, so the async importer waits for `import()`
+  private importAsyncExternal(
+    dependency: LinkedExternal,
+    importer: LinkState | undefined,
+  ): Promise<any> | undefined {
+    const providers = dependency.providers
+    const externals = providers ? Object.values(providers) : [dependency]
+    const pending = externals
+      .filter((external) => isAsyncExternal(external) && !this.externals.has(external.externalize))
+      .map((external) =>
+        this.importExternal({ externalize: external.externalize, type: 'module' }, importer),
+      )
+    if (!pending.length) {
+      return undefined
+    }
+    return Promise.all(pending).then(() => this.loadDependency(dependency, importer))
   }
 
   private resolveMocks(): Promise<void> | undefined {
@@ -890,7 +962,12 @@ class ModuleLinker implements LinkedMockLoader {
       return exports
     }
     const original = typeof dependency === 'string' ? this.records.get(dependency) : undefined
-    if (original?.lazy && !original.mocked && this.hasKnownNames(original, new Set())) {
+    if (
+      original?.lazy &&
+      !original.async &&
+      !original.mocked &&
+      this.hasKnownNames(original, new Set())
+    ) {
       let filled = false
       for (const name of this.getNames(original)) {
         Object.defineProperty(exports, name, {
@@ -1044,6 +1121,7 @@ class ModuleLinker implements LinkedMockLoader {
     const { url } = await this.options.mocker.resolveId(rawId, importer)
     const dependency = await this.link(url, importer, true)
     await this.prepareMocks()
+    await this.waitForExternals()
     return dependency
   }
 
@@ -1219,11 +1297,17 @@ class ModuleLinker implements LinkedMockLoader {
       return cached
     }
     const vitest = getCachedVitestImport(dependency.externalize, this.options.getWorkerState)
-    const namespace = await this.options.evaluator.runExternalModule(
+    const loading = this.options.evaluator.runExternalModule(
       vitest?.externalize ?? dependency.externalize,
     )
-    this.externals.set(dependency.externalize, namespace)
-    return namespace
+    this.externalImports.add(loading)
+    try {
+      const namespace = await loading
+      this.externals.set(dependency.externalize, namespace)
+      return namespace
+    } finally {
+      this.externalImports.delete(loading)
+    }
   }
 
   private toImportError(dependency: LinkedModuleError, importer: LinkState | undefined): unknown {
@@ -1247,6 +1331,19 @@ function isAncestor(state: LinkState, importer: LinkState | undefined): boolean 
     }
   }
   return false
+}
+
+function isAsyncExternal(external: LinkedExternal | LinkedProvider): boolean {
+  return !!external.topLevelAwait || WASM_RE.test(external.externalize)
+}
+
+function hasAsyncExternal(dependency: LinkedDependency): boolean {
+  if (typeof dependency !== 'object' || !('externalize' in dependency)) {
+    return false
+  }
+  return dependency.providers
+    ? Object.values(dependency.providers).some(isAsyncExternal)
+    : isAsyncExternal(dependency)
 }
 
 function isMockedDependency(
