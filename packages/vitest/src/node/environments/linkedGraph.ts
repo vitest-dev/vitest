@@ -3,6 +3,7 @@ import type { FetchCachedFileSystemResult } from '../../types/general'
 import type {
   LinkedDependency,
   LinkedExternal,
+  LinkedMockPath,
   LinkedModule,
   LinkedModuleGraph,
   LinkedProvider,
@@ -11,11 +12,13 @@ import type { ExternalAnalysisStore } from './externalAnalysis'
 import type { ModuleSideEffectsResolver } from './moduleSideEffects'
 import type { ReplacedModules } from './staticMocks'
 import { readFileSync } from 'node:fs'
+import { cleanUrl } from '@vitest/utils/helpers'
 import { normalize } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { findExternalProviders, hasTopLevelAwait } from './externalAnalysis'
+import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 import { getTransformResultSource } from './transformService'
 
@@ -71,9 +74,18 @@ export async function fetchLinkedModuleGraph(
   fetch: Fetch,
   resolveSideEffects: ModuleSideEffectsResolver,
   externalStore: ExternalAnalysisStore | undefined,
-  replaced: ReplacedModules | undefined,
+  getReplaced: (() => Promise<ReplacedModules | undefined>) | undefined,
   original = false,
 ): Promise<LinkedModuleGraph> {
+  // the static mocks of the test file are known after the server transforms it
+  let replaced: ReplacedModules | undefined
+  let loadingReplaced: Promise<void> | undefined
+  const loadReplaced = () =>
+    (loadingReplaced ??= getReplaced
+      ? getReplaced().then((result) => {
+          replaced = result
+        })
+      : Promise.resolve())
   const modules: LinkedModule[] = []
   const added = new Set<string>()
   const urls: [string, string][] = []
@@ -103,13 +115,13 @@ export async function fetchLinkedModuleGraph(
     if (external) {
       return external
     }
-    const canReplace = replaced && !(isRoot && original)
-    const mockedId = canReplace ? replaced.urls.get(specifier) : undefined
+    const replacing = isRoot && original ? undefined : replaced
+    const mockedId = replacing?.urls.get(specifier)
     if (mockedId) {
       return { mocked: mockedId, url: specifier }
     }
     const knownId = specifier[0] === '/' ? session.urls.get(specifier) : undefined
-    if (knownId !== undefined && !(canReplace && replaced.ids.has(knownId))) {
+    if (knownId !== undefined && !replacing?.ids.has(knownId)) {
       return knownId
     }
     const result = await fetchUrl(specifier, importer)
@@ -142,7 +154,7 @@ export async function fetchLinkedModuleGraph(
     if (!('id' in result)) {
       throw new Error(`[vitest] "${specifier}" was not fetched from the server.`)
     }
-    if (canReplace && replaced.ids.has(result.id)) {
+    if (replacing?.ids.has(result.id)) {
       return { mocked: result.id, url: result.url }
     }
     if (specifier[0] === '/') {
@@ -156,6 +168,7 @@ export async function fetchLinkedModuleGraph(
   }
 
   async function add(result: FetchedModule): Promise<void> {
+    await loadReplaced()
     const transformResult = environment.moduleGraph.getModuleById(result.id)?.transformResult
     const { code, sourceMap } = readSource(transformResult, result)
     const analysis = transformResult?.__vitestLinkAnalysis
@@ -176,6 +189,11 @@ export async function fetchLinkedModuleGraph(
         }
       }),
     )
+    const mocks = await resolveMockPaths(
+      environment,
+      getStaticMocks(environment, result.id, transformResult),
+      importer,
+    )
     // like `fetchWarmModules`, the worker reads the code from disk if it is there
     const tmp = transformResult?.__vitestTmp
     const source = typeof tmp === 'string' ? { tmp } : { code, sourceMap }
@@ -192,9 +210,8 @@ export async function fetchLinkedModuleGraph(
       eager:
         analysis.readsGlobals ||
         resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
-      registersMocks: getStaticMocks(environment, result.id, transformResult)?.some(
-        (call) => call.method === 'mock' || call.method === 'unmock',
-      ),
+      mocks,
+      hoisted: analysis.hoisted || undefined,
     })
   }
 
@@ -205,6 +222,43 @@ export async function fetchLinkedModuleGraph(
   const response = ++session.lastResponse
   session.responses.set(response, { ids: modules.map((module) => module.id), urls })
   return { root, modules, response }
+}
+
+// like the `resolve` RPC of the module mocker
+async function resolveMockPaths(
+  environment: DevEnvironment,
+  calls: { method: string; specifier: string }[] | null | undefined,
+  importer: string,
+): Promise<Record<string, LinkedMockPath | null> | undefined> {
+  const specifiers = new Set(
+    calls?.flatMap((call) =>
+      call.method === 'mock' || call.method === 'unmock' ? [call.specifier] : [],
+    ),
+  )
+  if (!specifiers.size) {
+    return undefined
+  }
+  const mocks: Record<string, LinkedMockPath | null> = {}
+  await Promise.all(
+    Array.from(specifiers, async (specifier) => {
+      const resolved = await environment.pluginContainer
+        .resolveId(specifier, importer)
+        .catch(() => null)
+      if (!resolved) {
+        mocks[specifier] = null
+        return
+      }
+      const file = cleanUrl(resolved.id)
+      mocks[specifier] = resolved.external
+        ? {
+            file,
+            url: isBuiltin(resolved.id) ? toBuiltin(resolved.id) : resolved.id,
+            id: resolved.id,
+          }
+        : { file, url: normalizeResolvedIdToUrl(environment, resolved.id), id: resolved.id }
+    }),
+  )
+  return mocks
 }
 
 // the worker loads these without asking the server

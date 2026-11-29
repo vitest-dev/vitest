@@ -504,7 +504,7 @@ export class ModuleTransformService {
 
     if ('code' in moduleRunnerModule && isLinkedDevEnvironment(environment)) {
       try {
-        linkModule(moduleGraphModule, moduleRunnerModule)
+        linkModule(moduleGraphModule, moduleRunnerModule, environment.config.root)
       } catch (error) {
         handleRollupError(error)
       }
@@ -646,16 +646,26 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
 
 // Vite does not apply its module runner transform in these environments,
 // the transformed code of a module is updated in place only once
-function linkModule(node: EnvironmentModuleNode, fetchResult: { code: string }): void {
+function linkModule(
+  node: EnvironmentModuleNode,
+  fetchResult: { code: string },
+  root: string,
+): void {
   const transformResult = node.transformResult
   if (!transformResult) {
-    fetchResult.code = linkTransform(fetchResult.code, null, node.url).code
+    fetchResult.code = linkTransform(fetchResult.code, null, node.url, {
+      file: node.file,
+      root,
+    }).code
     return
   }
   if (transformResult.__vitestLinkAnalysis) {
     return
   }
-  const linked = linkTransform(transformResult.code, transformResult.map, node.url)
+  const linked = linkTransform(transformResult.code, transformResult.map, node.url, {
+    file: node.file,
+    root,
+  })
   transformResult.code = linked.code
   transformResult.map = linked.map
   transformResult.deps = linked.deps
@@ -663,6 +673,7 @@ function linkModule(node: EnvironmentModuleNode, fetchResult: { code: string }):
   transformResult.ssr = true
   transformResult.__vitestLinkAnalysis = linked.analysis
   transformResult.__vitestTestCalls = linked.tests.length ? linked.tests : undefined
+  transformResult.__vitestStaticMocks = linked.staticMocks.length ? linked.staticMocks : null
 }
 
 export function getTransformResultSource(result: TransformResult): {

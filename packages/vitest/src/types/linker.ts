@@ -67,8 +67,16 @@ export interface LinkedModule {
   exports: LinkedModuleExports | null
   // the module has side effects or reads global variables
   eager: boolean
-  // the module calls `vi.mock` or `vi.unmock`, the modules that run after it use these mocks
-  registersMocks?: boolean
+  // the paths of the static `vi.mock` and `vi.unmock` calls, resolved like the imports of the module
+  mocks?: Record<string, LinkedMockPath | null>
+  // `vi.mock` or `vi.hoisted` run before the imports, so the module requests its imports itself
+  hoisted?: boolean
+}
+
+export interface LinkedMockPath {
+  id: string
+  file: string
+  url: string
 }
 
 export interface LinkedModuleGraph {

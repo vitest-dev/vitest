@@ -1,7 +1,10 @@
 import type { ManualMockedModule, MockedModule, MockerRegistry } from '@vitest/mocker'
+import type { LinkedMockPath } from '../../types/linker'
+import type { MockFactory, MockOptions } from '../../types/mocker'
 import type { ModuleLinker } from './moduleLinker'
 import type { PendingFactory } from './moduleMocker'
 import { isAbsolute } from 'node:path'
+import { normalizeModuleId } from './bareModuleMocker'
 import { VitestMocker } from './moduleMocker'
 
 /**
@@ -36,6 +39,58 @@ export class VitestLinkedMocker extends VitestMocker {
   public override reset(): void {
     super.reset()
     this.registryVersion++
+  }
+
+  public override queueMock(
+    id: string,
+    importer: string,
+    factoryOrOptions?: MockFactory | MockOptions,
+  ): void {
+    super.queueMock(id, importer, factoryOrOptions)
+    this.registerResolvedMocks()
+  }
+
+  public override queueUnmock(id: string, importer: string): void {
+    super.queueUnmock(id, importer)
+    this.registerResolvedMocks()
+  }
+
+  // the server resolved the paths of static calls, so they apply before the next import
+  private registerResolvedMocks(): void {
+    const pending = VitestMocker.pendingIds
+    if (this.registeringMocks || !this.linker) {
+      return
+    }
+    const linker = this.linker
+    const paths = pending.map((mock) => linker.getResolvedMock(mock.importer, mock.id))
+    if (paths.includes(undefined)) {
+      return
+    }
+    const mocks = pending.splice(0)
+    mocks.forEach((mock, index) => {
+      const { id, url, external } = this.toMockPath(mock.id, paths[index])
+      if (mock.action === 'unmock') {
+        this.unmockPath(id)
+      } else {
+        this.mockPath(mock.id, id, url, external, mock.type, mock.factory)
+      }
+    })
+  }
+
+  // like `resolveId` with the result of the server
+  private toMockPath(
+    rawId: string,
+    resolved: LinkedMockPath | null | undefined,
+  ): { id: string; url: string; external: string | null } {
+    if (!resolved) {
+      const id = normalizeModuleId(rawId)
+      return { id, url: rawId, external: id }
+    }
+    const external =
+      !isAbsolute(resolved.file) || this.isModuleDirectory(resolved.file)
+        ? normalizeModuleId(rawId)
+        : null
+    return { id: normalizeModuleId(resolved.id), url: resolved.url, external }
   }
 
   // the ids and urls of the mocks, the linker checks them for every import
@@ -92,6 +147,12 @@ export class VitestLinkedMocker extends VitestMocker {
 
   public isWalkWaitingForFactory(id: string): boolean {
     return this.waitsForFactories(id)
+  }
+
+  public isInFactory(): boolean {
+    return !!this.factoryContexts
+      .getStore()
+      ?.some((context) => this.pendingFactories.has(context.mockId))
   }
 
   public addFactoryWaiter(mock: MockedModule, id: string): void {

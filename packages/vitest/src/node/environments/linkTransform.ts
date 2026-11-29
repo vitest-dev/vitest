@@ -1,11 +1,13 @@
+import type { StaticMockCall } from '@vitest/mocker/node'
 import type { ESTree, TransformResult } from 'vite'
 import type { LinkedModuleExports } from '../../types/linker'
 import type { TestCall, TestCallBindings } from '../testCalls'
 import remapping from '@jridgewell/remapping'
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
-import { basename } from 'pathe'
+import { basename, normalize, relative } from 'pathe'
 import { parseSync } from 'vite'
+import { distDir } from '../../paths'
 import { getTestCall } from '../testCalls'
 
 export interface LinkAnalysis {
@@ -18,6 +20,8 @@ export interface LinkAnalysis {
   // a lazy module runs later, so it must not read global variables that tests
   // can replace, like `Date` or `process`, while the module runs
   readsGlobals: boolean
+  // `vi.mock` or `vi.hoisted` run first, then the module waits for each of its imports
+  hoisted: boolean
 }
 
 interface LinkTransformResult {
@@ -28,6 +32,7 @@ interface LinkTransformResult {
   analysis: LinkAnalysis
   // the calls that look like tests, `preParse` reads them instead of parsing the code again
   tests: TestCall[]
+  staticMocks: StaticMockCall[]
 }
 
 type Node = ESTree.Node
@@ -46,6 +51,38 @@ const PURE_CONSTRUCTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 
 
 // the same value in every module
 const MODULE_VARIABLES = ['__filename', '__dirname']
+
+// copied from `hoistMocks` in `@vitest/mocker`
+const MOCK_API_RE =
+  /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted|doMock|doUnmock|importActual|requireActual)\s*\(/
+const MOCK_UTILS = ['vi', 'vitest']
+const HOISTED_MOCK_METHODS = ['mock', 'unmock']
+const IMPORT_MOCK_METHODS = ['mock', 'unmock', 'doMock', 'doUnmock']
+const ORIGINAL_LOADING_METHODS = ['doUnmock', 'importActual', 'requireActual']
+const HOISTED_MODULES = ['vitest', 'vite-plus/test']
+const normalizedDistDir = normalize(distDir)
+
+// import analysis already replaced "vitest" with the file in its dist folder
+function isMockApiModule(source: string): boolean {
+  return (
+    HOISTED_MODULES.includes(source) ||
+    source.includes(normalizedDistDir) ||
+    source.includes(distDir)
+  )
+}
+
+const MOCK_API_NOT_FOUND_ERROR = `There are some problems in resolving the mocks API.
+You may encounter this issue when importing the mocks API from another module other than 'vitest'.
+To fix this issue you can either:
+- import the mocks API directly from 'vitest'
+- enable the 'globals' option`
+
+function MOCK_API_NOT_FOUND_CHECK(names: string[]): string {
+  return (
+    `\nif (${names.map((name) => `typeof globalThis["${name}"] === "undefined"`).join(' && ')}) ` +
+    `{ throw new Error(${JSON.stringify(MOCK_API_NOT_FOUND_ERROR)}) }\n`
+  )
+}
 
 const INTRINSICS = new Set([
   'undefined',
@@ -103,6 +140,7 @@ export function linkTransform(
   code: string,
   inMap: TransformResult['map'],
   url: string,
+  options: { file?: string | null; root?: string } = {},
 ): LinkTransformResult {
   const parsed = parseSync(url, code, { lang: 'js', sourceType: 'module', preserveParens: false })
   const errors = parsed.errors.filter((error) => error.severity === 'Error')
@@ -142,19 +180,30 @@ export function linkTransform(
     isNamespace: (local) => namespaces.has(local),
   }
 
+  // after `vi.mock`, an import can wait for an async factory
+  let waitForImports = false
+
   function defineImport(
     node: ESTree.ImportDeclaration | ESTree.ExportNamedDeclaration | ESTree.ExportAllDeclaration,
     source: string,
     importedNames?: string[],
+    atStart = false,
   ): string {
     deps.add(source)
-    const metadata = importedNames?.length ? `, ${JSON.stringify({ importedNames })}` : ''
+    const options = {
+      ...(importedNames?.length ? { importedNames } : {}),
+      ...(waitForImports ? { wait: true } : {}),
+    }
+    const metadata = Object.keys(options).length ? `, ${JSON.stringify(options)}` : ''
     const importId = `__vite_ssr_import_${uid++}__`
-    s.update(
-      node.start,
-      node.end,
-      `const ${importId} = ${IMPORT}(${JSON.stringify(source)}${metadata});\n`,
-    )
+    const line = `const ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${JSON.stringify(source)}${metadata});\n`
+    // before the hoisted mocks, which can already be at the start of the file
+    if (atStart) {
+      s.remove(node.start, node.end)
+      s.appendLeft(fileStartIndex, line)
+      return importId
+    }
+    s.update(node.start, node.end, line)
     if (node.start === hoistIndex) {
       hoistIndex = node.end
     } else {
@@ -194,19 +243,27 @@ export function linkTransform(
     }
   }
 
-  for (const node of imports) {
+  // `vi.mock`, `vi.unmock` and `vi.hoisted` run before the imports, the imports stay static
+  const mockCalls = MOCK_API_RE.test(code)
+    ? collectMockCalls(program, code, s, inMap, options.file || url, options.root)
+    : undefined
+
+  function processImport(
+    node: ESTree.ImportDeclaration | ESTree.ExportNamedDeclaration | ESTree.ExportAllDeclaration,
+    atStart = false,
+  ): void {
     if (node.type === 'ExportNamedDeclaration') {
       if (node.source) {
         const importedNames = node.specifiers.map((spec) => getName(spec.local))
         recordNames(node.source.value, importedNames)
         reExportImportIds.set(node, defineImport(node, node.source.value, importedNames))
       }
-      continue
+      return
     }
     if (node.type === 'ExportAllDeclaration') {
       recordNames(node.source.value, null)
       reExportImportIds.set(node, defineImport(node, node.source.value))
-      continue
+      return
     }
     const importedNames: string[] = []
     for (const spec of node.specifiers) {
@@ -222,7 +279,7 @@ export function linkTransform(
         ? null
         : importedNames,
     )
-    const importId = defineImport(node, node.source.value, importedNames)
+    const importId = defineImport(node, node.source.value, importedNames, atStart)
     for (const spec of node.specifiers) {
       if (spec.type === 'ImportSpecifier') {
         importBindings.set(spec.local.name, getName(spec.imported))
@@ -241,6 +298,57 @@ export function linkTransform(
       } else {
         idToImportMap.set(spec.local.name, importId)
       }
+    }
+  }
+
+  const processed = new Set<Node>()
+  if (mockCalls?.hoisted.length) {
+    for (const node of imports) {
+      if (node.type === 'ImportDeclaration' && isMockApiModule(node.source.value)) {
+        processImport(node, true)
+        processed.add(node)
+      }
+    }
+    if (!processed.size && mockCalls.usedUtils.size) {
+      const utils = [...mockCalls.usedUtils]
+      const importedLocals = new Set(
+        imports.flatMap((node) =>
+          node.type === 'ImportDeclaration' ? node.specifiers.map((spec) => spec.local.name) : [],
+        ),
+      )
+      // "vi" or "vitest" is imported from a module other than "vitest"
+      if (utils.some((name) => importedLocals.has(name))) {
+        s.appendLeft(fileStartIndex, MOCK_API_NOT_FOUND_CHECK(utils))
+      } else {
+        const importId = `__vite_ssr_import_${uid++}__`
+        deps.add('vitest')
+        recordNames('vitest', utils)
+        s.appendLeft(
+          fileStartIndex,
+          `const ${importId} = ${IMPORT}("vitest", ${JSON.stringify({ importedNames: utils })});\n`,
+        )
+        for (const name of utils) {
+          importBindings.set(name, name)
+          idToImportMap.set(name, `${importId}.${name}`)
+        }
+      }
+    }
+    for (const { node } of mockCalls.hoisted) {
+      const end = getNodeTail(code, node)
+      if (hoistIndex === end || hoistIndex === node.start) {
+        hoistIndex = end
+      } else {
+        s.move(node.start, end, hoistIndex)
+      }
+    }
+    waitForImports = imports.some((node) => !processed.has(node))
+    if (waitForImports) {
+      topLevelAwait = true
+    }
+  }
+  for (const node of imports) {
+    if (!processed.has(node)) {
+      processImport(node)
     }
   }
 
@@ -303,6 +411,7 @@ export function linkTransform(
   }
 
   walkModule(program, {
+    isSkipped: (node) => !!mockCalls?.skipped.has(node),
     onStatements(statements) {
       for (let i = 0; i < statements.length - 1; i++) {
         const statement = statements[i]
@@ -378,6 +487,18 @@ export function linkTransform(
   if (tests.length) {
     addOriginalLocations(tests, code, inMap)
   }
+  // in-source `vi.mock` and `vi.hoisted` run only when their file is the test file
+  for (const { node, condition } of mockCalls?.hoisted ?? []) {
+    if (!condition) {
+      continue
+    }
+    // `var` keeps the declared names visible outside of the `if` block
+    if (node.type === 'VariableDeclaration') {
+      s.update(node.start, node.start + node.kind.length, 'var')
+    }
+    s.prependRight(node.start, `if (${s.slice(condition.start, condition.end)}) { `)
+    s.appendLeft(node.end, ' }')
+  }
 
   const transformed = s.toString()
 
@@ -414,6 +535,7 @@ export function linkTransform(
     deps: [...deps],
     dynamicDeps: [...dynamicDeps],
     tests,
+    staticMocks: mockCalls?.staticMocks ?? [],
     analysis: {
       topLevelAwait,
       imports: [...deps],
@@ -421,6 +543,7 @@ export function linkTransform(
       exports: knownExports ? { names, star } : null,
       sideEffects,
       readsGlobals,
+      hoisted: !!mockCalls?.hoisted.length,
     },
   }
 }
@@ -645,6 +768,7 @@ function getTopLevelStatement(parents: Parents): Node {
 }
 
 interface WalkVisitors {
+  isSkipped: (node: Node) => boolean
   onStatements: (statements: Node[]) => void
   onIdentifier: (id: ESTree.IdentifierReference, parent: Node, parents: Parents) => void
   onImportMeta: (node: ESTree.MetaProperty) => void
@@ -774,7 +898,7 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
     root,
     null,
     (node, parent) => {
-      if (node.type === 'ImportDeclaration') {
+      if (node.type === 'ImportDeclaration' || visitors.isSkipped(node)) {
         return false
       }
       if (
@@ -1068,5 +1192,333 @@ declare module 'vite' {
   export interface TransformResult {
     __vitestLinkAnalysis?: LinkAnalysis
     __vitestTestCalls?: TestCall[]
+  }
+}
+
+interface HoistedMockNode {
+  node: ESTree.CallExpression | ESTree.AwaitExpression | ESTree.VariableDeclaration
+  // the test of the `if (import.meta.vitest)` block around it
+  condition?: ESTree.Expression
+}
+
+interface MockCalls {
+  hoisted: HoistedMockNode[]
+  staticMocks: StaticMockCall[]
+  // `import()` arguments of `vi.mock`, they become strings
+  skipped: WeakSet<Node>
+  usedUtils: Set<string>
+}
+
+function collectMockCalls(
+  program: ESTree.Program,
+  code: string,
+  s: MagicString,
+  inMap: TransformResult['map'],
+  file: string,
+  root = process.cwd(),
+): MockCalls {
+  const stack: Node[] = []
+  const hoisted = new Map<Node, HoistedMockNode>()
+  const inSourceBlocks = new Set<ESTree.BlockStatement>()
+  const staticMocks: StaticMockCall[] = []
+  const skipped = new WeakSet<Node>()
+  const usedUtils = new Set<string>()
+  let hasMockApiCall = false
+
+  const createSyntaxError = (node: Node, message: string) => {
+    const error = new SyntaxError(message)
+    Error.captureStackTrace(error, createSyntaxError)
+    return {
+      name: 'SyntaxError',
+      message: error.message,
+      stack: error.stack,
+      frame: generateCodeFrame(code, node.start),
+    }
+  }
+
+  const isImportMetaVitestCheck = (node: Node): node is ESTree.IfStatement =>
+    node.type === 'IfStatement' &&
+    code.slice(node.test.start, node.test.end) === 'import.meta.vitest'
+
+  const addHoisted = (node: HoistedMockNode['node'], ancestors: Node[]) => {
+    const guard = ancestors.find(isImportMetaVitestCheck)
+    hoisted.set(node, { node, condition: guard?.test })
+    if (guard?.consequent.type === 'BlockStatement') {
+      inSourceBlocks.add(guard.consequent)
+    }
+  }
+
+  const assertNotDefaultExport = (node: Node, ancestors: Node[], message: string) => {
+    const defaultExport = ancestors.findLast(
+      (ancestor): ancestor is ESTree.ExportDefaultDeclaration =>
+        ancestor.type === 'ExportDefaultDeclaration',
+    )
+    const declaration = defaultExport?.declaration
+    if (
+      declaration === node ||
+      (declaration?.type === 'AwaitExpression' && declaration.argument === node)
+    ) {
+      throw createSyntaxError(defaultExport!, message)
+    }
+  }
+
+  // `const variable = vi.hoisted(() => {})`
+  const getVariableDeclaration = (node: Node, ancestors: Node[]) => {
+    let index = ancestors.length - 1
+    if (ancestors[index]?.type === 'AwaitExpression') {
+      index--
+    }
+    const declarator = ancestors[index]
+    const declaration = ancestors[index - 1]
+    if (
+      declarator?.type === 'VariableDeclarator' &&
+      declaration?.type === 'VariableDeclaration' &&
+      declaration.declarations[0] === declarator &&
+      (declarator.init === node ||
+        (declarator.init?.type === 'AwaitExpression' && declarator.init.argument === node))
+    ) {
+      const exported = ancestors[index - 2]
+      return {
+        declaration,
+        exported: exported?.type === 'ExportNamedDeclaration' ? exported : undefined,
+      }
+    }
+  }
+
+  // vi.mock(import('./path')) -> vi.mock('./path')
+  const rewriteImportArgument = (node: ESTree.CallExpression) => {
+    const argument = node.arguments[0]
+    let source: Node | undefined
+    if (argument?.type === 'ImportExpression') {
+      source = argument.source
+    } else if (
+      argument?.type === 'AwaitExpression' &&
+      argument.argument.type === 'ImportExpression'
+    ) {
+      source = argument.argument.source
+    }
+    if (argument && source) {
+      s.overwrite(argument.start, argument.end, code.slice(source.start, source.end))
+      skipped.add(argument)
+    }
+  }
+
+  traverse(
+    program,
+    null,
+    (node) => {
+      const ancestors = stack.slice()
+      stack.push(node)
+      if (
+        node.type !== 'CallExpression' ||
+        node.callee.type !== 'MemberExpression' ||
+        node.callee.object.type !== 'Identifier' ||
+        !MOCK_UTILS.includes(node.callee.object.name) ||
+        node.callee.property.type !== 'Identifier'
+      ) {
+        return
+      }
+      const utils = node.callee.object.name
+      const methodName = node.callee.property.name
+      usedUtils.add(utils)
+
+      if (HOISTED_MOCK_METHODS.includes(methodName)) {
+        hasMockApiCall = true
+        const method = `${utils}.${methodName}`
+        const message = `Cannot export the result of "${method}". Remove export declaration because "${method}" doesn't return anything.`
+        assertNotDefaultExport(node, ancestors, message)
+        const variable = getVariableDeclaration(node, ancestors)
+        if (variable?.exported) {
+          throw createSyntaxError(variable.exported, message)
+        }
+        const specifier = getStaticSpecifier(node.arguments[0])
+        if (specifier != null) {
+          // anything but an inline function may still load the original
+          const factory =
+            node.arguments[1]?.type === 'ArrowFunctionExpression' ||
+            node.arguments[1]?.type === 'FunctionExpression'
+              ? node.arguments[1]
+              : undefined
+          staticMocks.push({
+            method: methodName,
+            specifier,
+            hasFactory: factory != null,
+            automock: node.arguments.length === 1,
+            factoryLoadsOriginal:
+              factory != null &&
+              (factory.params.length > 0 ||
+                /\b(?:importActual|requireActual)\b/.test(code.slice(factory.start, factory.end))),
+          })
+        }
+        rewriteImportArgument(node)
+        addHoisted(node, ancestors)
+      } else if (IMPORT_MOCK_METHODS.includes(methodName)) {
+        hasMockApiCall = true
+        rewriteImportArgument(node)
+      }
+
+      if (ORIGINAL_LOADING_METHODS.includes(methodName)) {
+        const specifier = getStaticSpecifier(node.arguments[0])
+        if (specifier != null) {
+          staticMocks.push({
+            method: methodName,
+            specifier,
+            hasFactory: false,
+            factoryLoadsOriginal: false,
+          })
+        }
+      }
+
+      if (methodName === 'hoisted') {
+        hasMockApiCall = true
+        const message =
+          'Cannot export hoisted variable. You can control hoisting behavior by placing the import from this file first.'
+        assertNotDefaultExport(node, ancestors, message)
+        const variable = getVariableDeclaration(node, ancestors)
+        if (variable) {
+          if (variable.exported) {
+            throw createSyntaxError(variable.exported, message)
+          }
+          addHoisted(variable.declaration, ancestors)
+        } else {
+          // hoist "await vi.hoisted(async () => {})" or "vi.hoisted(() => {})"
+          const parent = ancestors[ancestors.length - 1]
+          const awaited =
+            parent?.type === 'AwaitExpression' && parent.argument === node ? parent : undefined
+          addHoisted(awaited ?? node, ancestors)
+        }
+      }
+    },
+    () => {
+      stack.pop()
+    },
+  )
+
+  if (!hasMockApiCall) {
+    return { hoisted: [], staticMocks, skipped, usedUtils }
+  }
+
+  const getNodeName = (node: Node) => {
+    const call = getMockNodeCall(node)
+    const callee = call.callee
+    if (
+      callee?.type === 'MemberExpression' &&
+      callee.property.type === 'Identifier' &&
+      callee.object.type === 'Identifier'
+    ) {
+      const argument = call.arguments[0]
+      const text =
+        argument && (argument.type === 'Literal' || argument.type === 'ImportExpression')
+          ? code.slice(argument.start, argument.end)
+          : ''
+      return `${callee.object.name}.${callee.property.name}(${text})`
+    }
+    return '"hoisted method"'
+  }
+
+  // the hoisted calls are not inside each other
+  const nodes = Array.from(hoisted.values())
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i].node
+    for (let j = i + 1; j < nodes.length; j++) {
+      const other = nodes[j].node
+      const [outside, inside] =
+        node.start >= other.start && node.end <= other.end
+          ? [other, node]
+          : other.start >= node.start && other.end <= node.end
+            ? [node, other]
+            : []
+      if (outside && inside) {
+        throw createSyntaxError(
+          getMockNodeCall(inside),
+          `Cannot call ${getNodeName(inside)} inside ${getNodeName(outside)}: both methods are hoisted to the top of the file and not actually called inside each other.`,
+        )
+      }
+    }
+  }
+
+  // the hoisted calls are on the top level of the module or of an `if (import.meta.vitest)` block
+  const outside = new Set(hoisted.keys())
+  const topLevel: Node[] = [
+    ...program.body,
+    ...Array.from(inSourceBlocks).flatMap((block) => block.body),
+  ]
+  for (const node of topLevel) {
+    outside.delete(node)
+    if (node.type === 'ExpressionStatement') {
+      outside.delete(node.expression)
+    }
+  }
+  if (outside.size) {
+    const map =
+      inMap && 'version' in inMap && inMap.mappings
+        ? new TraceMap(JSON.stringify(inMap))
+        : undefined
+    const plural = outside.size > 1
+    const scope = inSourceBlocks.size
+      ? 'the top level of the `if (import.meta.vitest)` block'
+      : 'the top level'
+    const name = relative(root, file)
+    const message = [
+      `${outside.size} call${plural ? 's' : ''} in "${name}" ${plural ? 'were' : 'was'} defined outside of the module's top level scope:`,
+      '',
+      ...Array.from(outside, (node) => {
+        const position = getPosition(code, node.start)
+        const original = map && originalPositionFor(map, position)
+        const location =
+          original?.column != null && original?.line != null
+            ? ` at ${name}:${original.line}:${original.column + 1}`
+            : ''
+        return `- ${getNodeName(node)}${location}`
+      }),
+      '',
+      `Although ${plural ? 'they appear nested, they' : 'it appears nested, it'} will be hoisted and executed before anything in this file. Move ${plural ? 'them' : 'it'} to ${scope} to reflect ${plural ? 'their' : 'its'} actual execution order.`,
+      'See: https://vitest.dev/guide/mocking/modules#how-it-works',
+    ].join('\n')
+    throw new Error(message)
+  }
+
+  return { hoisted: nodes, staticMocks, skipped, usedUtils }
+}
+
+function getMockNodeCall(node: Node): ESTree.CallExpression {
+  if (node.type === 'VariableDeclaration') {
+    const init = node.declarations[0]?.init
+    if (init) {
+      return getMockNodeCall(init)
+    }
+  }
+  if (node.type === 'AwaitExpression' && node.argument.type === 'CallExpression') {
+    return node.argument
+  }
+  return node as ESTree.CallExpression
+}
+
+function getNodeTail(code: string, node: Node): number {
+  let end = node.end
+  if (code[node.end] === ';') {
+    end += 1
+  }
+  if (code[node.end] === '\n') {
+    return end + 1
+  }
+  if (code[node.end + 1] === '\n') {
+    end += 1
+  }
+  return end
+}
+
+function getStaticSpecifier(node: Node | undefined): string | undefined {
+  if (node?.type === 'AwaitExpression') {
+    node = node.argument
+  }
+  if (node?.type === 'ImportExpression') {
+    node = node.source
+  }
+  if (node?.type === 'Literal' && typeof node.value === 'string') {
+    return node.value
+  }
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0].value.cooked ?? undefined
   }
 }

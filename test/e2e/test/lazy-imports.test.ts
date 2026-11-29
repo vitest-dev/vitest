@@ -375,12 +375,114 @@ test('vi.doMock applies when a lazy module runs after it', async () => {
   expect(errorTree()).toMatchInlineSnapshot(`
     {
       "async.test.ts": {
-        "async factory": [
-          "[vitest] The factory of "./src/dep" returns a promise that did not resolve before "<root>/src/async.ts" read it. Import the module again after the mock is added, or return the exports from the factory without a promise.",
-        ],
+        "async factory": "passed",
       },
       "sync.test.ts": {
         "sync factory": "passed",
+      },
+    }
+  `)
+})
+
+test('a lazy module imported before a helper with vi.mock gets the mock when it runs', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'node_modules/router/package.json': JSON.stringify({
+      name: 'router',
+      type: 'module',
+      sideEffects: false,
+      exports: './index.js',
+    }),
+    'node_modules/router/index.js': `export function onRouteUpdate() { return 'real' }`,
+    'src/mock-router.ts': /* ts */ `
+      import { vi } from 'vitest'
+      vi.mock('router', async () => ({ onRouteUpdate: () => 'mocked' }))
+    `,
+    'src/eager-before.ts': `import { onRouteUpdate } from 'router'\nexport const eagerBefore = onRouteUpdate()`,
+    'src/lazy-before.ts': `import { onRouteUpdate } from 'router'\nexport const lazyBefore = () => onRouteUpdate()`,
+    'src/wrapper.ts': /* ts */ `
+      import { onRouteUpdate } from 'router'
+      import './mock-router'
+      export const wrapped = onRouteUpdate()
+    `,
+    'helper.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { eagerBefore } from './src/eager-before'
+      import { lazyBefore } from './src/lazy-before'
+      import './src/mock-router'
+
+      test('modules before the helper', () => {
+        expect(eagerBefore).toBe('real')
+        expect(lazyBefore()).toBe('mocked')
+      })
+    `,
+    'top-level.test.ts': /* ts */ `
+      import { vi, expect, test } from 'vitest'
+      import { lazyBefore } from './src/lazy-before'
+      import './src/mock-router'
+
+      vi.hoisted(() => {})
+      const value = lazyBefore()
+
+      test('the top-level code of the test file', () => {
+        expect(value).toBe('mocked')
+      })
+    `,
+    'wrapper.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { wrapped } from './src/wrapper'
+
+      test('a module that imports the target before the helper', () => {
+        expect(wrapped).toBe('mocked')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "helper.test.ts": {
+        "modules before the helper": "passed",
+      },
+      "top-level.test.ts": {
+        "the top-level code of the test file": "passed",
+      },
+      "wrapper.test.ts": {
+        "a module that imports the target before the helper": "passed",
+      },
+    }
+  `)
+})
+
+test('an error of a factory that runs before the read is thrown at the read', async () => {
+  const { errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/dep.ts': `export const value = 'real'`,
+    'src/lazy.ts': `import { value } from './dep'\nexport const read = () => value`,
+    'src/mock-dep.ts': /* ts */ `
+      import { vi } from 'vitest'
+      vi.mock('./dep', async () => {
+        throw new Error('factory failed')
+      })
+    `,
+    'basic.test.ts': /* ts */ `
+      import { test } from 'vitest'
+      import { read } from './src/lazy'
+      import './src/mock-dep'
+
+      test('reads', () => {
+        read()
+      })
+
+      test('does not read', () => {})
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "does not read": "passed",
+        "reads": [
+          "[vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure there are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/api/vi.html#vi-mock",
+        ],
       },
     }
   `)

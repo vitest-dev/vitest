@@ -27,7 +27,7 @@ const cacheCommentLength = cacheComment.length
 const METADATA_FILE = '_metadata.json'
 const LINK_EXTERNALS_FILE = '_link-externals.json'
 // changes when the stored analysis of the linker changes
-const LINK_ANALYSIS_VERSION = 3
+const LINK_ANALYSIS_VERSION = 5
 
 interface CacheManifest extends ManifestContent {
   name: string

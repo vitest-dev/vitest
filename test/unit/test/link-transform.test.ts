@@ -56,6 +56,7 @@ test('the analysis lists imports and exports', () => {
           "./b",
         ],
       },
+      "hoisted": false,
       "importedNames": {
         "./a": [
           "a",
@@ -201,4 +202,96 @@ test('global reads that make a module eager', () => {
   expect(analyze(`const Date = 1\nexport const d = Date`).readsGlobals).toBe(false)
   expect(analyze(`export function f(process) { return process }`).readsGlobals).toBe(false)
   expect(analyze(`if (true) { const window = 1; console.log(window) }`).readsGlobals).toBe(true)
+})
+
+describe('vi.mock', () => {
+  function transform(code: string) {
+    const result = linkTransform(code, null, '/src/m.test.ts', { root: '/' })
+    return {
+      code: result.code,
+      staticMocks: result.staticMocks,
+      hoisted: result.analysis.hoisted,
+      topLevelAwait: result.analysis.topLevelAwait,
+    }
+  }
+
+  test('the mocks run before the imports, which stay static and wait', () => {
+    const code = [
+      `import { vi } from 'vitest'`,
+      `import { a } from './a'`,
+      `const mocks = vi.hoisted(() => ({ a: 1 }))`,
+      `vi.mock('./a', () => mocks)`,
+      `vi.mock(import('./b'))`,
+      `export const b = a`,
+    ].join('\n')
+    expect(transform(code)).toMatchInlineSnapshot(`
+      {
+        "code": "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
+      __vite_ssr_exportName__("b", () => { try { return b } catch {} });
+      const mocks = __vite_ssr_import_0__.vi.hoisted(() => ({ a: 1 }));
+      __vite_ssr_import_0__.vi.mock('./a', () => mocks);
+      __vite_ssr_import_0__.vi.mock('./b');
+      const __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
+
+
+      const b = __vite_ssr_import_1__.a",
+        "hoisted": true,
+        "staticMocks": [
+          {
+            "automock": false,
+            "factoryLoadsOriginal": false,
+            "hasFactory": true,
+            "method": "mock",
+            "specifier": "./a",
+          },
+          {
+            "automock": true,
+            "factoryLoadsOriginal": false,
+            "hasFactory": false,
+            "method": "mock",
+            "specifier": "./b",
+          },
+        ],
+        "topLevelAwait": true,
+      }
+    `)
+  })
+
+  test('the vitest import moves before a mock at the start of the file', () => {
+    const code = `vi.mock('node:path', () => ({}))\nimport { vi } from 'vitest'\nimport * as path from 'node:path'\nexport { path }`
+    expect(transform(code).code).toMatchInlineSnapshot(`
+      "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
+      __vite_ssr_exportName__("path", () => { try { return __vite_ssr_import_1__ } catch {} });
+      __vite_ssr_import_0__.vi.mock('node:path', () => ({}));
+      const __vite_ssr_import_1__ = await __vite_ssr_import__("node:path", {"wait":true});
+
+
+      "
+    `)
+  })
+
+  test('the file imports vi if it does not', () => {
+    expect(transform(`vi.mock('./a')\nimport { a } from './a'\nexport { a }`).code)
+      .toMatchInlineSnapshot(`
+      "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
+      __vite_ssr_exportName__("a", () => { try { return __vite_ssr_import_1__.a } catch {} });
+      __vite_ssr_import_0__.vi.mock('./a');
+      const __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
+
+      "
+    `)
+  })
+
+  test('a mock outside of the top level throws', () => {
+    expect(() =>
+      transform(`import { test, vi } from 'vitest'\ntest('a', () => {\n  vi.mock('./a')\n})`),
+    ).toThrowErrorMatchingInlineSnapshot(`
+      [Error: 1 call in "src/m.test.ts" was defined outside of the module's top level scope:
+
+      - vi.mock('./a')
+
+      Although it appears nested, it will be hoisted and executed before anything in this file. Move it to the top level to reflect its actual execution order.
+      See: https://vitest.dev/guide/mocking/modules#how-it-works]
+    `)
+  })
 })

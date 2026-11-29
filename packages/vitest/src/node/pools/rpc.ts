@@ -176,11 +176,13 @@ export function createMethodsRPC(
       }
       acknowledgeResponses(session, options.acks)
       const environment = getEnvironment(environmentName)
-      const replaced = options.testFile
-        ? await getReplacedModules(environment, project.config, [
-            ...project.config.setupFiles,
-            options.testFile,
-          ])
+      const testFile = options.testFile
+      const getReplaced = testFile
+        ? () =>
+            getReplacedModules(environment, project.config, [
+              ...project.config.setupFiles,
+              testFile,
+            ])
         : undefined
       return fetchLinkedModuleGraph(
         environment,
@@ -190,7 +192,7 @@ export function createMethodsRPC(
         (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
         getModuleSideEffectsResolver(project.config),
         project._transformService.getExternalAnalysisStore(),
-        replaced,
+        getReplaced,
         options.original,
       )
     },
