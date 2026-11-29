@@ -67,6 +67,8 @@ export interface LinkedModule {
   exports: LinkedModuleExports | null
   // the module has side effects or reads global variables
   eager: boolean
+  // the module calls `vi.mock` or `vi.unmock`, the modules that run after it use these mocks
+  registersMocks?: boolean
 }
 
 export interface LinkedModuleGraph {

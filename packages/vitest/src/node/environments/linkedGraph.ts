@@ -16,6 +16,7 @@ import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { findExternalProviders, hasTopLevelAwait } from './externalAnalysis'
+import { getStaticMocks } from './staticMocks'
 import { getTransformResultSource } from './transformService'
 
 type Fetch = (
@@ -191,6 +192,9 @@ export async function fetchLinkedModuleGraph(
       eager:
         analysis.readsGlobals ||
         resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
+      registersMocks: getStaticMocks(environment, result.id, transformResult)?.some(
+        (call) => call.method === 'mock' || call.method === 'unmock',
+      ),
     })
   }
 

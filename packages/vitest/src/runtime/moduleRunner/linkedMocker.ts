@@ -90,6 +90,10 @@ export class VitestLinkedMocker extends VitestMocker {
     return !isAbsolute(path) || this.isModuleDirectory(path)
   }
 
+  public isWalkWaitingForFactory(id: string): boolean {
+    return this.waitsForFactories(id)
+  }
+
   public addFactoryWaiter(mock: MockedModule, id: string): void {
     this.pendingFactories.get(this.getMockPath(mock.id))?.waiting.add(id)
   }

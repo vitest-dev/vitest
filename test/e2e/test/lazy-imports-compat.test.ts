@@ -914,6 +914,160 @@ test('mocks in a setup file and vi.unmock in the test file', async () => {
   expect(lazy).toEqual(classic)
 })
 
+test.for(['threads', 'vmThreads'] as const)(
+  'vi.mock in an imported module applies to the modules after it (%s)',
+  async (pool) => {
+    const { classic, lazy } = await runInBothModes(
+      {
+        'node_modules/router/package.json': JSON.stringify({
+          name: 'router',
+          type: 'module',
+          sideEffects: false,
+          exports: './index.js',
+        }),
+        'node_modules/router/index.js': /* js */ `
+          export function createRouter() { return 'router' }
+          export function onRouteUpdate() { return 'real' }
+        `,
+        'src/format.ts': `export function format(value: string) { return 'real ' + value }`,
+        'src/mock-router.ts': /* ts */ `
+          import { vi } from 'vitest'
+
+          vi.mock('router', async () => ({
+            ...(await vi.importActual<typeof import('router')>('router')),
+            onRouteUpdate: vi.fn(() => 'mocked'),
+          }))
+          vi.mock('./format', () => ({ format: (value: string) => 'mocked ' + value }))
+        `,
+        'src/render.ts': `import { createRouter } from 'router'\nexport const render = () => createRouter()`,
+        'src/page.ts': /* ts */ `
+          import { onRouteUpdate } from 'router'
+          import { format } from './format'
+          export const page = () => [onRouteUpdate(), format('page')]
+        `,
+        'src/pages.ts': `export * from './page'`,
+        'src/register.ts': /* ts */ `
+          import { onRouteUpdate } from 'router'
+          import { format } from './format'
+          ;(globalThis as any).registered = [onRouteUpdate(), format('register')]
+        `,
+        'src/registry.ts': `import './register'\nexport const readRegistered = () => (globalThis as any).registered`,
+        'basic.test.ts': /* ts */ `
+          import { expect, test } from 'vitest'
+          import { render } from './src/render'
+          import './src/mock-router'
+          import { page } from './src/pages'
+          import { readRegistered } from './src/registry'
+
+          test('mocks', () => {
+            expect(render()).toBe('router')
+            expect(page()).toEqual(['mocked', 'mocked page'])
+            expect(readRegistered()).toEqual(['mocked', 'mocked register'])
+          })
+        `,
+      },
+      { pool },
+    )
+    expect(classic.stderr).toBe('')
+    expect(classic.tests).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "mocks": "passed",
+        },
+      }
+    `)
+    expect(lazy).toEqual(classic)
+  },
+)
+
+test('dynamic imports of a module while a factory of its import runs', async () => {
+  const { classic, lazy } = await runInBothModes({
+    'src/format.ts': `export const format = (value: string) => 'real ' + value`,
+    'src/page.ts': /* ts */ `
+      import { format } from './format'
+      export default 'page'
+      export const title = () => format('title')
+    `,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      vi.mock('./src/format', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return { format: (value: string) => 'mocked ' + value }
+      })
+
+      test('lazy routes', async () => {
+        const load = () => import('./src/page').then((page) => [page.default, page.title()])
+        expect(await Promise.all([load(), load()])).toEqual([
+          ['page', 'mocked title'],
+          ['page', 'mocked title'],
+        ])
+      })
+    `,
+  })
+  expect(classic.stderr).toBe('')
+  expect(classic.tests).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "lazy routes": "passed",
+      },
+    }
+  `)
+  expect(lazy).toEqual(classic)
+})
+
+test('automock, __mocks__, spy: true and vi.unmock in an imported module', async () => {
+  const { classic, lazy } = await runInBothModes(
+    {
+      'setup.ts': /* ts */ `
+        import { vi } from 'vitest'
+        vi.mock('./src/config', () => ({ level: 'setup' }))
+      `,
+      'src/api.ts': `export function fetchUser() { return 'real user' }`,
+      'src/__mocks__/api.ts': `export function fetchUser() { return 'mock user' }`,
+      'src/math.ts': `export function add(a: number, b: number) { return a + b }`,
+      'src/log.ts': `export function log(value: string) { return value }`,
+      'src/config.ts': `export const level = 'real'`,
+      'src/mocks.ts': /* ts */ `
+        import { vi } from 'vitest'
+
+        vi.mock('./api')
+        vi.mock('./math')
+        vi.mock('./log', { spy: true })
+        vi.unmock('./config')
+      `,
+      'src/report.ts': /* ts */ `
+        import { fetchUser } from './api'
+        import { add } from './math'
+        import { log } from './log'
+        import { level } from './config'
+        export const report = () => [fetchUser(), add(1, 2), log('log'), level]
+      `,
+      'basic.test.ts': /* ts */ `
+        import { expect, test } from 'vitest'
+        import './src/mocks'
+        import { report } from './src/report'
+        import { log } from './src/log'
+
+        test('mocks', () => {
+          expect(report()).toEqual(['mock user', undefined, 'log', 'real'])
+          expect(log).toHaveBeenCalledWith('log')
+        })
+      `,
+    },
+    { setupFiles: ['./setup.ts'] },
+  )
+  expect(classic.stderr).toBe('')
+  expect(classic.tests).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "mocks": "passed",
+      },
+    }
+  `)
+  expect(lazy).toEqual(classic)
+})
+
 test('vi.importActual and vi.importMock', async () => {
   const { classic, lazy } = await runInBothModes({
     'src/math.ts': `export function add(a: number, b: number) { return a + b }`,

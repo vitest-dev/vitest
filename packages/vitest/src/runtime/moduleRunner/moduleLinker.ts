@@ -42,7 +42,8 @@ interface LinkRecord {
   lazy: boolean
   // a lazy module that imports modules with side effects
   walk: boolean
-  // a mock factory is in the static graph, the imports run before the module
+  // a mock factory or a module that registers mocks is in the static graph,
+  // the imports run in order before the module
   mocked?: boolean
   dynamicImports?: Map<string, LinkedDependency>
   knownNames?: boolean
@@ -92,6 +93,7 @@ type LinkedMocks = Pick<
   | 'isExternalPath'
   | 'isResolvingMock'
   | 'isWaitingForFactory'
+  | 'isWalkWaitingForFactory'
   | 'mockObject'
   | 'resolveFactory'
   | 'resolveId'
@@ -278,6 +280,12 @@ export class ModuleLinker {
 
     this.propagate(added, 'async')
     for (const record of added) {
+      if (record.module.registersMocks) {
+        record.mocked = true
+      }
+    }
+    this.propagate(added, 'mocked')
+    for (const record of added) {
       record.lazy =
         !record.module.topLevelAwait &&
         !record.module.eager &&
@@ -290,7 +298,7 @@ export class ModuleLinker {
   }
 
   // an importer gets the flag of any of its imports
-  private propagate(records: LinkRecord[], flag: 'async' | 'walk'): void {
+  private propagate(records: LinkRecord[], flag: 'async' | 'walk' | 'mocked'): void {
     const importers = new Map<LinkRecord, LinkRecord[]>()
     for (const record of records) {
       for (const dependency of record.dependencies.values()) {
@@ -593,8 +601,14 @@ export class ModuleLinker {
     run: boolean,
     canWait: boolean,
   ): any {
+    // like a cycle, a factory gets the partial exports of a module that waits for it
     if (!run && state.walked) {
-      return state.exports
+      return canWait &&
+        state.walkPromise &&
+        !isAncestor(state, parent) &&
+        !this.options.mocks?.isWalkWaitingForFactory(state.node.id)
+        ? state.walkPromise
+        : state.exports
     }
     state.parent = parent
     if (run) {
@@ -606,10 +620,14 @@ export class ModuleLinker {
     const include = run
       ? undefined
       : (specifier: string, dependency: LinkedDependency) => this.isWalked(specifier, dependency)
+    const endWalk = () => {
+      state.walking = false
+      state.parent = undefined
+      state.walkPromise = undefined
+    }
     const done = () => {
       if (!run) {
-        state.walking = false
-        state.parent = undefined
+        endWalk()
         return state.exports
       }
       return this.run(state)
@@ -618,8 +636,7 @@ export class ModuleLinker {
       if (run) {
         this.fail(state, error)
       } else {
-        state.walking = false
-        state.parent = undefined
+        endWalk()
       }
       throw error
     }
@@ -636,6 +653,8 @@ export class ModuleLinker {
     if (run) {
       state.promise = promise
       state.node.promise = promise
+    } else {
+      state.walkPromise = promise
     }
     return promise
   }
@@ -668,10 +687,23 @@ export class ModuleLinker {
         return waiting.then(() => this.requestInOrder(state, include, mode, index))
       }
       const value = this.requestDependency(state, specifier, dependency, mode)
+      const next = () => this.requestInOrder(state, include, mode, index + 1)
       if (value instanceof Promise) {
-        return value.then(() => this.requestInOrder(state, include, mode, index + 1))
+        return value.then(() => this.applyPendingMocks(mode)).then(next)
+      }
+      const registering = this.applyPendingMocks(mode)
+      if (registering) {
+        return registering.then(next)
       }
     }
+  }
+
+  // like the module runner, the modules that run after a `vi.mock` call use the mock
+  private applyPendingMocks(mode: RequestMode): Promise<void> | undefined {
+    if (mode === 'static') {
+      return undefined
+    }
+    return this.resolveMocks()?.then(() => this.prepareMocks())
   }
 
   private evaluate(state: LinkState, parent: LinkState | undefined): Record<string, any> {
