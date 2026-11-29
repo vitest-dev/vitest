@@ -51,11 +51,6 @@ export function createMethodsRPC(
 
   // the module graphs of the linkers in this worker
   const linkSessions = new Map<string, LinkSession>()
-  const fsCache = project.vitest.cache._modules
-  const externalStore = {
-    get: (file: string) => fsCache.getLinkExternal(file),
-    set: (file: string, topLevelAwait: boolean) => fsCache.saveLinkExternal(file, topLevelAwait),
-  }
 
   function getEnvironment(environmentName: string): DevEnvironment {
     const environment = project.vite.environments[environmentName]
@@ -194,10 +189,13 @@ export function createMethodsRPC(
         session,
         (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
         getModuleSideEffectsResolver(project.config),
-        project.config.fsModuleCache ? externalStore : undefined,
+        project._transformService.getExternalAnalysisStore(),
         replaced,
         options.original,
       )
+    },
+    async closeModuleGraph(session) {
+      linkSessions.delete(session)
     },
     async prewarmModuleGraph(environmentName, files) {
       const environment = getEnvironment(environmentName)

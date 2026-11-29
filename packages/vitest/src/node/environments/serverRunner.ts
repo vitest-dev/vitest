@@ -1,4 +1,5 @@
 import type { DevEnvironment, ViteDevServer } from 'vite'
+import type { ModuleLinker } from '../../runtime/moduleRunner/moduleLinker'
 import type { FetchCachedFileSystemResult, VitestFetchResult } from '../../types/general'
 import type { ResolvedConfig } from '../types/config'
 import type { ModuleTransformService } from './transformService'
@@ -8,14 +9,21 @@ import { ModuleRunner } from 'vite/module-runner'
 import { VitestModuleEvaluator } from '#module-evaluator'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
 import { splitSourceMap, withInlineSourceMap } from '../../utils/moduleSourceMap'
+import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
+import { acknowledgeResponses, createLinkSession, fetchLinkedModuleGraph } from './linkedGraph'
+import { getModuleSideEffectsResolver } from './moduleSideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 
 export class ServerModuleRunner extends ModuleRunner {
+  private linker: Promise<ModuleLinker> | undefined
+  private vitestEvaluator: VitestModuleEvaluator
+
   constructor(
     private environment: DevEnvironment,
-    transformService: ModuleTransformService,
+    private transformService: ModuleTransformService,
     private config: ResolvedConfig,
   ) {
+    const evaluator = new VitestModuleEvaluator()
     super(
       {
         hmr: false,
@@ -48,19 +56,54 @@ export class ServerModuleRunner extends ModuleRunner {
           },
         },
       },
-      new VitestModuleEvaluator(),
+      evaluator,
     )
+    this.vitestEvaluator = evaluator
   }
 
   async import(rawId: string): Promise<any> {
     const resolved = await this.environment.pluginContainer.resolveId(rawId, this.config.root)
-    if (!resolved) {
-      return super.import(rawId)
-    }
     // Vite will make "@vitest/coverage-v8" into "@vitest/coverage-v8.js" url
     // instead of using an actual file path-like URL, so we resolve it here first
-    const url = normalizeResolvedIdToUrl(this.environment, resolved.id)
+    const url = resolved ? normalizeResolvedIdToUrl(this.environment, resolved.id) : rawId
+    if (isLinkedDevEnvironment(this.environment)) {
+      const linker = await (this.linker ??= this.createLinker())
+      return linker.import(url)
+    }
     return super.import(url)
+  }
+
+  private async createLinker(): Promise<ModuleLinker> {
+    const [{ ModuleLinker }, { createNodeImportMeta }] = await Promise.all([
+      import('../../runtime/moduleRunner/moduleLinker'),
+      import('../../runtime/moduleRunner/moduleRunner'),
+    ])
+    const environment = this.environment
+    const session = createLinkSession()
+    const resolveSideEffects = getModuleSideEffectsResolver(this.config)
+    const externalStore = this.transformService.getExternalAnalysisStore()
+    const fetch = (url: string, importer: string | undefined) =>
+      this.transformService.fetch(url, importer, environment, false)
+    return new ModuleLinker({
+      evaluator: this.vitestEvaluator,
+      evaluatedModules: this.evaluatedModules,
+      createImportMeta: createNodeImportMeta,
+      fetchModuleGraph: (url, importer, request) => {
+        acknowledgeResponses(session, request.acks)
+        return fetchLinkedModuleGraph(
+          environment,
+          url,
+          importer,
+          session,
+          fetch,
+          resolveSideEffects,
+          externalStore,
+          undefined,
+          request.original,
+        )
+      },
+      inlineSourceMap: () => this.config.inspector.openInMainProcess === true,
+    })
   }
 }
 

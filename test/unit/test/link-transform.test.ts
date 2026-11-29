@@ -27,10 +27,15 @@ const cases: Record<string, string> = {
   switch: `import { a } from './x'\nswitch (a) { case 1: a; }`,
 }
 
-describe('the code is the same as the output of Vite', () => {
+// the linker evaluates the static imports before the module, so they have no `await`
+function withoutImportAwaits(code: string): string {
+  return code.replace(/(const __vite_ssr_import_\d+__ = )await /g, '$1')
+}
+
+describe('the code is the same as the output of Vite without the import await', () => {
   test.for(Object.entries(cases))('%s', async ([, code]) => {
     const vite = await moduleRunnerTransform(code, null, '/src/m.ts', code)
-    expect(linkTransform(code, null, '/src/m.ts').code).toBe(vite!.code)
+    expect(linkTransform(code, null, '/src/m.ts').code).toBe(withoutImportAwaits(vite!.code))
   })
 })
 
@@ -38,11 +43,9 @@ function analyze(code: string) {
   return linkTransform(code, null, '/src/m.ts').analysis
 }
 
-test('the analysis lists imports, exports and await offsets', () => {
+test('the analysis lists imports and exports', () => {
   const code = `import { a } from './a'\nexport * from './b'\nexport { c } from './c'\nexport const d = a`
-  const { code: transformed } = linkTransform(code, null, '/src/m.ts')
-  const analysis = analyze(code)
-  expect(analysis).toMatchInlineSnapshot(`
+  expect(analyze(code)).toMatchInlineSnapshot(`
     {
       "exports": {
         "names": [
@@ -53,11 +56,6 @@ test('the analysis lists imports, exports and await offsets', () => {
           "./b",
         ],
       },
-      "importAwaits": [
-        186,
-        275,
-        387,
-      ],
       "importedNames": {
         "./a": [
           "a",
@@ -77,11 +75,6 @@ test('the analysis lists imports, exports and await offsets', () => {
       "topLevelAwait": false,
     }
   `)
-  expect(analysis.importAwaits.map((offset) => transformed.slice(offset, offset + 5))).toEqual([
-    'await',
-    'await',
-    'await',
-  ])
 })
 
 test('top-level await is found outside of functions only', () => {
@@ -170,7 +163,7 @@ test('the source map is the same as the map of Vite', async () => {
   const inMap = JSON.parse(JSON.stringify(plugin.map))
   const vite = await moduleRunnerTransform(plugin.code, inMap, '/src/m.test.ts', source)
   const linked = linkTransform(plugin.code, inMap, '/src/m.test.ts')
-  expect(linked.code).toBe(vite!.code)
+  expect(linked.code).toBe(withoutImportAwaits(vite!.code))
   const viteMap = new DecodedMap(JSON.parse(JSON.stringify(vite!.map)), '/src/m.test.ts')
   const linkedMap = new DecodedMap(JSON.parse(JSON.stringify(linked.map)), '/src/m.test.ts')
   const helperCall = linked.code.split('\n').findIndex((line) => line.includes('helper)('))

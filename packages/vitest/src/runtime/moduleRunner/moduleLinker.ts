@@ -1,5 +1,5 @@
 import type { MockedModule } from '@vitest/mocker'
-import type { EvaluatedModuleNode, ModuleRunnerContext } from 'vite/module-runner'
+import type { EvaluatedModuleNode, EvaluatedModules, ModuleRunnerContext } from 'vite/module-runner'
 import type { ResolveFunctionResult, VitestFetchResult } from '../../types/general'
 import type {
   LinkedDependency,
@@ -11,11 +11,9 @@ import type {
   LinkedProvider,
   LinkRequest,
 } from '../../types/linker'
-import type { WorkerGlobalState } from '../../types/worker'
-import type { LinkedMockLoader } from './linkedMocker'
+import type { VitestLinkedMocker } from './linkedMocker'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
-import type { VitestMockerOptions } from './moduleMocker'
-import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
+import type { CreateImportMeta } from './moduleRunner'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
@@ -28,14 +26,10 @@ import {
   ssrImportMetaKey,
   ssrModuleExportsKey,
 } from 'vite/module-runner'
-import { removeImportAwaits } from '../../utils/importAwaits'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
-import { splitSourceMap } from '../../utils/moduleSourceMap'
-import { BareModuleMocker, normalizeModuleId } from './bareModuleMocker'
-import { getCachedVitestImport } from './cachedResolver'
-import { VitestLinkedMocker } from './linkedMocker'
+import { splitSourceMap, withInlineSourceMap } from '../../utils/moduleSourceMap'
+import { normalizeModuleId } from './bareModuleMocker'
 import { isPrimitive } from './moduleEvaluator'
-import { VitestModuleRunner } from './moduleRunner'
 import { toModuleNotFoundError } from './utils'
 
 interface LinkRecord {
@@ -59,6 +53,8 @@ interface LinkRecord {
 interface LinkState {
   record: LinkRecord
   node: EvaluatedModuleNode
+  // the evaluator of the runner that requested the module first
+  evaluator: LinkedEvaluator
   exports: Record<string, any>
   status: 'linked' | 'evaluating' | 'evaluated' | 'failed'
   error?: unknown
@@ -71,7 +67,7 @@ interface LinkState {
   parent?: LinkState
 }
 
-type FetchModuleGraph = (
+export type FetchModuleGraph = (
   url: string,
   importer: string | undefined,
   options: LinkRequest,
@@ -82,13 +78,45 @@ type FetchModuleGraph = (
 // `dynamic`: `import()`, `root`: an evaluated module for `runner.import()`
 type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
 
+type LinkedEvaluator = Pick<VitestModuleEvaluator, 'runLinkedModule' | 'runInlinedModule'>
+
+type LinkedMocks = Pick<
+  VitestLinkedMocker,
+  | 'addFactoryWaiter'
+  | 'findMock'
+  | 'findMockRedirect'
+  | 'getMockExports'
+  | 'getMockPath'
+  | 'getRegisteredMocks'
+  | 'hasRegisteredMocks'
+  | 'isExternalPath'
+  | 'isResolvingMock'
+  | 'isWaitingForFactory'
+  | 'mockObject'
+  | 'resolveFactory'
+  | 'resolveId'
+  | 'resolvePendingMocks'
+>
+
 interface ModuleLinkerOptions {
-  evaluator: VitestModuleEvaluator
-  evaluatedModules: VitestModuleRunnerOptions['evaluatedModules']
+  // runs the modules of runners that give no evaluator, and loads the externals
+  evaluator: LinkedEvaluator &
+    Pick<
+      VitestModuleEvaluator,
+      'requireExternalModule' | 'runExternalModule' | 'canRequireExternalModule'
+    >
+  evaluatedModules: EvaluatedModules
   createImportMeta: CreateImportMeta
-  getWorkerState: () => WorkerGlobalState
   fetchModuleGraph: FetchModuleGraph
-  mocker: VitestLinkedMocker
+  closeModuleGraph?: (session: string) => void
+  inlineSourceMap?: () => boolean
+  mocks?: LinkedMocks
+  getVitestExternal?: (id: string) => LinkedExternal | null
+  // the modules that are loading, and the modules that the current test file uses
+  tracking?: {
+    resolvingModules: () => Set<string>
+    dependencies: () => Set<string> | undefined
+  }
   getResolvedId?: (id: string, importer?: string) => ResolveFunctionResult | null | undefined
 }
 
@@ -96,7 +124,11 @@ const { readFileSync } = fs
 const placeholders = new WeakSet<() => unknown>()
 const WASM_RE = /\.wasm(?:$|\?)/
 
-class ModuleLinker implements LinkedMockLoader {
+/**
+ * Loads the static import graph of a module in one request and evaluates it
+ * synchronously, a module without side effects runs when its exports are read.
+ */
+export class ModuleLinker {
   private records = new Map<string, LinkRecord>()
   private files = new Map<string, LinkRecord>()
   private links = new Map<string, LinkedDependency>()
@@ -119,12 +151,17 @@ class ModuleLinker implements LinkedMockLoader {
 
   constructor(private options: ModuleLinkerOptions) {}
 
-  async import(url: string): Promise<any> {
+  // the modules that run for the first time get the evaluator of the runner
+  async import(url: string, evaluator: LinkedEvaluator = this.options.evaluator): Promise<any> {
     await this.resolveMocks()
     const root = await this.link(url, undefined)
     await this.prepareMocks()
     await this.waitForExternals()
-    return this.requestDependency(undefined, url, root, 'root')
+    return this.requestDependency(undefined, url, root, 'root', evaluator)
+  }
+
+  close(): void {
+    this.options.closeModuleGraph?.(this.session)
   }
 
   private async link(
@@ -132,7 +169,7 @@ class ModuleLinker implements LinkedMockLoader {
     importer: string | undefined,
     original = false,
   ): Promise<LinkedDependency> {
-    const vitest = getCachedVitestImport(url, this.options.getWorkerState)
+    const vitest = this.options.getVitestExternal?.(url)
     if (vitest) {
       return vitest
     }
@@ -149,7 +186,7 @@ class ModuleLinker implements LinkedMockLoader {
       return linked
     }
     // like the module runner, a module that a factory or a `__mocks__` file replaces is not fetched
-    const mock = original ? undefined : this.options.mocker.findMock(normalizeModuleId(url), url)
+    const mock = original ? undefined : this.options.mocks?.findMock(normalizeModuleId(url), url)
     if (mock?.type === 'manual' || mock?.type === 'redirect') {
       const dependency: LinkedMockedModule = { mocked: mock.id, url }
       this.addReplaced(dependency, importer ?? url)
@@ -172,8 +209,8 @@ class ModuleLinker implements LinkedMockLoader {
     key: string,
     original: boolean,
   ): Promise<LinkedDependency> {
-    const resolvingModules = this.options.getWorkerState().resolvingModules
-    resolvingModules.add(url)
+    const resolvingModules = this.options.tracking?.resolvingModules()
+    resolvingModules?.add(url)
     try {
       const graph = await this.options.fetchModuleGraph(url, importer, {
         session: this.session,
@@ -190,7 +227,7 @@ class ModuleLinker implements LinkedMockLoader {
     } catch (error) {
       throw toModuleNotFoundError(error, url, importer)
     } finally {
-      resolvingModules.delete(url)
+      resolvingModules?.delete(url)
     }
   }
 
@@ -207,7 +244,7 @@ class ModuleLinker implements LinkedMockLoader {
         dependencies: new Map(module.imports),
         async:
           module.topLevelAwait ||
-          module.imports.some(([, dependency]) => hasAsyncExternal(dependency)),
+          module.imports.some(([, dependency]) => this.hasAsyncExternal(dependency)),
         lazy: false,
         walk: false,
       }
@@ -343,7 +380,7 @@ class ModuleLinker implements LinkedMockLoader {
     return (record.names = Array.from(names))
   }
 
-  private getState(record: LinkRecord): LinkState {
+  private getState(record: LinkRecord, evaluator: LinkedEvaluator): LinkState {
     const id = record.module.id
     const current = this.states.get(id)
     // `vi.resetModules` and the module invalidation remove the exports of the node
@@ -360,7 +397,7 @@ class ModuleLinker implements LinkedMockLoader {
     node.exports = exports
     node.evaluated = false
     node.promise = undefined
-    const state: LinkState = { record, node, exports, status: 'linked', walked: false }
+    const state: LinkState = { record, node, evaluator, exports, status: 'linked', walked: false }
     if (record.lazy) {
       this.definePlaceholders(state)
     }
@@ -406,19 +443,20 @@ class ModuleLinker implements LinkedMockLoader {
   private request(
     id: string,
     importer: LinkState | undefined,
-    eager = false,
-    canWait = false,
+    eager: boolean,
+    canWait: boolean,
+    evaluator: LinkedEvaluator | undefined,
   ): any {
     const record = this.records.get(id)
     if (!record) {
       throw new Error(`[vitest] Module "${id}" is not in the linked module graph.`)
     }
-    const state = this.getState(record)
+    const state = this.getState(record, importer?.evaluator ?? evaluator ?? this.options.evaluator)
     if (importer) {
       state.node.importers.add(importer.node.id)
       importer.node.imports.add(state.node.id)
     }
-    this.options.getWorkerState().dependencies?.add(state.node.id)
+    this.options.tracking?.dependencies()?.add(state.node.id)
 
     switch (state.status) {
       case 'evaluated':
@@ -430,7 +468,7 @@ class ModuleLinker implements LinkedMockLoader {
         return canWait &&
           state.promise &&
           !isAncestor(state, importer) &&
-          !this.options.mocker.isWaitingForFactory(state.node)
+          !this.options.mocks?.isWaitingForFactory(state.node)
           ? state.promise
           : state.exports
     }
@@ -644,11 +682,7 @@ class ModuleLinker implements LinkedMockLoader {
 
   private run(state: LinkState): Record<string, any> {
     try {
-      this.options.evaluator.runLinkedModule(
-        this.createContext(state),
-        this.getCode(state),
-        state.node,
-      )
+      state.evaluator.runLinkedModule(this.createContext(state), this.getCode(state), state.node)
     } catch (error) {
       this.fail(state, error)
       throw error
@@ -691,30 +725,29 @@ class ModuleLinker implements LinkedMockLoader {
     const context = this.createContext(state)
     const code = this.getCode(state)
     if (state.record.module.topLevelAwait) {
-      return this.options.evaluator.runInlinedModule(context, code, state.node)
+      return state.evaluator.runInlinedModule(context, code, state.node)
     }
-    this.options.evaluator.runLinkedModule(context, code, state.node)
+    state.evaluator.runLinkedModule(context, code, state.node)
   }
 
   // a lazy module that never runs is never read
   private getCode(state: LinkState): string {
     const record = state.record
     if (!record.source) {
-      const { code, sourceMap, tmp, importAwaits = [] } = record.module
+      const { code, sourceMap, tmp } = record.module
       if (code != null) {
         record.source = { code, sourceMap }
       } else if (tmp != null) {
-        const content = splitSourceMap(readFileSync(tmp, 'utf-8'))
-        record.source = {
-          code: removeImportAwaits(content.code, importAwaits),
-          sourceMap: content.sourceMap,
-        }
+        record.source = splitSourceMap(readFileSync(tmp, 'utf-8'))
       } else {
         throw new Error(`[vitest] The code of "${record.module.id}" was not sent to the worker.`)
       }
     }
     state.node.meta ??= toFetchResult(record.module, record.source)
-    return record.source.code
+    // a debugger reads the source map from the code
+    return this.options.inlineSourceMap?.()
+      ? withInlineSourceMap(record.source).code
+      : record.source.code
   }
 
   private finish(state: LinkState): void {
@@ -790,12 +823,13 @@ class ModuleLinker implements LinkedMockLoader {
     specifier: string,
     dependency: LinkedDependency,
     mode: RequestMode,
+    evaluator?: LinkedEvaluator,
   ): any {
     const mock = this.findMock(dependency, specifier)
     if (mock && !this.usesOriginal(mock)) {
       return this.requestMock(mock, dependency, importer, mode)
     }
-    return this.requestOriginal(importer, dependency, mode)
+    return this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator)
   }
 
   private requestOriginal(
@@ -803,21 +837,22 @@ class ModuleLinker implements LinkedMockLoader {
     dependency: LinkedDependency,
     mode: RequestMode,
     eager = mode === 'root',
+    evaluator?: LinkedEvaluator,
   ): any {
     if (typeof dependency === 'string') {
-      return this.request(dependency, importer, eager, mode !== 'static')
+      return this.request(dependency, importer, eager, mode !== 'static', evaluator)
     }
     if ('mocked' in dependency) {
       const original = this.originals.get(dependency.mocked)
       if (original !== undefined) {
-        return this.requestOriginal(importer, original, mode, eager)
+        return this.requestOriginal(importer, original, mode, eager, evaluator)
       }
       if (mode === 'static') {
         throw this.createReplacedError(dependency.url, importer)
       }
       const replaced = this.replaced.get(dependency.mocked)
       return this.linkOriginal(dependency, replaced?.importer).then((linked) =>
-        this.requestOriginal(importer, linked, mode, eager),
+        this.requestOriginal(importer, linked, mode, eager, evaluator),
       )
     }
     if (mode === 'dynamic' || mode === 'root') {
@@ -840,7 +875,9 @@ class ModuleLinker implements LinkedMockLoader {
     const providers = dependency.providers
     const externals = providers ? Object.values(providers) : [dependency]
     const pending = externals
-      .filter((external) => isAsyncExternal(external) && !this.externals.has(external.externalize))
+      .filter(
+        (external) => this.isAsyncExternal(external) && !this.externals.has(external.externalize),
+      )
       .map((external) =>
         this.importExternal({ externalize: external.externalize, type: 'module' }, importer),
       )
@@ -850,19 +887,46 @@ class ModuleLinker implements LinkedMockLoader {
     return Promise.all(pending).then(() => this.loadDependency(dependency, importer))
   }
 
-  private resolveMocks(): Promise<void> | undefined {
-    const mocker = this.options.mocker
-    if (BareModuleMocker.pendingIds.length || mocker.registeringMocks) {
-      return mocker.resolveMocks()
+  // `require` cannot load these externals, the importer waits for `import()`
+  private isAsyncExternal(external: LinkedExternal | LinkedProvider): boolean {
+    if (
+      external.topLevelAwait ||
+      WASM_RE.test(external.externalize) ||
+      external.externalize.startsWith('data:') ||
+      ('type' in external && external.type === 'network')
+    ) {
+      return true
     }
+    return !this.options.evaluator.canRequireExternalModule(external.externalize)
+  }
+
+  private hasAsyncExternal(dependency: LinkedDependency): boolean {
+    if (typeof dependency !== 'object' || !('externalize' in dependency)) {
+      return false
+    }
+    return dependency.providers
+      ? Object.values(dependency.providers).some((provider) => this.isAsyncExternal(provider))
+      : this.isAsyncExternal(dependency)
+  }
+
+  private resolveMocks(): Promise<void> | undefined {
+    return this.options.mocks?.resolvePendingMocks()
+  }
+
+  // only a runner with a mocker finds mocks
+  private get mocks(): LinkedMocks {
+    if (!this.options.mocks) {
+      throw new Error('[vitest] This module runner does not support mocks.')
+    }
+    return this.options.mocks
   }
 
   private findMock(dependency: LinkedDependency, specifier: string): MockedModule | undefined {
-    const mocker = this.options.mocker
-    if (!mocker.hasRegisteredMocks()) {
+    const mocks = this.options.mocks
+    if (!mocks?.hasRegisteredMocks()) {
       return undefined
     }
-    return mocker.findMock(...this.getMockKeys(dependency, specifier))
+    return mocks.findMock(...this.getMockKeys(dependency, specifier))
   }
 
   // the id and the url of the dependency in the mock registry
@@ -886,7 +950,7 @@ class ModuleLinker implements LinkedMockLoader {
     if (mock.type === 'automock' || mock.type === 'autospy') {
       return false
     }
-    const mocker = this.options.mocker
+    const mocker = this.mocks
     if (mocker.isResolvingMock(mocker.getMockPath(mock.id))) {
       return true
     }
@@ -907,7 +971,7 @@ class ModuleLinker implements LinkedMockLoader {
     mode: RequestMode,
   ): any {
     if (mock.type === 'manual') {
-      const mocker = this.options.mocker
+      const mocker = this.mocks
       const exports = mocker.resolveFactory(mock)
       if (exports instanceof Promise) {
         if (mode === 'static') {
@@ -943,7 +1007,7 @@ class ModuleLinker implements LinkedMockLoader {
     importer: LinkState | undefined,
     mode: RequestMode,
   ): any {
-    const mocker = this.options.mocker
+    const mocker = this.mocks
     const node = this.options.evaluatedModules.ensureModule(
       mocker.getMockPath(mock.id),
       mocker.getMockPath(mock.url),
@@ -1003,8 +1067,8 @@ class ModuleLinker implements LinkedMockLoader {
     if (this.replaced.size) {
       await this.linkOriginals()
     }
-    const mocker = this.options.mocker
-    if (!mocker.hasRegisteredMocks()) {
+    const mocker = this.options.mocks
+    if (!mocker?.hasRegisteredMocks()) {
       return
     }
     const mocks = mocker.getRegisteredMocks()
@@ -1118,7 +1182,7 @@ class ModuleLinker implements LinkedMockLoader {
 
   private async linkMocked(rawId: string, importer: string): Promise<LinkedDependency> {
     await this.resolveMocks()
-    const { url } = await this.options.mocker.resolveId(rawId, importer)
+    const { url } = await this.mocks.resolveId(rawId, importer)
     const dependency = await this.link(url, importer, true)
     await this.prepareMocks()
     await this.waitForExternals()
@@ -1127,7 +1191,7 @@ class ModuleLinker implements LinkedMockLoader {
 
   // like `vi.importMock`, a module without a registered mock gets its `__mocks__` file or a new automock
   private loadMock(rawId: string, dependency: LinkedDependency, mode: RequestMode): any {
-    const mocker = this.options.mocker
+    const mocker = this.mocks
     let mock = this.findMock(dependency, rawId)
     if (!mock) {
       const record = typeof dependency === 'string' ? this.records.get(dependency) : undefined
@@ -1161,7 +1225,7 @@ class ModuleLinker implements LinkedMockLoader {
     api: string,
     asyncApi: string,
   ): LinkedDependency {
-    const vitest = getCachedVitestImport(rawId, this.options.getWorkerState)
+    const vitest = this.options.getVitestExternal?.(rawId)
     if (vitest) {
       return vitest
     }
@@ -1252,7 +1316,7 @@ class ModuleLinker implements LinkedMockLoader {
     if (cached !== undefined) {
       return cached
     }
-    const vitest = getCachedVitestImport(externalize, this.options.getWorkerState)
+    const vitest = this.options.getVitestExternal?.(externalize)
     const namespace = this.options.evaluator.requireExternalModule(
       vitest?.externalize ?? externalize,
     )
@@ -1296,7 +1360,7 @@ class ModuleLinker implements LinkedMockLoader {
     if (cached !== undefined) {
       return cached
     }
-    const vitest = getCachedVitestImport(dependency.externalize, this.options.getWorkerState)
+    const vitest = this.options.getVitestExternal?.(dependency.externalize)
     const loading = this.options.evaluator.runExternalModule(
       vitest?.externalize ?? dependency.externalize,
     )
@@ -1331,19 +1395,6 @@ function isAncestor(state: LinkState, importer: LinkState | undefined): boolean 
     }
   }
   return false
-}
-
-function isAsyncExternal(external: LinkedExternal | LinkedProvider): boolean {
-  return !!external.topLevelAwait || WASM_RE.test(external.externalize)
-}
-
-function hasAsyncExternal(dependency: LinkedDependency): boolean {
-  if (typeof dependency !== 'object' || !('externalize' in dependency)) {
-    return false
-  }
-  return dependency.providers
-    ? Object.values(dependency.providers).some(isAsyncExternal)
-    : isAsyncExternal(dependency)
 }
 
 function isMockedDependency(
@@ -1406,52 +1457,5 @@ function toFetchResult(
     invalidate: false,
     sourceMap: source.sourceMap,
     moduleType: module.moduleType,
-  }
-}
-
-export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
-  createImportMeta: CreateImportMeta
-  fetchModuleGraph: FetchModuleGraph
-}
-
-/**
- * Loads the static import graph of a module in one request and evaluates it
- * synchronously, a module without side effects runs when its exports are read.
- */
-export class VitestLinkedModuleRunner extends VitestModuleRunner {
-  private linker: ModuleLinker
-
-  constructor(options: VitestLinkedModuleRunnerOptions) {
-    super(options)
-    const mocker = this.mocker
-    if (!(mocker instanceof VitestLinkedMocker)) {
-      throw new TypeError('[vitest] "experimental.lazyImports" does not support a custom mocker.')
-    }
-    this.linker = new ModuleLinker({
-      evaluator: options.evaluator,
-      evaluatedModules: options.evaluatedModules,
-      createImportMeta: options.createImportMeta,
-      getWorkerState: options.getWorkerState,
-      fetchModuleGraph: options.fetchModuleGraph,
-      mocker,
-      getResolvedId: options.transport.getResolvedId,
-    })
-    mocker.loader = this.linker
-  }
-
-  protected override createMocker(options: VitestMockerOptions): VitestLinkedMocker {
-    return new VitestLinkedMocker(this, options)
-  }
-
-  public override async import(rawId: string, options?: { invalidate?: boolean }): Promise<any> {
-    const resolved = await this.vitestOptions.transport.resolveId(rawId)
-    const url = resolved ? resolved.url : rawId
-    if (options?.invalidate) {
-      const module = this.evaluatedModules.getModuleByUrl(url)
-      if (module?.evaluated) {
-        this.evaluatedModules.invalidateModule(module)
-      }
-    }
-    return this.linker.import(url)
   }
 }

@@ -22,6 +22,7 @@ import type {
 } from '../cache/fsModuleCache'
 import type { VitestResolver } from '../resolver'
 import type { ResolvedConfig } from '../types/config'
+import type { ExternalAnalysisStore } from './externalAnalysis'
 import { hash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -30,7 +31,7 @@ import { join } from 'pathe'
 import c from 'tinyrainbow'
 import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
-import { isLinkedEnvironment } from '../plugins/runnerTransform'
+import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
 import { linkTransform } from './linkTransform'
@@ -62,6 +63,17 @@ export class ModuleTransformService {
   ) {
     this.fsCacheEnabled = config.fsModuleCache === true
     this.detectModuleType = config.injectCjsGlobals === false
+  }
+
+  // the top-level `await` checks of external modules are stored in the module cache
+  getExternalAnalysisStore(): ExternalAnalysisStore | undefined {
+    if (!this.fsCacheEnabled) {
+      return undefined
+    }
+    return {
+      get: (file) => this.fsCache.getLinkExternal(file),
+      set: (file, topLevelAwait) => this.fsCache.saveLinkExternal(file, topLevelAwait),
+    }
   }
 
   async fetch(
@@ -490,14 +502,7 @@ export class ModuleTransformService {
       inlineSourceMap: false,
     }).catch(handleRollupError)
 
-    if (
-      'code' in moduleRunnerModule &&
-      isLinkedEnvironment(
-        environment.name,
-        this.config.experimental.lazyImports,
-        this.config.browser.enabled,
-      )
-    ) {
+    if ('code' in moduleRunnerModule && isLinkedDevEnvironment(environment)) {
       try {
         linkModule(moduleGraphModule, moduleRunnerModule)
       } catch (error) {

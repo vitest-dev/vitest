@@ -41,12 +41,13 @@ function toRequirePath(id: string): string {
   return fileURLToPath(import.meta.resolve(id))
 }
 
-function createCommonJsNamespace(value: unknown): Record<string, unknown> {
+// https://nodejs.org/api/esm.html#commonjs-namespaces
+function createCommonJsNamespace(value: unknown, builtin: boolean): Record<string, unknown> {
   const namespace: Record<string, unknown> = Object.create(null)
   Object.defineProperty(namespace, Symbol.toStringTag, { value: 'Module' })
   if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
     for (const key of Object.keys(value)) {
-      if (key !== 'default') {
+      if (key !== 'default' && key !== 'module.exports') {
         Object.defineProperty(namespace, key, {
           enumerable: true,
           configurable: true,
@@ -56,7 +57,7 @@ function createCommonJsNamespace(value: unknown): Record<string, unknown> {
     }
   }
   namespace.default = value
-  if (hasModuleExportsName) {
+  if (hasModuleExportsName && !builtin) {
     namespace['module.exports'] = value
   }
   return namespace
@@ -211,14 +212,34 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       return this.stubs[id]
     }
     const file = this.convertIdToImportUrl(id)
-    if (isBuiltin(id)) {
-      return this.interopExternalModule(file, createCommonJsNamespace(process.getBuiltinModule(id)))
+    let required: unknown
+    if (this.vm) {
+      required = this.vm.externalModulesExecutor.require(isBuiltin(id) ? id : toRequirePath(id))
+    } else if (isBuiltin(id)) {
+      required = process.getBuiltinModule(id)
+    } else {
+      required = nodeRequire(toRequirePath(id))
     }
-    const required = nodeRequire(toRequirePath(id))
     const namespace = types.isModuleNamespaceObject(required)
       ? required
-      : createCommonJsNamespace(required)
+      : createCommonJsNamespace(required, isBuiltin(id))
     return this.interopExternalModule(file, namespace)
+  }
+
+  /**
+   * `requireExternalModule` can load the module.
+   * @internal
+   */
+  canRequireExternalModule(id: string): boolean {
+    if (!this.vm || id in this.stubs || isBuiltin(id)) {
+      return true
+    }
+    try {
+      return this.vm.externalModulesExecutor.canRequire(toRequirePath(id))
+    } catch {
+      // `import()` reports the error
+      return false
+    }
   }
 
   private interopExternalModule(file: string, namespace: any): any {

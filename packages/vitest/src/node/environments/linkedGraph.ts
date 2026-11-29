@@ -13,7 +13,6 @@ import type { ReplacedModules } from './staticMocks'
 import { readFileSync } from 'node:fs'
 import { normalize } from 'pathe'
 import { distDir } from '../../paths'
-import { removeImportAwaits } from '../../utils/importAwaits'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { findExternalProviders, hasTopLevelAwait } from './externalAnalysis'
@@ -178,10 +177,7 @@ export async function fetchLinkedModuleGraph(
     )
     // like `fetchWarmModules`, the worker reads the code from disk if it is there
     const tmp = transformResult?.__vitestTmp
-    const source =
-      typeof tmp === 'string'
-        ? { tmp, importAwaits: analysis.importAwaits }
-        : { code: removeImportAwaits(code, analysis.importAwaits), sourceMap }
+    const source = typeof tmp === 'string' ? { tmp } : { code, sourceMap }
     modules.push({
       id: result.id,
       url: result.url,

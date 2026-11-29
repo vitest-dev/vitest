@@ -1,4 +1,4 @@
-import type { UserConfig, Plugin as VitePlugin } from 'vite'
+import type { DevEnvironment, UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
 import { resolveOptimizerConfig } from './utils'
 
@@ -10,6 +10,16 @@ export function isLinkedEnvironment(
   browserEnabled: boolean,
 ): boolean {
   return !!lazyImports && name !== '__vitest_vm__' && !(name === 'client' && browserEnabled)
+}
+
+// the test config of the server decides it, a project server can use the transform service of the root
+export function isLinkedDevEnvironment(environment: DevEnvironment): boolean {
+  const test = environment.config.test
+  return isLinkedEnvironment(
+    environment.name,
+    test?.experimental?.lazyImports,
+    !!test?.browser?.enabled,
+  )
 }
 
 export function ModuleRunnerTransform(): VitePlugin {

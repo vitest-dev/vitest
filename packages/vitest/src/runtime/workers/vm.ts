@@ -47,6 +47,7 @@ export async function runVmTests(
     rpc,
     traces,
     true,
+    ctx.config.experimental.lazyImports,
   )
   state.environment = environment
   loader?.evaluatedModules.idToModuleMap.forEach((_, id) => state.dependencies?.add(id))

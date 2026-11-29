@@ -1,7 +1,7 @@
 // #region internal
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import { VitestModuleEvaluator } from '../runtime/moduleRunner/moduleEvaluator'
-import { VitestModuleRunner } from '../runtime/moduleRunner/moduleRunner'
+import { createNodeImportMeta, VitestModuleRunner } from '../runtime/moduleRunner/moduleRunner'
 import {
   startVitestModuleRunner,
   VITEST_VM_CONTEXT_SYMBOL,
@@ -34,11 +34,13 @@ export const __INTERNAL: {
   startVitestModuleRunner: typeof startVitestModuleRunner
   VITEST_VM_CONTEXT_SYMBOL: typeof VITEST_VM_CONTEXT_SYMBOL
   getWorkerState: typeof getWorkerState
+  createNodeImportMeta: typeof createNodeImportMeta
 } = {
   VitestModuleEvaluator,
   VitestModuleRunner,
   startVitestModuleRunner,
   VITEST_VM_CONTEXT_SYMBOL,
   getWorkerState,
+  createNodeImportMeta,
 } as any
 // #endregion

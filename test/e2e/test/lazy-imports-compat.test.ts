@@ -82,22 +82,25 @@ test('export * keeps the first name and leaves out default', async () => {
   expect(lazy).toEqual(classic)
 })
 
-test('packages from node_modules and builtins', async () => {
-  const { classic, lazy } = await runInBothModes({
-    'node_modules/cjs-dep/package.json': JSON.stringify({ name: 'cjs-dep', main: 'index.js' }),
-    'node_modules/cjs-dep/index.js': `module.exports = { named: 'named', fn: () => 'fn' }`,
-    'node_modules/cjs-esmodule/package.json': JSON.stringify({
-      name: 'cjs-esmodule',
-      main: 'index.js',
-    }),
-    'node_modules/cjs-esmodule/index.js': `Object.defineProperty(exports, '__esModule', { value: true })\nexports.default = 'esm-default'\nexports.other = 'other'`,
-    'node_modules/esm-dep/package.json': JSON.stringify({
-      name: 'esm-dep',
-      type: 'module',
-      exports: './index.js',
-    }),
-    'node_modules/esm-dep/index.js': `export const value = 'esm'\nexport default 'esm-default'`,
-    'basic.test.ts': /* ts */ `
+test.for(['threads', 'vmThreads'] as const)(
+  'packages from node_modules and builtins (%s)',
+  async (pool) => {
+    const { classic, lazy } = await runInBothModes(
+      {
+        'node_modules/cjs-dep/package.json': JSON.stringify({ name: 'cjs-dep', main: 'index.js' }),
+        'node_modules/cjs-dep/index.js': `module.exports = { named: 'named', fn: () => 'fn' }`,
+        'node_modules/cjs-esmodule/package.json': JSON.stringify({
+          name: 'cjs-esmodule',
+          main: 'index.js',
+        }),
+        'node_modules/cjs-esmodule/index.js': `Object.defineProperty(exports, '__esModule', { value: true })\nexports.default = 'esm-default'\nexports.other = 'other'`,
+        'node_modules/esm-dep/package.json': JSON.stringify({
+          name: 'esm-dep',
+          type: 'module',
+          exports: './index.js',
+        }),
+        'node_modules/esm-dep/index.js': `export const value = 'esm'\nexport default 'esm-default'`,
+        'basic.test.ts': /* ts */ `
       import { expect, test } from 'vitest'
       import cjs, { named } from 'cjs-dep'
       import esModule, { other } from 'cjs-esmodule'
@@ -120,41 +123,45 @@ test('packages from node_modules and builtins', async () => {
         expect(dynamic.named).toBe('named')
       })
     `,
-  })
-  expect(classic.stderr).toBe('')
-  expect(lazy).toEqual(classic)
-})
+      },
+      { pool },
+    )
+    expect(classic.stderr).toBe('')
+    expect(lazy).toEqual(classic)
+  },
+)
 
-test('a package with top-level await', async () => {
-  const { classic, lazy } = await runInBothModes({
-    'node_modules/esm-tla/package.json': JSON.stringify({
-      name: 'esm-tla',
-      type: 'module',
-      exports: './index.js',
-    }),
-    'node_modules/esm-tla/index.js': `export const ready = await Promise.resolve(true)`,
-    'node_modules/esm-deep/package.json': JSON.stringify({
-      name: 'esm-deep',
-      type: 'module',
-      exports: './index.js',
-    }),
-    'node_modules/esm-deep/index.js': `export { deep } from './inner.js'`,
-    'node_modules/esm-deep/inner.js': `export const deep = await Promise.resolve('deep')`,
-    'node_modules/esm-outer/package.json': JSON.stringify({
-      name: 'esm-outer',
-      type: 'module',
-      exports: './index.js',
-    }),
-    'node_modules/esm-outer/index.js': `import { ready } from 'esm-tla'\nexport const outer = ready`,
-    'node_modules/tla-pure/package.json': JSON.stringify({
-      name: 'tla-pure',
-      type: 'module',
-      sideEffects: false,
-      exports: './index.js',
-    }),
-    'node_modules/tla-pure/index.js': `export * from './inner.js'`,
-    'node_modules/tla-pure/inner.js': `export const pure = await Promise.resolve('pure')`,
-    'basic.test.ts': /* ts */ `
+test.for(['threads', 'vmThreads'] as const)('a package with top-level await (%s)', async (pool) => {
+  const { classic, lazy } = await runInBothModes(
+    {
+      'node_modules/esm-tla/package.json': JSON.stringify({
+        name: 'esm-tla',
+        type: 'module',
+        exports: './index.js',
+      }),
+      'node_modules/esm-tla/index.js': `export const ready = await Promise.resolve(true)`,
+      'node_modules/esm-deep/package.json': JSON.stringify({
+        name: 'esm-deep',
+        type: 'module',
+        exports: './index.js',
+      }),
+      'node_modules/esm-deep/index.js': `export { deep } from './inner.js'`,
+      'node_modules/esm-deep/inner.js': `export const deep = await Promise.resolve('deep')`,
+      'node_modules/esm-outer/package.json': JSON.stringify({
+        name: 'esm-outer',
+        type: 'module',
+        exports: './index.js',
+      }),
+      'node_modules/esm-outer/index.js': `import { ready } from 'esm-tla'\nexport const outer = ready`,
+      'node_modules/tla-pure/package.json': JSON.stringify({
+        name: 'tla-pure',
+        type: 'module',
+        sideEffects: false,
+        exports: './index.js',
+      }),
+      'node_modules/tla-pure/index.js': `export * from './inner.js'`,
+      'node_modules/tla-pure/inner.js': `export const pure = await Promise.resolve('pure')`,
+      'basic.test.ts': /* ts */ `
       import { expect, test } from 'vitest'
       import { ready } from 'esm-tla'
       import { deep } from 'esm-deep'
@@ -168,7 +175,9 @@ test('a package with top-level await', async () => {
         expect(pure).toBe('pure')
       })
     `,
-  })
+    },
+    { pool },
+  )
   expect(classic.stderr).toBe('')
   expect(lazy).toEqual(classic)
 })
@@ -394,6 +403,91 @@ test('an environment that runs in the client environment', async () => {
     { environment: './client-env.ts' },
   )
   expect(classic.stderr).toBe('')
+  expect(lazy).toEqual(classic)
+})
+
+test('an environment in TypeScript that imports a module', async () => {
+  const { classic, lazy } = await runInBothModes(
+    {
+      'custom-env.ts': /* ts */ `
+        import { createValue } from './src/env-value'
+
+        export default {
+          name: 'custom-env',
+          viteEnvironment: 'ssr',
+          setup(global: any) {
+            global.envValue = createValue()
+            return {
+              teardown() {
+                delete global.envValue
+              },
+            }
+          },
+        }
+      `,
+      'src/env-value.ts': `export const createValue = (): string => 'from the environment'`,
+      'basic.test.ts': /* ts */ `
+        import { expect, test } from 'vitest'
+
+        test('environment', () => {
+          expect((globalThis as any).envValue).toBe('from the environment')
+        })
+      `,
+    },
+    { environment: './custom-env.ts' },
+  )
+  expect(classic.stderr).toBe('')
+  expect(classic.tests).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "environment": "passed",
+      },
+    }
+  `)
+  expect(lazy).toEqual(classic)
+})
+
+test('a plugin that imports a module with the SSR runner', async () => {
+  const { classic, lazy } = await runInBothModes({
+    'vitest.config.js': /* js */ `
+      import { isRunnableDevEnvironment } from 'vite'
+
+      export default {
+        plugins: [
+          {
+            name: 'load-routes',
+            async configureServer(server) {
+              const ssr = server.environments.ssr
+              if (isRunnableDevEnvironment(ssr)) {
+                const { routes } = await ssr.runner.import('./src/routes.ts')
+                if (routes.join() !== '/,/about') {
+                  throw new Error('routes were not loaded')
+                }
+              }
+            },
+          },
+        ],
+      }
+    `,
+    'src/routes.ts': `import { prefix } from './prefix'\nexport const routes: string[] = ['', 'about'].map((name) => prefix + name)`,
+    'src/prefix.ts': `export const prefix = '/'`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { routes } from './src/routes'
+
+      test('routes', () => {
+        expect(routes).toEqual(['/', '/about'])
+      })
+    `,
+  })
+  expect(classic.stderr).toBe('')
+  expect(classic.tests).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "routes": "passed",
+      },
+    }
+  `)
   expect(lazy).toEqual(classic)
 })
 
@@ -943,6 +1037,36 @@ test('a factory that imports the module that it mocks', async () => {
     {
       "basic.test.ts": {
         "self import": "passed",
+      },
+    }
+  `)
+  expect(lazy).toEqual(classic)
+})
+
+test('a factory that imports its original in an import cycle', async () => {
+  const { classic, lazy } = await runInBothModes({
+    'src/module-1.ts': `import './module-2'\nexport const one = 'one'`,
+    'src/module-2.ts': `import './module-3'\nexport const two = 'two'`,
+    'src/module-3.ts': `import './module-1'\nexport const three = 'three'`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { one } from './src/module-1'
+
+      vi.mock('./src/module-2', async (importOriginal) => {
+        const original = await importOriginal<typeof import('./src/module-2')>()
+        return { two: 'mocked ' + original.two }
+      })
+
+      test('cycle', () => {
+        expect(one).toBe('one')
+      })
+    `,
+  })
+  expect(classic.stderr).toBe('')
+  expect(classic.tests).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "cycle": "passed",
       },
     }
   `)

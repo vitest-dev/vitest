@@ -9,8 +9,6 @@ import { parseSync } from 'vite'
 import { getTestCall } from '../testCalls'
 
 export interface LinkAnalysis {
-  // offsets of the `await` keywords of static imports in the transformed code
-  importAwaits: number[]
   topLevelAwait: boolean
   imports: string[]
   // the names that the module reads from each import, null if it can read any name
@@ -155,7 +153,7 @@ export function linkTransform(
     s.update(
       node.start,
       node.end,
-      `const ${importId} = await ${IMPORT}(${JSON.stringify(source)}${metadata});\n`,
+      `const ${importId} = ${IMPORT}(${JSON.stringify(source)}${metadata});\n`,
     )
     if (node.start === hoistIndex) {
       hoistIndex = node.end
@@ -417,7 +415,6 @@ export function linkTransform(
     dynamicDeps: [...dynamicDeps],
     tests,
     analysis: {
-      importAwaits: findImportAwaits(transformed, uid),
       topLevelAwait,
       imports: [...deps],
       importedNames: namesBySpecifier,
@@ -464,20 +461,6 @@ function addOriginalLocations(
       test.location = { line: original.line, column: original.column + 1 }
     }
   }
-}
-
-// the import declarations are hoisted before the code of the module
-function findImportAwaits(code: string, count: number): number[] {
-  const offsets: number[] = []
-  for (let i = 0; i < count; i++) {
-    const declaration = `const __vite_ssr_import_${i}__ = `
-    const index = code.indexOf(`${declaration}await `)
-    if (index === -1) {
-      throw new Error(`[vitest] Cannot find the import ${i} in the transformed code.`)
-    }
-    offsets.push(index + declaration.length)
-  }
-  return offsets
 }
 
 type SourceMap = Exclude<TransformResult['map'], null | { mappings: '' }>

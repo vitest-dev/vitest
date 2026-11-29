@@ -110,6 +110,14 @@ export class ExternalModulesExecutor {
     return this.cjs.require(identifier)
   }
 
+  // Vite transforms some files, and only new Node.js versions load ES modules synchronously
+  canRequire(identifier: string): boolean {
+    const { type } = this.getModuleInformation(identifier)
+    return (
+      type === 'builtin' || type === 'commonjs' || (type === 'module' && supportsSyncEsmEvaluate)
+    )
+  }
+
   createRequire(identifier: string): NodeJS.Require {
     return this.cjs.createRequire(identifier)
   }

@@ -1,26 +1,21 @@
 import type { ManualMockedModule, MockedModule, MockerRegistry } from '@vitest/mocker'
+import type { ModuleLinker } from './moduleLinker'
 import type { PendingFactory } from './moduleMocker'
 import { isAbsolute } from 'node:path'
 import { VitestMocker } from './moduleMocker'
-
-export interface LinkedMockLoader {
-  importActual: (rawId: string, importer: string) => Promise<any>
-  importMock: (rawId: string, importer: string) => Promise<any>
-  requireActual: (rawId: string, importer: string) => any
-  requireMock: (rawId: string, importer: string) => any
-}
 
 /**
  * The mocker of the linked module runner. A factory that returns an object runs synchronously.
  */
 export class VitestLinkedMocker extends VitestMocker {
-  public loader?: LinkedMockLoader
+  // the runners that share this mocker share the modules
+  public linker?: ModuleLinker
 
-  private getLoader(): LinkedMockLoader {
-    if (!this.loader) {
+  private getLinker(): ModuleLinker {
+    if (!this.linker) {
       throw new Error('[vitest] The module linker is not initialized.')
     }
-    return this.loader
+    return this.linker
   }
 
   private registryVersion = 0
@@ -52,6 +47,12 @@ export class VitestLinkedMocker extends VitestMocker {
       this.mockedKeys = new Set(this.getRegisteredMocks().flatMap((mock) => [mock.id, mock.url]))
     }
     return this.mockedKeys
+  }
+
+  public resolvePendingMocks(): Promise<void> | undefined {
+    if (VitestMocker.pendingIds.length || this.registeringMocks) {
+      return this.resolveMocks()
+    }
   }
 
   public hasRegisteredMocks(): boolean {
@@ -144,18 +145,18 @@ export class VitestLinkedMocker extends VitestMocker {
   }
 
   public override importActual<T>(rawId: string, importer: string): Promise<T> {
-    return this.getLoader().importActual(rawId, importer)
+    return this.getLinker().importActual(rawId, importer)
   }
 
   public override importMock(rawId: string, importer: string): Promise<any> {
-    return this.getLoader().importMock(rawId, importer)
+    return this.getLinker().importMock(rawId, importer)
   }
 
   public requireActual<T>(rawId: string, importer: string): T {
-    return this.getLoader().requireActual(rawId, importer)
+    return this.getLinker().requireActual(rawId, importer)
   }
 
   public requireMock(rawId: string, importer: string): any {
-    return this.getLoader().requireMock(rawId, importer)
+    return this.getLinker().requireMock(rawId, importer)
   }
 }

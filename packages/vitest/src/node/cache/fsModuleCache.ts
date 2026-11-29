@@ -14,6 +14,7 @@ import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
 import { appendSourceMap, splitSourceMap } from '../../utils/moduleSourceMap'
+import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 
@@ -26,7 +27,7 @@ const cacheCommentLength = cacheComment.length
 const METADATA_FILE = '_metadata.json'
 const LINK_EXTERNALS_FILE = '_link-externals.json'
 // changes when the stored analysis of the linker changes
-const LINK_ANALYSIS_VERSION = 2
+const LINK_ANALYSIS_VERSION = 3
 
 interface CacheManifest extends ManifestContent {
   name: string
@@ -474,7 +475,7 @@ export class FileSystemModuleCache {
           resolve: config.resolve,
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
           // Vitest transforms these modules itself for the linker
-          lazyImports: vitestConfig.experimental.lazyImports ? LINK_ANALYSIS_VERSION : false,
+          lazyImports: isLinkedDevEnvironment(environment) ? LINK_ANALYSIS_VERSION : false,
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it
           plugins: config.plugins.filter((p) => !this.ignoresFsModuleCache(p)).map((p) => p.name),

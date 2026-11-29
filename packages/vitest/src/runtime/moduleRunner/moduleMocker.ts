@@ -146,7 +146,7 @@ export class VitestMocker extends BareModuleMocker {
     return (this.factoryContexts.getStore() ?? []).map((context) => context.mockId)
   }
 
-  private waitsForFactories(id: string, factories = this.currentFactories()): boolean {
+  protected waitsForFactories(id: string, factories: string[] = this.currentFactories()): boolean {
     const queue = [...factories]
     const visited = new Set(factories)
     // a factory that waits for the current one makes everything that waits for it wait too

@@ -7,7 +7,13 @@ import { isBuiltin } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'pathe'
 import { EvaluatedModules, ModuleRunner } from 'vite/module-runner'
+import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
+import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
+import { VitestModuleEvaluator } from '../../runtime/moduleRunner/moduleEvaluator'
+import { ModuleLinker } from '../../runtime/moduleRunner/moduleLinker'
+import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
 import { VitestTransport } from '../../runtime/moduleRunner/moduleTransport'
+import { closeModuleGraph } from '../../runtime/moduleRunner/utils'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { environments } from './index'
 
@@ -18,43 +24,75 @@ function isBuiltinEnvironment(env: VitestEnvironment): env is BuiltinEnvironment
 const isWindows = process.platform === 'win32'
 const _loaders = new Map<string, ModuleRunner>()
 
-function createEnvironmentLoader(root: string, rpc: WorkerRPC): ModuleRunner {
+// with `experimental.lazyImports`, the modules of the `__vitest__` environment are linked
+class LinkedEnvironmentLoader extends ModuleRunner {
+  private linker: ModuleLinker
+
+  constructor(root: string, rpc: WorkerRPC, transport: VitestTransport) {
+    const evaluatedModules = new VitestEvaluatedModules()
+    const evaluator = new VitestModuleEvaluator()
+    super(
+      { hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport, evaluatedModules },
+      evaluator,
+    )
+    this.linker = new ModuleLinker({
+      evaluator,
+      evaluatedModules,
+      createImportMeta: createNodeImportMeta,
+      fetchModuleGraph: (url, importer, request) =>
+        rpc.fetchModuleGraph(url, importer, '__vitest__', request),
+      closeModuleGraph: (session) => closeModuleGraph(rpc, session),
+      inlineSourceMap: () => true,
+      getVitestExternal: (id) => getCachedVitestImport(id, root),
+    })
+  }
+
+  override import(url: string): Promise<any> {
+    return this.linker.import(url)
+  }
+
+  override async close(): Promise<void> {
+    await super.close()
+    this.linker.close()
+  }
+}
+
+function createEnvironmentLoader(root: string, rpc: WorkerRPC, lazyImports: boolean): ModuleRunner {
   const cachedLoader = _loaders.get(root)
   if (!cachedLoader || cachedLoader.isClosed()) {
     _loaders.delete(root)
 
     const evaluatedModules = new EvaluatedModules()
-    const moduleRunner = new ModuleRunner({
-      hmr: false,
-      sourcemapInterceptor: 'prepareStackTrace',
-      transport: new VitestTransport(
-        {
-          // Vite's evaluator and module graph read the source map from the code
-          inlineSourceMap: true,
-          async fetchModule(id, importer, options) {
-            const result = await rpc.fetch(id, importer, '__vitest__', options)
-            if ('cached' in result) {
-              const { code, sourceMap } = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
-              return { code, sourceMap, ...result }
-            }
-            if (isWindows && 'externalize' in result) {
-              // TODO: vitest returns paths for external modules, but Vite returns file://
-              // https://github.com/vitejs/vite/pull/20449
-              result.externalize =
-                isBuiltin(id) || /^(?:node:|data:|http:|https:|file:)/.test(id)
-                  ? result.externalize
-                  : pathToFileURL(result.externalize).toString()
-            }
-            return result
-          },
-          async resolveId(id, importer) {
-            return rpc.resolve(id, importer, '__vitest__')
-          },
+    const transport = new VitestTransport(
+      {
+        // Vite's evaluator and module graph read the source map from the code
+        inlineSourceMap: true,
+        async fetchModule(id, importer, options) {
+          const result = await rpc.fetch(id, importer, '__vitest__', options)
+          if ('cached' in result) {
+            const { code, sourceMap } = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
+            return { code, sourceMap, ...result }
+          }
+          if (isWindows && 'externalize' in result) {
+            // TODO: vitest returns paths for external modules, but Vite returns file://
+            // https://github.com/vitejs/vite/pull/20449
+            result.externalize =
+              isBuiltin(id) || /^(?:node:|data:|http:|https:|file:)/.test(id)
+                ? result.externalize
+                : pathToFileURL(result.externalize).toString()
+          }
+          return result
         },
-        evaluatedModules,
-        new WeakMap(),
-      ),
-    })
+        async resolveId(id, importer) {
+          return rpc.resolve(id, importer, '__vitest__')
+        },
+      },
+      evaluatedModules,
+      new WeakMap(),
+    )
+    const moduleRunner = lazyImports
+      ? new LinkedEnvironmentLoader(root, rpc, transport)
+      : new ModuleRunner({ hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport })
     _loaders.set(root, moduleRunner)
   }
   return _loaders.get(root)!
@@ -114,6 +152,7 @@ export async function loadEnvironment(
   rpc: WorkerRPC,
   traces: Traces,
   viteModuleRunner: boolean,
+  lazyImports: boolean,
 ): Promise<{ environment: Environment; loader?: ModuleRunner }> {
   if (isBuiltinEnvironment(name)) {
     return { environment: environments[name] }
@@ -121,7 +160,7 @@ export async function loadEnvironment(
   if (!viteModuleRunner) {
     return { environment: await loadNativeEnvironment(name, root, traces) }
   }
-  const loader = createEnvironmentLoader(root, rpc)
+  const loader = createEnvironmentLoader(root, rpc, lazyImports)
   const packageId =
     name[0] === '.' || name[0] === '/'
       ? resolve(root, name)

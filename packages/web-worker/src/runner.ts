@@ -1,8 +1,13 @@
 import type { __TYPES } from 'vitest/runtime'
 import { __INTERNAL } from 'vitest/runtime'
 
-const { VitestModuleEvaluator, startVitestModuleRunner, VITEST_VM_CONTEXT_SYMBOL, getWorkerState } =
-  __INTERNAL
+const {
+  VitestModuleEvaluator,
+  startVitestModuleRunner,
+  VITEST_VM_CONTEXT_SYMBOL,
+  getWorkerState,
+  createNodeImportMeta,
+} = __INTERNAL
 
 export function startWebWorkerModuleRunner(
   context: Record<string, unknown>,
@@ -34,6 +39,7 @@ export function startWebWorkerModuleRunner(
     evaluatedModules: state.evaluatedModules,
     mocker,
     state,
+    createImportMeta: createNodeImportMeta,
   })
 }
 

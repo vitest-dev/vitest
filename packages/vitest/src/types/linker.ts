@@ -55,13 +55,10 @@ export interface LinkedModule {
   id: string
   url: string
   file: string | null
-  // the code without `await` before static imports, or the file that has
-  // the code with the source map and the offsets of those `await` keywords
-  // (the classic module runners of global setup and web workers read the same file)
+  // the code, or the file that has the code with the source map
   code?: string
   sourceMap?: string
   tmp?: string
-  importAwaits?: number[]
   moduleType?: ModuleType
   topLevelAwait: boolean
   // static imports in source order

@@ -12,11 +12,11 @@ import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { isInspectorOpen } from '../inspector'
 import { getSafeWorkerState } from '../utils'
 import { getCachedVitestImport } from './cachedResolver'
+import { VitestLinkedModuleRunner } from './linkedModuleRunner'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
-import { VitestLinkedModuleRunner } from './moduleLinker'
 import { VitestMocker } from './moduleMocker'
-import { VitestModuleRunner } from './moduleRunner'
-import { removeQuery, toModuleNotFoundError } from './utils'
+import { createNodeImportMeta, VitestModuleRunner } from './moduleRunner'
+import { closeModuleGraph, removeQuery, toModuleNotFoundError } from './utils'
 
 const { readFileSync } = fs
 
@@ -147,19 +147,19 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
       vm,
     )
 
-  const linkedOptions =
-    state().config.experimental.lazyImports && !vm && options.createImportMeta
-      ? {
-          createImportMeta: options.createImportMeta,
-          fetchModuleGraph: (url: string, importer: string | undefined, options: LinkRequest) =>
-            trackFetchTime(
-              rpc().fetchModuleGraph(url, importer, environment(), {
-                ...options,
-                testFile: state().filepath,
-              }),
-            ),
-        }
-      : undefined
+  const linkedOptions = state().config.experimental.lazyImports
+    ? {
+        createImportMeta: options.createImportMeta ?? createNodeImportMeta,
+        fetchModuleGraph: (url: string, importer: string | undefined, options: LinkRequest) =>
+          trackFetchTime(
+            rpc().fetchModuleGraph(url, importer, environment(), {
+              ...options,
+              testFile: state().filepath,
+            }),
+          ),
+        closeModuleGraph: (session: string) => closeModuleGraph(rpc(), session),
+      }
+    : undefined
 
   let moduleRunner: VitestModuleRunner
   const runnerOptions: VitestModuleRunnerOptions = {
@@ -188,7 +188,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           }
         }
 
-        const vitest = getCachedVitestImport(id, state)
+        const vitest = getCachedVitestImport(id, state().config.root)
         if (vitest) {
           return vitest
         }
