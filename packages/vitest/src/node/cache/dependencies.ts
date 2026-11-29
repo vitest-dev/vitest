@@ -169,9 +169,14 @@ export class DependenciesCache {
   async clear(): Promise<void> {
     this.projects.clear()
     this.fileStamp = undefined
-    if (this.path && existsSync(this.path)) {
-      await rm(this.path, { force: true })
-      this.vitest.logger.log('[cache] cleared dependencies cache at', this.path)
+    const path =
+      this.path ??
+      (this.vitest.config.cache
+        ? resolve(this.vitest.viteConfig.cacheDir, 'dependencies.json')
+        : null)
+    if (path && existsSync(path)) {
+      await rm(path, { force: true })
+      this.vitest.logger.log('[cache] cleared dependencies cache at', path)
     }
   }
 

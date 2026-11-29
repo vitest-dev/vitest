@@ -856,6 +856,39 @@ test('clearing the cache removes the records', async () => {
   expect(existsSync(path)).toBe(false)
 })
 
+test('--clearCache removes the records even when recordDependencies is not enabled', async () => {
+  const { ctx, fs, stderr } = await runInlineTests(
+    {
+      'src/helper.js': 'export {}',
+      'src/other.js': 'export {}',
+      'a.test.js': testFile('a', `import './src/helper.js'`),
+      'b.test.js': testFile('b', `import './src/other.js'`),
+    },
+    { ...config, fsModuleCachePath: './node_modules/.vitest-fs-cache' },
+  )
+  expect(stderr).toBe('')
+  const path = getDependenciesPath(ctx)
+  expect(existsSync(path)).toBe(true)
+
+  const cleared = await runVitest({
+    root: fs.root,
+    cache: true,
+    clearCache: true,
+    fsModuleCachePath: './node_modules/.vitest-fs-cache',
+  })
+  expect(cleared.stderr).toBe('')
+  expect(existsSync(path)).toBe(false)
+
+  const next = await runVitest({
+    root: fs.root,
+    ...config,
+    fsModuleCachePath: './node_modules/.vitest-fs-cache',
+    related: ['src/helper.js'],
+  })
+  expect(next.stderr).toBe('')
+  expect(Object.keys(next.testTree()).sort()).toEqual(['a.test.js', 'b.test.js'])
+})
+
 test('a run of the affected tests keeps the records of the other tests', async () => {
   const { ctx, fs, stderr } = await runInlineTests(
     {
