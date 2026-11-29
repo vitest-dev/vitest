@@ -29,6 +29,7 @@ const isWindows = process.platform === 'win32'
 const nodeRequire = createRequire(import.meta.url)
 // Node.js 23 added the "module.exports" export to CommonJS namespaces
 const hasModuleExportsName = Number(process.versions.node.split('.')[0]) >= 23
+const GET_BUILTIN_MODULE = process.getBuiltinModule.bind(process)
 
 function toRequirePath(id: string): string {
   if (id.startsWith('file://')) {
@@ -216,7 +217,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     if (this.vm) {
       required = this.vm.externalModulesExecutor.require(isBuiltin(id) ? id : toRequirePath(id))
     } else if (isBuiltin(id)) {
-      required = process.getBuiltinModule(id)
+      required = GET_BUILTIN_MODULE(id)
     } else {
       required = nodeRequire(toRequirePath(id))
     }

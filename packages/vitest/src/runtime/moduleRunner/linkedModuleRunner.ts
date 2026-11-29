@@ -3,14 +3,19 @@ import type { VitestMocker, VitestMockerOptions } from './moduleMocker'
 import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
 import { getCachedVitestImport } from './cachedResolver'
 import { VitestLinkedMocker } from './linkedMocker'
-import { ModuleLinker } from './moduleLinker'
+import { LinkRecords, ModuleLinker } from './moduleLinker'
 import { VitestModuleRunner } from './moduleRunner'
 
 export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
   createImportMeta: CreateImportMeta
   fetchModuleGraph: FetchModuleGraph
-  closeModuleGraph: (session: string) => void
+  // the Vite environment of the modules
+  environment: string
 }
+
+// the runners of a worker (one for each vm context) share the modules that
+// the server sent, the server keeps them until the worker stops
+const workerRecords = new Map<string, LinkRecords>()
 
 /**
  * Loads the static import graph of a module in one request and evaluates it
@@ -18,7 +23,6 @@ export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptio
  */
 export class VitestLinkedModuleRunner extends VitestModuleRunner {
   private linker: ModuleLinker
-  private ownsLinker = false
 
   constructor(options: VitestLinkedModuleRunnerOptions) {
     super(options)
@@ -29,12 +33,17 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
     // a web worker gets the mocker of the test, so it shares the modules of the test
     if (!mocker.linker) {
       const state = options.getWorkerState
+      let records = workerRecords.get(options.environment)
+      if (!records) {
+        records = new LinkRecords()
+        workerRecords.set(options.environment, records)
+      }
       mocker.linker = new ModuleLinker({
+        records,
         evaluator: options.evaluator,
         evaluatedModules: options.evaluatedModules,
         createImportMeta: options.createImportMeta,
         fetchModuleGraph: options.fetchModuleGraph,
-        closeModuleGraph: options.closeModuleGraph,
         inlineSourceMap: () => !!options.transport.inlineSourceMap,
         mocks: mocker,
         getVitestExternal: (id) => getCachedVitestImport(id, state().config.root),
@@ -44,7 +53,6 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
         },
         getResolvedId: options.transport.getResolvedId,
       })
-      this.ownsLinker = true
     }
     this.linker = mocker.linker
   }
@@ -63,13 +71,6 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
       }
     }
     return this.linker.import(url, this.vitestOptions.evaluator)
-  }
-
-  public override async close(): Promise<void> {
-    await super.close()
-    if (this.ownsLinker) {
-      this.linker.close()
-    }
   }
 }
 

@@ -43,8 +43,6 @@ interface LinkRecord {
   lazy: boolean
   // a lazy module that imports modules with side effects
   walk: boolean
-  // a module that a mock replaces is in the static graph, the imports run in order before the module
-  mocked?: boolean
   dynamicImports?: Map<string, LinkedDependency>
   knownNames?: boolean
   names?: string[]
@@ -102,6 +100,8 @@ type LinkedMocks = Pick<
 >
 
 interface ModuleLinkerOptions {
+  // the modules that the server sent, other linkers of the worker can share them
+  records: LinkRecords
   // runs the modules of runners that give no evaluator, and loads the externals
   evaluator: LinkedEvaluator &
     Pick<
@@ -111,7 +111,6 @@ interface ModuleLinkerOptions {
   evaluatedModules: EvaluatedModules
   createImportMeta: CreateImportMeta
   fetchModuleGraph: FetchModuleGraph
-  closeModuleGraph?: (session: string) => void
   inlineSourceMap?: () => boolean
   mocks?: LinkedMocks
   getVitestExternal?: (id: string) => LinkedExternal | null
@@ -128,83 +127,37 @@ const placeholders = new WeakSet<() => unknown>()
 const WASM_RE = /\.wasm(?:$|\?)/
 
 /**
- * Loads the static import graph of a module in one request and evaluates it
- * synchronously, a module without side effects runs when its exports are read.
+ * The modules that the server sent to the linkers of one Vite environment.
+ * The server keeps a session for them, so it sends every module once.
  */
-export class ModuleLinker {
-  private records = new Map<string, LinkRecord>()
-  private files = new Map<string, LinkRecord>()
-  private links = new Map<string, LinkedDependency>()
-  private pendingLinks = new Map<string, Promise<LinkedDependency>>()
-  private states = new Map<string, LinkState>()
-  private externals = new Map<string, any>()
-  // `require` throws for a file that Node loads for one of these
-  private externalImports = new Set<Promise<unknown>>()
-  private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
-  // the `__mocks__` files that redirect mocks load
-  private redirects = new Map<string, LinkedDependency>()
-  // modules that a static mock replaced, with the original once it is needed
-  private replaced = new Map<string, { dependency: LinkedMockedModule; importer: string }>()
-  private originals = new Map<string, LinkedDependency>()
+export class LinkRecords {
+  readonly records: Map<string, LinkRecord> = new Map()
+  readonly files: Map<string, LinkRecord> = new Map()
+  readonly links: Map<string, LinkedDependency> = new Map()
   // the modules that import a dependency, by the id and the url that a mock can have
-  private importersOf = new Map<string, LinkRecord[]>()
-  private staticMockTargets = new Set<string>()
-  // a factory that runs before a module reads it throws at the read
-  private factoryErrors = new WeakMap<MockedModule, unknown>()
+  readonly importersOf: Map<string, LinkRecord[]> = new Map()
+  private pendingLinks = new Map<string, Promise<LinkedDependency>>()
   private session = randomUUID()
   // the responses that are in the graph, the next request sends them to the server
   private acks: number[] = []
 
-  constructor(private options: ModuleLinkerOptions) {}
-
-  // the modules that run for the first time get the evaluator of the runner
-  async import(url: string, evaluator: LinkedEvaluator = this.options.evaluator): Promise<any> {
-    await this.resolveMocks()
-    const root = await this.link(url, undefined)
-    await this.prepareMocks()
-    await this.waitForExternals()
-    return this.afterPendingFactories(
-      this.requestDependency(undefined, url, root, 'root', evaluator),
-      undefined,
-    )
-  }
+  constructor(private closeModuleGraph?: (session: string) => void) {}
 
   close(): void {
-    this.options.closeModuleGraph?.(this.session)
+    this.closeModuleGraph?.(this.session)
   }
 
-  private async link(
+  fetch(
     url: string,
     importer: string | undefined,
-    original = false,
+    key: string,
+    original: boolean,
+    options: Pick<ModuleLinkerOptions, 'fetchModuleGraph' | 'evaluator'>,
   ): Promise<LinkedDependency> {
-    const vitest = this.options.getVitestExternal?.(url)
-    if (vitest) {
-      return vitest
-    }
-    if (isBuiltin(url)) {
-      return { externalize: url, type: 'builtin' }
-    }
-    if (isBrowserExternal(url)) {
-      return { externalize: toBuiltin(url), type: 'builtin' }
-    }
-    // bare specifiers resolve differently for each importer
-    const key = url[0] === '/' ? url : `${importer}\0${url}`
-    const linked = this.links.get(key)
-    if (linked !== undefined && !(original && isMockedDependency(linked))) {
-      return linked
-    }
-    // like the module runner, a module that a factory or a `__mocks__` file replaces is not fetched
-    const mock = original ? undefined : this.options.mocks?.findMock(normalizeModuleId(url), url)
-    if (mock?.type === 'manual' || mock?.type === 'redirect') {
-      const dependency: LinkedMockedModule = { mocked: mock.id, url }
-      this.addReplaced(dependency, importer ?? url)
-      return dependency
-    }
     const pendingKey = original ? `${key}\0original` : key
     let pending = this.pendingLinks.get(pendingKey)
     if (!pending) {
-      pending = this.fetchLink(url, importer, key, original).finally(() =>
+      pending = this.fetchLink(url, importer, key, original, options).finally(() =>
         this.pendingLinks.delete(pendingKey),
       )
       this.pendingLinks.set(pendingKey, pending)
@@ -217,32 +170,26 @@ export class ModuleLinker {
     importer: string | undefined,
     key: string,
     original: boolean,
+    options: Pick<ModuleLinkerOptions, 'fetchModuleGraph' | 'evaluator'>,
   ): Promise<LinkedDependency> {
-    const resolvingModules = this.options.tracking?.resolvingModules()
-    resolvingModules?.add(url)
     try {
-      const graph = await this.options.fetchModuleGraph(url, importer, {
+      const graph = await options.fetchModuleGraph(url, importer, {
         session: this.session,
         acks: this.acks.splice(0),
         original,
       })
-      this.insert(graph.modules)
+      this.insert(graph.modules, (id) => options.evaluator.canRequireExternalModule(id))
       this.acks.push(graph.response)
-      if (isMockedDependency(graph.root)) {
-        this.addReplaced(graph.root, importer ?? url)
-      }
       this.links.set(key, graph.root)
       return graph.root
     } catch (error) {
       throw toModuleNotFoundError(error, url, importer)
-    } finally {
-      resolvingModules?.delete(url)
     }
   }
 
   // the imports of known modules are known, so the flags of new modules
   // only depend on new modules and on the final flags of known modules
-  private insert(modules: LinkedModule[]): void {
+  private insert(modules: LinkedModule[], canRequire: (id: string) => boolean): void {
     const added: LinkRecord[] = []
     for (const module of modules) {
       if (this.records.has(module.id)) {
@@ -253,7 +200,7 @@ export class ModuleLinker {
         dependencies: new Map(module.imports),
         async:
           module.topLevelAwait ||
-          module.imports.some(([, dependency]) => this.hasAsyncExternal(dependency)),
+          module.imports.some(([, dependency]) => hasAsyncExternal(dependency, canRequire)),
         lazy: false,
         walk: false,
       }
@@ -261,11 +208,6 @@ export class ModuleLinker {
       this.links.set(module.url, module.id)
       if (module.file) {
         this.files.set(module.file, record)
-      }
-      for (const [, dependency] of module.imports) {
-        if (isMockedDependency(dependency)) {
-          this.addReplaced(dependency, module.file || module.id)
-        }
       }
       added.push(record)
     }
@@ -286,7 +228,6 @@ export class ModuleLinker {
     }
 
     this.propagate(added, 'async')
-    this.markStaticMockImporters(added)
     for (const record of added) {
       record.lazy =
         !record.module.topLevelAwait &&
@@ -326,39 +267,21 @@ export class ModuleLinker {
     }
   }
 
-  // the modules that a static `vi.mock` of the graph replaces: their importers can wait for a factory
-  private markStaticMockImporters(added: LinkRecord[]): void {
-    for (const record of added) {
-      for (const [specifier, resolved] of Object.entries(record.module.mocks ?? {})) {
-        this.staticMockTargets.add(normalizeModuleId(resolved?.id ?? specifier))
-        this.staticMockTargets.add(resolved?.url ?? specifier)
-      }
+  // the id and the url of the dependency in the mock registry
+  getMockKeys(
+    dependency: LinkedDependency,
+    specifier: string,
+  ): [id: string, url: string | undefined] {
+    if (typeof dependency === 'string') {
+      return [dependency, this.records.get(dependency)?.module.url]
     }
-    if (!this.staticMockTargets.size) {
-      return
+    if ('mocked' in dependency) {
+      return [dependency.mocked, dependency.url]
     }
-    const queue: LinkRecord[] = []
-    const mark = (keys: Iterable<string | undefined>) => {
-      for (const key of keys) {
-        for (const record of key === undefined ? [] : (this.importersOf.get(key) ?? [])) {
-          if (!record.mocked) {
-            record.mocked = true
-            queue.push(record)
-          }
-        }
-      }
-    }
-    mark(this.staticMockTargets)
-    while (queue.length) {
-      const record = queue.pop()!
-      mark([record.module.id, record.module.url])
-    }
+    const id = 'error' in dependency ? specifier : dependency.externalize
+    return [normalizeModuleId(id), isBuiltin(id) ? toBuiltin(id) : id]
   }
 
-  /**
-   * The path of a static `vi.mock` or `vi.unmock` call, resolved by the server.
-   * `undefined` if the server did not resolve it.
-   */
   getResolvedMock(importer: string, rawId: string): LinkedMockPath | null | undefined {
     const mocks = (this.records.get(importer) ?? this.files.get(importer))?.module.mocks
     return mocks && Object.hasOwn(mocks, rawId) ? mocks[rawId] : undefined
@@ -386,7 +309,7 @@ export class ModuleLinker {
 
   // the names of `export *` are known without evaluation if every source is
   // an inlined module with known names
-  private hasKnownNames(record: LinkRecord, visiting: Set<LinkRecord>): boolean {
+  hasKnownNames(record: LinkRecord, visiting: Set<LinkRecord>): boolean {
     if (record.knownNames !== undefined) {
       return record.knownNames
     }
@@ -411,7 +334,7 @@ export class ModuleLinker {
     return (record.knownNames = known)
   }
 
-  private getNames(record: LinkRecord): string[] {
+  getNames(record: LinkRecord): string[] {
     if (record.names) {
       return record.names
     }
@@ -426,6 +349,159 @@ export class ModuleLinker {
       }
     }
     return (record.names = Array.from(names))
+  }
+}
+
+/**
+ * Loads the static import graph of a module in one request and evaluates it
+ * synchronously, a module without side effects runs when its exports are read.
+ */
+export class ModuleLinker {
+  private shared: LinkRecords
+  private states = new Map<string, LinkState>()
+  private externals = new Map<string, any>()
+  // `require` throws for a file that Node loads for one of these
+  private externalImports = new Set<Promise<unknown>>()
+  private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
+  // the records that the modules of this linker can import
+  private entered = new Set<LinkRecord>()
+  // a module that a mock replaces is in the static graph, the imports run in order before the module
+  private mocked = new Set<LinkRecord>()
+  // the `__mocks__` files that redirect mocks load
+  private redirects = new Map<string, LinkedDependency>()
+  // modules that a static mock replaced, with the original once it is needed
+  private replaced = new Map<string, { dependency: LinkedMockedModule; importer: string }>()
+  private originals = new Map<string, LinkedDependency>()
+  private linkingOriginals = new Map<string, Promise<LinkedDependency>>()
+  private staticMockTargets = new Set<string>()
+  // a factory that runs before a module reads it throws at the read
+  private factoryErrors = new WeakMap<MockedModule, unknown>()
+
+  constructor(private options: ModuleLinkerOptions) {
+    this.shared = options.records
+  }
+
+  // the modules that run for the first time get the evaluator of the runner
+  async import(url: string, evaluator: LinkedEvaluator = this.options.evaluator): Promise<any> {
+    await this.resolveMocks()
+    const root = await this.link(url, undefined)
+    await this.prepareMocks()
+    return this.afterPendingFactories(
+      this.afterExternals(() => this.requestDependency(undefined, url, root, 'root', evaluator)),
+      undefined,
+    )
+  }
+
+  private async link(
+    url: string,
+    importer: string | undefined,
+    original = false,
+  ): Promise<LinkedDependency> {
+    const vitest = this.options.getVitestExternal?.(url)
+    if (vitest) {
+      return vitest
+    }
+    if (isBuiltin(url)) {
+      return { externalize: url, type: 'builtin' }
+    }
+    if (isBrowserExternal(url)) {
+      return { externalize: toBuiltin(url), type: 'builtin' }
+    }
+    // bare specifiers resolve differently for each importer
+    const key = url[0] === '/' ? url : `${importer}\0${url}`
+    let linked = this.shared.links.get(key)
+    if (linked === undefined || (original && isMockedDependency(linked))) {
+      // like the module runner, a module that a factory or a `__mocks__` file replaces is not fetched
+      const mock = original ? undefined : this.options.mocks?.findMock(normalizeModuleId(url), url)
+      if (mock?.type === 'manual' || mock?.type === 'redirect') {
+        const dependency: LinkedMockedModule = { mocked: mock.id, url }
+        this.addReplaced(dependency, importer ?? url)
+        return dependency
+      }
+      const resolvingModules = this.options.tracking?.resolvingModules()
+      resolvingModules?.add(url)
+      try {
+        linked = await this.shared.fetch(url, importer, key, original, this.options)
+      } finally {
+        resolvingModules?.delete(url)
+      }
+    }
+    this.enter(linked, importer ?? url)
+    return linked
+  }
+
+  // adds the records that the dependency imports, the modules of other linkers
+  // and their mocks do not change how the modules of this linker run
+  private enter(dependency: LinkedDependency, importer: string): void {
+    const stack: LinkRecord[] = []
+    const add = (dependency: LinkedDependency, importer: string) => {
+      if (isMockedDependency(dependency)) {
+        const original = this.originals.get(dependency.mocked)
+        if (original === undefined) {
+          this.addReplaced(dependency, importer)
+          return
+        }
+        dependency = original
+      }
+      const record =
+        typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
+      if (record && !this.entered.has(record)) {
+        this.entered.add(record)
+        stack.push(record)
+      }
+    }
+    add(dependency, importer)
+    if (!stack.length) {
+      return
+    }
+    const added: LinkRecord[] = []
+    while (stack.length) {
+      const record = stack.pop()!
+      added.push(record)
+      const name = record.module.file || record.module.id
+      for (const next of record.dependencies.values()) {
+        add(next, name)
+      }
+    }
+    this.markStaticMockImporters(added)
+  }
+
+  // the modules that a static `vi.mock` of the graph replaces: their importers can wait for a factory
+  private markStaticMockImporters(added: LinkRecord[]): void {
+    for (const record of added) {
+      for (const [specifier, resolved] of Object.entries(record.module.mocks ?? {})) {
+        this.staticMockTargets.add(normalizeModuleId(resolved?.id ?? specifier))
+        this.staticMockTargets.add(resolved?.url ?? specifier)
+      }
+    }
+    if (!this.staticMockTargets.size) {
+      return
+    }
+    const queue: LinkRecord[] = []
+    const mark = (key: string) => {
+      for (const record of this.shared.importersOf.get(key) ?? []) {
+        if (this.entered.has(record) && !this.mocked.has(record)) {
+          this.mocked.add(record)
+          queue.push(record)
+        }
+      }
+    }
+    for (const key of this.staticMockTargets) {
+      mark(key)
+    }
+    while (queue.length) {
+      const record = queue.pop()!
+      mark(record.module.id)
+      mark(record.module.url)
+    }
+  }
+
+  /**
+   * The path of a static `vi.mock` or `vi.unmock` call, resolved by the server.
+   * `undefined` if the server did not resolve it.
+   */
+  getResolvedMock(importer: string, rawId: string): LinkedMockPath | null | undefined {
+    return this.shared.getResolvedMock(importer, rawId)
   }
 
   private getState(record: LinkRecord, evaluator: LinkedEvaluator): LinkState {
@@ -455,7 +531,7 @@ export class ModuleLinker {
 
   // the evaluation replaces every placeholder with the getter of the binding
   private definePlaceholders(state: LinkState): void {
-    for (const name of this.getNames(state.record)) {
+    for (const name of this.shared.getNames(state.record)) {
       const get = (): unknown => {
         if (state.status === 'linked') {
           // a module in a cycle reads the binding before this module runs,
@@ -480,7 +556,7 @@ export class ModuleLinker {
   }
 
   private removePlaceholders(state: LinkState): void {
-    for (const name of this.getNames(state.record)) {
+    for (const name of this.shared.getNames(state.record)) {
       const getter = Reflect.getOwnPropertyDescriptor(state.exports, name)?.get
       if (getter && placeholders.has(getter)) {
         Reflect.deleteProperty(state.exports, name)
@@ -495,7 +571,7 @@ export class ModuleLinker {
     canWait: boolean,
     evaluator: LinkedEvaluator | undefined,
   ): any {
-    const record = this.records.get(id)
+    const record = this.shared.records.get(id)
     if (!record) {
       throw new Error(`[vitest] Module "${id}" is not in the linked module graph.`)
     }
@@ -534,7 +610,7 @@ export class ModuleLinker {
       }
       return this.evaluate(state, importer)
     }
-    if (record.mocked) {
+    if (this.mocked.has(record)) {
       return this.prepare(state, importer, run, canWait)
     }
     if (run) {
@@ -559,7 +635,7 @@ export class ModuleLinker {
       if (typeof dependency !== 'string') {
         return true
       }
-      const record = this.records.get(dependency)
+      const record = this.shared.records.get(dependency)
       return !!record && (!record.lazy || record.walk)
     })
     const done = () => {
@@ -628,9 +704,10 @@ export class ModuleLinker {
     return Promise.allSettled(this.externalImports).then(() => this.waitForExternals())
   }
 
+  // another `import()` can start while this one waits, so the check runs again right before `fn`
   private afterExternals<T>(fn: () => T): T | Promise<T> {
     const waiting = this.waitForExternals()
-    return waiting ? waiting.then(fn) : fn()
+    return waiting ? waiting.then(() => this.afterExternals(fn)) : fn()
   }
 
   // the imports run in source order before the module (or its walk), and the
@@ -709,10 +786,13 @@ export class ModuleLinker {
     if (typeof dependency !== 'string') {
       return true
     }
-    const record = this.records.get(dependency)
+    const record = this.shared.records.get(dependency)
     return (
       !!record &&
-      (!record.lazy || record.walk || !!record.mocked || !!this.findMock(dependency, specifier))
+      (!record.lazy ||
+        record.walk ||
+        this.mocked.has(record) ||
+        !!this.findMock(dependency, specifier))
     )
   }
 
@@ -778,7 +858,7 @@ export class ModuleLinker {
     try {
       const pending = state.record.module.hoisted
         ? undefined
-        : state.record.mocked
+        : this.mocked.has(state.record)
           ? this.requestInOrder(state, undefined, 'walk')
           : this.requestAll(state, state.record.module.imports, 'walk')
       const run = () =>
@@ -921,9 +1001,9 @@ export class ModuleLinker {
       ;(state.record.dynamicImports ??= new Map()).set(specifier, dependency)
     }
     await this.prepareMocks()
-    await this.waitForExternals()
+    const linked = dependency
     return this.afterPendingFactories(
-      this.requestDependency(state, specifier, dependency, 'dynamic'),
+      this.afterExternals(() => this.requestDependency(state, specifier, linked, 'dynamic')),
       state,
     )
   }
@@ -961,9 +1041,9 @@ export class ModuleLinker {
         throw this.createReplacedError(dependency.url, importer)
       }
       const replaced = this.replaced.get(dependency.mocked)
-      return this.linkOriginal(dependency, replaced?.importer).then((linked) =>
-        this.requestOriginal(importer, linked, mode, eager, evaluator),
-      )
+      return this.linkOriginal(dependency, replaced?.importer)
+        .then(() => this.linkOriginals())
+        .then(() => this.requestOriginal(importer, dependency, mode, eager, evaluator))
     }
     if (mode === 'dynamic' || mode === 'root') {
       return this.importExternal(dependency, importer)
@@ -986,7 +1066,9 @@ export class ModuleLinker {
     const externals = providers ? Object.values(providers) : [dependency]
     const pending = externals
       .filter(
-        (external) => this.isAsyncExternal(external) && !this.externals.has(external.externalize),
+        (external) =>
+          isAsyncExternal(external, (id) => this.options.evaluator.canRequireExternalModule(id)) &&
+          !this.externals.has(external.externalize),
       )
       .map((external) =>
         this.importExternal({ externalize: external.externalize, type: 'module' }, importer),
@@ -995,28 +1077,6 @@ export class ModuleLinker {
       return undefined
     }
     return Promise.all(pending).then(() => this.loadDependency(dependency, importer))
-  }
-
-  // `require` cannot load these externals, the importer waits for `import()`
-  private isAsyncExternal(external: LinkedExternal | LinkedProvider): boolean {
-    if (
-      external.topLevelAwait ||
-      WASM_RE.test(external.externalize) ||
-      external.externalize.startsWith('data:') ||
-      ('type' in external && external.type === 'network')
-    ) {
-      return true
-    }
-    return !this.options.evaluator.canRequireExternalModule(external.externalize)
-  }
-
-  private hasAsyncExternal(dependency: LinkedDependency): boolean {
-    if (typeof dependency !== 'object' || !('externalize' in dependency)) {
-      return false
-    }
-    return dependency.providers
-      ? Object.values(dependency.providers).some((provider) => this.isAsyncExternal(provider))
-      : this.isAsyncExternal(dependency)
   }
 
   private resolveMocks(): Promise<void> | undefined {
@@ -1036,22 +1096,7 @@ export class ModuleLinker {
     if (!mocks?.hasRegisteredMocks()) {
       return undefined
     }
-    return mocks.findMock(...this.getMockKeys(dependency, specifier))
-  }
-
-  // the id and the url of the dependency in the mock registry
-  private getMockKeys(
-    dependency: LinkedDependency,
-    specifier: string,
-  ): [id: string, url: string | undefined] {
-    if (typeof dependency === 'string') {
-      return [dependency, this.records.get(dependency)?.module.url]
-    }
-    if ('mocked' in dependency) {
-      return [dependency.mocked, dependency.url]
-    }
-    const id = 'error' in dependency ? specifier : dependency.externalize
-    return [normalizeModuleId(id), isBuiltin(id) ? toBuiltin(id) : id]
+    return mocks.findMock(...this.shared.getMockKeys(dependency, specifier))
   }
 
   // a factory imports the module that it mocks, or the original
@@ -1106,7 +1151,7 @@ export class ModuleLinker {
         throw this.createReplacedError(mock.redirect, importer)
       }
       return this.linkRedirect(mock.redirect).then((linked) =>
-        this.requestOriginal(importer, linked, mode),
+        this.linkOriginals().then(() => this.requestOriginal(importer, linked, mode)),
       )
     }
     return this.requestAutomock(mock, dependency, importer, mode)
@@ -1138,15 +1183,16 @@ export class ModuleLinker {
       mocker.mockObject(original, exports, type)
       return exports
     }
-    const original = typeof dependency === 'string' ? this.records.get(dependency) : undefined
+    const original =
+      typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
     if (
       original?.lazy &&
       !original.async &&
-      !original.mocked &&
-      this.hasKnownNames(original, new Set())
+      !this.mocked.has(original) &&
+      this.shared.hasKnownNames(original, new Set())
     ) {
       let filled = false
-      for (const name of this.getNames(original)) {
+      for (const name of this.shared.getNames(original)) {
         Object.defineProperty(exports, name, {
           enumerable: true,
           configurable: true,
@@ -1177,14 +1223,8 @@ export class ModuleLinker {
   // before the graph runs: load the `__mocks__` files and the originals of the
   // replaced modules, and mark the modules that wait for a factory
   private async prepareMocks(): Promise<void> {
-    if (this.replaced.size) {
-      await this.linkOriginals()
-    }
     const mocker = this.options.mocks
-    if (!mocker?.hasRegisteredMocks()) {
-      return
-    }
-    const mocks = mocker.getRegisteredMocks()
+    const mocks = mocker?.hasRegisteredMocks() ? mocker.getRegisteredMocks() : []
     await Promise.all(
       mocks.flatMap((mock) =>
         mock.type === 'redirect' && !this.redirects.has(mock.redirect)
@@ -1192,6 +1232,10 @@ export class ModuleLinker {
           : [],
       ),
     )
+    await this.linkOriginals()
+    if (!mocker || !mocks.length) {
+      return
+    }
     const factories = mocks.filter((mock) => mock.type === 'manual' && !mocker.getMockExports(mock))
     if (!factories.length) {
       return
@@ -1208,8 +1252,8 @@ export class ModuleLinker {
     const queue: LinkRecord[] = []
     const markImporters = (id: string, url: string) => {
       for (const key of [id, url]) {
-        for (const record of this.importersOf.get(key) ?? []) {
-          if (!marked.has(record)) {
+        for (const record of this.shared.importersOf.get(key) ?? []) {
+          if (this.entered.has(record) && !marked.has(record)) {
             marked.add(record)
             queue.push(record)
           }
@@ -1221,7 +1265,7 @@ export class ModuleLinker {
     }
     while (queue.length) {
       const record = queue.pop()!
-      record.mocked = true
+      this.mocked.add(record)
       markImporters(record.module.id, record.module.url)
       for (const mock of redirected.get(record.module.id) ?? []) {
         markImporters(mock.id, mock.url)
@@ -1278,7 +1322,10 @@ export class ModuleLinker {
 
   private hasImporterToRun(mock: MockedModule): boolean {
     for (const key of [mock.id, mock.url]) {
-      for (const record of this.importersOf.get(key) ?? []) {
+      for (const record of this.shared.importersOf.get(key) ?? []) {
+        if (!this.entered.has(record)) {
+          continue
+        }
         const state = this.states.get(record.module.id)
         if (
           !state ||
@@ -1339,54 +1386,70 @@ export class ModuleLinker {
   }
 
   private addReplaced(dependency: LinkedMockedModule, importer: string): void {
-    if (!this.originals.has(dependency.mocked)) {
+    if (!this.originals.has(dependency.mocked) && !this.linkingOriginals.has(dependency.mocked)) {
       this.replaced.set(dependency.mocked, { dependency, importer })
     }
   }
 
-  // a replaced module is loaded when no factory or `__mocks__` file replaces it anymore
+  // a replaced module is loaded when no factory or `__mocks__` file replaces it anymore,
+  // and the graph of the original can import modules that the mocks of other files replaced
   private async linkOriginals(): Promise<void> {
-    const pending: Promise<LinkedDependency>[] = []
-    for (const { dependency, importer } of this.replaced.values()) {
-      // a static `vi.mock` of the graph registers it when its module runs,
-      // the walk links the original if a `vi.unmock` removes the mock
-      if (
-        this.staticMockTargets.has(dependency.mocked) ||
-        this.staticMockTargets.has(dependency.url)
-      ) {
-        continue
+    for (;;) {
+      const pending = Array.from(this.linkingOriginals.values())
+      for (const { dependency, importer } of this.replaced.values()) {
+        // a static `vi.mock` of the graph registers it when its module runs,
+        // the walk links the original if a `vi.unmock` removes the mock
+        if (
+          this.staticMockTargets.has(dependency.mocked) ||
+          this.staticMockTargets.has(dependency.url)
+        ) {
+          continue
+        }
+        const mock = this.findMock(dependency, dependency.url)
+        if (mock?.type !== 'manual' && mock?.type !== 'redirect') {
+          pending.push(this.linkOriginal(dependency, importer))
+        }
       }
-      const mock = this.findMock(dependency, dependency.url)
-      if (mock?.type !== 'manual' && mock?.type !== 'redirect') {
-        pending.push(this.linkOriginal(dependency, importer))
+      if (!pending.length) {
+        return
       }
+      await Promise.all(pending)
     }
-    await Promise.all(pending)
   }
 
   private linkOriginal(
     dependency: LinkedMockedModule,
     importer: string | undefined,
   ): Promise<LinkedDependency> {
+    const linking = this.linkingOriginals.get(dependency.mocked)
+    if (linking) {
+      return linking
+    }
     this.replaced.delete(dependency.mocked)
     const save = (original: LinkedDependency) => {
+      this.linkingOriginals.delete(dependency.mocked)
       this.originals.set(dependency.mocked, original)
       return original
     }
-    return this.link(dependency.url, importer, true).then(save, (error) => save({ error }))
+    const promise = this.link(dependency.url, importer, true).then(save, (error) => save({ error }))
+    this.linkingOriginals.set(dependency.mocked, promise)
+    return promise
   }
 
   async importActual(rawId: string, importer: string): Promise<any> {
     const dependency = await this.linkMocked(rawId, importer)
     return this.afterPendingFactories(
-      this.requestOriginal(undefined, dependency, 'dynamic'),
+      this.afterExternals(() => this.requestOriginal(undefined, dependency, 'dynamic')),
       undefined,
     )
   }
 
   async importMock(rawId: string, importer: string): Promise<any> {
     const dependency = await this.linkMocked(rawId, importer)
-    return this.afterPendingFactories(this.loadMock(rawId, dependency, 'dynamic'), undefined)
+    return this.afterPendingFactories(
+      this.afterExternals(() => this.loadMock(rawId, dependency, 'dynamic')),
+      undefined,
+    )
   }
 
   requireActual(rawId: string, importer: string): any {
@@ -1409,7 +1472,6 @@ export class ModuleLinker {
         : (resolved?.url ?? rawId)
     const dependency = await this.link(url, importer, true)
     await this.prepareMocks()
-    await this.waitForExternals()
     return dependency
   }
 
@@ -1418,7 +1480,8 @@ export class ModuleLinker {
     const mocker = this.mocks
     let mock = this.findMock(dependency, rawId)
     if (!mock) {
-      const record = typeof dependency === 'string' ? this.records.get(dependency) : undefined
+      const record =
+        typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
       const id = normalizeModuleId(
         record
           ? record.module.id
@@ -1461,8 +1524,8 @@ export class ModuleLinker {
     if (resolved) {
       const id = normalizeModuleId(resolved.id)
       const linked =
-        (this.records.has(resolved.id) ? resolved.id : undefined) ??
-        this.links.get(resolved.url) ??
+        this.loadedHere(resolved.id) ??
+        this.loadedHere(this.shared.links.get(resolved.url)) ??
         this.originals.get(resolved.id) ??
         this.replaced.get(resolved.id)?.dependency ??
         (this.externals.has(id) ? { externalize: id, type: 'module' as const } : undefined)
@@ -1470,7 +1533,7 @@ export class ModuleLinker {
         return linked
       }
     }
-    const record = this.files.get(importer)
+    const record = this.shared.files.get(importer)
     const linked = record && this.findImport(record, rawId)
     if (linked !== undefined) {
       return linked
@@ -1484,10 +1547,13 @@ export class ModuleLinker {
   private findImport(record: LinkRecord, rawId: string): LinkedDependency | undefined {
     const importer = record.module.file || record.module.id
     if (rawId[0] !== '.' && rawId[0] !== '/') {
-      return record.dependencies.get(rawId) ?? this.links.get(`${importer}\0${rawId}`)
+      return (
+        record.dependencies.get(rawId) ??
+        this.loadedHere(this.shared.links.get(`${importer}\0${rawId}`))
+      )
     }
     const url = rawId[0] === '.' ? resolve(dirname(record.module.url), rawId) : rawId
-    const linked = this.links.get(url)
+    const linked = this.loadedHere(this.shared.links.get(url))
     if (linked !== undefined) {
       return linked
     }
@@ -1500,10 +1566,22 @@ export class ModuleLinker {
           removeExtension(base) === url ||
           removeExtension(base) === `${url}/index`
         ) {
-          return dependency
+          const found = this.loadedHere(dependency)
+          if (found !== undefined) {
+            return found
+          }
         }
       }
     }
+  }
+
+  // the modules that only other linkers loaded are not loaded here
+  private loadedHere(dependency: LinkedDependency | undefined): LinkedDependency | undefined {
+    if (typeof dependency !== 'string') {
+      return dependency
+    }
+    const record = this.shared.records.get(dependency)
+    return record && this.entered.has(record) ? dependency : undefined
   }
 
   private createAsyncFactoryError(mock: MockedModule, importer: LinkState | undefined): Error {
@@ -1611,6 +1689,34 @@ export class ModuleLinker {
     }
     return dependency.error
   }
+}
+
+// `require` cannot load these externals, the importer waits for `import()`
+function isAsyncExternal(
+  external: LinkedExternal | LinkedProvider,
+  canRequire: (id: string) => boolean,
+): boolean {
+  if (
+    external.topLevelAwait ||
+    WASM_RE.test(external.externalize) ||
+    external.externalize.startsWith('data:') ||
+    ('type' in external && external.type === 'network')
+  ) {
+    return true
+  }
+  return !canRequire(external.externalize)
+}
+
+function hasAsyncExternal(
+  dependency: LinkedDependency,
+  canRequire: (id: string) => boolean,
+): boolean {
+  if (typeof dependency !== 'object' || !('externalize' in dependency)) {
+    return false
+  }
+  return dependency.providers
+    ? Object.values(dependency.providers).some((provider) => isAsyncExternal(provider, canRequire))
+    : isAsyncExternal(dependency, canRequire)
 }
 
 function isAncestor(state: LinkState, importer: LinkState | undefined): boolean {

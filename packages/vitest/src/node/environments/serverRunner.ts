@@ -74,7 +74,7 @@ export class ServerModuleRunner extends ModuleRunner {
   }
 
   private async createLinker(): Promise<ModuleLinker> {
-    const [{ ModuleLinker }, { createNodeImportMeta }] = await Promise.all([
+    const [{ LinkRecords, ModuleLinker }, { createNodeImportMeta }] = await Promise.all([
       import('../../runtime/moduleRunner/moduleLinker'),
       import('../../runtime/moduleRunner/moduleRunner'),
     ])
@@ -85,6 +85,7 @@ export class ServerModuleRunner extends ModuleRunner {
     const fetch = (url: string, importer: string | undefined) =>
       this.transformService.fetch(url, importer, environment, false)
     return new ModuleLinker({
+      records: new LinkRecords(),
       evaluator: this.vitestEvaluator,
       evaluatedModules: this.evaluatedModules,
       createImportMeta: createNodeImportMeta,

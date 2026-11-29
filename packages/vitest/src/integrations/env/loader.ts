@@ -10,7 +10,7 @@ import { EvaluatedModules, ModuleRunner } from 'vite/module-runner'
 import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
 import { VitestModuleEvaluator } from '../../runtime/moduleRunner/moduleEvaluator'
-import { ModuleLinker } from '../../runtime/moduleRunner/moduleLinker'
+import { LinkRecords, ModuleLinker } from '../../runtime/moduleRunner/moduleLinker'
 import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
 import { VitestTransport } from '../../runtime/moduleRunner/moduleTransport'
 import { closeModuleGraph } from '../../runtime/moduleRunner/utils'
@@ -25,8 +25,9 @@ const isWindows = process.platform === 'win32'
 const _loaders = new Map<string, ModuleRunner>()
 
 // with `experimental.lazyImports`, the modules of the `__vitest__` environment are linked
-class LinkedEnvironmentLoader extends ModuleRunner {
+class LinkedEnvironmentModuleRunner extends ModuleRunner {
   private linker: ModuleLinker
+  private records: LinkRecords
 
   constructor(root: string, rpc: WorkerRPC, transport: VitestTransport) {
     const evaluatedModules = new VitestEvaluatedModules()
@@ -35,13 +36,14 @@ class LinkedEnvironmentLoader extends ModuleRunner {
       { hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport, evaluatedModules },
       evaluator,
     )
+    this.records = new LinkRecords((session) => closeModuleGraph(rpc, session))
     this.linker = new ModuleLinker({
+      records: this.records,
       evaluator,
       evaluatedModules,
       createImportMeta: createNodeImportMeta,
       fetchModuleGraph: (url, importer, request) =>
         rpc.fetchModuleGraph(url, importer, '__vitest__', request),
-      closeModuleGraph: (session) => closeModuleGraph(rpc, session),
       inlineSourceMap: () => true,
       getVitestExternal: (id) => getCachedVitestImport(id, root),
     })
@@ -53,11 +55,15 @@ class LinkedEnvironmentLoader extends ModuleRunner {
 
   override async close(): Promise<void> {
     await super.close()
-    this.linker.close()
+    this.records.close()
   }
 }
 
-function createEnvironmentLoader(root: string, rpc: WorkerRPC, lazyImports: boolean): ModuleRunner {
+function createEnvironmentModuleRunner(
+  root: string,
+  rpc: WorkerRPC,
+  lazyImports: boolean,
+): ModuleRunner {
   const cachedLoader = _loaders.get(root)
   if (!cachedLoader || cachedLoader.isClosed()) {
     _loaders.delete(root)
@@ -91,7 +97,7 @@ function createEnvironmentLoader(root: string, rpc: WorkerRPC, lazyImports: bool
       new WeakMap(),
     )
     const moduleRunner = lazyImports
-      ? new LinkedEnvironmentLoader(root, rpc, transport)
+      ? new LinkedEnvironmentModuleRunner(root, rpc, transport)
       : new ModuleRunner({ hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport })
     _loaders.set(root, moduleRunner)
   }
@@ -160,7 +166,7 @@ export async function loadEnvironment(
   if (!viteModuleRunner) {
     return { environment: await loadNativeEnvironment(name, root, traces) }
   }
-  const loader = createEnvironmentLoader(root, rpc, lazyImports)
+  const loader = createEnvironmentModuleRunner(root, rpc, lazyImports)
   const packageId =
     name[0] === '.' || name[0] === '/'
       ? resolve(root, name)

@@ -305,6 +305,143 @@ test('modules are evaluated once with isolate: false', async () => {
   `)
 })
 
+test.for(['vmThreads', 'vmForks'])(
+  'the mocks of a test file do not change the modules of the next file in the worker (%s)',
+  async (pool) => {
+    const mockedTest = (factory: string) => /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { read as readEager } from './src/eager-reader'
+      import { read as readLazy } from './src/lazy-reader'
+      import { useOther } from './src/uses-other'
+
+      vi.mock('./src/value', ${factory})
+
+      test('mocked', () => {
+        expect(readEager).toBe('mocked')
+        expect(readLazy()).toBe('mocked')
+        expect(useOther()).toBe('other')
+      })
+    `
+    const { stderr, testTree } = await runInlineTests({
+      'vitest.config.js': orderedFilesConfig(pool),
+      'src/value.ts': `export const value = 'real'`,
+      'src/eager-reader.ts': /* ts */ `
+        import { value } from './value'
+        globalThis.eagerValue = value
+        export const read = value
+      `,
+      'src/lazy-reader.ts': `import { value } from './value'\nexport const read = () => value`,
+      'src/other.ts': `export const other = 'other'`,
+      'src/uses-other.ts': `import { other } from './other'\nexport const useOther = () => other`,
+      '1-mocked.test.ts': mockedTest(`() => ({ value: 'mocked' })`),
+      '2-real.test.ts': /* ts */ `
+        import { expect, test, vi } from 'vitest'
+        import { read as readEager } from './src/eager-reader'
+        import { read as readLazy } from './src/lazy-reader'
+
+        vi.mock('./src/other', () => {
+          globalThis.otherFactoryCalls = (globalThis.otherFactoryCalls ?? 0) + 1
+          return { other: 'mocked' }
+        })
+
+        test('real', () => {
+          expect(readEager).toBe('real')
+          expect(globalThis.eagerValue).toBe('real')
+          expect(readLazy()).toBe('real')
+          expect(globalThis.otherFactoryCalls).toBeUndefined()
+        })
+      `,
+      '3-mocked.test.ts': mockedTest(`async () => ({ value: 'mocked' })`),
+    })
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-mocked.test.ts": {
+          "mocked": "passed",
+        },
+        "2-real.test.ts": {
+          "real": "passed",
+        },
+        "3-mocked.test.ts": {
+          "mocked": "passed",
+        },
+      }
+    `)
+  },
+)
+
+test.for(['vmThreads', 'vmForks'])(
+  'the next file in the worker loads the originals that the original of a mocked module imports (%s)',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests({
+      'vitest.config.js': orderedFilesConfig(pool),
+      'src/inner.ts': `export const inner = 'real inner'`,
+      'src/reader.ts': `import { inner } from './inner'\nexport const read = inner`,
+      'src/outer.ts': /* ts */ `
+        import { read } from './reader'
+        globalThis.outerRead = read
+        export const outer = 'real outer'
+      `,
+      'src/entry.ts': `import { outer } from './outer'\nexport const entry = outer`,
+      '1-mocked.test.ts': /* ts */ `
+        import { expect, test, vi } from 'vitest'
+        import { entry } from './src/entry'
+        import { read } from './src/reader'
+
+        vi.mock('./src/outer', () => ({ outer: 'mocked outer' }))
+        vi.mock('./src/inner', () => ({ inner: 'mocked inner' }))
+
+        test('mocked', () => {
+          expect(entry).toBe('mocked outer')
+          expect(read).toBe('mocked inner')
+        })
+      `,
+      '2-real.test.ts': /* ts */ `
+        import { expect, test } from 'vitest'
+        import { entry } from './src/entry'
+
+        test('real', () => {
+          expect(entry).toBe('real outer')
+          expect(globalThis.outerRead).toBe('real inner')
+        })
+      `,
+    })
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-mocked.test.ts": {
+          "mocked": "passed",
+        },
+        "2-real.test.ts": {
+          "real": "passed",
+        },
+      }
+    `)
+  },
+)
+
+// one worker runs the files in the order of their names
+function orderedFilesConfig(pool: string): string {
+  return /* js */ `
+    import { BaseSequencer } from 'vitest/node'
+
+    export default {
+      test: {
+        pool: '${pool}',
+        maxWorkers: 1,
+        experimental: { lazyImports: true },
+        sequence: {
+          sequencer: class extends BaseSequencer {
+            async sort(files) {
+              return [...files].sort((a, b) => a.moduleId.localeCompare(b.moduleId))
+            }
+          },
+        },
+      },
+    }
+  `
+}
+
 test('a module that imports a mocked module stays lazy', async () => {
   const { stderr, testTree, ctx } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },

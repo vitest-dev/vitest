@@ -16,7 +16,7 @@ import { VitestLinkedModuleRunner } from './linkedModuleRunner'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { createNodeImportMeta, VitestModuleRunner } from './moduleRunner'
-import { closeModuleGraph, removeQuery, toModuleNotFoundError } from './utils'
+import { removeQuery, toModuleNotFoundError } from './utils'
 
 const { readFileSync } = fs
 
@@ -157,7 +157,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
               testFile: state().filepath,
             }),
           ),
-        closeModuleGraph: (session: string) => closeModuleGraph(rpc(), session),
+        environment: environment(),
       }
     : undefined
 
