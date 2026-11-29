@@ -1888,3 +1888,33 @@ function testItem(
     ...(testCase.task.tags?.length ? { tags: testCase.task.tags } : {}),
   }
 }
+
+test('ignores method calls on variables whose names start with "test"', async () => {
+  const testModule = await collectTests(`
+    import { expect, test } from 'vitest'
+
+    const topSet = new Set(['a'])
+    const testSet = topSet
+    const topKey = 'a'
+    testSet.has(topKey)
+
+    test('real test', () => {
+      const testMap = new Map()
+      const f = 'a'
+      testMap.set('key', 'value')
+      expect(testSet.has(f)).toBe(true)
+    })
+  `)
+  expect(testModule).toMatchInlineSnapshot(`
+    {
+      "real test": {
+        "errors": [],
+        "fullName": "real test",
+        "id": "1709388417_0",
+        "location": "9:5",
+        "mode": "run",
+        "state": "pending",
+      },
+    }
+  `)
+})

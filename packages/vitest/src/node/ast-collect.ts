@@ -78,6 +78,22 @@ const INTERMEDIATE_CALL_PROPERTIES = new Set([
   'override',
 ])
 
+const VALID_TASK_PROPERTIES = new Set([
+  ...INTERMEDIATE_CALL_PROPERTIES,
+  'skip',
+  'only',
+  'todo',
+  'concurrent',
+  'sequential',
+  'fails',
+  'shuffle',
+  'describe',
+  'suite',
+  'test',
+  'it',
+  'Vitest',
+])
+
 function isTestFunctionName(name: string) {
   return name === 'it' || name === 'test' || name.startsWith('test') || name.endsWith('Test')
 }
@@ -218,6 +234,13 @@ function astParseFile(filepath: string, code: string) {
         return
       }
       const properties = getProperties(callee)
+      if (
+        node.arguments.length < 2 &&
+        properties.some((prop) => !VALID_TASK_PROPERTIES.has(prop) && !isVitestFunctionName(prop))
+      ) {
+        verbose?.(`Skipping ${name}.${properties.join('.')} (unknown modifier)`)
+        return
+      }
       const property = callee?.property?.name
       // intermediate calls like .each(), .for() will be picked up in the next iteration
       if (property && INTERMEDIATE_CALL_PROPERTIES.has(property)) {
@@ -417,6 +440,7 @@ function createFileTask(
   const indexMap = createIndexLocationsMap(code)
   const map = requestMap && new TraceMap(requestMap)
   let lastSuite: ParsedSuite = file as any
+  let lastTestEnd = -1
   const updateLatestSuite = (index: number) => {
     while (lastSuite.suite && lastSuite.end < index) {
       lastSuite = lastSuite.suite as ParsedSuite
@@ -426,6 +450,9 @@ function createFileTask(
   definitions
     .sort((a, b) => a.start - b.start)
     .forEach((definition) => {
+      if (definition.start < lastTestEnd) {
+        return
+      }
       const latestSuite = updateLatestSuite(definition.start)
       let mode = definition.mode
       if (latestSuite.mode !== 'run') {
@@ -527,6 +554,7 @@ function createFileTask(
       }
       definition.task = task
       latestSuite.tasks.push(task)
+      lastTestEnd = definition.end
       if (mode === 'only') {
         markAncestorsContainOnly(latestSuite)
       }
