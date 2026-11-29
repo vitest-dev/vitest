@@ -32,11 +32,17 @@ export interface LinkedMockedModule {
 export type LinkedDependency = string | LinkedExternal | LinkedModuleError | LinkedMockedModule
 
 export interface FetchModuleGraphOptions {
+  // the linker that asks, the server keeps the modules that it has
+  session: string
+  // the responses that the linker added to its graph after its last request
+  acks: number[]
   // the static mocks of the setup files and of this file replace modules
   testFile?: string
   // the root is loaded even if a mock replaces it
   original?: boolean
 }
+
+export type LinkRequest = Omit<FetchModuleGraphOptions, 'testFile'>
 
 export interface LinkedModuleExports {
   // names of local and re-exported bindings, `export *` names are not included
@@ -69,4 +75,6 @@ export interface LinkedModule {
 export interface LinkedModuleGraph {
   root: LinkedDependency
   modules: LinkedModule[]
+  // the linker sends this number back after it adds the modules
+  response: number
 }

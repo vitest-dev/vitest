@@ -37,7 +37,7 @@ export function hasTopLevelAwait(
       if (stored !== undefined) {
         return stored
       }
-      const topLevelAwait = await checkGraph(file, getResolver(environment), new Set())
+      const topLevelAwait = await checkGraph(file, getResolver(environment))
       store?.set(file, topLevelAwait)
       return topLevelAwait
     })()
@@ -73,28 +73,105 @@ function toFile(externalize: string): string | undefined {
   return isAbsolute(file) ? file : undefined
 }
 
-async function checkGraph(file: string, resolve: Resolve, visited: Set<string>): Promise<boolean> {
-  if (visited.has(file) || !isEsmFile(file)) {
-    return false
+// the result of every file in a walked graph, so the next graphs stop at these files
+const graphResults = new WeakMap<Resolve, Map<string, boolean>>()
+
+async function checkGraph(root: string, resolve: Resolve): Promise<boolean> {
+  let known = graphResults.get(resolve)
+  if (!known) {
+    known = new Map()
+    graphResults.set(resolve, known)
   }
-  visited.add(file)
-  const analysis = await analyzeFile(file)
-  if (!analysis) {
-    return false
+  const imports = new Map<string, string[]>()
+  const own = new Set<string>()
+  const discover = async (file: string): Promise<void> => {
+    if (known.has(file) || imports.has(file)) {
+      return
+    }
+    imports.set(file, [])
+    const node = await readGraphNode(file, resolve)
+    if (node.topLevelAwait) {
+      own.add(file)
+    }
+    imports.set(file, node.imports)
+    await Promise.all(node.imports.map(discover))
   }
-  if (analysis.topLevelAwait) {
-    return true
+  await discover(root)
+  return findTopLevelAwait(root, imports, own, known)
+}
+
+async function readGraphNode(
+  file: string,
+  resolve: Resolve,
+): Promise<{ topLevelAwait: boolean; imports: string[] }> {
+  const analysis = isEsmFile(file) ? await analyzeFile(file) : undefined
+  if (!analysis || analysis.topLevelAwait) {
+    return { topLevelAwait: !!analysis?.topLevelAwait, imports: [] }
   }
-  const children = await Promise.all(
-    analysis.specifiers.map(async (specifier) => {
-      if (isBuiltin(specifier)) {
-        return false
-      }
-      const resolved = await resolve(specifier, file)
-      return resolved ? checkGraph(cleanUrl(resolved), resolve, visited) : false
-    }),
+  const resolved = await Promise.all(
+    analysis.specifiers.map((specifier) =>
+      isBuiltin(specifier) ? undefined : resolve(specifier, file),
+    ),
   )
-  return children.includes(true)
+  return {
+    topLevelAwait: false,
+    imports: resolved.flatMap((id) => (id ? [cleanUrl(id)] : [])),
+  }
+}
+
+// Tarjan's algorithm: the files of an import cycle get the same result
+function findTopLevelAwait(
+  root: string,
+  imports: Map<string, string[]>,
+  own: Set<string>,
+  known: Map<string, boolean>,
+): boolean {
+  const index = new Map<string, number>()
+  const low = new Map<string, number>()
+  const stack: string[] = []
+  const frames: { file: string; next: number }[] = []
+  const visit = (file: string) => {
+    const order = index.size
+    index.set(file, order)
+    low.set(file, order)
+    stack.push(file)
+    frames.push({ file, next: 0 })
+  }
+  if (!known.has(root)) {
+    visit(root)
+  }
+  while (frames.length) {
+    const frame = frames[frames.length - 1]
+    const children = imports.get(frame.file)!
+    if (frame.next < children.length) {
+      const child = children[frame.next++]
+      if (known.has(child)) {
+        continue
+      }
+      if (index.has(child)) {
+        // the child is on the stack, it is in the same cycle
+        low.set(frame.file, Math.min(low.get(frame.file)!, index.get(child)!))
+      } else {
+        visit(child)
+      }
+      continue
+    }
+    frames.pop()
+    const parent = frames[frames.length - 1]
+    if (parent) {
+      low.set(parent.file, Math.min(low.get(parent.file)!, low.get(frame.file)!))
+    }
+    if (low.get(frame.file) === index.get(frame.file)) {
+      const component = stack.splice(stack.lastIndexOf(frame.file))
+      const result = component.some(
+        (file) => own.has(file) || imports.get(file)!.some((child) => known.get(child) === true),
+      )
+      for (const file of component) {
+        known.set(file, result)
+      }
+    }
+  }
+  return known.get(root)!
 }
 
 function hasOwnTopLevelAwait(program: ESTree.Program): boolean {

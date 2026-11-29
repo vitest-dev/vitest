@@ -29,11 +29,45 @@ type FetchedModule = Extract<FetchResult, { code: string }> | FetchCachedFileSys
 const VITEST_SPECIFIER_RE = /^@?vitest(?:\/|$)/
 const normalizedDistDir = normalize(distDir)
 
+/**
+ * The modules that a linker has, they are not sent or fetched again.
+ */
+export interface LinkSession {
+  known: Set<string>
+  // the id of each import url that resolves to a known module
+  urls: Map<string, string>
+  // the modules of each response, until the linker adds them to its graph
+  responses: Map<number, { ids: string[]; urls: [url: string, id: string][] }>
+  lastResponse: number
+}
+
+export function createLinkSession(): LinkSession {
+  return { known: new Set(), urls: new Map(), responses: new Map(), lastResponse: 0 }
+}
+
+export function acknowledgeResponses(session: LinkSession, acks: number[]): void {
+  for (const ack of acks) {
+    const response = session.responses.get(ack)
+    if (!response) {
+      continue
+    }
+    session.responses.delete(ack)
+    for (const id of response.ids) {
+      session.known.add(id)
+    }
+    for (const [url, id] of response.urls) {
+      if (session.known.has(id)) {
+        session.urls.set(url, id)
+      }
+    }
+  }
+}
+
 export async function fetchLinkedModuleGraph(
   environment: DevEnvironment,
   url: string,
   importer: string | undefined,
-  known: Iterable<string>,
+  session: LinkSession,
   fetch: Fetch,
   resolveSideEffects: ModuleSideEffectsResolver,
   externalStore: ExternalAnalysisStore | undefined,
@@ -41,7 +75,8 @@ export async function fetchLinkedModuleGraph(
   original = false,
 ): Promise<LinkedModuleGraph> {
   const modules: LinkedModule[] = []
-  const seen = new Set(known)
+  const added = new Set<string>()
+  const urls: [string, string][] = []
   const pending: Promise<void>[] = []
   // a url resolves to the same module for every importer
   const fetched = new Map<string, ReturnType<Fetch>>()
@@ -72,6 +107,10 @@ export async function fetchLinkedModuleGraph(
     const mockedId = canReplace ? replaced.urls.get(specifier) : undefined
     if (mockedId) {
       return { mocked: mockedId, url: specifier }
+    }
+    const knownId = specifier[0] === '/' ? session.urls.get(specifier) : undefined
+    if (knownId !== undefined && !(canReplace && replaced.ids.has(knownId))) {
+      return knownId
     }
     const result = await fetchUrl(specifier, importer)
     if ('externalize' in result) {
@@ -106,8 +145,11 @@ export async function fetchLinkedModuleGraph(
     if (canReplace && replaced.ids.has(result.id)) {
       return { mocked: result.id, url: result.url }
     }
-    if (!seen.has(result.id)) {
-      seen.add(result.id)
+    if (specifier[0] === '/') {
+      urls.push([specifier, result.id])
+    }
+    if (!session.known.has(result.id) && !added.has(result.id)) {
+      added.add(result.id)
       pending.push(add(result))
     }
     return result.id
@@ -160,7 +202,9 @@ export async function fetchLinkedModuleGraph(
   while (pending.length) {
     await Promise.all(pending.splice(0))
   }
-  return { root, modules }
+  const response = ++session.lastResponse
+  session.responses.set(response, { ids: modules.map((module) => module.id), urls })
+  return { root, modules, response }
 }
 
 // the worker loads these without asking the server

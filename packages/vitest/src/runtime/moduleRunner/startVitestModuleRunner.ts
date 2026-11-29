@@ -1,6 +1,7 @@
 import type vm from 'node:vm'
 import type { EvaluatedModules, FetchResult } from 'vite/module-runner'
 import type { FetchCachedFileSystemResult, ResolveFunctionResult } from '../../types/general'
+import type { LinkRequest } from '../../types/linker'
 import type { WorkerGlobalState } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
@@ -150,16 +151,11 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     state().config.experimental.lazyImports && !vm && options.createImportMeta
       ? {
           createImportMeta: options.createImportMeta,
-          fetchModuleGraph: (
-            url: string,
-            importer: string | undefined,
-            known: string[],
-            original?: boolean,
-          ) =>
+          fetchModuleGraph: (url: string, importer: string | undefined, options: LinkRequest) =>
             trackFetchTime(
-              rpc().fetchModuleGraph(url, importer, environment(), known, {
+              rpc().fetchModuleGraph(url, importer, environment(), {
+                ...options,
                 testFile: state().filepath,
-                original,
               }),
             ),
         }

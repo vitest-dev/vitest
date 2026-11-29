@@ -51,14 +51,13 @@ export interface RuntimeRPC {
   prewarmModuleGraph: (environment: string, files: string[]) => Promise<void>
   /**
    * Returns the static import graph of the module with the code of every
-   * module in it, except the `known` modules and their imports.
+   * module in it, except the modules that the session has and their imports.
    */
   fetchModuleGraph: (
     url: string,
     importer: string | undefined,
     environment: string,
-    known: string[],
-    options?: FetchModuleGraphOptions,
+    options: FetchModuleGraphOptions,
   ) => Promise<LinkedModuleGraph>
   transform: (id: string) => Promise<{ code?: string }>
 

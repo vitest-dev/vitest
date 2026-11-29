@@ -319,27 +319,27 @@ export function linkTransform(
         }
       }
     },
-    onIdentifier(id, parent, parentStack) {
+    onIdentifier(id, parent, parents) {
       const binding = idToImportMap.get(id.name)
       if (!binding) {
         if (!declared.has(id.name)) {
           if (id.name === 'module' || id.name === 'exports') {
             knownExports = false
           }
-          if (!readsGlobals && !INTRINSICS.has(id.name) && isTopLevelEvaluation(parentStack)) {
+          if (!readsGlobals && !INTRINSICS.has(id.name) && isTopLevelEvaluation(parents)) {
             readsGlobals = true
           }
         }
         return
       }
       if (parent.type === 'Property' && !parent.computed && parent.shorthand) {
-        if (!isNodeInPattern(parent) || isInDestructuringAssignment(parent, parentStack)) {
+        if (!isNodeInPattern(parent) || isInDestructuringAssignment(parent, parents)) {
           s.appendLeft(id.end, `: ${binding}`)
         }
       } else if (parent.type === 'ClassDeclaration' && id === parent.superClass) {
         if (!declaredConst.has(id.name)) {
           declaredConst.add(id.name)
-          const topNode = parentStack[parentStack.length - 2]
+          const topNode = getTopLevelStatement(parents)
           s.prependRight(topNode.start, `const ${id.name} = ${binding};\n`)
         }
       } else if (parent.type === 'CallExpression') {
@@ -628,15 +628,42 @@ function collectDeclaredNames(node: TopLevelStatement, declared: Set<string>): v
 }
 
 // instance fields and functions do not run when the module runs
-function isTopLevelEvaluation(parentStack: Node[]): boolean {
-  return !parentStack.some(
+function isTopLevelEvaluation(parents: Parents): boolean {
+  return !findParent(
+    parents,
     (node) => isFunction(node) || (node.type === 'PropertyDefinition' && !node.static),
   )
 }
 
+// the parents of a node, the nearest first, a node keeps its chain without a copy
+interface Parents {
+  node: Node
+  next: Parents | undefined
+}
+
+function findParent(
+  parents: Parents | undefined,
+  predicate: (node: Node) => boolean,
+): Node | undefined {
+  for (let current = parents; current; current = current.next) {
+    if (predicate(current.node)) {
+      return current.node
+    }
+  }
+}
+
+// the statement of the program that contains the node
+function getTopLevelStatement(parents: Parents): Node {
+  let current = parents
+  while (current.next?.next) {
+    current = current.next
+  }
+  return current.node
+}
+
 interface WalkVisitors {
   onStatements: (statements: Node[]) => void
-  onIdentifier: (id: ESTree.IdentifierReference, parent: Node, parentStack: Node[]) => void
+  onIdentifier: (id: ESTree.IdentifierReference, parent: Node, parents: Parents) => void
   onImportMeta: (node: ESTree.MetaProperty) => void
   onDynamicImport: (node: ESTree.ImportExpression) => void
   onTopLevelAwait: () => void
@@ -681,9 +708,9 @@ function isSkippedParent(node: Node, parent: Node): boolean {
   )
 }
 
-function isInDestructuringAssignment(parent: Node, parentStack: Node[]): boolean {
+function isInDestructuringAssignment(parent: Node, parents: Parents | undefined): boolean {
   if (parent.type === 'Property' || parent.type === 'ArrayPattern') {
-    return parentStack.some((node) => node.type === 'AssignmentExpression')
+    return !!findParent(parents, (node) => node.type === 'AssignmentExpression')
   }
   return false
 }
@@ -718,10 +745,10 @@ function traverse(
 // the scope analysis of Vite's `ssrTransform`, it reports identifiers
 // that are not declared in a function or a block
 function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
-  const parentStack: Node[] = []
-  const varKindStack: string[] = []
+  let parents: Parents | undefined
+  const varKinds: string[] = []
   const scopeMap = new WeakMap<Node, Set<string>>()
-  const identifiers: [ESTree.IdentifierReference, Node[]][] = []
+  const identifiers: [ESTree.IdentifierReference, Parents][] = []
 
   const setScope = (node: Node, name: string) => {
     let scopeIds = scopeMap.get(node)
@@ -732,10 +759,10 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
     scopeIds.add(name)
   }
 
-  const isInScope = (name: string, parents: Node[]) =>
-    parents.some((node) => scopeMap.get(node)?.has(name))
+  const isInScope = (name: string, parents: Parents | undefined) =>
+    !!findParent(parents, (node) => !!scopeMap.get(node)?.has(name))
 
-  const findParentScope = (isVar = false) => parentStack.find(isVar ? isFunction : isBlock)
+  const findParentScope = (isVar = false) => findParent(parents, isVar ? isFunction : isBlock)
 
   function handlePattern(pattern: Node, parentScope: Node): void {
     if (pattern.type === 'Identifier') {
@@ -777,11 +804,11 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
         visitors.onStatements(node.consequent)
       }
       if (parent && !isSkippedParent(node, parent)) {
-        parentStack.unshift(parent)
+        parents = { node: parent, next: parents }
       }
       if (node.type === 'VariableDeclaration') {
-        varKindStack.unshift(node.kind)
-        if (node.kind === 'await using' && !parentStack.some(isFunction)) {
+        varKinds.push(node.kind)
+        if (node.kind === 'await using' && !findParent(parents, isFunction)) {
           visitors.onTopLevelAwait()
         }
       }
@@ -794,12 +821,13 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
         visitors.onDynamicImport(node)
       } else if (
         (node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) &&
-        !parentStack.some(isFunction)
+        !findParent(parents, isFunction)
       ) {
         visitors.onTopLevelAwait()
       } else if (
         node.type === 'ThisExpression' &&
-        !parentStack.some(
+        !findParent(
+          parents,
           (parent) =>
             isFunction(parent) ||
             parent.type === 'ClassDeclaration' ||
@@ -812,10 +840,11 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
       if (node.type === 'Identifier') {
         if (
           parent &&
-          !isInScope(node.name, parentStack) &&
-          isRefIdentifier(node, parent, parentStack)
+          parents &&
+          !isInScope(node.name, parents) &&
+          isRefIdentifier(node, parent, parents)
         ) {
-          identifiers.push([node, parentStack.slice(0)])
+          identifiers.push([node, parents])
         }
       } else if (isFunction(node)) {
         if (node.type === 'FunctionDeclaration' && node.id) {
@@ -840,7 +869,7 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
       } else if (node.type === 'Property' && parent?.type === 'ObjectPattern') {
         isNodeInPatternSet.add(node)
       } else if (node.type === 'VariableDeclarator') {
-        const parentFunction = findParentScope(varKindStack[0] === 'var')
+        const parentFunction = findParentScope(varKinds[varKinds.length - 1] === 'var')
         if (parentFunction) {
           handlePattern(node.id, parentFunction)
         }
@@ -850,17 +879,17 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
     },
     (node, parent) => {
       if (parent && !isSkippedParent(node, parent)) {
-        parentStack.shift()
+        parents = parents?.next
       }
       if (node.type === 'VariableDeclaration') {
-        varKindStack.shift()
+        varKinds.pop()
       }
     },
   )
 
-  for (const [node, stack] of identifiers) {
-    if (!isInScope(node.name, stack)) {
-      visitors.onIdentifier(node, stack[0], stack)
+  for (const [node, nodeParents] of identifiers) {
+    if (!isInScope(node.name, nodeParents)) {
+      visitors.onIdentifier(node, nodeParents.node, nodeParents)
     }
   }
 }
@@ -868,7 +897,7 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
 function isRefIdentifier(
   id: Node,
   parent: Node,
-  parentStack: Node[],
+  parents: Parents,
 ): id is ESTree.IdentifierReference {
   if (
     parent.type === 'CatchClause' ||
@@ -894,7 +923,7 @@ function isRefIdentifier(
   if (isNodeInPattern(parent) && parent.type === 'Property' && parent.value === id) {
     return false
   }
-  if (parent.type === 'ArrayPattern' && !isInDestructuringAssignment(parent, parentStack)) {
+  if (parent.type === 'ArrayPattern' && !isInDestructuringAssignment(parent, parents)) {
     return false
   }
   if (parent.type === 'MemberExpression' && parent.property === id && !parent.computed) {

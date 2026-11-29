@@ -9,12 +9,14 @@ import type {
   LinkedModuleError,
   LinkedModuleGraph,
   LinkedProvider,
+  LinkRequest,
 } from '../../types/linker'
 import type { WorkerGlobalState } from '../../types/worker'
 import type { LinkedMockLoader } from './linkedMocker'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
 import type { VitestMockerOptions } from './moduleMocker'
 import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
 import { cleanUrl } from '@vitest/utils/helpers'
@@ -68,8 +70,7 @@ interface LinkState {
 type FetchModuleGraph = (
   url: string,
   importer: string | undefined,
-  known: string[],
-  original?: boolean,
+  options: LinkRequest,
 ) => Promise<LinkedModuleGraph>
 
 // `static`: a module reads the import synchronously
@@ -106,6 +107,9 @@ class ModuleLinker implements LinkedMockLoader {
   private originals = new Map<string, LinkedDependency>()
   // the modules that import a dependency, by the id and the url that a mock can have
   private importersOf = new Map<string, LinkRecord[]>()
+  private session = randomUUID()
+  // the responses that are in the graph, the next request sends them to the server
+  private acks: number[] = []
 
   constructor(private options: ModuleLinkerOptions) {}
 
@@ -164,13 +168,13 @@ class ModuleLinker implements LinkedMockLoader {
     const resolvingModules = this.options.getWorkerState().resolvingModules
     resolvingModules.add(url)
     try {
-      const graph = await this.options.fetchModuleGraph(
-        url,
-        importer,
-        Array.from(this.records.keys()),
+      const graph = await this.options.fetchModuleGraph(url, importer, {
+        session: this.session,
+        acks: this.acks.splice(0),
         original,
-      )
+      })
       const added = this.insert(graph.modules)
+      this.acks.push(graph.response)
       await this.preloadExternals(added)
       if (isMockedDependency(graph.root)) {
         this.addReplaced(graph.root, importer ?? url)

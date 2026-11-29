@@ -3,13 +3,18 @@ import type { FetchFunctionOptions } from 'vite/module-runner'
 import type { FetchCachedFileSystemResult } from '../../types/general'
 import type { RuntimeRPC } from '../../types/rpc'
 import type { OTELCarrier } from '../../utils/traces'
+import type { LinkSession } from '../environments/linkedGraph'
 import type { StaticMockedModules } from '../environments/staticMocks'
 import type { TestProject } from '../project'
 import type { ResolveSnapshotPathHandlerContext } from '../types/config'
 import { fileURLToPath } from 'node:url'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { isBuiltin, toBuiltin } from '../../utils/modules'
-import { fetchLinkedModuleGraph } from '../environments/linkedGraph'
+import {
+  acknowledgeResponses,
+  createLinkSession,
+  fetchLinkedModuleGraph,
+} from '../environments/linkedGraph'
 import { getModuleSideEffectsResolver } from '../environments/moduleSideEffects'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
 import { getReplacedModules, getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
@@ -44,6 +49,8 @@ export function createMethodsRPC(
     duration: {},
   }
 
+  // the module graphs of the linkers in this worker
+  const linkSessions = new Map<string, LinkSession>()
   const fsCache = project.vitest.cache._modules
   const externalStore = {
     get: (file: string) => fsCache.getLinkExternal(file),
@@ -166,9 +173,15 @@ export function createMethodsRPC(
 
       return warm
     },
-    async fetchModuleGraph(url, importer, environmentName, known, options) {
+    async fetchModuleGraph(url, importer, environmentName, options) {
+      let session = linkSessions.get(options.session)
+      if (!session) {
+        session = createLinkSession()
+        linkSessions.set(options.session, session)
+      }
+      acknowledgeResponses(session, options.acks)
       const environment = getEnvironment(environmentName)
-      const replaced = options?.testFile
+      const replaced = options.testFile
         ? await getReplacedModules(environment, project.config, [
             ...project.config.setupFiles,
             options.testFile,
@@ -178,12 +191,12 @@ export function createMethodsRPC(
         environment,
         url,
         importer,
-        known,
+        session,
         (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
         getModuleSideEffectsResolver(project.config),
         project.config.fsModuleCache ? externalStore : undefined,
         replaced,
-        options?.original,
+        options.original,
       )
     },
     async prewarmModuleGraph(environmentName, files) {
