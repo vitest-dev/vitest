@@ -14,6 +14,8 @@ export type CLIOption<Value> = {
   transform?: (value: unknown) => unknown
   array?: boolean
   normalize?: boolean
+  // keep the value as a string: a number with 16 digits loses precision
+  string?: boolean
 } & (NestedOption<Value> extends never // require subcommands for nested options
   ? object
   : { subcommands: CLIOptions<NestedOption<Value>> | null }) &
@@ -553,8 +555,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description: 'Make tests run in parallel (default: `false`)',
       },
       seed: {
-        description:
-          'Set the randomization seed. This option will have no effect if `--sequence.shuffle` is falsy. Visit ["Random Seed" page](https://en.wikipedia.org/wiki/Random_seed) for more information',
+        description: 'Deprecated alias of `--seed`',
         argument: '<seed>',
       },
       hooks: {
@@ -569,6 +570,18 @@ export const cliOptionsConfig: VitestCLIOptions = {
       },
       groupOrder: null,
     },
+  },
+  seed: {
+    description:
+      'Seed for the order of shuffled files and tests, and for `context.random`. Accepts any string. `random` generates a new seed (default: a new random seed on every run)',
+    argument: '<seed>',
+    string: true,
+  },
+  replaySeed: {
+    description:
+      'Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test',
+    argument: '<seed>',
+    string: true,
   },
   inspect: {
     description: 'Enable Node.js inspector (default: `127.0.0.1:9229`)',
@@ -1028,6 +1041,8 @@ export const cliOptionsConfig: VitestCLIOptions = {
   mockReset: null,
   forceRerunTriggers: null,
   unstubGlobals: null,
+  restoreRandom: null,
+  fakeRandom: null,
   uiBase: null,
   benchmark: null,
   include: null,

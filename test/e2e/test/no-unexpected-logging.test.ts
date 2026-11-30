@@ -35,6 +35,7 @@ describe.each(['forks', 'threads', 'vmForks', 'vmThreads'] as const)('%s', (pool
 
  Test Files  12 passed (12)
       Tests  12 passed (12)
+       Seed  [...]
       Cache  <cache>
    Start at  [...]
    Duration  [...]ms (<breakdown>)
@@ -58,6 +59,10 @@ function normalizeOutput(stdtout: string) {
 
       if (row.includes('Start at')) {
         return row.replace(/\d+:\d+:\d+/, '[...]')
+      }
+
+      if (row.includes('Seed  ')) {
+        return row.replace(/\d+$/, '[...]')
       }
       return row
     })

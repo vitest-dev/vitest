@@ -1,7 +1,17 @@
+import type { RandomSource } from '@vitest/utils/random-source'
 import type { Suite, Test } from './types'
 
 export interface CurrentContext {
   task: Test | Suite | undefined
+  // the random values of a file or worker fixture
+  fixtureRandom?: FixtureRandom
+  // hooks of 1 task that run at the same time
+  parallelHooks?: boolean
+}
+
+export interface FixtureRandom {
+  getKey: (seed: string) => string
+  source?: RandomSource
 }
 
 export interface CurrentContextStore {
@@ -16,13 +26,24 @@ let store: CurrentContextStore = {
   run: (_context, fn) => fn(),
   getStore: () => undefined,
 }
+let tracksTask = false
 
 export function setCurrentContextStore(value: CurrentContextStore): void {
   store = value
+  tracksTask = true
 }
 
 export function runInCurrentContext<T>(context: CurrentContext, fn: () => T): T {
   return store.run(context, fn)
+}
+
+// false on Node.js 22 and in browser mode
+export function tracksCurrentTask(): boolean {
+  return tracksTask
+}
+
+export function getCurrentContext(): CurrentContext | undefined {
+  return store.getStore()
 }
 
 export function setCurrentTest<T extends Test>(test: T | undefined): void {
