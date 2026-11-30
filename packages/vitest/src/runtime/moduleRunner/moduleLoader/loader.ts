@@ -490,7 +490,8 @@ export class ModuleLoader {
   }
 
   // like ES modules, an import starts before the async imports before it finish,
-  // but no module runs while Node evaluates an external in `import()`
+  // but unlike ES modules, no other module runs until an external in `import()` finishes,
+  // because `import()` does not tell when the external reaches its first `await`
   private requestAll(
     instance: ModuleInstance,
     imports: [string, LinkedDependency][],
