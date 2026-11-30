@@ -965,6 +965,10 @@ export class ModuleLoader {
       [ssrModuleExportsKey]: exports,
       [ssrExportAllKey]: (source: any) => this.exportAll(instance, source),
       __vite_ssr_exportName__: (name: string, getter: () => unknown) => {
+        if (name === 'default' && module.exports?.anonymousDefault) {
+          // the function declaration is hoisted, so it exists before the module runs
+          Object.defineProperty(getter(), 'name', { value: 'default', configurable: true })
+        }
         const get = this.trackExport(instance, name, getter)
         if (instance.getters) {
           instance.getters.set(name, get)

@@ -1,5 +1,5 @@
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
-import { moduleRunnerTransform, transformWithOxc } from 'vite'
+import { transformWithOxc } from 'vite'
 import { describe, expect, test } from 'vitest'
 import { linkTransform } from '../../../packages/vitest/src/node/environments/linkTransform'
 
@@ -27,41 +27,96 @@ const cases: Record<string, string> = {
   switch: `import { a } from './x'\nswitch (a) { case 1: a; }`,
 }
 
-const EXPORT_NAME_RE = /^__vite_ssr_exportName__\(("(?:[^"\\]|\\.)*")/
+test('the code that the loader runs', () => {
+  const output = Object.fromEntries(
+    Object.entries(cases).map(([name, code]) => [
+      name,
+      linkTransform(code, null, '/src/m.ts').code,
+    ]),
+  )
+  expect(output).toMatchInlineSnapshot(`
+    {
+      "anonymous default class": "__vite_ssr_exportName__("default", () => __vite_ssr_export_default__);
+          const __vite_ssr_export_default__ = { default: class {} }.default",
+      "anonymous default function": "__vite_ssr_exportName__("default", () => __vite_ssr_export_default__);
+          function __vite_ssr_export_default__() {}",
+      "calls": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["fn","obj"]});
 
-const REEXPORT_RE = /^__vite_ssr_exportName__\(.*, \(\) => \{ try \{ return __vite_ssr_import_\d+__/
+    (0,__vite_ssr_import_0__.fn)(1, 2);
+    (0,__vite_ssr_import_0__.fn)();
+    (0,__vite_ssr_import_0__.fn)?.();
+    __vite_ssr_import_0__.obj.m();
+    new __vite_ssr_import_0__.fn()",
+      "class extends an import": "__vite_ssr_exportName__("A", () => A);
+          const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["Base"]});
 
-// the loader evaluates the static imports before the module, so they have no `await`,
-// it links the re-exports itself, the exports are defined in sorted order,
-// and their getters do not catch errors
-function toLinkedCode(code: string): string {
-  const lines = code
-    .replace(/(const __vite_ssr_import_\d+__ = )await /g, '$1')
-    .split('\n')
-    .filter((line) => !REEXPORT_RE.test(line))
-    .map((line) => line.replace(/\(\) => \{ try \{ return (.+?) \} catch \{\} \}/, '() => $1'))
-  const isExport = (line: string) => EXPORT_NAME_RE.test(line)
-  const start = lines.findIndex(isExport)
-  if (start === -1) {
-    return lines.join('\n')
-  }
-  let end = start
-  while (end < lines.length && isExport(lines[end])) {
-    end++
-  }
-  const name = (line: string): string => JSON.parse(EXPORT_NAME_RE.exec(line)![1])
-  const sorted = lines.slice(start, end).sort((a, b) => (name(a) < name(b) ? -1 : 1))
-  lines.splice(start, end - start, ...sorted)
-  // the space for `yield;` after the export definitions
-  lines[end] = `      ${lines[end]}`
-  return lines.join('\n')
-}
+    const Base = __vite_ssr_import_0__.Base;
+    class A extends Base {}
+    ",
+      "default expression in parentheses": "__vite_ssr_exportName__("default", () => __vite_ssr_export_default__);
+          const __vite_ssr_export_default__ = (1, 2)",
+      "destructuring assignment": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
 
-describe('the code is the same as the output of Vite in the form of the loader', () => {
-  test.for(Object.entries(cases))('%s', async ([, code]) => {
-    const vite = await moduleRunnerTransform(code, null, '/src/m.ts', code)
-    expect(linkTransform(code, null, '/src/m.ts').code).toBe(toLinkedCode(vite!.code))
-  })
+    let b;
+    ({ a: b } = { a: __vite_ssr_import_0__.a });",
+      "dynamic imports": "const m = __vite_ssr_dynamic_import__('./y');
+    const n = __vite_ssr_dynamic_import__(name)",
+      "exported destructuring": "__vite_ssr_exportName__("w", () => w);
+    __vite_ssr_exportName__("x", () => x);
+    __vite_ssr_exportName__("z", () => z);
+          let { x, y: [z] } = obj, w = 1",
+      "hashbang": "#!/usr/bin/env node
+    __vite_ssr_exportName__("b", () => b);
+          const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    const b = __vite_ssr_import_0__.a",
+      "import after code": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    console.log(1);
+
+    ",
+      "import exported as default": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    ",
+      "import.meta": "__vite_ssr_exportName__("u", () => u);
+          const u = __vite_ssr_import_meta__.url",
+      "labels": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    a: for (;;) { break a }",
+      "named default function": "__vite_ssr_exportName__("default", () => foo);
+          function foo() {};
+    foo()",
+      "named imports": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a","b"]});
+
+    console.log((0,__vite_ssr_import_0__.a), (0,__vite_ssr_import_0__.b))",
+      "re-exports": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a b","d"]});
+    ;const __vite_ssr_import_1__ = __vite_ssr_import__("./y");
+    ;const __vite_ssr_import_2__ = __vite_ssr_import__("./z");
+    __vite_ssr_exportAll__(__vite_ssr_import_2__);
+
+
+    ",
+      "shadowed imports": "__vite_ssr_exportName__("r", () => r);
+          const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    function f(a) { return a }
+    const g = () => { const a = 1; return a };
+    const r = __vite_ssr_import_0__.a",
+      "shorthand properties": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    const o = { a: __vite_ssr_import_0__.a };
+    const { b = __vite_ssr_import_0__.a } = o",
+      "statements without semicolons": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    const b = 1
+    ;[__vite_ssr_import_0__.a].forEach(x => x)",
+      "switch": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    switch (__vite_ssr_import_0__.a) { case 1: __vite_ssr_import_0__.a; }",
+      "top-level await": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+
+    await (0,__vite_ssr_import_0__.a)()",
+    }
+  `)
 })
 
 function analyze(code: string) {
@@ -203,7 +258,7 @@ test('a parse error has the location and the code frame', () => {
   `)
 })
 
-test('the source map is the same as the map of Vite', async () => {
+test('the source map maps the code to the original source', async () => {
   const source = [
     `import { describe, test } from 'vitest'`,
     `import { helper } from './helper'`,
@@ -219,17 +274,13 @@ test('the source map is the same as the map of Vite', async () => {
   ].join('\n')
   const plugin = await transformWithOxc(source, '/src/m.test.ts')
   const inMap = JSON.parse(JSON.stringify(plugin.map))
-  const vite = await moduleRunnerTransform(plugin.code, inMap, '/src/m.test.ts', source)
   const linked = linkTransform(plugin.code, inMap, '/src/m.test.ts')
-  expect(linked.code).toBe(toLinkedCode(vite!.code))
-  const viteMap = new DecodedMap(JSON.parse(JSON.stringify(vite!.map)), '/src/m.test.ts')
   const linkedMap = new DecodedMap(JSON.parse(JSON.stringify(linked.map)), '/src/m.test.ts')
   const helperCall = linked.code.split('\n').findIndex((line) => line.includes('helper)('))
   const position = {
     line: helperCall + 1,
     column: linked.code.split('\n')[helperCall].indexOf('(0,'),
   }
-  expect(getOriginalPosition(linkedMap, position)).toEqual(getOriginalPosition(viteMap, position))
   expect(getOriginalPosition(linkedMap, position)).toMatchObject({ line: 9, column: 4 })
   expect(linked.tests.map((test) => [test.name, test.location])).toEqual([
     ['suite', { line: 7, column: 1 }],

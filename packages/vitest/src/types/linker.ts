@@ -51,6 +51,8 @@ export interface LinkedModuleExports {
   star: string[]
   // the import of each re-exported name and the name in it, `null` for the namespace of the import
   from?: Record<string, [specifier: string, name: string | null]>
+  // `export default function () {}`, like in ES modules the name of the function is "default"
+  anonymousDefault?: true
 }
 
 export interface LinkedModule {

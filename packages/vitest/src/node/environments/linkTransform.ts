@@ -190,6 +190,7 @@ export function linkTransform(
   let topLevelAwait = false
   let readsGlobals = false
   let knownExports = true
+  let anonymousDefault = false
   const importBindings = new Map<string, string>()
   const namespaces = new Set<string>()
   const tests: TestCall[] = []
@@ -442,10 +443,30 @@ export function linkTransform(
       ) {
         s.remove(node.start, declaration.start)
         defineExport('default', declaration.id.name)
+      } else if (declaration.type === 'FunctionDeclaration') {
+        // like in ES modules, the function is hoisted
+        s.remove(node.start, declaration.start)
+        const paramsStart = code.lastIndexOf(
+          '(',
+          declaration.params.length ? declaration.params[0].start : declaration.body!.start,
+        )
+        s.appendLeft(
+          paramsStart,
+          /\s/.test(code[paramsStart - 1]) ? EXPORT_DEFAULT : ` ${EXPORT_DEFAULT}`,
+        )
+        defineExport('default', EXPORT_DEFAULT)
+        anonymousDefault = true
       } else {
         // only the keywords, the expression can start with a parenthesis
         const keywordsEnd = code.indexOf('default', node.start) + 7
-        s.update(node.start, keywordsEnd, `const ${EXPORT_DEFAULT} =`)
+        if (isAnonymousFunctionDefinition(declaration)) {
+          // like in ES modules, the function or class gets the name "default"
+          s.update(node.start, keywordsEnd, `const ${EXPORT_DEFAULT} = { default:`)
+          const end = code[node.end - 1] === ';' ? node.end - 1 : node.end
+          s.appendLeft(end, ' }.default')
+        } else {
+          s.update(node.start, keywordsEnd, `const ${EXPORT_DEFAULT} =`)
+        }
         defineExport('default', EXPORT_DEFAULT)
       }
     } else {
@@ -558,6 +579,17 @@ export function linkTransform(
     s.appendLeft(node.end, ' }')
   }
 
+  let linkedExports: LinkedModuleExports | null = null
+  if (knownExports) {
+    linkedExports = { names, star }
+    if (Object.keys(from).length) {
+      linkedExports.from = { ...from }
+    }
+    if (anonymousDefault) {
+      linkedExports.anonymousDefault = true
+    }
+  }
+
   const transformed = s.toString()
   const exportsEnd = exportDefinitions
     ? transformed.indexOf(exportDefinitions, fileStartIndex) + exportDefinitions.length
@@ -608,9 +640,7 @@ export function linkTransform(
             ),
           }
         : {}),
-      exports: knownExports
-        ? { names, star, ...(Object.keys(from).length ? { from: { ...from } } : {}) }
-        : null,
+      exports: linkedExports,
       sideEffects,
       readsGlobals,
       hoisted: !!mockCalls?.hoisted.length,
@@ -624,6 +654,17 @@ export function linkTransform(
         : {}),
     },
   }
+}
+
+// like IsAnonymousFunctionDefinition of ECMA-262
+function isAnonymousFunctionDefinition(node: Node): boolean {
+  return (
+    node.type === 'ArrowFunctionExpression' ||
+    ((node.type === 'FunctionExpression' ||
+      node.type === 'ClassExpression' ||
+      node.type === 'ClassDeclaration') &&
+      !node.id)
+  )
 }
 
 function addOriginalLocations(

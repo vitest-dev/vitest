@@ -308,6 +308,55 @@ test('an ES module package without an imported name fails when it loads', async 
   `)
 })
 
+test('a default export without a name is named "default" and a function is hoisted', async () => {
+  const { vitest, node } = await runCases({
+    'default-names': {
+      'index.js': /* js */ `
+        import { log } from '../log.js'
+        import fn from './function.js'
+        import Klass from './class.js'
+        import arrow from './arrow.js'
+        import parenthesized from './parenthesized.js'
+        import generator from './generator.js'
+        import named from './named.js'
+        import custom from './custom.js'
+        for (const value of [fn, Klass, arrow, parenthesized, generator, named, custom]) {
+          log(typeof value, value.name)
+        }
+      `,
+      'function.js': `export default function () {}`,
+      'class.js': `export default class {}`,
+      'arrow.js': `export default () => 1`,
+      'parenthesized.js': `export default (function () {})`,
+      'generator.js': `export default async function* () {}`,
+      'named.js': `export default function named() {}`,
+      'custom.js': `export default class { static name = 'custom' }`,
+    },
+    'default-function-in-cycle': {
+      'index.js': `import { log } from '../log.js'\nimport { read } from './b.js'\nlog(read())`,
+      'a.js': `import f from './b.js'\nexport const value = f()`,
+      'b.js': `import { value } from './a.js'\nexport default function () { return 'hoisted' }\nexport const read = () => value`,
+    },
+  })
+  expect(vitest).toEqual(node)
+  expect(node).toMatchInlineSnapshot(`
+    {
+      "default-function-in-cycle": [
+        "hoisted",
+      ],
+      "default-names": [
+        "function default",
+        "function default",
+        "function default",
+        "function default",
+        "function default",
+        "function named",
+        "function custom",
+      ],
+    }
+  `)
+})
+
 test('the scope of a module is the scope of an ES module', async () => {
   const scope = /* js */ `
     import { log } from '../log.js'
