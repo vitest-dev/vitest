@@ -133,7 +133,7 @@ export function createPool(ctx: Vitest): ProcessPool {
           const compileCacheDir = join(project.tmpDir, 'compile-cache')
           if (
             process.platform === 'linux' &&
-            pool === 'forks' &&
+            getFilePoolName(project) === 'forks' &&
             project.config.isolate &&
             !env.NODE_COMPILE_CACHE &&
             !env.NODE_DISABLE_COMPILE_CACHE &&

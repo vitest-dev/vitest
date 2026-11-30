@@ -1,7 +1,7 @@
 import type { TestModule } from 'vitest/node'
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { runInlineTests, runVitestCli } from '../../test-utils'
 
 const fixture = resolve(import.meta.dirname, '../fixtures/compile-cache')
@@ -136,6 +136,41 @@ test.for([
   expect(probeResults(result.results)).toEqual([expected])
   // a rerun of one file uses the cache only if the previous run created it
   expect(await rerunFirstProbe(result)).toEqual([expected])
+})
+
+test('type checking in the same project keeps the shared compile cache', async () => {
+  vi.stubEnv('VITEST_DISABLE_EXPERIMENTAL_LOG', '1')
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
+  const { stderr, results } = await runInlineTests(
+    {
+      ...probeFiles(10),
+      'types.test-d.ts': `
+import { expectTypeOf, test } from 'vitest'
+
+test('types', () => {
+  expectTypeOf(1).toBeNumber()
+})
+`,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          target: 'esnext',
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          skipLibCheck: true,
+        },
+        include: ['./*.test-d.ts'],
+      }),
+    },
+    { pool: 'forks', maxWorkers: 1, typecheck: { enabled: true } },
+  )
+
+  expect(stderr).toBe('')
+  const probes = results.filter((module) => module.moduleId.endsWith('.test.js'))
+  expect(probeResults(probes)).toEqual([`${cacheWithTenFiles}, variables 0`])
 })
 
 test.for([
