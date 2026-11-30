@@ -44,6 +44,12 @@ export interface FetchModuleGraphOptions {
 
 export type LinkRequest = Omit<FetchModuleGraphOptions, 'testFile'>
 
+/**
+ * An import or export-from declaration: the index of its specifier in `imports`,
+ * and the names that it imports, `null` for `export *`.
+ */
+export type LinkedDeclaration = [importIndex: number, names: string[] | null]
+
 export interface LinkedModuleExports {
   // names of local and re-exported bindings, `export *` names are not included
   names: string[]
@@ -67,8 +73,8 @@ export interface LinkedModule {
   topLevelAwait: boolean
   // static imports in source order
   imports: [specifier: string, dependency: LinkedDependency][]
-  // the names that each import must export
-  requiredNames?: Record<string, string[]>
+  // the import and export-from declarations in source order
+  declarations: LinkedDeclaration[]
   // like rolldown, a CommonJS import gets `module.exports` as the default export in an ES module package
   nodeMode?: boolean
   // the offset of the spaces after the export definitions, the module loader can put `yield;` there

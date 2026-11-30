@@ -44,7 +44,8 @@ export interface LoaderEvaluatorOptions {
  * The functions that the code of a module calls, see `names.ts`.
  */
 export interface LoaderContext {
-  import: (specifier: string, metadata?: { importedNames?: string[]; wait?: boolean }) => unknown
+  // the index of the declaration, see `LinkedModule.declarations`
+  import: (index: number, wait?: boolean) => unknown
   dynamicImport: (specifier: unknown) => Promise<unknown>
   // pairs of a name and its getter
   defineExports: (...definitions: (string | (() => unknown))[]) => void

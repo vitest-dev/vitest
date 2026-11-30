@@ -220,12 +220,13 @@ export class ModuleLoader {
       }
     }
     for (const record of linkOrder) {
-      const requiredNames = record.module.requiredNames
-      if (!requiredNames) {
-        continue
-      }
-      for (const specifier in requiredNames) {
-        const dependency = record.dependencies.get(specifier)
+      const { declarations, imports } = record.module
+      for (let index = 0; index < declarations.length; index++) {
+        const [importIndex, names] = declarations[index]
+        if (!names?.length) {
+          continue
+        }
+        const [specifier, dependency] = imports[importIndex]
         if (typeof dependency !== 'string') {
           continue
         }
@@ -233,43 +234,49 @@ export class ModuleLoader {
         if (!source || !this.shared.hasKnownNames(source) || this.findMock(dependency, specifier)) {
           continue
         }
-        for (const name of requiredNames[specifier]) {
+        for (const name of names) {
           const problem = this.shared.findExportProblem(source, name)
-          if (problem) {
-            const conflict =
-              problem === 'ambiguous' ? this.shared.findConflict(source, name) : undefined
-            throw conflict
-              ? this.createLinkError(
-                  conflict.record,
-                  conflict.specifier,
-                  conflict.imported,
-                  conflict.name,
-                  problem,
-                )
-              : this.createLinkError(record, specifier, name, name, problem)
+          if (!problem) {
+            continue
           }
+          const conflict =
+            problem === 'ambiguous' ? this.shared.findConflict(source, name) : undefined
+          throw conflict
+            ? this.createLinkError(
+                conflict.record,
+                findDeclaration(conflict.record, conflict.specifier, conflict.imported),
+                conflict.specifier,
+                conflict.name,
+                problem,
+                conflict.imported,
+              )
+            : this.createLinkError(record, index, specifier, name, problem)
         }
       }
     }
   }
 
-  // `imported` is the name in the line of the import, `null` for `export *`
+  // `declaration` is the index of the line of the import in the module, `imported` is the
+  // name in that line, `null` for `export *`
   private createLinkError(
     record: ModuleRecord,
+    declaration: number | undefined,
     specifier: string,
-    imported: string | null,
     name: string,
     problem: 'missing' | 'ambiguous',
+    imported: string | null = name,
   ): SyntaxError {
     let location: string | undefined
-    try {
-      location = findImportLocation(
-        { ...this.getSource(record), file: cleanUrl(record.module.file || record.module.id) },
-        specifier,
-        imported,
-      )
-    } catch {
-      // the error without a code frame
+    if (declaration !== undefined) {
+      try {
+        location = findImportLocation(
+          { ...this.getSource(record), file: cleanUrl(record.module.file || record.module.id) },
+          declaration,
+          imported,
+        )
+      } catch {
+        // the error without a code frame
+      }
     }
     return createLinkError(specifier, name, problem, location)
   }
@@ -950,7 +957,10 @@ export class ModuleLoader {
     }
     const exports = instance.exports
     return {
-      import: (specifier, metadata) => this.importStatic(instance, specifier, metadata?.wait),
+      import: (index, wait) => {
+        const [specifier, dependency] = module.imports[module.declarations[index][0]]
+        return this.importStatic(instance, specifier, dependency, wait)
+      },
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
       exports,
       exportAll: (source) => this.exportAll(instance, source),
@@ -1104,13 +1114,12 @@ export class ModuleLoader {
   }
 
   // an import after `vi.mock` can wait, the module awaits it
-  private importStatic(instance: ModuleInstance, specifier: string, wait = false): any {
-    const dependency = instance.record.dependencies.get(specifier)
-    if (dependency === undefined) {
-      throw new Error(
-        `[vitest] "${specifier}" is not a static import of "${instance.record.module.id}".`,
-      )
-    }
+  private importStatic(
+    instance: ModuleInstance,
+    specifier: string,
+    dependency: LinkedDependency,
+    wait = false,
+  ): any {
     if (!wait) {
       const value = this.requestDependency(instance, specifier, dependency, 'static')
       this.linkReexports(instance, specifier, value)
@@ -1179,24 +1188,29 @@ export class ModuleLoader {
       importer,
       this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator),
     )
-    const names =
-      (mode === 'static' || mode === 'walk') &&
-      typeof dependency === 'object' &&
-      'externalize' in dependency &&
-      dependency.type === 'module'
-        ? importer?.record.module.requiredNames?.[specifier]
-        : undefined
-    if (!names) {
+    if (
+      !importer ||
+      (mode !== 'static' && mode !== 'walk') ||
+      typeof dependency !== 'object' ||
+      !('externalize' in dependency) ||
+      dependency.type !== 'module'
+    ) {
       return value
     }
     // like Vite, an ES module that Node loads is checked when it loads
     const check = (namespace: any) => {
-      if (isNativeModuleNamespace(namespace)) {
-        for (const name of names) {
+      if (!isNativeModuleNamespace(namespace)) {
+        return namespace
+      }
+      const { declarations, imports } = importer.record.module
+      for (let index = 0; index < declarations.length; index++) {
+        const [importIndex, names] = declarations[index]
+        if (imports[importIndex][0] !== specifier) {
+          continue
+        }
+        for (const name of names ?? []) {
           if (!(name in namespace)) {
-            throw importer
-              ? this.createLinkError(importer.record, specifier, name, name, 'missing')
-              : createLinkError(specifier, name, 'missing')
+            throw this.createLinkError(importer.record, index, specifier, name, 'missing')
           }
         }
       }
@@ -1915,6 +1929,24 @@ export class ModuleLoader {
       }
     }
     return dependency.error
+  }
+}
+
+// the import or export-from line of a name, `null` for `export *`
+function findDeclaration(
+  record: ModuleRecord,
+  specifier: string,
+  imported: string | null,
+): number | undefined {
+  const { declarations, imports } = record.module
+  for (let index = 0; index < declarations.length; index++) {
+    const [importIndex, names] = declarations[index]
+    if (
+      imports[importIndex][0] === specifier &&
+      (imported === null ? names === null : names?.includes(imported))
+    ) {
+      return index
+    }
   }
 }
 

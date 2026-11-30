@@ -1,12 +1,9 @@
 import fs from 'node:fs'
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
-import { EXPORT_ALL, IMPORT, IMPORT_VARIABLE_PREFIX } from './names'
+import { IMPORT } from './names'
 
 const { readFileSync } = fs
 
-const IMPORT_CALL = `${IMPORT}(`
-const IMPORT_ID_RE = new RegExp(`const (${IMPORT_VARIABLE_PREFIX}\\d+__) = `)
-const IMPORT_OPTIONS_RE = /^, (\{.*\})\);\s*$/
 // whitespace and comments have no group
 const TOKEN_RE =
   /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(['"])((?:\\.|(?!\1)[^\\\n])*)\1|([\p{ID_Start}$_][\p{ID_Continue}$‌‍]*)|(\S)/uy
@@ -33,18 +30,19 @@ export function createLinkError(
 }
 
 /**
- * The place in the original file of the import or `export *` declaration of the module:
- * the imported name, or the `*` if `name` is `null`.
+ * The place in the original file of the import or export-from declaration with the index
+ * `declaration`: the imported name, or the `*` if `name` is `null`.
  */
 export function findImportLocation(
   module: { code: string; sourceMap: string | undefined; file: string },
-  specifier: string,
+  declaration: number,
   name: string | null,
 ): string | undefined {
   if (!module.sourceMap) {
     return undefined
   }
-  const offset = findHoistedImport(module.code, specifier, name)
+  // the transform keeps one import call for each declaration, see `linkTransform`
+  const offset = new RegExp(`${IMPORT}\\(${declaration}[,)]`).exec(module.code)?.index
   if (offset === undefined) {
     return undefined
   }
@@ -63,41 +61,6 @@ export function findImportLocation(
       ? { line: original.line, column: original.column }
       : getPosition(source, entry)
   return `${original.source}:${position.line}:${position.column + 1}`
-}
-
-// the hoisted import of the declaration, the transform keeps one import for each declaration
-function findHoistedImport(
-  code: string,
-  specifier: string,
-  name: string | null,
-): number | undefined {
-  const call = `${IMPORT_CALL}${JSON.stringify(specifier)}`
-  for (let index = code.indexOf(call); index !== -1; index = code.indexOf(call, index + 1)) {
-    const lineStart = code.lastIndexOf('\n', index) + 1
-    const lineEnd = code.indexOf('\n', index)
-    const line = code.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
-    if (name === null) {
-      const id = IMPORT_ID_RE.exec(line)?.[1]
-      if (id && code.includes(`${EXPORT_ALL}(${id})`)) {
-        return index
-      }
-      continue
-    }
-    const options = IMPORT_OPTIONS_RE.exec(line.slice(index - lineStart + call.length))?.[1]
-    if (options && readImportedNames(options).includes(name)) {
-      return index
-    }
-  }
-  return undefined
-}
-
-function readImportedNames(options: string): string[] {
-  try {
-    const { importedNames } = JSON.parse(options)
-    return Array.isArray(importedNames) ? importedNames : []
-  } catch {
-    return []
-  }
 }
 
 // the printed code frame reads the file, the source map can have other code for it

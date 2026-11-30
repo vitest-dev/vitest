@@ -44,7 +44,7 @@ test('the code that the loader runs', () => {
       "default", () => __module_runner_export_default__,
     );
           function __module_runner_export_default__() {}",
-      "calls": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["fn","obj"]});
+      "calls": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     (0,__module_runner_import_0__.fn)(1, 2);
     (0,__module_runner_import_0__.fn)();
@@ -54,7 +54,7 @@ test('the code that the loader runs', () => {
       "class extends an import": "__module_runner_exports__(
       "A", () => A,
     );
-          const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["Base"]});
+          const __module_runner_import_0__ = __module_runner_import__(0);
 
     const Base = __module_runner_import_0__.Base;
     class A extends Base {}
@@ -63,7 +63,7 @@ test('the code that the loader runs', () => {
       "default", () => __module_runner_export_default__,
     );
           const __module_runner_export_default__ = (1, 2)",
-      "destructuring assignment": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "destructuring assignment": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     let b;
     ({ a: b } = { a: __module_runner_import_0__.a });",
@@ -79,21 +79,21 @@ test('the code that the loader runs', () => {
     __module_runner_exports__(
       "b", () => b,
     );
-          const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+          const __module_runner_import_0__ = __module_runner_import__(0);
 
     const b = __module_runner_import_0__.a",
-      "import after code": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "import after code": "const __module_runner_import_0__ = __module_runner_import__(0);
     console.log(1);
 
     ",
-      "import exported as default": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "import exported as default": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     ",
       "import.meta": "__module_runner_exports__(
       "u", () => u,
     );
           const u = __module_runner_import_meta__.url",
-      "labels": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "labels": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     a: for (;;) { break a }",
       "named default function": "__module_runner_exports__(
@@ -101,12 +101,12 @@ test('the code that the loader runs', () => {
     );
           function foo() {};
     foo()",
-      "named imports": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a","b"]});
+      "named imports": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     console.log((0,__module_runner_import_0__.a), (0,__module_runner_import_0__.b))",
-      "re-exports": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a b","d"]});
-    ;const __module_runner_import_1__ = __module_runner_import__("./y");
-    ;const __module_runner_import_2__ = __module_runner_import__("./z");
+      "re-exports": "const __module_runner_import_0__ = __module_runner_import__(0);
+    ;const __module_runner_import_1__ = __module_runner_import__(1);
+    ;const __module_runner_import_2__ = __module_runner_import__(2);
     __module_runner_export_all__(__module_runner_import_2__);
 
 
@@ -114,23 +114,23 @@ test('the code that the loader runs', () => {
       "shadowed imports": "__module_runner_exports__(
       "r", () => r,
     );
-          const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+          const __module_runner_import_0__ = __module_runner_import__(0);
 
     function f(a) { return a }
     const g = () => { const a = 1; return a };
     const r = __module_runner_import_0__.a",
-      "shorthand properties": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "shorthand properties": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     const o = { a: __module_runner_import_0__.a };
     const { b = __module_runner_import_0__.a } = o",
-      "statements without semicolons": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "statements without semicolons": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     const b = 1
     ;[__module_runner_import_0__.a].forEach(x => x)",
-      "switch": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "switch": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     switch (__module_runner_import_0__.a) { case 1: __module_runner_import_0__.a; }",
-      "top-level await": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
+      "top-level await": "const __module_runner_import_0__ = __module_runner_import__(0);
 
     await (0,__module_runner_import_0__.a)()",
     }
@@ -145,6 +145,24 @@ test('the analysis lists imports and exports', () => {
   const code = `import { a } from './a'\nexport * from './b'\nexport { c } from './c'\nexport const d = a`
   expect(analyze(code)).toMatchInlineSnapshot(`
     {
+      "declarations": [
+        [
+          0,
+          [
+            "a",
+          ],
+        ],
+        [
+          1,
+          null,
+        ],
+        [
+          2,
+          [
+            "c",
+          ],
+        ],
+      ],
       "exports": {
         "from": {
           "c": [
@@ -177,14 +195,6 @@ test('the analysis lists imports and exports', () => {
         "./c",
       ],
       "readsGlobals": false,
-      "requiredNames": {
-        "./a": [
-          "a",
-        ],
-        "./c": [
-          "c",
-        ],
-      },
       "sideEffects": false,
       "topLevelAwait": false,
     }
@@ -362,14 +372,14 @@ describe('vi.mock', () => {
     ].join('\n')
     expect(transform(code)).toMatchInlineSnapshot(`
       {
-        "code": "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
+        "code": "const __module_runner_import_0__ = __module_runner_import__(0);
       __module_runner_exports__(
         "b", () => b,
       );
             const mocks = __module_runner_import_0__.vi.hoisted(() => ({ a: 1 }));
       __module_runner_import_0__.vi.mock('./a', () => mocks);
       __module_runner_import_0__.vi.mock('./b');
-      const __module_runner_import_1__ = await __module_runner_import__("./a", {"importedNames":["a"],"wait":true});
+      const __module_runner_import_1__ = await __module_runner_import__(1, true);
 
 
       const b = __module_runner_import_1__.a",
@@ -398,9 +408,9 @@ describe('vi.mock', () => {
   test('the vitest import moves before a mock at the start of the file', () => {
     const code = `vi.mock('node:path', () => ({}))\nimport { vi } from 'vitest'\nimport * as path from 'node:path'\nexport { path }`
     expect(transform(code).code).toMatchInlineSnapshot(`
-      "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
+      "const __module_runner_import_0__ = __module_runner_import__(0);
       __module_runner_import_0__.vi.mock('node:path', () => ({}));
-      const __module_runner_import_1__ = await __module_runner_import__("node:path", {"wait":true});
+      const __module_runner_import_1__ = await __module_runner_import__(1, true);
 
 
       "
@@ -410,9 +420,9 @@ describe('vi.mock', () => {
   test('the file imports vi if it does not', () => {
     expect(transform(`vi.mock('./a')\nimport { a } from './a'\nexport { a }`).code)
       .toMatchInlineSnapshot(`
-        "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
-        __module_runner_import_0__.vi.mock('./a');
-        const __module_runner_import_1__ = await __module_runner_import__("./a", {"importedNames":["a"],"wait":true});
+        "const __module_runner_import_1__ = __module_runner_import__(1);
+        __module_runner_import_1__.vi.mock('./a');
+        const __module_runner_import_0__ = await __module_runner_import__(0, true);
 
         "
       `)

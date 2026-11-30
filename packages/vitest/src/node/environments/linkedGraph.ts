@@ -210,7 +210,7 @@ export async function fetchLinkedModuleGraph(
       moduleType: analysis.commonjs ? 'cjs' : 'esm',
       topLevelAwait: analysis.topLevelAwait,
       imports,
-      requiredNames: analysis.requiredNames,
+      declarations: analysis.declarations,
       nodeMode: isNodeMode(result.file) || undefined,
       exportsEnd: analysis.exportsEnd,
       exports: analysis.exports,
