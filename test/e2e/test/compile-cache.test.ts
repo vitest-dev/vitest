@@ -125,8 +125,12 @@ const cacheWithTenFiles = process.platform === 'linux' ? 'cache on' : 'cache off
 test.for([
   [10, `${cacheWithTenFiles}, variables 0`],
   [9, 'cache off, variables 0'],
-] as const)('%i test files for each worker in watch mode: %s', async ([count, expected]) => {
-  const result = await runInlineTests(probeFiles(count), { pool: 'forks', watch: true })
+] as const)('%i test files with maxWorkers 1 in watch mode: %s', async ([count, expected]) => {
+  const result = await runInlineTests(probeFiles(count), {
+    pool: 'forks',
+    maxWorkers: 1,
+    watch: true,
+  })
 
   expect(result.stderr).toBe('')
   expect(probeResults(result.results)).toEqual([expected])
@@ -138,7 +142,11 @@ test.for([
   ['isolate: false', { isolate: false }],
   ['NODE_DISABLE_COMPILE_CACHE', { env: { NODE_DISABLE_COMPILE_CACHE: '1' } }],
 ] as const)('%s keeps the shared compile cache off', async ([, config]) => {
-  const { stderr, results } = await runInlineTests(probeFiles(10), { pool: 'forks', ...config })
+  const { stderr, results } = await runInlineTests(probeFiles(10), {
+    pool: 'forks',
+    maxWorkers: 1,
+    ...config,
+  })
 
   expect(stderr).toBe('')
   expect(probeResults(results)).toEqual(['cache off, variables 0'])

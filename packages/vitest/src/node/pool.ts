@@ -21,7 +21,7 @@ import { Pool } from './pools/pool'
 
 const suppressWarningsPath = resolve(rootDir, './suppress-warnings.cjs')
 
-const COMPILE_CACHE_MIN_FILES_PER_WORKER = 10
+const COMPILE_CACHE_MIN_FILES_RATIO = 10
 
 type RunWithFiles = (files: TestSpecification[], invalidates?: string[]) => Promise<void>
 
@@ -127,9 +127,9 @@ export function createPool(ctx: Vitest): ProcessPool {
 
           // Node reads the variable when the worker starts, so the cache also covers
           // Vitest itself, and the worker removes it. The first workers only write
-          // the cache, so it pays off only with enough test files for each worker.
-          // On macOS and Windows, the file operations for one cache file per
-          // module cost more than the cache saves.
+          // the cache, so it pays off only with many more test files than parallel
+          // workers. On macOS and Windows, the file operations for one cache file
+          // per module cost more than the cache saves.
           const compileCacheDir = join(project.tmpDir, 'compile-cache')
           if (
             process.platform === 'linux' &&
@@ -138,7 +138,7 @@ export function createPool(ctx: Vitest): ProcessPool {
             !env.NODE_COMPILE_CACHE &&
             !env.NODE_DISABLE_COMPILE_CACHE &&
             ((forksFiles.get(project) ?? 0) >=
-              COMPILE_CACHE_MIN_FILES_PER_WORKER * project.config.maxWorkers ||
+              COMPILE_CACHE_MIN_FILES_RATIO * project.config.maxWorkers ||
               existsSync(compileCacheDir))
           ) {
             env.NODE_COMPILE_CACHE = compileCacheDir
