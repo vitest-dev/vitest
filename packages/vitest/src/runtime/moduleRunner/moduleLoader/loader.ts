@@ -398,27 +398,32 @@ export class ModuleLoader {
   // the evaluation replaces every placeholder with the getter of the binding
   private definePlaceholders(instance: ModuleInstance): void {
     for (const name of this.shared.getNames(instance.record)) {
-      const get = (): unknown => {
-        if (instance.status === 'linked') {
-          // a module in a cycle reads the binding before this module runs
-          if (instance.walking) {
-            return this.readBeforeRun(instance, name)
-          }
-          this.evaluate(instance, undefined)
-        } else if (instance.status === 'failed') {
-          throw instance.error
-        }
-        const descriptor = Reflect.getOwnPropertyDescriptor(instance.exports, name)
-        if (!descriptor || descriptor.get === get) {
-          // a module in a cycle reads the binding while this module runs
-          return this.linkStarName(instance, name)
-            ? Reflect.get(instance.exports, name)
-            : this.readBeforeRun(instance, name)
-        }
-        return Reflect.get(instance.exports, name)
-      }
+      const get = this.createPlaceholder(instance, name)
       placeholders.add(get)
       Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
+    }
+  }
+
+  // each placeholder keeps only the scope of this call, a module can have thousands of names
+  private createPlaceholder(instance: ModuleInstance, name: string): () => unknown {
+    return () => {
+      if (instance.status === 'linked') {
+        // a module in a cycle reads the binding before this module runs
+        if (instance.walking) {
+          return this.readBeforeRun(instance, name)
+        }
+        this.evaluate(instance, undefined)
+      } else if (instance.status === 'failed') {
+        throw instance.error
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(instance.exports, name)
+      if (!descriptor || (descriptor.get && placeholders.has(descriptor.get))) {
+        // a module in a cycle reads the binding while this module runs
+        return this.linkStarName(instance, name)
+          ? Reflect.get(instance.exports, name)
+          : this.readBeforeRun(instance, name)
+      }
+      return Reflect.get(instance.exports, name)
     }
   }
 
