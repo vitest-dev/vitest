@@ -109,6 +109,29 @@ test('a missing module or export fails before a module of the graph runs', async
       's1.js': `export const dup = 1`,
       's2.js': `export const dup = 2`,
     },
+    'ambiguous-in-nested-module': {
+      'index.js': `import './first.js'\nimport { dup } from './outer.js'`,
+      'first.js': first,
+      'outer.js': `export const other = 1\nexport * from './mid.js'`,
+      'mid.js': `export * from './star.js'`,
+      'star.js': `export * from './s1.js'\nexport * from './s2.js'`,
+      's1.js': `export const dup = 1`,
+      's2.js': `export const dup = 2`,
+    },
+    'ambiguous-after-a-source': {
+      'index.js': `import './first.js'\nimport { dup } from './outer.js'`,
+      'first.js': first,
+      'outer.js': `export * from './s1.js'\nexport * from './star.js'`,
+      'star.js': `export * from './s1.js'\nexport * from './s2.js'`,
+      's1.js': `export const dup = 1`,
+      's2.js': `export const dup = 2`,
+    },
+    'missing-in-two-modules': {
+      'index.js': `import './first.js'\nimport { missing1 } from './a.js'`,
+      'first.js': first,
+      'a.js': `import { missing2 } from './b.js'\nexport const a = 1`,
+      'b.js': `export const b = 1`,
+    },
     'missing-file': {
       'index.js': `import './first.js'\nimport './missing-file.js'`,
       'first.js': first,
@@ -117,7 +140,13 @@ test('a missing module or export fails before a module of the graph runs', async
   expect(vitest).toEqual(node)
   expect(node).toMatchInlineSnapshot(`
     {
+      "ambiguous-after-a-source": [
+        "SyntaxError: The requested module './star.js' contains conflicting star exports for name 'dup'",
+      ],
       "ambiguous-import": [
+        "SyntaxError: The requested module './star.js' contains conflicting star exports for name 'dup'",
+      ],
+      "ambiguous-in-nested-module": [
         "SyntaxError: The requested module './star.js' contains conflicting star exports for name 'dup'",
       ],
       "missing-export": [
@@ -129,10 +158,92 @@ test('a missing module or export fails before a module of the graph runs', async
       "missing-in-lazy-module": [
         "SyntaxError: The requested module './dep.js' does not provide an export named 'missing'",
       ],
+      "missing-in-two-modules": [
+        "SyntaxError: The requested module './b.js' does not provide an export named 'missing2'",
+      ],
       "missing-reexport": [
         "SyntaxError: The requested module './dep.js' does not provide an export named 'missing'",
       ],
     }
+  `)
+})
+
+test('a link error shows the import in the code frame', async () => {
+  const missing = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/types.ts': `export interface Options { size: number }`,
+    'src/dep.ts': `export const a = 1`,
+    'src/index.ts': /* ts */ `
+import type { Options } from './types'
+
+// a comment
+const options: Options = { size: 1 }
+
+import {
+  a,
+  missing as local,
+} from './dep'
+
+export const value = a + options.size + local
+`,
+    'index.test.ts': /* ts */ `
+import { test } from 'vitest'
+import { value } from './src/index'
+
+test('reads the value', () => {
+  void value
+})
+`,
+  })
+  expect(missing.stderr).toMatchInlineSnapshot(`
+    "
+    ⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  index.test.ts [ index.test.ts ]
+    SyntaxError: The requested module '/src/dep.ts' does not provide an export named 'missing'
+     ❯ src/index.ts:9:3
+          7| import {
+          8|   a,
+          9|   missing as local,
+           |   ^
+         10| } from './dep'
+         11|
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+    "
+  `)
+
+  const conflict = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/s1.js': `export const dup = 1`,
+    'src/s2.js': `export const dup = 2`,
+    'src/star.js': `export * from './s1.js'\nexport * from './s2.js'`,
+    'src/mid.js': `export const mid = 1\nexport * from './star.js'`,
+    'src/outer.js': `export * from './mid.js'`,
+    'index.test.js': /* js */ `
+import { test } from 'vitest'
+import { dup } from './src/outer.js'
+
+test('reads dup', () => {
+  void dup
+})
+`,
+  })
+  expect(conflict.stderr).toMatchInlineSnapshot(`
+    "
+    ⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  index.test.js [ index.test.js ]
+    SyntaxError: The requested module '/src/star.js' contains conflicting star exports for name 'dup'
+     ❯ src/mid.js:2:8
+          1| export const mid = 1
+          2| export * from './star.js'
+           |        ^
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+    "
   `)
 })
 
@@ -183,11 +294,11 @@ test('an ES module package without an imported name fails when it loads', async 
 
      FAIL  basic.test.js [ basic.test.js ]
     SyntaxError: The requested module '/node_modules/esm-pkg/index.js' does not provide an export named 'missing'
-     ❯ basic.test.js:3:7
+     ❯ basic.test.js:3:16
           1|
           2|       import { test } from 'vitest'
           3|       import { missing } from 'esm-pkg'
-           |       ^
+           |                ^
           4|
           5|       test('never runs', () => {})
 

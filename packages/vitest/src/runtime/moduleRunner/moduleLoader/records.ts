@@ -8,6 +8,16 @@ import { hasAsyncExternal } from './utils'
 
 const AMBIGUOUS = '\0ambiguous'
 
+export interface ExportConflict {
+  // the module with the line that imports the module with the conflict
+  record: ModuleRecord
+  specifier: string
+  // the name in that line, `null` for `export *`
+  imported: string | null
+  // the name that two `export *` give in the module with the conflict
+  name: string
+}
+
 function groupReexports(module: LinkedModule): ModuleRecord['reexports'] {
   const from = module.exports?.from
   if (!from) {
@@ -292,6 +302,75 @@ export class ModuleRecords {
   getAmbiguousNames(record: ModuleRecord): Set<string> {
     this.getNames(record)
     return (record.ambiguousNames ??= new Set())
+  }
+
+  /**
+   * Like V8, a conflict of two `export *` in a module that the name resolves through is
+   * reported for that module, at the line that imports it.
+   * `undefined` if the conflict is in `record` itself.
+   */
+  findConflict(record: ModuleRecord, name: string): ExportConflict | undefined {
+    const conflict = this.walkConflict(record, name, new Set())
+    return typeof conflict === 'object' ? conflict : undefined
+  }
+
+  // `true` if the module itself has the conflict
+  private walkConflict(
+    record: ModuleRecord,
+    name: string,
+    visiting: Set<ModuleRecord>,
+  ): ExportConflict | boolean {
+    const exports = record.module.exports
+    if (!exports || visiting.has(record)) {
+      return false
+    }
+    visiting.add(record)
+    try {
+      if (exports.names.includes(name)) {
+        const origin =
+          exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
+        const source = origin && this.records.get(String(record.dependencies.get(origin[0])))
+        if (!origin || origin[1] === null || !source) {
+          return false
+        }
+        const imported = origin[1]
+        const conflict = this.walkConflict(source, imported, visiting)
+        return conflict === true
+          ? { record, specifier: origin[0], imported, name: imported }
+          : conflict
+      }
+      if (name === 'default') {
+        return false
+      }
+      let found: string | undefined
+      for (const specifier of exports.star) {
+        const source = this.records.get(String(record.dependencies.get(specifier)))
+        if (
+          !source ||
+          (source.names && !includesSorted(source.names, name) && !source.ambiguousNames?.has(name))
+        ) {
+          continue
+        }
+        const conflict = this.walkConflict(source, name, visiting)
+        if (conflict === true) {
+          return { record, specifier, imported: null, name }
+        }
+        if (conflict) {
+          return conflict
+        }
+        const binding = this.resolveExport(source, name, new Set())
+        if (binding === undefined) {
+          continue
+        }
+        if (found !== undefined && found !== binding) {
+          return true
+        }
+        found = binding
+      }
+      return false
+    } finally {
+      visiting.delete(record)
+    }
   }
 
   // two `export *` sources give the same name, it is exported if both give the same binding

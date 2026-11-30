@@ -33,6 +33,7 @@ import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
 import { toCommonJsNamespace } from './evaluator'
+import { createLinkError, findImportLocation } from './linkError'
 import {
   createModuleNamespace,
   isNativeModuleNamespace,
@@ -191,6 +192,8 @@ export class ModuleLoader {
   // export fail before a module of the graph runs
   private checkLinks(root: ModuleRecord, include: Set<ModuleRecord> | undefined): void {
     const order: ModuleRecord[] = []
+    // like ES modules, a module is linked after its imports
+    const linkOrder: ModuleRecord[] = []
     const visited = new Set<ModuleRecord>()
     const visit = (record: ModuleRecord) => {
       if (visited.has(record) || (include && !include.has(record))) {
@@ -205,6 +208,7 @@ export class ModuleLoader {
           visit(next)
         }
       }
+      linkOrder.push(record)
     }
     visit(root)
     for (const record of order) {
@@ -222,7 +226,7 @@ export class ModuleLoader {
         }
       }
     }
-    for (const record of order) {
+    for (const record of linkOrder) {
       const requiredNames = record.module.requiredNames
       if (!requiredNames) {
         continue
@@ -239,11 +243,42 @@ export class ModuleLoader {
         for (const name of requiredNames[specifier]) {
           const problem = this.shared.findExportProblem(source, name)
           if (problem) {
-            throw createLinkError(specifier, name, problem)
+            const conflict =
+              problem === 'ambiguous' ? this.shared.findConflict(source, name) : undefined
+            throw conflict
+              ? this.createLinkError(
+                  conflict.record,
+                  conflict.specifier,
+                  conflict.imported,
+                  conflict.name,
+                  problem,
+                )
+              : this.createLinkError(record, specifier, name, name, problem)
           }
         }
       }
     }
+  }
+
+  // `imported` is the name in the line of the import, `null` for `export *`
+  private createLinkError(
+    record: ModuleRecord,
+    specifier: string,
+    imported: string | null,
+    name: string,
+    problem: 'missing' | 'ambiguous',
+  ): SyntaxError {
+    let location: string | undefined
+    try {
+      location = findImportLocation(
+        { ...this.getSource(record), file: cleanUrl(record.module.file || record.module.id) },
+        specifier,
+        imported,
+      )
+    } catch {
+      // the error without a code frame
+    }
+    return createLinkError(specifier, name, problem, location)
   }
 
   // the modules that a static `vi.mock` of the graph replaces: their importers can wait for a factory
@@ -850,9 +885,15 @@ export class ModuleLoader {
     )
   }
 
-  // a lazy module that never runs is never read
   private getCode(instance: ModuleInstance): string {
-    const record = instance.record
+    const source = this.getSource(instance.record)
+    instance.node.meta ??= toFetchResult(instance.record.module, source)
+    // a debugger reads the source map from the code
+    return this.options.inlineSourceMap?.() ? withInlineSourceMap(source).code : source.code
+  }
+
+  // a lazy module that never runs is never read
+  private getSource(record: ModuleRecord): { code: string; sourceMap: string | undefined } {
     if (!record.source) {
       const { code, sourceMap, tmp } = record.module
       if (code != null) {
@@ -863,11 +904,7 @@ export class ModuleLoader {
         throw new Error(`[vitest] The code of "${record.module.id}" was not sent to the worker.`)
       }
     }
-    instance.node.meta ??= toFetchResult(record.module, record.source)
-    // a debugger reads the source map from the code
-    return this.options.inlineSourceMap?.()
-      ? withInlineSourceMap(record.source).code
-      : record.source.code
+    return record.source
   }
 
   private finish(instance: ModuleInstance): void {
@@ -1156,7 +1193,9 @@ export class ModuleLoader {
       if (isNativeModuleNamespace(namespace)) {
         for (const name of names) {
           if (!(name in namespace)) {
-            throw createLinkError(specifier, name, 'missing')
+            throw importer
+              ? this.createLinkError(importer.record, specifier, name, name, 'missing')
+              : createLinkError(specifier, name, 'missing')
           }
         }
       }
@@ -1876,18 +1915,6 @@ export class ModuleLoader {
     }
     return dependency.error
   }
-}
-
-function createLinkError(
-  specifier: string,
-  name: string,
-  problem: 'missing' | 'ambiguous',
-): SyntaxError {
-  return new SyntaxError(
-    problem === 'missing'
-      ? `The requested module '${specifier}' does not provide an export named '${name}'`
-      : `The requested module '${specifier}' contains conflicting star exports for name '${name}'`,
-  )
 }
 
 // `export *` adds its names when it runs, but a module namespace lists its keys in sorted order
