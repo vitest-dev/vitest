@@ -265,6 +265,190 @@ test('a CommonJS module keeps the CommonJS variables, an ES module gets a hint',
   `)
 })
 
+async function readInterop(interopDefault: boolean) {
+  const read = /* js */ `
+      import esm, { named, fromDefault } from 'cjs-esm'
+      import * as esmNamespace from 'cjs-esm'
+      import plain, { named as plainNamed } from 'cjs-plain'
+      export const result = {
+        default: esm,
+        named,
+        fromDefault,
+        namespaceDefault: esmNamespace.default,
+        namespaceKeys: Object.keys(esmNamespace),
+        plain,
+        plainNamed,
+      }
+      export const dynamic = () =>
+        import('cjs-esm').then((namespace) => ({ default: namespace.default, keys: Object.keys(namespace) }))
+    `
+  const { stderr, root } = await runInlineTests({
+    'vitest.config.js': {
+      test: {
+        experimental: { lazyImports: true },
+        ...(interopDefault ? { deps: { interopDefault } } : {}),
+      },
+    },
+    'node_modules/cjs-esm/package.json': '{ "name": "cjs-esm", "main": "index.js" }',
+    'node_modules/cjs-esm/index.js': `Object.defineProperty(exports, '__esModule', { value: true })\nexports.default = { fromDefault: 'yes' }\nexports.named = 1`,
+    'node_modules/cjs-plain/package.json': '{ "name": "cjs-plain", "main": "index.js" }',
+    'node_modules/cjs-plain/index.js': `module.exports = { named: 2 }`,
+    'without-type/package.json': '{}',
+    'without-type/read.js': read,
+    'node-mode/read.mjs': read,
+    'basic.test.js': /* js */ `
+        import { writeFileSync } from 'node:fs'
+        import { test } from 'vitest'
+        import * as withoutType from './without-type/read.js'
+        import * as nodeMode from './node-mode/read.mjs'
+
+        test('interop', async () => {
+          const results = {}
+          for (const [name, module] of Object.entries({ withoutType, nodeMode })) {
+            results[name] = { ...module.result, dynamic: await module.dynamic() }
+          }
+          writeFileSync(
+            import.meta.dirname + '/results.json',
+            JSON.stringify(results, (_, value) => (value === undefined ? '<undefined>' : value), 2),
+          )
+        })
+      `,
+  })
+  expect(stderr).toBe('')
+  return JSON.parse(readFileSync(join(root, 'results.json'), 'utf8'))
+}
+
+test('CommonJS packages follow the interop of rolldown, interopDefault restores the interop of Vitest', async () => {
+  expect({
+    rolldown: await readInterop(false),
+    interopDefault: await readInterop(true),
+  }).toMatchInlineSnapshot(`
+    {
+      "interopDefault": {
+        "nodeMode": {
+          "default": {
+            "fromDefault": "yes",
+          },
+          "dynamic": {
+            "default": {
+              "fromDefault": "yes",
+            },
+            "keys": [
+              "default",
+              "named",
+            ],
+          },
+          "fromDefault": "yes",
+          "named": 1,
+          "namespaceDefault": {
+            "fromDefault": "yes",
+          },
+          "namespaceKeys": [
+            "default",
+            "named",
+          ],
+          "plain": {
+            "named": 2,
+          },
+          "plainNamed": 2,
+        },
+        "withoutType": {
+          "default": {
+            "fromDefault": "yes",
+          },
+          "dynamic": {
+            "default": {
+              "fromDefault": "yes",
+            },
+            "keys": [
+              "default",
+              "named",
+            ],
+          },
+          "fromDefault": "yes",
+          "named": 1,
+          "namespaceDefault": {
+            "fromDefault": "yes",
+          },
+          "namespaceKeys": [
+            "default",
+            "named",
+          ],
+          "plain": {
+            "named": 2,
+          },
+          "plainNamed": 2,
+        },
+      },
+      "rolldown": {
+        "nodeMode": {
+          "default": {
+            "default": {
+              "fromDefault": "yes",
+            },
+            "named": 1,
+          },
+          "dynamic": {
+            "default": {
+              "default": {
+                "fromDefault": "yes",
+              },
+              "named": 1,
+            },
+            "keys": [
+              "default",
+              "named",
+            ],
+          },
+          "fromDefault": "<undefined>",
+          "named": 1,
+          "namespaceDefault": {
+            "default": {
+              "fromDefault": "yes",
+            },
+            "named": 1,
+          },
+          "namespaceKeys": [
+            "default",
+            "named",
+          ],
+          "plain": {
+            "named": 2,
+          },
+          "plainNamed": 2,
+        },
+        "withoutType": {
+          "default": {
+            "fromDefault": "yes",
+          },
+          "dynamic": {
+            "default": {
+              "fromDefault": "yes",
+            },
+            "keys": [
+              "default",
+              "named",
+            ],
+          },
+          "fromDefault": "<undefined>",
+          "named": 1,
+          "namespaceDefault": {
+            "fromDefault": "yes",
+          },
+          "namespaceKeys": [
+            "default",
+            "named",
+          ],
+          "plain": {
+            "named": 2,
+          },
+          "plainNamed": 2,
+        },
+      },
+    }
+  `)
+})
+
 test('bindings and namespaces behave like ES modules', async () => {
   const { vitest, node } = await runCases({
     'read-before-init': {

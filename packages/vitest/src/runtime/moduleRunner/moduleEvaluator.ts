@@ -43,6 +43,8 @@ function toRequirePath(id: string): string {
 }
 
 // https://nodejs.org/api/esm.html#commonjs-namespaces
+// the proxy of `interopExternalModule` reports names that the namespace does not have,
+// so the namespace stays extensible
 function createCommonJsNamespace(value: unknown, builtin: boolean): Record<string, unknown> {
   const namespace = createModuleNamespace()
   const source =
@@ -59,6 +61,36 @@ function createCommonJsNamespace(value: unknown, builtin: boolean): Record<strin
         ? { value, writable: true, enumerable: true, configurable: true }
         : { enumerable: true, configurable: true, get: () => source && Reflect.get(source, key) },
     )
+  }
+  return namespace
+}
+
+// like `__toESM` of rolldown: the default export is `module.exports`, unless the importer is
+// not in node mode and the module has `__esModule`, then it is `module.exports.default`
+function toCommonJsNamespace(value: unknown, nodeMode: boolean): Record<string, unknown> {
+  const namespace = createModuleNamespace()
+  const source =
+    (typeof value === 'object' && value !== null) || typeof value === 'function' ? value : undefined
+  const esModule = !nodeMode && !!source && !!Reflect.get(source, '__esModule')
+  const names = new Set(source ? Object.getOwnPropertyNames(source) : [])
+  if (!esModule) {
+    names.add('default')
+  }
+  for (const name of Array.from(names).sort()) {
+    if (name === 'default' && !esModule) {
+      Object.defineProperty(namespace, name, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    } else if (source) {
+      Object.defineProperty(namespace, name, {
+        enumerable: Reflect.getOwnPropertyDescriptor(source, name)?.enumerable ?? true,
+        configurable: true,
+        get: () => Reflect.get(source, name),
+      })
+    }
   }
   return Object.preventExtensions(namespace)
 }
@@ -172,7 +204,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     return pathToFileURL(filepath).toString()
   }
 
-  async runExternalModule(id: string): Promise<any> {
+  async runExternalModule(
+    id: string,
+    linked?: { commonjs: boolean; nodeMode: boolean },
+  ): Promise<any> {
     if (id in this.stubs) {
       return this.stubs[id]
     }
@@ -200,6 +235,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         this.options.moduleExecutionInfo?.set(filename, finishModuleExecutionInfo())
       })
 
+    if (linked && this.options.interopDefault === false) {
+      // the default export of a CommonJS namespace in Node is `module.exports`
+      return linked.commonjs ? toCommonJsNamespace(namespace.default, linked.nodeMode) : namespace
+    }
     return this.interopExternalModule(file, namespace)
   }
 
@@ -207,7 +246,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
    * Loads an external module synchronously.
    * @internal
    */
-  requireExternalModule(id: string): any {
+  requireExternalModule(id: string, nodeMode = false): any {
     if (id in this.stubs) {
       return this.stubs[id]
     }
@@ -220,10 +259,15 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     } else {
       required = nodeRequire(toRequirePath(id))
     }
-    const namespace = isNativeModuleNamespace(required)
-      ? required
-      : createCommonJsNamespace(required, isBuiltin(id))
-    return this.interopExternalModule(file, namespace)
+    if (isNativeModuleNamespace(required)) {
+      return this.options.interopDefault === false
+        ? required
+        : this.interopExternalModule(file, required)
+    }
+    if (this.options.interopDefault === false) {
+      return toCommonJsNamespace(required, nodeMode || isBuiltin(id))
+    }
+    return this.interopExternalModule(file, createCommonJsNamespace(required, isBuiltin(id)))
   }
 
   /**

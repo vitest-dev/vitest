@@ -67,6 +67,8 @@ export interface LinkedModule {
   imports: [specifier: string, dependency: LinkedDependency][]
   // the names that each import must export
   requiredNames?: Record<string, string[]>
+  // like rolldown, a CommonJS import gets `module.exports` as the default export in an ES module package
+  nodeMode?: boolean
   // null if the export names cannot be known without evaluating the module
   exports: LinkedModuleExports | null
   // the module has side effects or reads global variables

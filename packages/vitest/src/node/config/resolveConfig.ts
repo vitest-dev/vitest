@@ -605,6 +605,10 @@ export function resolveTestConfig(
 
   resolved.deps ??= {}
   resolved.deps.moduleDirectories ??= []
+  // the module loader follows the CommonJS interop of rolldown, unless the config asks for the interop of Vitest
+  if (resolved.experimental?.lazyImports) {
+    resolved.deps.interopDefault ??= false
+  }
 
   resolved.deps.optimizer ??= {}
   // `deps.optimizer` is keyed by Vite environment name, so `web` is a valid

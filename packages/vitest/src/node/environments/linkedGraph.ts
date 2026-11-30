@@ -13,11 +13,12 @@ import type { ModuleSideEffectsResolver } from './moduleSideEffects'
 import type { ReplacedModules } from './staticMocks'
 import { readFileSync } from 'node:fs'
 import { cleanUrl } from '@vitest/utils/helpers'
-import { normalize } from 'pathe'
+import { lookupPackageScopeType } from '@vitest/utils/resolver'
+import { dirname, extname, normalize } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
-import { findExternalProviders, hasTopLevelAwait } from './externalAnalysis'
+import { findExternalProviders, getExternalModuleType, hasTopLevelAwait } from './externalAnalysis'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 import { getTransformResultSource } from './transformService'
@@ -126,9 +127,12 @@ export async function fetchLinkedModuleGraph(
     }
     const result = await fetchUrl(specifier, importer)
     if ('externalize' in result) {
-      const external: LinkedExternal = { externalize: result.externalize, type: result.type }
+      // the server reports every external as an ES module, the module loader needs the type of Node
+      const type =
+        result.type === 'module' ? await getExternalModuleType(result.externalize) : result.type
+      const external: LinkedExternal = { externalize: result.externalize, type }
       const providers =
-        names?.length && result.type === 'module'
+        names?.length && type === 'module'
           ? await findExternalProviders(environment, result.externalize, names)
           : undefined
       if (providers) {
@@ -144,7 +148,7 @@ export async function fetchLinkedModuleGraph(
         )
         external.providers = linkedProviders
       } else if (
-        result.type === 'module' &&
+        type === 'module' &&
         (await hasTopLevelAwait(environment, result.externalize, externalStore))
       ) {
         external.topLevelAwait = true
@@ -207,6 +211,7 @@ export async function fetchLinkedModuleGraph(
       topLevelAwait: analysis.topLevelAwait,
       imports,
       requiredNames: analysis.requiredNames,
+      nodeMode: isNodeMode(result.file) || undefined,
       exports: analysis.exports,
       eager:
         analysis.readsGlobals ||
@@ -260,6 +265,22 @@ async function resolveMockPaths(
     }),
   )
   return mocks
+}
+
+// the importer is `.mjs`, `.mts`, or in a package with `"type": "module"`
+function isNodeMode(file: string | null): boolean {
+  if (!file) {
+    return false
+  }
+  const path = cleanUrl(file)
+  const extension = extname(path)
+  if (extension === '.mjs' || extension === '.mts') {
+    return true
+  }
+  if (extension === '.cjs' || extension === '.cts') {
+    return false
+  }
+  return lookupPackageScopeType(dirname(path)) === 'esm'
 }
 
 // the worker loads these without asking the server

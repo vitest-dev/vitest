@@ -103,7 +103,8 @@ test.for(['threads', 'vmThreads'] as const)(
       })
     `,
       },
-      { pool },
+      // the module loader follows the interop of rolldown by default
+      { pool, deps: { interopDefault: true } },
     )
     expect(classic.stderr).toBe('')
     expect(lazy).toEqual(classic)

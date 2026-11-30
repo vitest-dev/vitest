@@ -211,6 +211,10 @@ interface DepsOptions {
   /**
    * Interpret CJS module's default as named exports
    *
+   * With `experimental.lazyImports`, the default is `false`: the imports of CommonJS packages follow the interop of rolldown.
+   * The default export is `module.exports`, or `module.exports.default` if the package sets `__esModule`
+   * and the importer is not `.mjs`, `.mts`, or in a package with `"type": "module"`.
+   *
    * @default true
    */
   interopDefault?: boolean
@@ -327,6 +331,8 @@ export interface InlineConfig {
    *
    * This option doesn't affect externalized modules which are always
    * executed by the native runtime.
+   *
+   * With `experimental.lazyImports`, this option has no effect: only CommonJS modules get these variables.
    *
    * @default true
    */
@@ -1044,6 +1050,10 @@ export interface InlineConfig {
      * Evaluate a module that has no side effects only when the code reads one of its exports.
      * Vitest loads the static import graph of a test file in one request and evaluates
      * the modules without top-level `await` synchronously.
+     *
+     * The modules behave like ES modules: a missing export fails before the graph runs,
+     * and only CommonJS modules get `require`, `module`, `exports`, `__filename` and `__dirname`.
+     * The imports of CommonJS packages follow the interop of rolldown, see `deps.interopDefault`.
      *
      * The option has no effect in the `vmThreads` and `vmForks` pools.
      * @default false

@@ -969,10 +969,22 @@ export class ModuleLoader {
       .filter(
         (external) =>
           isAsyncExternal(external, (id) => this.options.evaluator.canRequireExternalModule(id)) &&
-          !this.externals.has(external.externalize),
+          !this.externals.has(
+            this.externalKey(
+              external.externalize,
+              'type' in external ? external.type : 'module',
+              importer,
+            ),
+          ),
       )
       .map((external) =>
-        this.importExternal({ externalize: external.externalize, type: 'module' }, importer),
+        this.importExternal(
+          {
+            externalize: external.externalize,
+            type: 'type' in external ? external.type : 'module',
+          },
+          importer,
+        ),
       )
     if (!pending.length) {
       return undefined
@@ -1437,7 +1449,9 @@ export class ModuleLoader {
         this.loadedHere(this.shared.links.get(resolved.url)) ??
         this.originals.get(resolved.id) ??
         this.replaced.get(resolved.id)?.dependency ??
-        (this.externals.has(id) ? { externalize: id, type: 'module' as const } : undefined)
+        (this.externals.has(id) || this.externals.has(`${id}\0node`)
+          ? { externalize: id, type: 'module' as const }
+          : undefined)
       if (loaded !== undefined) {
         return loaded
       }
@@ -1520,20 +1534,37 @@ export class ModuleLoader {
     if (dependency.providers) {
       return this.getProviderNamespace(dependency, dependency.providers)
     }
-    return this.requireExternal(dependency.externalize)
+    return this.requireExternal(dependency.externalize, dependency.type, importer)
   }
 
-  private requireExternal(externalize: string): any {
-    const cached = this.externals.get(externalize)
+  private requireExternal(
+    externalize: string,
+    type: LinkedExternal['type'],
+    importer: ModuleInstance | undefined,
+  ): any {
+    const key = this.externalKey(externalize, type, importer)
+    const cached = this.externals.get(key)
     if (cached !== undefined) {
       return cached
     }
     const vitest = this.options.getVitestExternal?.(externalize)
     const namespace = this.options.evaluator.requireExternalModule(
       vitest?.externalize ?? externalize,
+      !!importer?.record.module.nodeMode,
     )
-    this.externals.set(externalize, namespace)
+    this.externals.set(key, namespace)
     return namespace
+  }
+
+  // the namespace of a CommonJS external depends on the mode of the importer, see `nodeMode`
+  private externalKey(
+    externalize: string,
+    type: LinkedExternal['type'],
+    importer: ModuleInstance | undefined,
+  ): string {
+    return type === 'commonjs' && importer?.record.module.nodeMode
+      ? `${externalize}\0node`
+      : externalize
   }
 
   // a package without side effects runs only the files of the names that are read
@@ -1550,7 +1581,7 @@ export class ModuleLoader {
           enumerable: true,
           configurable: true,
           get: () => {
-            const exports = this.requireExternal(provider.externalize)
+            const exports = this.requireExternal(provider.externalize, 'module', undefined)
             return provider.name === '*' ? exports : exports[provider.name]
           },
         })
@@ -1568,18 +1599,20 @@ export class ModuleLoader {
     if ('error' in dependency) {
       throw this.toImportError(dependency, importer)
     }
-    const cached = this.externals.get(dependency.externalize)
+    const key = this.externalKey(dependency.externalize, dependency.type, importer)
+    const cached = this.externals.get(key)
     if (cached !== undefined) {
       return cached
     }
     const vitest = this.options.getVitestExternal?.(dependency.externalize)
     const loading = this.options.evaluator.runExternalModule(
       vitest?.externalize ?? dependency.externalize,
+      { commonjs: dependency.type === 'commonjs', nodeMode: !!importer?.record.module.nodeMode },
     )
     this.externalImports.add(loading)
     try {
       const namespace = await loading
-      this.externals.set(dependency.externalize, namespace)
+      this.externals.set(key, namespace)
       return namespace
     } finally {
       this.externalImports.delete(loading)

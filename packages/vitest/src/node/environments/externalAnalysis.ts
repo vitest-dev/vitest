@@ -2,7 +2,9 @@ import type { DevEnvironment, ESTree } from 'vite'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { cleanUrl } from '@vitest/utils/helpers'
-import { isAbsolute } from 'pathe'
+import { lookupPackageScopeType } from '@vitest/utils/resolver'
+import * as esModuleLexer from 'es-module-lexer'
+import { dirname, extname, isAbsolute } from 'pathe'
 import { parseSync } from 'vite'
 import { isBuiltin } from '../../utils/modules'
 import { declaresNoSideEffects, isEsmFile } from './moduleSideEffects'
@@ -10,6 +12,7 @@ import { declaresNoSideEffects, isEsmFile } from './moduleSideEffects'
 type Resolve = (id: string, importer: string) => Promise<string | undefined>
 
 const results = new Map<string, Promise<boolean>>()
+const moduleTypes = new Map<string, Promise<'module' | 'commonjs'>>()
 const resolvers = new WeakMap<object, Resolve>()
 
 export interface ExternalAnalysisStore {
@@ -64,6 +67,43 @@ function getResolver(environment: DevEnvironment): Resolve {
     resolvers.set(config, resolve)
   }
   return resolve
+}
+
+/**
+ * Like Node: the extension, then the `type` of the package, then the syntax of a `.js` file.
+ */
+export function getExternalModuleType(externalize: string): Promise<'module' | 'commonjs'> {
+  const file = toFile(externalize)
+  if (!file) {
+    return Promise.resolve('module')
+  }
+  let result = moduleTypes.get(file)
+  if (!result) {
+    result = detectModuleType(file)
+    moduleTypes.set(file, result)
+  }
+  return result
+}
+
+async function detectModuleType(file: string): Promise<'module' | 'commonjs'> {
+  const extension = extname(file)
+  if (extension === '.cjs' || extension === '.cts') {
+    return 'commonjs'
+  }
+  if (extension !== '.js' && extension !== '') {
+    return 'module'
+  }
+  const scope = lookupPackageScopeType(dirname(file))
+  if (scope !== 'none') {
+    return scope === 'esm' ? 'module' : 'commonjs'
+  }
+  try {
+    await esModuleLexer.init
+    const [, , , hasModuleSyntax] = esModuleLexer.parse(await readFile(file, 'utf8'))
+    return hasModuleSyntax ? 'module' : 'commonjs'
+  } catch {
+    return 'commonjs'
+  }
 }
 
 function toFile(externalize: string): string | undefined {
