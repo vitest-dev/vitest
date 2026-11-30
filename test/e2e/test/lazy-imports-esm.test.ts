@@ -201,6 +201,7 @@ test('the scope of a module is the scope of an ES module', async () => {
   const scope = /* js */ `
     import { log } from '../log.js'
     log('this:', typeof this)
+    log('commonjs:', typeof require, typeof module, typeof exports, typeof __filename, typeof __dirname)
     log('import.meta:', Object.keys(import.meta).sort().join())
   `
   const { vitest, node } = await runCases({
@@ -214,10 +215,12 @@ test('the scope of a module is the scope of an ES module', async () => {
     {
       "module-scope": [
         "this: undefined",
+        "commonjs: undefined undefined undefined undefined undefined",
         "import.meta: dirname,filename,main,resolve,url",
       ],
       "top-level-await-scope": [
         "this: undefined",
+        "commonjs: undefined undefined undefined undefined undefined",
         "import.meta: dirname,filename,main,resolve,url",
         "after await: undefined",
       ],
@@ -225,16 +228,24 @@ test('the scope of a module is the scope of an ES module', async () => {
   `)
 })
 
-test('a CommonJS module gets its exports as this', async () => {
-  const { stderr, testTree } = await runInlineTests({
+test('a CommonJS module keeps the CommonJS variables, an ES module gets a hint', async () => {
+  const { stderr, testTree, root } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },
     'dep.cjs': `module.exports = { isExports: this === module.exports, file: typeof __filename }`,
+    'esm.js': `export const dir = __dirname`,
     'basic.test.js': /* js */ `
+      import { writeFileSync } from 'node:fs'
       import { expect, test } from 'vitest'
       import dep from './dep.cjs'
 
       test('commonjs', () => {
         expect(dep).toEqual({ isExports: true, file: 'string' })
+      })
+
+      test('es module', async () => {
+        // the module is lazy, so it runs when the test reads its export
+        const error = await import('./esm.js').then((module) => module.dir).catch((error) => error)
+        writeFileSync(import.meta.dirname + '/error.txt', error.name + ': ' + error.message)
       })
     `,
   })
@@ -243,8 +254,14 @@ test('a CommonJS module gets its exports as this', async () => {
     {
       "basic.test.js": {
         "commonjs": "passed",
+        "es module": "passed",
       },
     }
+  `)
+  expect(readFileSync(join(root, 'error.txt'), 'utf8')).toMatchInlineSnapshot(`
+    "ReferenceError: __dirname is not defined
+
+    "__dirname" is a CommonJS variable that is not available in ES modules. If this module is meant to be an ES module, use "import.meta.dirname" instead of "__dirname". If it is meant to be a CommonJS module, use the ".cjs" file extension, set "type": "commonjs" in the nearest package.json, or externalize it with "server.deps.external"."
   `)
 })
 

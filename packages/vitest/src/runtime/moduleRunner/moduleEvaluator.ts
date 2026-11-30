@@ -378,6 +378,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     context: ModuleRunnerContext,
     module: Readonly<EvaluatedModuleNode>,
     span: Span,
+    linked = false,
   ): {
     argumentsList: string[]
     argumentsValues: unknown[]
@@ -452,7 +453,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     const isCommonJs = (module.meta as VitestFetchResult | undefined)?.moduleType === 'cjs'
     // TODO@discuss switch the default in Vitest 6(?)
     // backwards compat for vite-node
-    const injectCjsGlobals = isCommonJs || this.options.injectCjsGlobals !== false
+    const injectCjsGlobals = isCommonJs || (!linked && this.options.injectCjsGlobals !== false)
     let cjsExports: unknown
 
     if (injectCjsGlobals) {
@@ -523,7 +524,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
   ): void | Promise<void> {
     return this._otel.$('vitest.module.inline', (span) => {
       const { argumentsList, argumentsValues, injectCjsGlobals, cjsExports } =
-        this._prepareInlinedModule(context, module, span)
+        this._prepareInlinedModule(context, module, span, true)
       const codeDefinition = `'use strict';(${topLevelAwait ? 'async ' : ''}function(${argumentsList.join(',')}){{`
       const execution = this._compileInlinedModule(
         module,
@@ -531,7 +532,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         `${codeDefinition}${code}\n}})`,
       )
       const fail = (error: unknown): never => {
-        throw injectCjsGlobals ? error : enhanceMissingCjsGlobalsError(error)
+        throw injectCjsGlobals ? error : enhanceMissingCjsGlobalsError(error, true)
       }
       let result: unknown
       try {
@@ -795,7 +796,7 @@ const ESM_HINTS: Record<string, string> = {
   __dirname: 'use "import.meta.dirname" instead of "__dirname"',
 }
 
-function enhanceMissingCjsGlobalsError(error: unknown): unknown {
+function enhanceMissingCjsGlobalsError(error: unknown, linked = false): unknown {
   if (error == null || typeof error !== 'object') {
     return error
   }
@@ -810,7 +811,7 @@ function enhanceMissingCjsGlobalsError(error: unknown): unknown {
   }
   const message =
     `${referenceError.message}\n\n` +
-    `"${name}" is a CommonJS variable that is not available in ES modules, and "injectCjsGlobals" is disabled. ` +
+    `"${name}" is a CommonJS variable that is not available in ES modules${linked ? '' : ', and "injectCjsGlobals" is disabled'}. ` +
     `If this module is meant to be an ES module, ${ESM_HINTS[name]}. ` +
     `If it is meant to be a CommonJS module, use the ".cjs" file extension, set "type": "commonjs" in the nearest package.json, or externalize it with "server.deps.external".`
   if (typeof referenceError.stack === 'string') {
