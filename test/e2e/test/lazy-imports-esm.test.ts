@@ -228,6 +228,48 @@ test('the scope of a module is the scope of an ES module', async () => {
   `)
 })
 
+test('a re-export reads the spy and the mock of its source', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/source.js': `export function value() { return 'real' }`,
+    'src/eager-barrel.js': `export { value } from './source.js'\nexport const eager = typeof window`,
+    'src/lazy-barrel.js': `export { value } from './source.js'`,
+    'spy.test.js': /* js */ `
+      import { expect, test, vi } from 'vitest'
+      import * as source from './src/source.js'
+      import { value as eager } from './src/eager-barrel.js'
+      import { value as lazy } from './src/lazy-barrel.js'
+
+      test('spy', () => {
+        vi.spyOn(source, 'value').mockReturnValue('spy')
+        expect([eager(), lazy()]).toEqual(['spy', 'spy'])
+      })
+    `,
+    'mock.test.js': /* js */ `
+      import { expect, test, vi } from 'vitest'
+      import { value as eager } from './src/eager-barrel.js'
+      import { value as lazy } from './src/lazy-barrel.js'
+
+      vi.mock('./src/source.js', () => ({ value: () => 'mock' }))
+
+      test('mock', () => {
+        expect([eager(), lazy()]).toEqual(['mock', 'mock'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "mock.test.js": {
+        "mock": "passed",
+      },
+      "spy.test.js": {
+        "spy": "passed",
+      },
+    }
+  `)
+})
+
 test('a CommonJS module keeps the CommonJS variables, an ES module gets a hint', async () => {
   const { stderr, testTree, root } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },

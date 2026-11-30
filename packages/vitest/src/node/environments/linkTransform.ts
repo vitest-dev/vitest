@@ -49,9 +49,6 @@ const EXPORT_NAME = '__vite_ssr_exportName__'
 const EXPORT_ALL = '__vite_ssr_exportAll__'
 const EXPORT_DEFAULT = '__vite_ssr_export_default__'
 const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
-const IMPORT_PREFIX = '__vite_ssr_import_'
-// reads a binding of an import before the line of the import runs
-const REEXPORT = '__vitest_reexport__'
 // as long as `yield;`
 const YIELD_SLOT = '      '
 const PURE_ANNOTATION_RE = /\/\*\s*[#@]__PURE__\s*\*\/\s*$/
@@ -214,7 +211,7 @@ export function linkTransform(
     }
     const metadata = Object.keys(options).length ? `, ${JSON.stringify(options)}` : ''
     const importId = `__vite_ssr_import_${uid++}__`
-    const line = `var ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${JSON.stringify(source)}${metadata});\n`
+    const line = `const ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${JSON.stringify(source)}${metadata});\n`
     // before the hoisted mocks, which can already be at the start of the file
     if (atStart) {
       s.remove(node.start, node.end)
@@ -238,20 +235,13 @@ export function linkTransform(
     origin?: [specifier: string, name: string | null],
   ): void {
     names.push(name)
-    if (!origin) {
+    if (origin) {
+      // the module loader links a re-export to the binding in the module that declares it
+      from[name] = origin
+    } else {
       // like in ES modules, a read before the declaration throws
       exportGetters.push([name, local])
-      return
     }
-    from[name] = origin
-    // before the line of the import runs, the module loader reads the binding
-    // in the module that declares it, like the link of ES modules
-    const importId = local.slice(0, local.indexOf('__', IMPORT_PREFIX.length) + 2)
-    const read = `${REEXPORT}(${JSON.stringify(origin[0])}, ${JSON.stringify(origin[1])})`
-    exportGetters.push([
-      name,
-      origin[1] === null ? `${importId} ?? ${read}` : `${importId} ? ${local} : ${read}`,
-    ])
   }
 
   const imports: Array<
@@ -369,7 +359,7 @@ export function linkTransform(
         recordNames('vitest', utils)
         s.appendLeft(
           fileStartIndex,
-          `var ${importId} = ${IMPORT}("vitest", ${JSON.stringify({ importedNames: utils })});\n`,
+          `const ${importId} = ${IMPORT}("vitest", ${JSON.stringify({ importedNames: utils })});\n`,
         )
         for (const name of utils) {
           importBindings.set(name, name)

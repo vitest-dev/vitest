@@ -1,4 +1,5 @@
 import type { ManualMockedModule, MockedModule } from '@vitest/mocker'
+import type { ModuleRunnerContext } from 'vite/module-runner'
 import type {
   LinkedDependency,
   LinkedExternal,
@@ -7,7 +8,6 @@ import type {
   LinkedModuleError,
   LinkedProvider,
 } from '../../../types/linker'
-import type { LinkedModuleContext } from '../moduleEvaluator'
 import type { ModuleRecords } from './records'
 import type {
   ModuleRecord,
@@ -312,6 +312,17 @@ export class ModuleLoader {
       this.definePlaceholders(instance)
       // like a module namespace, it has every name before the module runs
       Object.preventExtensions(exports)
+    } else if (record.reexports) {
+      // until the line of the import runs, a re-export reads the binding of the module that declares it
+      for (const [specifier, names] of record.reexports) {
+        for (const [name, imported] of names) {
+          Object.defineProperty(exports, name, {
+            enumerable: true,
+            configurable: true,
+            get: () => this.readImportBinding(instance, specifier, imported),
+          })
+        }
+      }
     }
     scope.set(id, instance)
     return instance
@@ -861,7 +872,11 @@ export class ModuleLoader {
     }
     if (instance.record.lazy) {
       this.removePlaceholders(instance)
-    } else if (instance.record.module.exports?.star.length !== 0) {
+    } else if (
+      !instance.record.module.exports ||
+      instance.record.module.exports.star.length ||
+      instance.record.reexports
+    ) {
       sortKeys(instance.exports)
     }
     Object.preventExtensions(instance.exports)
@@ -884,7 +899,7 @@ export class ModuleLoader {
     Object.preventExtensions(instance.exports)
   }
 
-  private createContext(instance: ModuleInstance): LinkedModuleContext {
+  private createContext(instance: ModuleInstance): ModuleRunnerContext {
     const module = instance.record.module
     const meta = this.options.createImportMeta(cleanUrl(module.file || module.id))
     if (meta instanceof Promise) {
@@ -913,8 +928,22 @@ export class ModuleLoader {
         }
       },
       [ssrImportMetaKey]: meta,
-      __vitest_reexport__: (specifier: string, name: string | null) =>
-        this.readImportBinding(instance, specifier, name),
+    }
+  }
+
+  // like the link of ES modules, a re-export reads the binding of the import, without a getter
+  // of this module in between. The import is the mock if a mock replaces the module
+  private linkReexports(instance: ModuleInstance, specifier: string, namespace: any): void {
+    const names = instance.record.reexports?.get(specifier)
+    if (!names || namespace instanceof Promise) {
+      return
+    }
+    for (const [name, imported] of names) {
+      Object.defineProperty(instance.exports, name, {
+        enumerable: true,
+        configurable: true,
+        get: imported === null ? () => namespace : () => namespace[imported],
+      })
     }
   }
 
@@ -970,7 +999,9 @@ export class ModuleLoader {
       )
     }
     if (!wait) {
-      return this.requestDependency(instance, specifier, dependency, 'static')
+      const value = this.requestDependency(instance, specifier, dependency, 'static')
+      this.linkReexports(instance, specifier, value)
+      return value
     }
     // like a dynamic import, a `vi.doMock` call before it applies
     const request = () => {
@@ -983,7 +1014,13 @@ export class ModuleLoader {
       )
     }
     const registering = this.applyPendingMocks('walk')
-    const value = registering ? registering.then(request) : request()
+    const requested = registering ? registering.then(request) : request()
+    const value = instance.record.reexports?.has(specifier)
+      ? Promise.resolve(requested).then((namespace) => {
+          this.linkReexports(instance, specifier, namespace)
+          return namespace
+        })
+      : requested
     const imports = instance.record.module.imports
     // the code of the module that a step imports runs after its last import
     if (instance.parent || imports[imports.length - 1]?.[0] !== specifier) {

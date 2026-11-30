@@ -8,6 +8,23 @@ import { hasAsyncExternal } from './utils'
 
 const AMBIGUOUS = '\0ambiguous'
 
+function groupReexports(module: LinkedModule): ModuleRecord['reexports'] {
+  const from = module.exports?.from
+  if (!from) {
+    return undefined
+  }
+  const reexports = new Map<string, [string, string | null][]>()
+  for (const [name, [specifier, imported]] of Object.entries(from)) {
+    const names = reexports.get(specifier)
+    if (names) {
+      names.push([name, imported])
+    } else {
+      reexports.set(specifier, [[name, imported]])
+    }
+  }
+  return reexports
+}
+
 /**
  * The modules that the server sent to the loaders of one Vite environment.
  * The server keeps a session for them, so it sends every module once.
@@ -85,6 +102,7 @@ export class ModuleRecords {
           module.imports.some(([, dependency]) => hasAsyncExternal(dependency, canRequire)),
         lazy: false,
         walk: false,
+        reexports: groupReexports(module),
       }
       this.records.set(module.id, record)
       this.links.set(module.url, module.id)

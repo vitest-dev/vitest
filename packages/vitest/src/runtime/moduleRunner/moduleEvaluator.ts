@@ -105,14 +105,6 @@ function toCommonJsNamespace(value: unknown, nodeMode: boolean): Record<string, 
 // differently.
 const vmInlineScriptCache = new Map<string, vm.Script>()
 
-/**
- * @internal
- */
-export interface LinkedModuleContext extends ModuleRunnerContext {
-  // reads a binding of an import before the line of the import runs
-  __vitest_reexport__: (specifier: string, name: string | null) => unknown
-}
-
 function isIterator(value: unknown): value is Iterator<unknown> {
   return (
     typeof value === 'object' &&
@@ -507,11 +499,6 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       context[ssrExportAllKey],
       __vite_track_exportName__ || __vite_ssr_exportName__,
     ]
-
-    if (linked && '__vitest_reexport__' in context) {
-      argumentsList.push('__vitest_reexport__')
-      argumentsValues.push(context.__vitest_reexport__)
-    }
 
     // the module type is provided by the server only when `injectCjsGlobals` is disabled
     // or the module loader runs the module. CommonJS modules always receive these variables
