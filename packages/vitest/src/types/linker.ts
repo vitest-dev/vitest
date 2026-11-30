@@ -45,7 +45,7 @@ export interface FetchModuleGraphOptions {
 export type LinkRequest = Omit<FetchModuleGraphOptions, 'testFile'>
 
 export interface LinkedModuleExports {
-  // names of local and re-exported bindings, `export *` names are not included
+  // names of local and re-exported bindings in sorted order, `export *` names are not included
   names: string[]
   // specifiers of `export *` sources
   star: string[]

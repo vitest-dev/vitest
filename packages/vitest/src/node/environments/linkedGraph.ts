@@ -207,7 +207,8 @@ export async function fetchLinkedModuleGraph(
       file: result.file,
       ...source,
       // the transformed code tells it, the source of a plugin (like JSON) can look like CommonJS
-      moduleType: analysis.commonjs ? 'cjs' : 'esm',
+      // an ES module has no type, so the message has no string for each module
+      moduleType: analysis.commonjs ? 'cjs' : undefined,
       topLevelAwait: analysis.topLevelAwait,
       imports,
       reexportOnly: analysis.reexportOnly,

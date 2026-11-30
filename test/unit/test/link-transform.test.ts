@@ -322,7 +322,7 @@ test('the analysis of exports', () => {
       `export * as ns from './a'\nexport { default } from './b'\nexport { default as c } from './c'`,
     ).exports,
   ).toEqual({
-    names: ['ns', 'default', 'c'],
+    names: ['c', 'default', 'ns'],
     star: [],
     from: { ns: ['./a', null], default: ['./b', 'default'], c: ['./c', 'default'] },
   })
@@ -331,12 +331,12 @@ test('the analysis of exports', () => {
       `import { a } from './a'\nimport * as b from './b'\nexport { a as x, b }\nexport const c = 1`,
     ).exports,
   ).toEqual({
-    names: ['x', 'b', 'c'],
+    names: ['b', 'c', 'x'],
     star: [],
     from: { x: ['./a', 'a'], b: ['./b', null] },
   })
   expect(analyze(`export default function named() {}\nexport class C {}`).exports).toEqual({
-    names: ['default', 'C'],
+    names: ['C', 'default'],
     star: [],
   })
 })

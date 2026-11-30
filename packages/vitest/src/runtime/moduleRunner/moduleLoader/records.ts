@@ -255,43 +255,71 @@ export class ModuleRecords {
     if (!exports) {
       return (record.names = [])
     }
+    // the server sends them sorted
+    const own = exports.names
     if (!exports.star.length) {
-      return (record.names = [...exports.names].sort())
+      return (record.names = own)
     }
-    const own = new Set(exports.names)
-    // the first `export *` source of each name
-    const sources = new Map<string, ModuleRecord>()
+    // the loops use indexes, the code runs once per worker and should not allocate iterators
+    const names = own.slice()
+    const seen = new Set(own)
     const ambiguous = new Set<string>()
-    for (const specifier of exports.star) {
-      const source = this.records.get(String(record.dependencies.get(specifier)))
+    for (let index = 0; index < exports.star.length; index++) {
+      const source = this.getStarRecord(record, exports.star[index])
       if (!source) {
         continue
       }
-      for (const name of this.getNames(source)) {
-        if (name === 'default' || own.has(name) || ambiguous.has(name)) {
+      const sourceNames = this.getNames(source)
+      for (let nameIndex = 0; nameIndex < sourceNames.length; nameIndex++) {
+        const name = sourceNames[nameIndex]
+        if (name === 'default' || ambiguous.has(name)) {
           continue
         }
-        const first = sources.get(name)
-        if (first === undefined) {
-          sources.set(name, source)
-        } else if (first !== source && !this.isSameBinding(first, source, name)) {
+        if (!seen.has(name)) {
+          seen.add(name)
+          names.push(name)
+          continue
+        }
+        if (includesSorted(own, name)) {
+          continue
+        }
+        const first = this.findStarSourceBefore(record, index, name)
+        if (first && first !== source && !this.isSameBinding(first, source, name)) {
           ambiguous.add(name)
         }
       }
-      for (const name of source.ambiguousNames ?? []) {
-        if (name !== 'default' && !own.has(name)) {
-          ambiguous.add(name)
+      if (source.ambiguousNames) {
+        for (const name of source.ambiguousNames) {
+          if (name !== 'default' && !includesSorted(own, name)) {
+            ambiguous.add(name)
+          }
         }
-      }
-    }
-    const names = [...own]
-    for (const name of sources.keys()) {
-      if (!ambiguous.has(name)) {
-        names.push(name)
       }
     }
     record.ambiguousNames = ambiguous
-    return (record.names = names.sort())
+    return (record.names = (
+      ambiguous.size ? names.filter((name) => !ambiguous.has(name)) : names
+    ).sort())
+  }
+
+  private getStarRecord(record: ModuleRecord, specifier: string): ModuleRecord | undefined {
+    return this.records.get(String(record.dependencies.get(specifier)))
+  }
+
+  // the first of the `export *` sources before `end` that exports the name
+  private findStarSourceBefore(
+    record: ModuleRecord,
+    end: number,
+    name: string,
+  ): ModuleRecord | undefined {
+    const star = record.module.exports!.star
+    for (let index = 0; index < end; index++) {
+      const source = this.getStarRecord(record, star[index])
+      if (source && includesSorted(this.getNames(source), name)) {
+        return source
+      }
+    }
+    return undefined
   }
 
   // the specifier of the first `export *` whose module exports the name, for a module with known names

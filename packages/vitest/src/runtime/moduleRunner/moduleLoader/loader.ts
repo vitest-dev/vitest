@@ -394,7 +394,9 @@ export class ModuleLoader {
 
   // the evaluation replaces every placeholder with the getter of the binding
   private definePlaceholders(instance: ModuleInstance): void {
-    for (const name of this.shared.getNames(instance.record)) {
+    const names = this.shared.getNames(instance.record)
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index]
       const get = this.createPlaceholder(instance, name)
       placeholders.add(get)
       Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
@@ -550,7 +552,8 @@ export class ModuleLoader {
       namespaces && exports && namespaces.size === exports.star.length
         ? exports.names
         : this.shared.getNames(record)
-    for (const name of names) {
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index]
       const getter = Reflect.getOwnPropertyDescriptor(instance.exports, name)?.get
       if (!getter || !placeholders.has(getter)) {
         continue

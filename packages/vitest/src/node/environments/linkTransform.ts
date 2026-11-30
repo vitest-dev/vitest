@@ -601,7 +601,8 @@ export function linkTransform(
 
   let linkedExports: LinkedModuleExports | null = null
   if (knownExports) {
-    linkedExports = { names, star }
+    // like the keys of a module namespace
+    linkedExports = { names: names.sort(), star }
     if (Object.keys(from).length) {
       linkedExports.from = { ...from }
     }
