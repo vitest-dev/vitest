@@ -32,6 +32,7 @@ import { splitSourceMap, withInlineSourceMap } from '../../../utils/moduleSource
 import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
+import { toCommonJsNamespace } from './evaluator'
 import {
   createModuleNamespace,
   isNativeModuleNamespace,
@@ -68,6 +69,7 @@ export class ModuleLoader {
   // `require` throws for a file that Node loads for one of these
   private externalImports = new Set<Promise<unknown>>()
   private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
+  private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
   // a module that a mock replaces is in the static graph, the imports run in order before the module
@@ -931,6 +933,34 @@ export class ModuleLoader {
     }
   }
 
+  // like rolldown, an importer outside of node mode gets `module.exports.default` as the
+  // default export of an inlined CommonJS module with `__esModule`
+  private interopCommonJs(
+    dependency: LinkedDependency,
+    importer: ModuleInstance | undefined,
+    value: any,
+  ): any {
+    if (typeof dependency !== 'string' || importer?.record.module.nodeMode) {
+      return value
+    }
+    if (this.shared.records.get(dependency)?.module.moduleType !== 'cjs') {
+      return value
+    }
+    const interop = (exports: Record<string, any>) => {
+      const moduleExports = exports.default
+      if (isPrimitive(moduleExports) || !moduleExports.__esModule) {
+        return exports
+      }
+      let namespace = this.commonJsNamespaces.get(exports)
+      if (!namespace) {
+        namespace = toCommonJsNamespace(moduleExports, false)
+        this.commonJsNamespaces.set(exports, namespace)
+      }
+      return namespace
+    }
+    return value instanceof Promise ? value.then(interop) : interop(value)
+  }
+
   // like the link of ES modules, a re-export reads the binding of the import, without a getter
   // of this module in between. The import is the mock if a mock replaces the module
   private linkReexports(instance: ModuleInstance, specifier: string, namespace: any): void {
@@ -1061,7 +1091,11 @@ export class ModuleLoader {
     if (mock && !this.usesOriginal(mock, this.getScope(importer, mode))) {
       return this.requestMock(mock, dependency, importer, mode)
     }
-    const value = this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator)
+    const value = this.interopCommonJs(
+      dependency,
+      importer,
+      this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator),
+    )
     const names =
       (mode === 'static' || mode === 'walk') &&
       typeof dependency === 'object' &&

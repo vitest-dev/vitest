@@ -36,6 +36,7 @@ export function startWebWorkerModuleRunner(
 
   return startVitestModuleRunner({
     evaluator,
+    moduleScope: { ...context, importScripts },
     evaluatedModules: state.evaluatedModules,
     mocker,
     state,

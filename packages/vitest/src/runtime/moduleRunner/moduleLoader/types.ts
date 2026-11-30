@@ -8,9 +8,11 @@ import type {
   LinkRequest,
 } from '../../../types/linker'
 import type { VitestLinkedMocker } from '../linkedMocker'
-import type { VitestModuleEvaluator } from '../moduleEvaluator'
 import type { CreateImportMeta } from '../moduleRunner'
+import type { LoaderEvaluator } from './evaluator'
 import type { ModuleRecords } from './records'
+
+export type { LoaderEvaluator }
 
 export interface ModuleRecord {
   module: LinkedModule
@@ -67,11 +69,6 @@ export type FetchModuleGraph = (
   options: LinkRequest,
 ) => Promise<LinkedModuleGraph>
 
-export type LoaderEvaluator = Pick<
-  VitestModuleEvaluator,
-  'runLinkedModule' | 'instantiateLinkedModule'
->
-
 export type LoaderMocks = Pick<
   VitestLinkedMocker,
   | 'addFactoryWaiter'
@@ -96,11 +93,7 @@ export interface ModuleLoaderOptions {
   // the modules that the server sent, other loaders of the worker can share them
   records: ModuleRecords
   // runs the modules of runners that give no evaluator, and loads the externals
-  evaluator: LoaderEvaluator &
-    Pick<
-      VitestModuleEvaluator,
-      'requireExternalModule' | 'runExternalModule' | 'canRequireExternalModule'
-    >
+  evaluator: LoaderEvaluator
   // `resets` counts the `vi.resetModules` calls
   evaluatedModules: EvaluatedModules & { resets?: number }
   createImportMeta: CreateImportMeta

@@ -9,7 +9,7 @@ import { resolve } from 'pathe'
 import { EvaluatedModules, ModuleRunner } from 'vite/module-runner'
 import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
-import { VitestModuleEvaluator } from '../../runtime/moduleRunner/moduleEvaluator'
+import { LoaderEvaluator } from '../../runtime/moduleRunner/moduleLoader/evaluator'
 import { ModuleLoader } from '../../runtime/moduleRunner/moduleLoader/loader'
 import { ModuleRecords } from '../../runtime/moduleRunner/moduleLoader/records'
 import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
@@ -32,7 +32,7 @@ class LinkedEnvironmentModuleRunner extends ModuleRunner {
 
   constructor(root: string, rpc: WorkerRPC, transport: VitestTransport) {
     const evaluatedModules = new VitestEvaluatedModules()
-    const evaluator = new VitestModuleEvaluator()
+    const evaluator = new LoaderEvaluator()
     super(
       { hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport, evaluatedModules },
       evaluator,

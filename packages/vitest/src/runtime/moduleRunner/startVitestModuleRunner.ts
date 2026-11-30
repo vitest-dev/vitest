@@ -14,6 +14,7 @@ import { getSafeWorkerState } from '../utils'
 import { getCachedVitestImport } from './cachedResolver'
 import { VitestLinkedModuleRunner } from './linkedModuleRunner'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
+import { LoaderEvaluator } from './moduleLoader/evaluator'
 import { VitestMocker } from './moduleMocker'
 import { createNodeImportMeta, VitestModuleRunner } from './moduleRunner'
 import { removeQuery, toModuleNotFoundError } from './utils'
@@ -35,6 +36,8 @@ export interface ContextModuleRunnerOptions {
   traces?: Traces // optional to keep backwards compat
   spyModule?: typeof import('@vitest/spy')
   createImportMeta?: CreateImportMeta
+  // the variables of a web worker in the scope of each module, for the module loader
+  moduleScope?: Record<string, unknown>
 }
 
 const cwd = process.cwd()
@@ -124,7 +127,27 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     return resolved
   }
 
+  const loaderEvaluator = state().config.experimental.lazyImports
+    ? new LoaderEvaluator(
+        {
+          metaEnv: state().metaEnv,
+          evaluatedModules: options.evaluatedModules,
+          get moduleExecutionInfo() {
+            return state().moduleExecutionInfo
+          },
+          get interopDefault() {
+            return state().config.deps.interopDefault
+          },
+          getCurrentTestFilepath: () => state().filepath,
+          getEnvironmentName: environment,
+          scope: options.moduleScope,
+        },
+        vm,
+      )
+    : undefined
+
   const evaluator =
+    loaderEvaluator ||
     options.evaluator ||
     new VitestModuleEvaluator(
       {
@@ -147,8 +170,9 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
       vm,
     )
 
-  const linkedOptions = state().config.experimental.lazyImports
+  const linkedOptions = loaderEvaluator
     ? {
+        evaluator: loaderEvaluator,
         createImportMeta: options.createImportMeta ?? createNodeImportMeta,
         fetchModuleGraph: (url: string, importer: string | undefined, options: LinkRequest) =>
           trackFetchTime(

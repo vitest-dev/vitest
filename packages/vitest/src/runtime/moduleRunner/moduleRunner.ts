@@ -4,6 +4,7 @@ import type { WorkerGlobalState } from '../../types/worker'
 import type { ExternalModulesExecutor } from '../external-executor'
 import type { ModuleExecutionInfo } from './moduleDebug'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
+import type { LoaderEvaluator } from './moduleLoader/evaluator'
 import type { VitestMockerOptions } from './moduleMocker'
 import type { VitestTransportOptions } from './moduleTransport'
 import type { TestModuleRunner } from './testModuleRunner'
@@ -268,7 +269,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
 
 export interface VitestModuleRunnerOptions {
   transport: VitestTransportOptions
-  evaluator: VitestModuleEvaluator
+  evaluator: VitestModuleEvaluator | LoaderEvaluator
   evaluatedModules: EvaluatedModules
   getWorkerState: () => WorkerGlobalState
   mocker?: VitestMocker

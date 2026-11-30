@@ -1,3 +1,4 @@
+import type { LoaderEvaluator } from './moduleLoader/evaluator'
 import type { FetchModuleGraph } from './moduleLoader/types'
 import type { VitestMocker, VitestMockerOptions } from './moduleMocker'
 import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
@@ -8,6 +9,7 @@ import { ModuleRecords } from './moduleLoader/records'
 import { VitestModuleRunner } from './moduleRunner'
 
 export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
+  evaluator: LoaderEvaluator
   createImportMeta: CreateImportMeta
   fetchModuleGraph: FetchModuleGraph
   // the Vite environment of the modules
@@ -24,9 +26,11 @@ const workerRecords = new Map<string, ModuleRecords>()
  */
 export class VitestLinkedModuleRunner extends VitestModuleRunner {
   private loader: ModuleLoader
+  private loaderEvaluator: LoaderEvaluator
 
   constructor(options: VitestLinkedModuleRunnerOptions) {
     super(options)
+    this.loaderEvaluator = options.evaluator
     const mocker = this.mocker
     if (!isLinkedMocker(mocker)) {
       throw new TypeError('[vitest] "experimental.lazyImports" does not support a custom mocker.')
@@ -71,7 +75,7 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
         this.evaluatedModules.invalidateModule(module)
       }
     }
-    return this.loader.import(url, this.vitestOptions.evaluator)
+    return this.loader.import(url, this.loaderEvaluator)
   }
 }
 

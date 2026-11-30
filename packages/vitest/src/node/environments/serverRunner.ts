@@ -16,7 +16,6 @@ import { normalizeResolvedIdToUrl } from './normalizeUrl'
 
 export class ServerModuleRunner extends ModuleRunner {
   private loader: Promise<ModuleLoader> | undefined
-  private vitestEvaluator: VitestModuleEvaluator
 
   constructor(
     private environment: DevEnvironment,
@@ -58,7 +57,6 @@ export class ServerModuleRunner extends ModuleRunner {
       },
       evaluator,
     )
-    this.vitestEvaluator = evaluator
   }
 
   async import(rawId: string): Promise<any> {
@@ -74,11 +72,13 @@ export class ServerModuleRunner extends ModuleRunner {
   }
 
   private async createLoader(): Promise<ModuleLoader> {
-    const [{ ModuleLoader }, { ModuleRecords }, { createNodeImportMeta }] = await Promise.all([
-      import('../../runtime/moduleRunner/moduleLoader/loader'),
-      import('../../runtime/moduleRunner/moduleLoader/records'),
-      import('../../runtime/moduleRunner/moduleRunner'),
-    ])
+    const [{ ModuleLoader }, { ModuleRecords }, { createNodeImportMeta }, { LoaderEvaluator }] =
+      await Promise.all([
+        import('../../runtime/moduleRunner/moduleLoader/loader'),
+        import('../../runtime/moduleRunner/moduleLoader/records'),
+        import('../../runtime/moduleRunner/moduleRunner'),
+        import('../../runtime/moduleRunner/moduleLoader/evaluator'),
+      ])
     const environment = this.environment
     const session = createLinkSession()
     const resolveSideEffects = getModuleSideEffectsResolver(this.config)
@@ -87,7 +87,7 @@ export class ServerModuleRunner extends ModuleRunner {
       this.transformService.fetch(url, importer, environment, false)
     return new ModuleLoader({
       records: new ModuleRecords(),
-      evaluator: this.vitestEvaluator,
+      evaluator: new LoaderEvaluator(),
       evaluatedModules: this.evaluatedModules,
       createImportMeta: createNodeImportMeta,
       fetchModuleGraph: (url, importer, request) => {
