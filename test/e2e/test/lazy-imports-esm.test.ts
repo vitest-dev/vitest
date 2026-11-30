@@ -661,7 +661,10 @@ test.for(['forks', 'vmThreads'])(
         import * as same from './same.js'
         import * as own from './own.js'
         import * as external from './external.js'
-        for (const namespace of [lazy, eager, same, own, external]) {
+        import * as nested from './nested.js'
+        import * as reexport from './reexport.js'
+        import * as swapped from './swapped.js'
+        for (const namespace of [lazy, eager, same, own, external, nested, reexport, swapped]) {
           log(Object.keys(namespace).join(), namespace.dup)
         }
       `,
@@ -678,6 +681,11 @@ test.for(['forks', 'vmThreads'])(
           'node_modules/ext/package.json':
             '{ "name": "ext", "type": "module", "main": "index.js" }',
           'node_modules/ext/index.js': `export const dup = 3\nexport const ext = 3`,
+          'nested.js': `export * from './lazy.js'\nexport const n = 1`,
+          'alias.js': `export { dup } from './s1.js'`,
+          'reexport.js': `export * from './alias.js'\nexport * from './s1.js'`,
+          'swap.js': `export { one as dup, dup as one } from './s1.js'`,
+          'swapped.js': `export * from './swap.js'\nexport * from './s1.js'\nexport const s = 1`,
         },
       },
       { pool },
@@ -729,6 +737,9 @@ test.for(['forks', 'vmThreads'])(
           "dup shared",
           "dup,one,two own",
           "ext,one ",
+          "n,one,two ",
+          "dup,one 1",
+          "s ",
         ],
       }
     `)

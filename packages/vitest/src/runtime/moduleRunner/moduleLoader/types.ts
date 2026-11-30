@@ -29,8 +29,6 @@ export interface ModuleRecord {
   knownNames?: boolean
   names?: string[]
   ambiguousNames?: Set<string>
-  // the module and the name that declare each export, see `ModuleRecords.getNames`
-  bindings?: Map<string, string>
   // the re-exported names of each import and the names in the import, `null` for its namespace
   reexports?: Map<string, [name: string, imported: string | null][]>
   source?: { code: string; sourceMap: string | undefined }

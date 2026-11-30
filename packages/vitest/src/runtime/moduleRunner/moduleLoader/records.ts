@@ -130,9 +130,7 @@ export class ModuleRecords {
     this.propagate(added, 'async')
     for (const record of added) {
       record.lazy =
-        !record.module.topLevelAwait &&
-        !record.module.eager &&
-        this.hasKnownNames(record, new Set())
+        !record.module.topLevelAwait && !record.module.eager && this.hasKnownNames(record)
     }
     for (const record of added) {
       record.walk = this.someDependency(record, (dependency) => !dependency.lazy, true)
@@ -209,7 +207,7 @@ export class ModuleRecords {
 
   // the names of `export *` are known without evaluation if every source is
   // an inlined module with known names
-  hasKnownNames(record: ModuleRecord, visiting: Set<ModuleRecord>): boolean {
+  hasKnownNames(record: ModuleRecord, visiting: Set<ModuleRecord> = new Set()): boolean {
     if (record.knownNames !== undefined) {
       return record.knownNames
     }
@@ -236,76 +234,117 @@ export class ModuleRecords {
 
   // the names of a module with known names, in the order of the keys of a module namespace
   getNames(record: ModuleRecord): string[] {
-    if (!record.names) {
-      const names: string[] = []
-      const ambiguous = new Set<string>()
-      for (const [name, binding] of this.getBindings(record, new Set())) {
-        if (binding === AMBIGUOUS) {
-          ambiguous.add(name)
-        } else {
-          names.push(name)
-        }
-      }
-      record.names = names.sort()
-      record.ambiguousNames = ambiguous
+    if (record.names) {
+      return record.names
     }
-    return record.names
-  }
-
-  // a name that an import of a module with known names cannot read
-  findExportProblem(record: ModuleRecord, name: string): 'missing' | 'ambiguous' | undefined {
-    const binding = this.getBindings(record, new Set()).get(name)
-    return binding === undefined ? 'missing' : binding === AMBIGUOUS ? 'ambiguous' : undefined
-  }
-
-  // the names that two `export *` give with different bindings, the module does not export them
-  getAmbiguousNames(record: ModuleRecord): Set<string> {
-    this.getNames(record)
-    return record.ambiguousNames!
-  }
-
-  // like ResolveExport of ECMA-262: the module and the name that declare each export
-  private getBindings(record: ModuleRecord, visiting: Set<ModuleRecord>): Map<string, string> {
-    if (record.bindings) {
-      return record.bindings
-    }
-    const bindings = new Map<string, string>()
     const exports = record.module.exports
-    // a cycle of re-exports adds no names
-    if (!exports || visiting.has(record)) {
-      return bindings
+    if (!exports) {
+      return (record.names = [])
     }
-    visiting.add(record)
-    for (const name of exports.names) {
-      const origin =
-        exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
-      bindings.set(
-        name,
-        origin
-          ? this.resolveOrigin(record, origin[0], origin[1], visiting)
-          : `${record.module.id}\0${name}`,
-      )
+    if (!exports.star.length) {
+      return (record.names = [...exports.names].sort())
     }
-    const starBindings = new Map<string, string>()
+    const own = new Set(exports.names)
+    // the first `export *` source of each name
+    const sources = new Map<string, ModuleRecord>()
+    const ambiguous = new Set<string>()
     for (const specifier of exports.star) {
       const source = this.records.get(String(record.dependencies.get(specifier)))
       if (!source) {
         continue
       }
-      for (const [name, binding] of this.getBindings(source, visiting)) {
-        if (name === 'default' || bindings.has(name)) {
+      for (const name of this.getNames(source)) {
+        if (name === 'default' || own.has(name) || ambiguous.has(name)) {
           continue
         }
-        const current = starBindings.get(name)
-        starBindings.set(name, current === undefined || current === binding ? binding : AMBIGUOUS)
+        const first = sources.get(name)
+        if (first === undefined) {
+          sources.set(name, source)
+        } else if (first !== source && !this.isSameBinding(first, source, name)) {
+          ambiguous.add(name)
+        }
+      }
+      for (const name of source.ambiguousNames ?? []) {
+        if (name !== 'default' && !own.has(name)) {
+          ambiguous.add(name)
+        }
       }
     }
-    for (const [name, binding] of starBindings) {
-      bindings.set(name, binding)
+    const names = [...own]
+    for (const name of sources.keys()) {
+      if (!ambiguous.has(name)) {
+        names.push(name)
+      }
     }
-    visiting.delete(record)
-    record.bindings = bindings
-    return bindings
+    record.ambiguousNames = ambiguous
+    return (record.names = names.sort())
+  }
+
+  // a name that an import of a module with known names cannot read
+  findExportProblem(record: ModuleRecord, name: string): 'missing' | 'ambiguous' | undefined {
+    if (includesSorted(this.getNames(record), name)) {
+      return undefined
+    }
+    return record.ambiguousNames?.has(name) ? 'ambiguous' : 'missing'
+  }
+
+  // the names that two `export *` give with different bindings, the module does not export them
+  getAmbiguousNames(record: ModuleRecord): Set<string> {
+    this.getNames(record)
+    return (record.ambiguousNames ??= new Set())
+  }
+
+  // two `export *` sources give the same name, it is exported if both give the same binding
+  private isSameBinding(a: ModuleRecord, b: ModuleRecord, name: string): boolean {
+    return this.resolveExport(a, name, new Set()) === this.resolveExport(b, name, new Set())
+  }
+
+  // like ResolveExport of ECMA-262: the module and the name that declare the export
+  private resolveExport(
+    record: ModuleRecord,
+    name: string,
+    visiting: Set<ModuleRecord>,
+  ): string | undefined {
+    const exports = record.module.exports
+    // a cycle of re-exports gives no binding
+    if (!exports || visiting.has(record)) {
+      return undefined
+    }
+    visiting.add(record)
+    try {
+      if (exports.names.includes(name)) {
+        const origin =
+          exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
+        return origin
+          ? this.resolveOrigin(record, origin[0], origin[1], visiting)
+          : `${record.module.id}\0${name}`
+      }
+      if (name === 'default') {
+        return undefined
+      }
+      let found: string | undefined
+      for (const specifier of exports.star) {
+        const source = this.records.get(String(record.dependencies.get(specifier)))
+        // the names of the sources are usually known, so only the sources of the name are searched
+        if (
+          !source ||
+          (source.names && !includesSorted(source.names, name) && !source.ambiguousNames?.has(name))
+        ) {
+          continue
+        }
+        const binding = this.resolveExport(source, name, visiting)
+        if (binding === undefined) {
+          continue
+        }
+        if (binding === AMBIGUOUS || (found !== undefined && found !== binding)) {
+          return AMBIGUOUS
+        }
+        found = binding
+      }
+      return found
+    } finally {
+      visiting.delete(record)
+    }
   }
 
   private resolveOrigin(
@@ -326,6 +365,25 @@ export class ModuleRecords {
     if (name === null) {
       return `${source.module.id}\0*`
     }
-    return this.getBindings(source, visiting).get(name) ?? `${source.module.id}\0${name}`
+    return this.resolveExport(source, name, visiting) ?? `${source.module.id}\0${name}`
   }
+}
+
+// a binary search, `names` is sorted like `Array.prototype.sort()` sorts strings
+function includesSorted(names: string[], name: string): boolean {
+  let low = 0
+  let high = names.length - 1
+  while (low <= high) {
+    const middle = (low + high) >>> 1
+    const value = names[middle]
+    if (value === name) {
+      return true
+    }
+    if (value < name) {
+      low = middle + 1
+    } else {
+      high = middle - 1
+    }
+  }
+  return false
 }

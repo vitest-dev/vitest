@@ -223,20 +223,20 @@ export class ModuleLoader {
       }
     }
     for (const record of order) {
-      for (const [specifier, names] of Object.entries(record.module.requiredNames ?? {})) {
+      const requiredNames = record.module.requiredNames
+      if (!requiredNames) {
+        continue
+      }
+      for (const specifier in requiredNames) {
         const dependency = record.dependencies.get(specifier)
         if (typeof dependency !== 'string') {
           continue
         }
         const source = this.shared.records.get(dependency)
-        if (
-          !source ||
-          !this.shared.hasKnownNames(source, new Set()) ||
-          this.findMock(dependency, specifier)
-        ) {
+        if (!source || !this.shared.hasKnownNames(source) || this.findMock(dependency, specifier)) {
           continue
         }
-        for (const name of names) {
+        for (const name of requiredNames[specifier]) {
           const problem = this.shared.findExportProblem(source, name)
           if (problem) {
             throw createLinkError(specifier, name, problem)
@@ -407,7 +407,7 @@ export class ModuleLoader {
       const source = this.peekImport(instance, specifier)
       if (source && 'instance' in source) {
         const record = source.instance.record
-        const exported = this.shared.hasKnownNames(record, new Set())
+        const exported = this.shared.hasKnownNames(record)
           ? this.shared.getNames(record).includes(name)
           : name in source.instance.exports
         if (exported) {
@@ -1034,7 +1034,7 @@ export class ModuleLoader {
       return
     }
     const record = instance.record
-    const known = this.shared.hasKnownNames(record, new Set())
+    const known = this.shared.hasKnownNames(record)
     // without known names, two sources give the same binding if they give the same value
     const ambiguous = known
       ? this.shared.getAmbiguousNames(record)
@@ -1344,7 +1344,7 @@ export class ModuleLoader {
       original?.lazy &&
       !original.async &&
       !this.mocked.has(original) &&
-      this.shared.hasKnownNames(original, new Set())
+      this.shared.hasKnownNames(original)
     ) {
       let filled = false
       for (const name of this.shared.getNames(original)) {
