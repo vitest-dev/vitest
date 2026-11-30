@@ -954,16 +954,23 @@ export class ModuleLoader {
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
       exports,
       exportAll: (source) => this.exportAll(instance, source),
-      exportName: (name, getter) => {
-        if (name === 'default' && module.exports?.anonymousDefault) {
-          // the function declaration is hoisted, so it exists before the module runs
-          Object.defineProperty(getter(), 'name', { value: 'default', configurable: true })
-        }
-        const get = this.trackExport(instance, name, getter)
-        if (instance.getters) {
-          instance.getters.set(name, get)
-        } else {
-          Object.defineProperty(exports, name, { enumerable: true, configurable: true, get })
+      defineExports: (...definitions) => {
+        for (let index = 0; index < definitions.length; index += 2) {
+          const name = definitions[index]
+          const getter = definitions[index + 1]
+          if (typeof name !== 'string' || typeof getter !== 'function') {
+            continue
+          }
+          if (name === 'default' && module.exports?.anonymousDefault) {
+            // the function declaration is hoisted, so it exists before the module runs
+            Object.defineProperty(getter(), 'name', { value: 'default', configurable: true })
+          }
+          const get = this.trackExport(instance, name, getter)
+          if (instance.getters) {
+            instance.getters.set(name, get)
+          } else {
+            Object.defineProperty(exports, name, { enumerable: true, configurable: true, get })
+          }
         }
       },
       meta,

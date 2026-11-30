@@ -36,9 +36,13 @@ test('the code that the loader runs', () => {
   )
   expect(output).toMatchInlineSnapshot(`
     {
-      "anonymous default class": "__module_runner_export_name__("default", () => __module_runner_export_default__);
+      "anonymous default class": "__module_runner_exports__(
+      "default", () => __module_runner_export_default__,
+    );
           const __module_runner_export_default__ = { default: class {} }.default",
-      "anonymous default function": "__module_runner_export_name__("default", () => __module_runner_export_default__);
+      "anonymous default function": "__module_runner_exports__(
+      "default", () => __module_runner_export_default__,
+    );
           function __module_runner_export_default__() {}",
       "calls": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["fn","obj"]});
 
@@ -47,13 +51,17 @@ test('the code that the loader runs', () => {
     (0,__module_runner_import_0__.fn)?.();
     __module_runner_import_0__.obj.m();
     new __module_runner_import_0__.fn()",
-      "class extends an import": "__module_runner_export_name__("A", () => A);
+      "class extends an import": "__module_runner_exports__(
+      "A", () => A,
+    );
           const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["Base"]});
 
     const Base = __module_runner_import_0__.Base;
     class A extends Base {}
     ",
-      "default expression in parentheses": "__module_runner_export_name__("default", () => __module_runner_export_default__);
+      "default expression in parentheses": "__module_runner_exports__(
+      "default", () => __module_runner_export_default__,
+    );
           const __module_runner_export_default__ = (1, 2)",
       "destructuring assignment": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
@@ -61,12 +69,16 @@ test('the code that the loader runs', () => {
     ({ a: b } = { a: __module_runner_import_0__.a });",
       "dynamic imports": "const m = __module_runner_dynamic_import__('./y');
     const n = __module_runner_dynamic_import__(name)",
-      "exported destructuring": "__module_runner_export_name__("w", () => w);
-    __module_runner_export_name__("x", () => x);
-    __module_runner_export_name__("z", () => z);
+      "exported destructuring": "__module_runner_exports__(
+      "w", () => w,
+      "x", () => x,
+      "z", () => z,
+    );
           let { x, y: [z] } = obj, w = 1",
       "hashbang": "#!/usr/bin/env node
-    __module_runner_export_name__("b", () => b);
+    __module_runner_exports__(
+      "b", () => b,
+    );
           const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     const b = __module_runner_import_0__.a",
@@ -77,12 +89,16 @@ test('the code that the loader runs', () => {
       "import exported as default": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     ",
-      "import.meta": "__module_runner_export_name__("u", () => u);
+      "import.meta": "__module_runner_exports__(
+      "u", () => u,
+    );
           const u = __module_runner_import_meta__.url",
       "labels": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     a: for (;;) { break a }",
-      "named default function": "__module_runner_export_name__("default", () => foo);
+      "named default function": "__module_runner_exports__(
+      "default", () => foo,
+    );
           function foo() {};
     foo()",
       "named imports": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a","b"]});
@@ -95,7 +111,9 @@ test('the code that the loader runs', () => {
 
 
     ",
-      "shadowed imports": "__module_runner_export_name__("r", () => r);
+      "shadowed imports": "__module_runner_exports__(
+      "r", () => r,
+    );
           const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     function f(a) { return a }
@@ -142,7 +160,7 @@ test('the analysis lists imports and exports', () => {
           "./b",
         ],
       },
-      "exportsEnd": 45,
+      "exportsEnd": 46,
       "hoisted": false,
       "importedNames": {
         "./a": [
@@ -345,7 +363,9 @@ describe('vi.mock', () => {
     expect(transform(code)).toMatchInlineSnapshot(`
       {
         "code": "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
-      __module_runner_export_name__("b", () => b);
+      __module_runner_exports__(
+        "b", () => b,
+      );
             const mocks = __module_runner_import_0__.vi.hoisted(() => ({ a: 1 }));
       __module_runner_import_0__.vi.mock('./a', () => mocks);
       __module_runner_import_0__.vi.mock('./b');

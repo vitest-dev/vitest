@@ -12,7 +12,7 @@ import {
   DYNAMIC_IMPORT,
   EXPORT_ALL,
   EXPORT_DEFAULT,
-  EXPORT_NAME,
+  EXPORTS,
   IMPORT,
   IMPORT_META,
   IMPORT_VARIABLE_PREFIX,
@@ -483,9 +483,11 @@ export function linkTransform(
     }
   }
   exportGetters.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  const exportDefinitions = exportGetters
-    .map(([name, value]) => `${EXPORT_NAME}(${JSON.stringify(name)}, () => ${value});\n`)
-    .join('')
+  const exportDefinitions = exportGetters.length
+    ? `${EXPORTS}(\n${exportGetters
+        .map(([name, value]) => `  ${JSON.stringify(name)}, () => ${value},\n`)
+        .join('')});\n`
+    : ''
   if (exportDefinitions) {
     // the module loader can put `yield;` here to create the scope of the module before it runs
     s.appendLeft(fileStartIndex, `${exportDefinitions}${YIELD_SLOT}`)

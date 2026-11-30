@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import { ModuleDebug } from '../moduleDebug'
 import { createImportMetaEnvProxy, getDefaultRequestStubs, isPrimitive } from '../moduleEvaluator'
-import { DYNAMIC_IMPORT, EXPORT_ALL, EXPORT_NAME, IMPORT, IMPORT_META } from './names'
+import { DYNAMIC_IMPORT, EXPORT_ALL, EXPORTS, IMPORT, IMPORT_META } from './names'
 import { createModuleNamespace, isNativeModuleNamespace } from './namespace'
 
 const isWindows = process.platform === 'win32'
@@ -22,7 +22,7 @@ const GET_BUILTIN_MODULE = process.getBuiltinModule.bind(process)
 const hasModuleExportsName = Number(process.versions.node.split('.')[0]) >= 23
 
 // in the order of the values of `createScope`
-const MODULE_ARGUMENTS = [IMPORT, DYNAMIC_IMPORT, EXPORT_NAME, EXPORT_ALL, IMPORT_META]
+const MODULE_ARGUMENTS = [IMPORT, DYNAMIC_IMPORT, EXPORTS, EXPORT_ALL, IMPORT_META]
 const COMMONJS_ARGUMENTS = ['__filename', '__dirname', 'module', 'exports', 'require']
 
 // a fresh context of the vm pools runs the same compiled script again
@@ -46,7 +46,8 @@ export interface LoaderEvaluatorOptions {
 export interface LoaderContext {
   import: (specifier: string, metadata?: { importedNames?: string[]; wait?: boolean }) => unknown
   dynamicImport: (specifier: unknown) => Promise<unknown>
-  exportName: (name: string, getter: () => unknown) => void
+  // pairs of a name and its getter
+  defineExports: (...definitions: (string | (() => unknown))[]) => void
   exportAll: (source: unknown) => void
   meta: ModuleRunnerImportMeta
   // the namespace of the module, a CommonJS module gets the names of `module.exports`
@@ -269,7 +270,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
     const values = [
       context.import,
       context.dynamicImport,
-      context.exportName,
+      context.defineExports,
       context.exportAll,
       meta,
       ...this.scopeValues,
