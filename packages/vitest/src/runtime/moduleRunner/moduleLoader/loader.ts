@@ -38,6 +38,7 @@ import {
   isAncestor,
   isMockedDependency,
   removeExtension,
+  SyncRequestError,
   toFetchResult,
 } from './utils'
 
@@ -613,8 +614,9 @@ export class ModuleLoader {
       }
       // a lazy module runs synchronously after the async modules of its walk
       if (!record.lazy || !instance.walked || instance.walkPromise) {
-        throw new Error(
-          `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await.`,
+        throw new SyncRequestError(
+          `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await. ` +
+            `Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.`,
         )
       }
       return this.evaluate(instance, importer)
@@ -1778,13 +1780,30 @@ export class ModuleLoader {
   }
 
   requireActual(rawId: string, importer: string): any {
-    const dependency = this.resolveLoaded(rawId, importer, 'vi.requireActual', 'vi.importActual')
+    const dependency =
+      this.enterRequired(importer, rawId, 'requireActual') ??
+      this.resolveInGraph(rawId, importer, 'vi.requireActual', 'vi.importActual')
     return this.requestOriginal(undefined, dependency, 'static')
   }
 
   requireMock(rawId: string, importer: string): any {
-    const dependency = this.resolveLoaded(rawId, importer, 'vi.requireMock', 'vi.importMock')
+    const dependency =
+      this.enterRequired(importer, rawId, 'requireMock') ??
+      this.resolveInGraph(rawId, importer, 'vi.requireMock', 'vi.importMock')
     return this.loadMock(rawId, dependency, 'static')
+  }
+
+  // the server adds the module of a static path to the graph of the file, it is linked when the call needs it
+  private enterRequired(
+    importer: string,
+    rawId: string,
+    method: 'requireActual' | 'requireMock',
+  ): LinkedDependency | undefined {
+    const dependency = this.shared.getRequired(importer, rawId, method)
+    if (dependency !== undefined) {
+      this.enter(dependency, importer)
+    }
+    return dependency
   }
 
   private async loadMocked(rawId: string, importer: string): Promise<LinkedDependency> {
@@ -1830,8 +1849,8 @@ export class ModuleLoader {
     return original instanceof Promise ? original.then(create) : create(original)
   }
 
-  // the module must be loaded already, so the path is found without the server
-  private resolveLoaded(
+  // a path that is not static is found without the server, so the module must be in the graph already
+  private resolveInGraph(
     rawId: string,
     importer: string,
     api: string,
@@ -1865,9 +1884,9 @@ export class ModuleLoader {
     if (loaded !== undefined) {
       return loaded
     }
-    throw new Error(
-      `[vitest] "${api}" cannot find "${rawId}" imported from "${importer}". ` +
-        `It works only with modules that are already loaded, use "${asyncApi}" instead.`,
+    throw new SyncRequestError(
+      `[vitest] "${rawId}" is not in the module graph of the test file, so "${api}" in "${importer}" ` +
+        `cannot return it. Use "${asyncApi}" instead.`,
     )
   }
 
@@ -1922,8 +1941,8 @@ export class ModuleLoader {
 
   private createReplacedError(url: string, importer: ModuleInstance | undefined): Error {
     const module = importer ? importer.record.module.file || importer.record.module.id : undefined
-    return new Error(
-      `[vitest] "${url}" was not loaded, because a mock replaced it when ` +
+    return new SyncRequestError(
+      `[vitest] "${url}" is not in the module graph of the test file, because a mock replaced it when ` +
         `${module ? `"${module}"` : 'the module'} was imported. Import the module again after the mock changes.`,
     )
   }

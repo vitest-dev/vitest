@@ -405,6 +405,32 @@ describe('vi.mock', () => {
     `)
   })
 
+  test('the static paths of vi.requireActual and vi.requireMock', () => {
+    const code = [
+      `import { vi } from 'vitest'`,
+      `const path = './c'`,
+      `export const a = vi.requireActual('./a')`,
+      `export const b = vi.requireMock(\`./b\`)`,
+      `export const c = vi.requireMock(path)`,
+    ].join('\n')
+    expect(transform(code).staticMocks).toMatchInlineSnapshot(`
+      [
+        {
+          "factoryLoadsOriginal": false,
+          "hasFactory": false,
+          "method": "requireActual",
+          "specifier": "./a",
+        },
+        {
+          "factoryLoadsOriginal": false,
+          "hasFactory": false,
+          "method": "requireMock",
+          "specifier": "./b",
+        },
+      ]
+    `)
+  })
+
   test('the vitest import moves before a mock at the start of the file', () => {
     const code = `vi.mock('node:path', () => ({}))\nimport { vi } from 'vitest'\nimport * as path from 'node:path'\nexport { path }`
     expect(transform(code).code).toMatchInlineSnapshot(`

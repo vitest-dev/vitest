@@ -1,3 +1,4 @@
+import type { StaticMockCall } from '@vitest/mocker/node'
 import type { DevEnvironment, FetchResult, TransformResult } from 'vite'
 import type { FetchCachedFileSystemResult } from '../../types/general'
 import type {
@@ -110,13 +111,13 @@ export async function fetchLinkedModuleGraph(
     specifier: string,
     importer: string | undefined,
     names?: string[] | null,
-    isRoot = false,
+    loadsOriginal = false,
   ): Promise<LinkedDependency> {
     const external = getWorkerExternal(specifier)
     if (external) {
       return external
     }
-    const replacing = isRoot && original ? undefined : replaced
+    const replacing = loadsOriginal ? undefined : replaced
     const mockedId = replacing?.urls.get(specifier)
     if (mockedId) {
       return { mocked: mockedId, url: specifier }
@@ -193,11 +194,12 @@ export async function fetchLinkedModuleGraph(
         return requiredNames ? [specifier, dependency, requiredNames] : [specifier, dependency]
       }),
     )
-    const mocks = await resolveMockPaths(
-      environment,
-      getStaticMocks(environment, result.id, transformResult),
-      importer,
-    )
+    const calls = getStaticMocks(environment, result.id, transformResult)
+    const [mocks, requireActual, requireMock] = await Promise.all([
+      resolveMockPaths(environment, getSpecifiers(calls, 'mock', 'unmock'), importer),
+      resolveRequired(getSpecifiers(calls, 'requireActual'), importer, true),
+      resolveRequired(getSpecifiers(calls, 'requireMock'), importer, false),
+    ])
     // like `fetchWarmModules`, the worker reads the code from disk if it is there
     const tmp = transformResult?.__vitestTmp
     const source = typeof tmp === 'string' ? { tmp } : { code, sourceMap }
@@ -219,11 +221,38 @@ export async function fetchLinkedModuleGraph(
         analysis.readsGlobals ||
         resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
       mocks,
+      requireActual,
+      requireMock,
       hoisted: analysis.hoisted || undefined,
     })
   }
 
-  const root = await resolve(url, importer, null, true)
+  // like `vi.importActual` and `vi.importMock`, but before the module runs
+  async function resolveRequired(
+    specifiers: Set<string>,
+    importer: string,
+    loadsOriginal: boolean,
+  ): Promise<Record<string, LinkedDependency> | undefined> {
+    const paths = await resolveMockPaths(environment, specifiers, importer)
+    if (!paths) {
+      return undefined
+    }
+    const required: Record<string, LinkedDependency> = {}
+    await Promise.all(
+      Object.entries(paths).map(async ([specifier, path]) => {
+        // the fetch of a path that does not resolve has the error of a missing import
+        required[specifier] = await resolve(
+          path ? path.url : specifier,
+          importer,
+          null,
+          loadsOriginal,
+        ).catch((error) => ({ error }))
+      }),
+    )
+    return required
+  }
+
+  const root = await resolve(url, importer, null, original)
   while (pending.length) {
     await Promise.all(pending.splice(0))
   }
@@ -232,17 +261,19 @@ export async function fetchLinkedModuleGraph(
   return { root, modules, response }
 }
 
+function getSpecifiers(
+  calls: StaticMockCall[] | null | undefined,
+  ...methods: string[]
+): Set<string> {
+  return new Set(calls?.flatMap((call) => (methods.includes(call.method) ? [call.specifier] : [])))
+}
+
 // like the `resolve` RPC of the module mocker
 async function resolveMockPaths(
   environment: DevEnvironment,
-  calls: { method: string; specifier: string }[] | null | undefined,
+  specifiers: Set<string>,
   importer: string,
 ): Promise<Record<string, LinkedMockPath | null> | undefined> {
-  const specifiers = new Set(
-    calls?.flatMap((call) =>
-      call.method === 'mock' || call.method === 'unmock' ? [call.specifier] : [],
-    ),
-  )
   if (!specifiers.size) {
     return undefined
   }

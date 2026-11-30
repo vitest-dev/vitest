@@ -655,7 +655,7 @@ test('importOriginal.sync, vi.requireActual and vi.requireMock', async () => {
         expect(vi.requireActual('./src/auto')).toBe(auto)
       })
 
-      test('a module that is not loaded', () => {
+      test('a module that does not exist', () => {
         vi.requireActual('./src/missing')
       })
     `,
@@ -663,11 +663,99 @@ test('importOriginal.sync, vi.requireActual and vi.requireMock', async () => {
   expect(errorTree()).toMatchInlineSnapshot(`
     {
       "basic.test.ts": {
-        "a module that is not loaded": [
-          "[vitest] "vi.requireActual" cannot find "./src/missing" imported from "<root>/basic.test.ts". It works only with modules that are already loaded, use "vi.importActual" instead.",
+        "a module that does not exist": [
+          "Failed to load url ./src/missing (resolved id: ./src/missing). Does the file exist?",
         ],
         "sync automock": "passed",
         "sync original": "passed",
+      },
+    }
+  `)
+})
+
+test('vi.requireActual and vi.requireMock add a static path to the module graph', async () => {
+  const { errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/math.ts': `export const add = (a: number, b: number) => a + b`,
+    'src/calc.ts': `import { add } from './math'\nexport const sum = add`,
+    'src/side.ts': `(globalThis as any).sideRuns = ((globalThis as any).sideRuns ?? 0) + 1\nexport const value = 'side'`,
+    'src/auto.ts': `export function double(a: number) { return a * 2 }`,
+    'src/other.ts': `export const name = 'other'`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { sum } from './src/calc'
+
+      test('a module that the test file imports through another module', () => {
+        expect(vi.requireActual<typeof import('./src/math')>('./src/math').add).toBe(sum)
+      })
+
+      test('a module that no file imports runs at the call', () => {
+        expect((globalThis as any).sideRuns).toBeUndefined()
+        expect(vi.requireActual<typeof import('./src/side')>('./src/side').value).toBe('side')
+        expect((globalThis as any).sideRuns).toBe(1)
+      })
+
+      test('vi.requireMock of a module that no file imports', () => {
+        const mocked = vi.requireMock<typeof import('./src/auto')>('./src/auto')
+        expect(vi.isMockFunction(mocked.double)).toBe(true)
+      })
+
+      test('a path that is not a string literal', () => {
+        const path = './src/other'
+        vi.requireActual(path)
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "a module that no file imports runs at the call": "passed",
+        "a module that the test file imports through another module": "passed",
+        "a path that is not a string literal": [
+          "[vitest] "./src/other" is not in the module graph of the test file, so "vi.requireActual" in "<root>/basic.test.ts" cannot return it. Use "vi.importActual" instead.",
+        ],
+        "vi.requireMock of a module that no file imports": "passed",
+      },
+    }
+  `)
+})
+
+test('a sync original with top-level await shows how to load it', async () => {
+  const { errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/tla.ts': `await Promise.resolve()\nexport const value = 'tla'`,
+    'require-actual.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { value } from './src/tla'
+
+      vi.mock('./src/tla', () => ({ ...vi.requireActual('./src/tla') }))
+
+      test('reads the mock', () => {
+        expect(value).toBe('tla')
+      })
+    `,
+    'import-original.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { value } from './src/tla'
+
+      vi.mock('./src/tla', (importOriginal) => importOriginal.sync())
+
+      test('reads the mock', () => {
+        expect(value).toBe('tla')
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "import-original.test.ts": {
+        "__module_errors__": [
+          "[vitest] "<root>/src/tla.ts" cannot run synchronously, because it or one of its imports has top-level await. Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.",
+        ],
+      },
+      "require-actual.test.ts": {
+        "__module_errors__": [
+          "[vitest] "<root>/src/tla.ts" cannot run synchronously, because it or one of its imports has top-level await. Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.",
+        ],
       },
     }
   `)

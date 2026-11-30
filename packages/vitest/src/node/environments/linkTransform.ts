@@ -66,13 +66,13 @@ const PURE_CONSTRUCTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 
 const MODULE_VARIABLES = ['__filename', '__dirname']
 const COMMONJS_VARIABLES = ['module', 'exports', 'require', ...MODULE_VARIABLES]
 
-// copied from `hoistMocks` in `@vitest/mocker`
+// like `hoistMocks` in `@vitest/mocker`, with `vi.requireMock`
 const MOCK_API_RE =
-  /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted|doMock|doUnmock|importActual|requireActual)\s*\(/
+  /\b(?:vi|vitest)\s*\.\s*(?:mock|unmock|hoisted|doMock|doUnmock|importActual|requireActual|requireMock)\s*\(/
 const MOCK_UTILS = ['vi', 'vitest']
 const HOISTED_MOCK_METHODS = ['mock', 'unmock']
 const IMPORT_MOCK_METHODS = ['mock', 'unmock', 'doMock', 'doUnmock']
-const ORIGINAL_LOADING_METHODS = ['doUnmock', 'importActual', 'requireActual']
+const STATIC_PATH_METHODS = ['doUnmock', 'importActual', 'requireActual', 'requireMock']
 const HOISTED_MODULES = ['vitest', 'vite-plus/test']
 const normalizedDistDir = normalize(distDir)
 
@@ -1480,7 +1480,7 @@ function collectMockCalls(
         rewriteImportArgument(node)
       }
 
-      if (ORIGINAL_LOADING_METHODS.includes(methodName)) {
+      if (STATIC_PATH_METHODS.includes(methodName)) {
         const specifier = getStaticSpecifier(node.arguments[0])
         if (specifier != null) {
           staticMocks.push({

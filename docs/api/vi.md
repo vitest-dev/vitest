@@ -61,6 +61,8 @@ vi.mock('./example.js', (importOriginal) => {
 })
 ```
 
+If the original module or one of its imports uses top-level `await`, `importOriginal.sync()` throws an error. Use an async factory with `await importOriginal()` instead.
+
 You can also provide an object with a `spy` property instead of a factory function. If `spy` is `true`, then Vitest will automock the module as usual, but it won't override the implementation of exports. This is useful if you just want to assert that the exported method was called correctly by another method.
 
 ```ts
@@ -360,7 +362,7 @@ Imports a module with all of its properties (including nested properties) mocked
 function requireActual<T>(path: string): T
 ```
 
-Returns the original module synchronously, bypassing all checks if it should be mocked. It works only with `experimental.lazyImports`, and only for a module that the test already loaded, for example, a module that the test file imports or mocks. For other modules, use [`vi.importActual`](#vi-importactual).
+Returns the original module synchronously, bypassing all checks if it should be mocked. It works only with `experimental.lazyImports`.
 
 ```ts
 vi.mock('./example.js', () => {
@@ -370,13 +372,21 @@ vi.mock('./example.js', () => {
 })
 ```
 
+If the path is a string literal, Vitest adds the module to the module graph of the test file in advance, but the module runs only when `vi.requireActual` is called.
+
+If the path is not a string literal, for example, a variable, the module must already be in the module graph of the test file: the test file or one of its imports imports it, or an earlier `import()`, `vi.importActual` or `importOriginal` call imported it. Write the path the same way as an import in the same file, or include the file extension. For other modules, use [`vi.importActual`](#vi-importactual).
+
+::: warning
+A module with top-level `await` cannot run synchronously. If the module or one of its imports uses top-level `await`, `vi.requireActual` works only after the module ran, for example, because the test file imports it. Inside the `vi.mock` factory of the same module, the original module never ran, so use an async factory with `await importOriginal()` there.
+:::
+
 ### vi.requireMock <Version type="experimental">5.2.0</Version> <Experimental /> {#vi-requiremock}
 
 ```ts
 function requireMock<T>(path: string): MaybeMockedDeep<T>
 ```
 
-Returns a module with all of its properties (including nested properties) mocked, like [`vi.importMock`](#vi-importmock), but synchronously. It works only with `experimental.lazyImports`, and only for a module that the test already loaded. If the `vi.mock` factory of the module returns a promise and the module was not imported yet, `vi.requireMock` throws an error.
+Returns a module with all of its properties (including nested properties) mocked, like [`vi.importMock`](#vi-importmock), but synchronously. It works only with `experimental.lazyImports`, and it follows the same rules for the path and for top-level `await` as [`vi.requireActual`](#vi-requireactual). If the `vi.mock` factory of the module returns a promise and the module was not imported yet, `vi.requireMock` throws an error.
 
 ### vi.unmock
 

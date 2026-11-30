@@ -80,6 +80,10 @@ export interface LinkedModule {
   eager: boolean
   // the paths of the static `vi.mock` and `vi.unmock` calls, resolved like the imports of the module
   mocks?: Record<string, LinkedMockPath | null>
+  // the modules of the `vi.requireActual` and `vi.requireMock` calls with a static path,
+  // they are in the graph, but they run only when the call needs them
+  requireActual?: Record<string, LinkedDependency>
+  requireMock?: Record<string, LinkedDependency>
   // `vi.mock` or `vi.hoisted` run before the imports, so the module requests its imports itself
   hoisted?: boolean
 }

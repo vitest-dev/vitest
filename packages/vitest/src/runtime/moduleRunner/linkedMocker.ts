@@ -5,6 +5,7 @@ import type { ModuleLoader } from './moduleLoader/loader'
 import type { PendingFactory } from './moduleMocker'
 import { isAbsolute } from 'node:path'
 import { normalizeModuleId } from './bareModuleMocker'
+import { SyncRequestError } from './moduleLoader/utils'
 import { VitestMocker } from './moduleMocker'
 
 /**
@@ -197,11 +198,16 @@ export class VitestLinkedMocker extends VitestMocker {
       )
     } catch (error) {
       done()
-      throw error
+      throw toFactoryError(error)
     }
     if (typeof exports?.then === 'function') {
       factory.promise = Promise.resolve(exports)
-        .then((result) => (node.exports = this.createMockExports(result, mock)))
+        .then(
+          (result) => (node.exports = this.createMockExports(result, mock)),
+          (error) => {
+            throw toFactoryError(error)
+          },
+        )
         .finally(done)
       return factory.promise
     }
@@ -224,4 +230,9 @@ export class VitestLinkedMocker extends VitestMocker {
   public requireMock(rawId: string, importer: string): any {
     return this.getLoader().requireMock(rawId, importer)
   }
+}
+
+// the hint of the mocker about hoisted variables does not apply to these errors
+function toFactoryError(error: unknown): unknown {
+  return error instanceof Error && error.cause instanceof SyncRequestError ? error.cause : error
 }

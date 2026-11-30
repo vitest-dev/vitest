@@ -199,6 +199,15 @@ export class ModuleRecords {
     return mocks && Object.hasOwn(mocks, rawId) ? mocks[rawId] : undefined
   }
 
+  getRequired(
+    importer: string,
+    rawId: string,
+    method: 'requireActual' | 'requireMock',
+  ): LinkedDependency | undefined {
+    const required = (this.records.get(importer) ?? this.files.get(importer))?.module[method]
+    return required && Object.hasOwn(required, rawId) ? required[rawId] : undefined
+  }
+
   private someDependency(
     record: ModuleRecord,
     predicate: (record: ModuleRecord) => boolean,

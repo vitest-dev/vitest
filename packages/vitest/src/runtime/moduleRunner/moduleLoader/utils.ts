@@ -11,6 +11,9 @@ import { extname } from 'pathe'
 
 const WASM_RE = /\.wasm(?:$|\?)/
 
+// a synchronous request cannot wait for the module, the message says what to use instead
+export class SyncRequestError extends Error {}
+
 // `require` cannot load these externals, the importer waits for `import()`
 export function isAsyncExternal(
   external: LinkedExternal | LinkedProvider,
