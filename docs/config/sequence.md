@@ -12,7 +12,7 @@ Options for how tests should be sorted.
 You can provide sequence options to CLI with dot notation:
 
 ```sh
-npx vitest --sequence.shuffle --sequence.seed=1000
+npx vitest --sequence.shuffle --seed=1000
 ```
 
 ## sequence.sequencer <CRoot />
@@ -128,13 +128,12 @@ If you want tests to run in parallel, you can enable it with this option, or CLI
 
 The [Test Context guide](/guide/test-context#concurrent-tests) explains when concurrent tests need `expect` and hooks from the test context.
 
-## sequence.seed <CRoot />
+## sequence.seed <CRoot /> <Deprecated />
 
 - **Type:** `number`
-- **Default:** `Date.now()`
 - **CLI:** `--sequence.seed=1000`
 
-Sets the randomization seed, if tests are running in random order.
+Use [`seed`](/config/seed) instead. If `seed` is not set, Vitest uses this value as `seed`. If both options are set, Vitest ignores `sequence.seed`. Vitest does not read `sequence.seed` from the resolved config.
 
 ## sequence.hooks
 

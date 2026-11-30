@@ -232,11 +232,6 @@ export class Logger {
 
     this.log(withLabel(color, mode, `v${this.ctx.version} `) + c.gray(this.ctx.config.root))
 
-    const seed = this.ctx.getSeed()
-    if (seed != null) {
-      this.log(PAD + c.gray(`Running tests with seed "${seed}"`))
-    }
-
     const resolvedUrls = this.ctx.vite.resolvedUrls
     const origin = resolvedUrls?.local[0] ?? resolvedUrls?.network[0]
     if (origin && this.ctx.config._apiRequested) {
