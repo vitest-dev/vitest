@@ -270,6 +270,51 @@ test('a re-export reads the spy and the mock of its source', async () => {
   `)
 })
 
+test('benchmark mode counts the reads of export getters and names the source of a re-export', async () => {
+  const { stderr } = await runInlineTests(
+    {
+      'src/value.ts': `export const value = 1\nexport const other = 2`,
+      'src/barrel.ts': `export { value } from './value'`,
+      'src/star.ts': `export * from './value'`,
+      'getter-warning.bench.ts': /* ts */ `
+        import { inject, test } from 'vitest'
+        import { value } from './src/barrel'
+        import * as star from './src/star'
+
+        test('getter warning', async ({ bench }) => {
+          await bench('read getters', () => {
+            for (let i = 0; i < 1_000_001; i++) {
+              void value
+              void star.other
+            }
+          }).run(inject('options'))
+        })
+      `,
+    },
+    {
+      experimental: { lazyImports: true },
+      benchmark: { enabled: true },
+      provide: { options: { time: 0, iterations: 1, warmupTime: 0, warmupIterations: 0 } },
+    },
+  )
+  expect(stderr).toMatchInlineSnapshot(`
+    "stderr | getter-warning.bench.ts > getter warning
+    Benchmark Warning
+    Benchmark "getter warning" accessed module export getters too many times.
+
+    This can make results unreliable because export getters add overhead.
+    See https://vitest.dev/guide/benchmarking#module-runner-overhead
+
+    Tracked exports:
+      - src/barrel.ts > value (re-exported from src/value.ts > value)
+      - src/value.ts > value
+      - src/star.ts > other (re-exported from src/value.ts > other)
+      - src/value.ts > other
+
+    "
+  `)
+})
+
 test('a CommonJS module keeps the CommonJS variables, an ES module gets a hint', async () => {
   const { stderr, testTree, root } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },

@@ -7,6 +7,7 @@ import type {
   LinkedModuleGraph,
   LinkRequest,
 } from '../../../types/linker'
+import type { GetterTracker } from '../../getter-tracker'
 import type { VitestLinkedMocker } from '../linkedMocker'
 import type { CreateImportMeta } from '../moduleRunner'
 import type { LoaderEvaluator } from './evaluator'
@@ -107,4 +108,6 @@ export interface ModuleLoaderOptions {
     dependencies: () => Set<string> | undefined
   }
   getResolvedId?: (id: string, importer?: string) => ResolveFunctionResult | null | undefined
+  // counts the reads of export getters in benchmark mode
+  getterTracker?: () => GetterTracker | undefined
 }

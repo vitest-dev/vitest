@@ -3,6 +3,8 @@ export class GetterTracker {
 
   private invocations = new Map<string, number>()
   private excessiveInvocations = new Map<string, GetterTrackerExport>()
+  // a new benchmark group starts the counts of `track` again
+  private generation = 0
 
   public createTracker(
     moduleId: string,
@@ -21,9 +23,37 @@ export class GetterTracker {
     }
   }
 
+  /**
+   * A getter that counts its reads, the module loader defines every export with it.
+   */
+  public track(
+    moduleId: string,
+    exportName: string,
+    getter: () => unknown,
+    reexportOf?: GetterTrackerExport['reexportOf'],
+  ): () => unknown {
+    let generation = this.generation
+    let count = 0
+    return () => {
+      if (generation !== this.generation) {
+        generation = this.generation
+        count = 0
+      }
+      if (++count === GetterTracker.EXPORTS_MAX_INVOCATIONS + 1) {
+        this.excessiveInvocations.set(`${moduleId}:${exportName}`, {
+          moduleId,
+          exportName,
+          reexportOf,
+        })
+      }
+      return getter()
+    }
+  }
+
   public resetInvocations(): void {
     this.invocations.clear()
     this.excessiveInvocations.clear()
+    this.generation++
   }
 
   public getExcessiveInvocations(): GetterTrackerExport[] {
@@ -34,4 +64,6 @@ export class GetterTracker {
 export interface GetterTrackerExport {
   moduleId: string
   exportName: string
+  // the module and the name that a re-export reads, `null` for the namespace of the module
+  reexportOf?: { moduleId: string; exportName: string | null }
 }

@@ -70,6 +70,8 @@ export class ModuleLoader {
   private externalImports = new Set<Promise<unknown>>()
   private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
+  // the module of each namespace, `export *` reports it in benchmark mode
+  private namespaceIds = new WeakMap<object, string>()
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
   // a module that a mock replaces is in the static graph, the imports run in order before the module
@@ -296,6 +298,7 @@ export class ModuleLoader {
     }
     const node = this.options.evaluatedModules.ensureModule(id, record.module.url)
     const exports = createModuleNamespace()
+    this.namespaceIds.set(exports, id)
     if (isCurrentScope) {
       node.exports = exports
       node.evaluated = false
@@ -321,7 +324,13 @@ export class ModuleLoader {
           Object.defineProperty(exports, name, {
             enumerable: true,
             configurable: true,
-            get: () => this.readImportBinding(instance, specifier, imported),
+            get: this.trackExport(
+              instance,
+              name,
+              () => this.readImportBinding(instance, specifier, imported),
+              specifier,
+              imported,
+            ),
           })
         }
       }
@@ -919,18 +928,48 @@ export class ModuleLoader {
       [ssrModuleExportsKey]: exports,
       [ssrExportAllKey]: (source: any) => this.exportAll(instance, source),
       __vite_ssr_exportName__: (name: string, getter: () => unknown) => {
+        const get = this.trackExport(instance, name, getter)
         if (instance.getters) {
-          instance.getters.set(name, getter)
+          instance.getters.set(name, get)
         } else {
-          Object.defineProperty(exports, name, {
-            enumerable: true,
-            configurable: true,
-            get: getter,
-          })
+          Object.defineProperty(exports, name, { enumerable: true, configurable: true, get })
         }
       },
       [ssrImportMetaKey]: meta,
     }
+  }
+
+  // in benchmark mode, every export getter counts its reads, a re-export reports
+  // the module and the name that it reads
+  private trackExport(
+    instance: ModuleInstance,
+    name: string,
+    getter: () => unknown,
+    from?: string | object,
+    imported: string | null = name,
+  ): () => unknown {
+    const tracker = this.options.getterTracker?.()
+    if (!tracker) {
+      return getter
+    }
+    let moduleId: string | undefined
+    if (typeof from === 'string') {
+      const dependency = instance.record.dependencies.get(from)
+      moduleId =
+        typeof dependency === 'string'
+          ? dependency
+          : dependency && 'externalize' in dependency
+            ? dependency.externalize
+            : from
+    } else if (from) {
+      moduleId = this.namespaceIds.get(from)
+    }
+    return tracker.track(
+      instance.record.module.id,
+      name,
+      getter,
+      moduleId === undefined ? undefined : { moduleId, exportName: imported },
+    )
   }
 
   // like rolldown, an importer outside of node mode gets `module.exports.default` as the
@@ -972,7 +1011,13 @@ export class ModuleLoader {
       Object.defineProperty(instance.exports, name, {
         enumerable: true,
         configurable: true,
-        get: imported === null ? () => namespace : () => namespace[imported],
+        get: this.trackExport(
+          instance,
+          name,
+          imported === null ? () => namespace : () => namespace[imported],
+          specifier,
+          imported,
+        ),
       })
     }
   }
@@ -1014,7 +1059,7 @@ export class ModuleLoader {
         Object.defineProperty(exports, key, {
           enumerable: true,
           configurable: true,
-          get: () => source[key],
+          get: this.trackExport(instance, key, () => source[key], source),
         })
       } catch {}
     }
