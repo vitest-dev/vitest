@@ -197,6 +197,57 @@ test('an ES module package without an imported name fails when it loads', async 
   `)
 })
 
+test('the scope of a module is the scope of an ES module', async () => {
+  const scope = /* js */ `
+    import { log } from '../log.js'
+    log('this:', typeof this)
+    log('import.meta:', Object.keys(import.meta).sort().join())
+  `
+  const { vitest, node } = await runCases({
+    'module-scope': { 'index.js': scope },
+    'top-level-await-scope': {
+      'index.js': `${scope}\nawait Promise.resolve()\nlog('after await:', typeof this)`,
+    },
+  })
+  expect(vitest).toEqual(node)
+  expect(node).toMatchInlineSnapshot(`
+    {
+      "module-scope": [
+        "this: undefined",
+        "import.meta: dirname,filename,main,resolve,url",
+      ],
+      "top-level-await-scope": [
+        "this: undefined",
+        "import.meta: dirname,filename,main,resolve,url",
+        "after await: undefined",
+      ],
+    }
+  `)
+})
+
+test('a CommonJS module gets its exports as this', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'dep.cjs': `module.exports = { isExports: this === module.exports, file: typeof __filename }`,
+    'basic.test.js': /* js */ `
+      import { expect, test } from 'vitest'
+      import dep from './dep.cjs'
+
+      test('commonjs', () => {
+        expect(dep).toEqual({ isExports: true, file: 'string' })
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "commonjs": "passed",
+      },
+    }
+  `)
+})
+
 test('bindings and namespaces behave like ES modules', async () => {
   const { vitest, node } = await runCases({
     'read-before-init': {

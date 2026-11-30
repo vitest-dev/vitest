@@ -138,7 +138,8 @@ test('side effects', () => {
 test('global reads at the top level', () => {
   expect(analyze(`export const now = Date.now`).readsGlobals).toBe(true)
   expect(analyze(`export const isBrowser = typeof window !== 'undefined'`).readsGlobals).toBe(true)
-  expect(analyze(`export const self = this`).readsGlobals).toBe(true)
+  // like in ES modules, the top-level `this` is `undefined`
+  expect(analyze(`export const self = this`).readsGlobals).toBe(false)
   expect(analyze(`export function now() { return Date.now() }`).readsGlobals).toBe(false)
   expect(analyze(`export class C { now = Date.now() }`).readsGlobals).toBe(false)
   expect(

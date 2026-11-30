@@ -378,7 +378,12 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     context: ModuleRunnerContext,
     module: Readonly<EvaluatedModuleNode>,
     span: Span,
-  ): { argumentsList: string[]; argumentsValues: unknown[]; injectCjsGlobals: boolean } {
+  ): {
+    argumentsList: string[]
+    argumentsValues: unknown[]
+    injectCjsGlobals: boolean
+    cjsExports?: unknown
+  } {
     const meta = context[ssrImportMetaKey]
     meta.env = this.env
 
@@ -441,17 +446,18 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       __vite_track_exportName__ || __vite_ssr_exportName__,
     ]
 
+    // the module type is provided by the server only when `injectCjsGlobals` is disabled
+    // or the module loader runs the module. CommonJS modules always receive these variables
+    // because they are part of the module scope, without them the module cannot be evaluated at all
+    const isCommonJs = (module.meta as VitestFetchResult | undefined)?.moduleType === 'cjs'
     // TODO@discuss switch the default in Vitest 6(?)
     // backwards compat for vite-node
-    const injectCjsGlobals =
-      this.options.injectCjsGlobals !== false ||
-      // the module type is provided by the server only when `injectCjsGlobals` is disabled.
-      // CommonJS modules always receive these variables because they are part
-      // of the module scope, without them the module cannot be evaluated at all
-      (module.meta as VitestFetchResult | undefined)?.moduleType === 'cjs'
+    const injectCjsGlobals = isCommonJs || this.options.injectCjsGlobals !== false
+    let cjsExports: unknown
 
     if (injectCjsGlobals) {
       const cjsGlobals = this._createCJSGlobals(context, module, span)
+      cjsExports = isCommonJs ? cjsGlobals.exports : undefined
       argumentsList.push('__filename', '__dirname', 'module', 'exports', 'require')
 
       argumentsValues.push(
@@ -473,7 +479,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
 
     span.setAttribute('vitest.module.arguments', argumentsList)
 
-    return { argumentsList, argumentsValues, injectCjsGlobals }
+    return { argumentsList, argumentsValues, injectCjsGlobals, cjsExports }
   }
 
   private async _runInlinedModule(
@@ -506,33 +512,46 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
   }
 
   /**
-   * Evaluates a module without top-level `await` synchronously.
+   * Evaluates a module of the module loader, synchronously if it has no top-level `await`.
    * @internal
    */
   runLinkedModule(
     context: ModuleRunnerContext,
     code: string,
     module: Readonly<EvaluatedModuleNode>,
-  ): void {
-    this._otel.$('vitest.module.inline', (span) => {
-      const { argumentsList, argumentsValues, injectCjsGlobals } = this._prepareInlinedModule(
-        context,
-        module,
-        span,
-      )
-      const codeDefinition = `'use strict';(function(${argumentsList.join(',')}){{`
+    topLevelAwait = false,
+  ): void | Promise<void> {
+    return this._otel.$('vitest.module.inline', (span) => {
+      const { argumentsList, argumentsValues, injectCjsGlobals, cjsExports } =
+        this._prepareInlinedModule(context, module, span)
+      const codeDefinition = `'use strict';(${topLevelAwait ? 'async ' : ''}function(${argumentsList.join(',')}){{`
       const execution = this._compileInlinedModule(
         module,
         codeDefinition,
         `${codeDefinition}${code}\n}})`,
       )
-      try {
-        execution.initModule.call(this.vm?.context ?? globalThis, ...argumentsValues)
-      } catch (error: unknown) {
+      const fail = (error: unknown): never => {
         throw injectCjsGlobals ? error : enhanceMissingCjsGlobalsError(error)
-      } finally {
-        execution.finish()
       }
+      let result: unknown
+      try {
+        // like in Node, `this` is `undefined` in an ES module and `module.exports` in a CommonJS module
+        result = execution.initModule.call(cjsExports, ...argumentsValues)
+      } catch (error: unknown) {
+        execution.finish()
+        return fail(error)
+      }
+      if (!topLevelAwait) {
+        execution.finish()
+        return
+      }
+      return Promise.resolve(result).then(
+        () => execution.finish(),
+        (error: unknown) => {
+          execution.finish()
+          return fail(error)
+        },
+      )
     })
   }
 

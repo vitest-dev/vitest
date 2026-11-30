@@ -28,7 +28,7 @@ export const createNodeImportMeta: CreateImportMeta = (modulePath: string) => {
   const directory = dirname(modulePath)
   const importMetaResolver = createImportMetaResolver()
 
-  return {
+  const meta = {
     url: href,
     filename: isWindows ? toWindowsPath(modulePath) : modulePath,
     dirname: isWindows ? toWindowsPath(directory) : directory,
@@ -43,6 +43,10 @@ export const createNodeImportMeta: CreateImportMeta = (modulePath: string) => {
       )
     },
   }
+  // like in Node, `Object.keys(import.meta)` lists only the keys of Node
+  Object.defineProperty(meta, 'env', { enumerable: false })
+  Object.defineProperty(meta, 'glob', { enumerable: false })
+  return meta
 }
 
 function toWindowsPath(path: string) {

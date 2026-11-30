@@ -507,9 +507,6 @@ export function linkTransform(
     onTopLevelAwait() {
       topLevelAwait = true
     },
-    onTopLevelThis() {
-      readsGlobals = true
-    },
     onCallExpression(node) {
       const call = getTestCall(node, code, bindings)
       if (call) {
@@ -816,7 +813,6 @@ interface WalkVisitors {
   onImportMeta: (node: ESTree.MetaProperty) => void
   onDynamicImport: (node: ESTree.ImportExpression) => void
   onTopLevelAwait: () => void
-  onTopLevelThis: () => void
   onCallExpression: (node: ESTree.CallExpression) => void
 }
 
@@ -973,17 +969,6 @@ function walkModule(root: ESTree.Program, visitors: WalkVisitors): void {
         !findParent(parents, isFunction)
       ) {
         visitors.onTopLevelAwait()
-      } else if (
-        node.type === 'ThisExpression' &&
-        !findParent(
-          parents,
-          (parent) =>
-            isFunction(parent) ||
-            parent.type === 'ClassDeclaration' ||
-            parent.type === 'ClassExpression',
-        )
-      ) {
-        visitors.onTopLevelThis()
       }
 
       if (node.type === 'Identifier') {

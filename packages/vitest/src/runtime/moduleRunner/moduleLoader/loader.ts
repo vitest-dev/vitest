@@ -714,12 +714,12 @@ export class ModuleLoader {
   }
 
   private runAsyncModule(instance: ModuleInstance): Promise<void> | void {
-    const context = this.createContext(instance)
-    const code = this.getCode(instance)
-    if (instance.record.module.topLevelAwait) {
-      return instance.evaluator.runInlinedModule(context, code, instance.node)
-    }
-    instance.evaluator.runLinkedModule(context, code, instance.node)
+    return instance.evaluator.runLinkedModule(
+      this.createContext(instance),
+      this.getCode(instance),
+      instance.node,
+      instance.record.module.topLevelAwait,
+    )
   }
 
   // a lazy module that never runs is never read

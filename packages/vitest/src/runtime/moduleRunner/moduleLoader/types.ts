@@ -61,7 +61,7 @@ export type FetchModuleGraph = (
   options: LinkRequest,
 ) => Promise<LinkedModuleGraph>
 
-export type LoaderEvaluator = Pick<VitestModuleEvaluator, 'runLinkedModule' | 'runInlinedModule'>
+export type LoaderEvaluator = Pick<VitestModuleEvaluator, 'runLinkedModule'>
 
 export type LoaderMocks = Pick<
   VitestLinkedMocker,
