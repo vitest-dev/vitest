@@ -1,4 +1,4 @@
-import type { Test } from './types'
+import type { Task, Test } from './types'
 
 let _test: Test | undefined
 
@@ -20,4 +20,19 @@ export function addRunningTest(test: Test): () => void {
 
 export function getRunningTests(): ReadonlySet<Test> {
   return tests
+}
+
+export interface TestAttemptIndex {
+  retryIndex: number
+  repeatIndex: number
+}
+
+const currentAttempts = new WeakMap<Task, TestAttemptIndex>()
+
+export function setCurrentAttempt(test: Test, attempt: TestAttemptIndex): void {
+  currentAttempts.set(test, attempt)
+}
+
+export function getCurrentAttempt(task: Task): TestAttemptIndex | undefined {
+  return currentAttempts.get(task)
 }

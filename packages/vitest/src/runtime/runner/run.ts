@@ -48,7 +48,7 @@ import {
   getBeforeHookCleanupCallback,
 } from './hooks'
 import { getFn, getHooks } from './map'
-import { addRunningTest, getRunningTests, setCurrentTest } from './test-state'
+import { addRunningTest, getRunningTests, setCurrentAttempt, setCurrentTest } from './test-state'
 import { partitionSuiteChildren } from './utils/suite'
 
 const now = globalThis.performance
@@ -624,6 +624,7 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
       if (retryCount > 0 || repeatCount > 0) {
         resetContextSignal(test.context)
       }
+      setCurrentAttempt(test, { retryIndex: retryCount, repeatIndex: repeatCount })
       const attemptStart = now()
       const attemptStartTime = unixNow()
       const attemptErrorsStart = test.result.errors?.length ?? 0

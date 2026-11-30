@@ -361,3 +361,5 @@ function logs(): ReadonlyArray<UserConsoleLog>
 ```
 
 Console logs recorded during the test execution.
+
+Each log printed during an attempt has the `retryIndex` and `repeatIndex` of that attempt, so it can be matched with an entry of [`attempts()`](#attempts).
