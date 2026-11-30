@@ -1,5 +1,4 @@
 import type { ManualMockedModule, MockedModule } from '@vitest/mocker'
-import type { ModuleRunnerContext } from 'vite/module-runner'
 import type {
   LinkedDependency,
   LinkedExternal,
@@ -8,6 +7,7 @@ import type {
   LinkedModuleError,
   LinkedProvider,
 } from '../../../types/linker'
+import type { LoaderContext } from './evaluator'
 import type { ModuleRecords } from './records'
 import type {
   ModuleRecord,
@@ -20,13 +20,6 @@ import fs from 'node:fs'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
 import { cleanUrl, noop } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
-import {
-  ssrDynamicImportKey,
-  ssrExportAllKey,
-  ssrImportKey,
-  ssrImportMetaKey,
-  ssrModuleExportsKey,
-} from 'vite/module-runner'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../../utils/modules'
 import { splitSourceMap, withInlineSourceMap } from '../../../utils/moduleSourceMap'
 import { normalizeModuleId } from '../bareModuleMocker'
@@ -947,7 +940,7 @@ export class ModuleLoader {
     Object.preventExtensions(instance.exports)
   }
 
-  private createContext(instance: ModuleInstance): ModuleRunnerContext {
+  private createContext(instance: ModuleInstance): LoaderContext {
     const module = instance.record.module
     const meta = this.options.createImportMeta(cleanUrl(module.file || module.id))
     if (meta instanceof Promise) {
@@ -957,14 +950,11 @@ export class ModuleLoader {
     }
     const exports = instance.exports
     return {
-      [ssrImportKey]: (
-        specifier: string,
-        metadata?: { importedNames?: string[]; wait?: boolean },
-      ) => this.importStatic(instance, specifier, metadata?.wait),
-      [ssrDynamicImportKey]: (specifier: string) => this.importDynamic(instance, specifier),
-      [ssrModuleExportsKey]: exports,
-      [ssrExportAllKey]: (source: any) => this.exportAll(instance, source),
-      __vite_ssr_exportName__: (name: string, getter: () => unknown) => {
+      import: (specifier, metadata) => this.importStatic(instance, specifier, metadata?.wait),
+      dynamicImport: (specifier) => this.importDynamic(instance, specifier),
+      exports,
+      exportAll: (source) => this.exportAll(instance, source),
+      exportName: (name, getter) => {
         if (name === 'default' && module.exports?.anonymousDefault) {
           // the function declaration is hoisted, so it exists before the module runs
           Object.defineProperty(getter(), 'name', { value: 'default', configurable: true })
@@ -976,7 +966,7 @@ export class ModuleLoader {
           Object.defineProperty(exports, name, { enumerable: true, configurable: true, get })
         }
       },
-      [ssrImportMetaKey]: meta,
+      meta,
     }
   }
 

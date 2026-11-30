@@ -201,10 +201,10 @@ export function parseSingleV8Stack(raw: string): ParsedStack | null {
   if (method) {
     method = method
       // vite 7+
-      .replace(/\(0\s?,\s?__vite_ssr_import_\d+__.(\w+)\)/g, '$1')
+      .replace(/\(0\s?,\s?__(?:vite_ssr|module_runner)_import_\d+__.(\w+)\)/g, '$1')
       // vite <7
-      .replace(/__(vite_ssr_import|vi_import)_\d+__\./g, '')
-      .replace(/(Object\.)?__vite_ssr_export_default__\s?/g, '')
+      .replace(/__(vite_ssr_import|module_runner_import|vi_import)_\d+__\./g, '')
+      .replace(/(Object\.)?__(?:vite_ssr|module_runner)_export_default__\s?/g, '')
   }
 
   return {

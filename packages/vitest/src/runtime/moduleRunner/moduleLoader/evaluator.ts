@@ -2,7 +2,6 @@ import type {
   EvaluatedModuleNode,
   EvaluatedModules,
   ModuleEvaluator,
-  ModuleRunnerContext,
   ModuleRunnerImportMeta,
 } from 'vite/module-runner'
 import type { ModuleExecutionInfo } from '../moduleDebug'
@@ -11,15 +10,9 @@ import { createRequire, isBuiltin } from 'node:module'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
-import {
-  ssrDynamicImportKey,
-  ssrExportAllKey,
-  ssrImportKey,
-  ssrImportMetaKey,
-  ssrModuleExportsKey,
-} from 'vite/module-runner'
 import { ModuleDebug } from '../moduleDebug'
 import { createImportMetaEnvProxy, getDefaultRequestStubs, isPrimitive } from '../moduleEvaluator'
+import { DYNAMIC_IMPORT, EXPORT_ALL, EXPORT_NAME, IMPORT, IMPORT_META } from './names'
 import { createModuleNamespace, isNativeModuleNamespace } from './namespace'
 
 const isWindows = process.platform === 'win32'
@@ -28,14 +21,8 @@ const GET_BUILTIN_MODULE = process.getBuiltinModule.bind(process)
 // Node.js 23 added the "module.exports" export to CommonJS namespaces
 const hasModuleExportsName = Number(process.versions.node.split('.')[0]) >= 23
 
-// the names that the transform of the module loader uses
-const MODULE_ARGUMENTS = [
-  ssrImportKey,
-  ssrDynamicImportKey,
-  '__vite_ssr_exportName__',
-  ssrExportAllKey,
-  ssrImportMetaKey,
-]
+// in the order of the values of `createScope`
+const MODULE_ARGUMENTS = [IMPORT, DYNAMIC_IMPORT, EXPORT_NAME, EXPORT_ALL, IMPORT_META]
 const COMMONJS_ARGUMENTS = ['__filename', '__dirname', 'module', 'exports', 'require']
 
 // a fresh context of the vm pools runs the same compiled script again
@@ -51,6 +38,19 @@ export interface LoaderEvaluatorOptions {
   getEnvironmentName?: () => string
   // the variables of a web worker in the scope of each module
   scope?: Record<string, unknown>
+}
+
+/**
+ * The functions that the code of a module calls, see `names.ts`.
+ */
+export interface LoaderContext {
+  import: (specifier: string, metadata?: { importedNames?: string[]; wait?: boolean }) => unknown
+  dynamicImport: (specifier: unknown) => Promise<unknown>
+  exportName: (name: string, getter: () => unknown) => void
+  exportAll: (source: unknown) => void
+  meta: ModuleRunnerImportMeta
+  // the namespace of the module, a CommonJS module gets the names of `module.exports`
+  exports: Record<string, unknown>
 }
 
 interface ModuleScope {
@@ -86,7 +86,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
    * Evaluates a module, synchronously if it has no top-level `await`.
    */
   runLinkedModule(
-    context: ModuleRunnerContext,
+    context: LoaderContext,
     code: string,
     module: Readonly<EvaluatedModuleNode>,
     topLevelAwait = false,
@@ -127,7 +127,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
    * the code must have `yield;` after them. The returned function runs the rest of the module.
    */
   instantiateLinkedModule(
-    context: ModuleRunnerContext,
+    context: LoaderContext,
     code: string,
     module: Readonly<EvaluatedModuleNode>,
   ): () => void {
@@ -159,13 +159,13 @@ export class LoaderEvaluator implements ModuleEvaluator {
     }
   }
 
-  // the module loader runs every module itself, Vite calls this only for its own imports
+  // the module loader runs every module itself, the code is not in the form of Vite
   async runInlinedModule(
-    context: ModuleRunnerContext,
-    code: string,
+    _context: unknown,
+    _code: string,
     module: Readonly<EvaluatedModuleNode>,
   ): Promise<void> {
-    await this.runLinkedModule(context, code, module, true)
+    throw new Error(`[vitest] "${module.id}" must be imported through the module loader.`)
   }
 
   async runExternalModule(
@@ -245,11 +245,8 @@ export class LoaderEvaluator implements ModuleEvaluator {
     }
   }
 
-  private createScope(
-    context: ModuleRunnerContext,
-    module: Readonly<EvaluatedModuleNode>,
-  ): ModuleScope {
-    const meta = context[ssrImportMetaKey]
+  private createScope(context: LoaderContext, module: Readonly<EvaluatedModuleNode>): ModuleScope {
+    const meta = context.meta
     meta.env = this.env
     const globalObject: Record<string, any> = this.vmOptions?.context ?? globalThis
     // `import.meta` defines evaluated by the runtime defines script;
@@ -270,10 +267,10 @@ export class LoaderEvaluator implements ModuleEvaluator {
     }
     const names = [...MODULE_ARGUMENTS, ...this.scopeNames]
     const values = [
-      context[ssrImportKey],
-      context[ssrDynamicImportKey],
-      context.__vite_ssr_exportName__,
-      context[ssrExportAllKey],
+      context.import,
+      context.dynamicImport,
+      context.exportName,
+      context.exportAll,
       meta,
       ...this.scopeValues,
     ]
@@ -295,7 +292,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
       names,
       values,
       self: commonjsModule.exports,
-      done: () => defineCommonJsExports(context[ssrModuleExportsKey], commonjsModule.exports, true),
+      done: () => defineCommonJsExports(context.exports, commonjsModule.exports, true),
       commonjs: true,
     }
   }

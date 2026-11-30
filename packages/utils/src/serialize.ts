@@ -140,9 +140,9 @@ function normalizeErrorMessage(message: string) {
   return (
     message
       // vite 7+
-      .replace(/\(0\s?,\s?__vite_ssr_import_\d+__.(\w+)\)/g, '$1')
+      .replace(/\(0\s?,\s?__(?:vite_ssr|module_runner)_import_\d+__.(\w+)\)/g, '$1')
       // vite <7
-      .replace(/__(vite_ssr_import|vi_import)_\d+__\./g, '')
+      .replace(/__(vite_ssr_import|module_runner_import|vi_import)_\d+__\./g, '')
       // vitest-browser-* errors will have __vitest_<componentId>__ in their messages
       .replace(/getByTestId('__vitest_\d+__')/g, 'page')
   )

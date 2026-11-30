@@ -86,6 +86,7 @@ function isImportObject(name: string | undefined, bindings: TestCallBindings): b
     !!name &&
     // direct call as `__vite_ssr_exports_0__.test()`
     (name.startsWith('__vite_ssr_') ||
+      name.startsWith('__module_runner_') ||
       // Vitest's module mocker uses `__vi_import_N__` for mocked/dynamic imports
       // e.g. `__vi_import_0__.it()` when vi.mock is present in the file
       name.startsWith('__vi_import_') ||

@@ -176,6 +176,10 @@ const ESM_SYNTAX_MARKERS = [
   ssrImportMetaKey,
   // TODO: use ssrExportNameKey when Vite 6 support is over
   '__vite_ssr_exportName__',
+  // the code of the module loader of `experimental.lazyImports`
+  '__module_runner_import__',
+  '__module_runner_export',
+  '__module_runner_import_meta__',
 ]
 
 const CJS_GLOBALS_REFERENCE_RE = /\b(?:module|exports|require|__filename|__dirname)\b/

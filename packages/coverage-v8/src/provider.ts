@@ -266,7 +266,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           type === 'statement' &&
           node.type === 'VariableDeclarator' &&
           node.id.type === 'Identifier' &&
-          node.id.name.startsWith('__vite_ssr_import_')
+          isImportVariable(node.id.name)
         ) {
           return true
         }
@@ -279,7 +279,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           node.init.type === 'MemberExpression' &&
           node.init.object.type === 'MemberExpression' &&
           node.init.object.object.type === 'Identifier' &&
-          node.init.object.object.name.startsWith('__vite_ssr_import_')
+          isImportVariable(node.init.object.object.name)
         ) {
           return true
         }
@@ -301,7 +301,8 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           type === 'statement' &&
           node.type === 'VariableDeclarator' &&
           node.id.type === 'Identifier' &&
-          node.id.name === '__vite_ssr_export_default__'
+          (node.id.name === '__vite_ssr_export_default__' ||
+            node.id.name === '__module_runner_export_default__')
         ) {
           return true
         }
@@ -348,10 +349,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           node.test.property.name === 'vitest'
         ) {
           // SSR
-          if (
-            node.test.object.type === 'Identifier' &&
-            node.test.object.name === '__vite_ssr_import_meta__'
-          ) {
+          if (node.test.object.type === 'Identifier' && isImportMeta(node.test.object.name)) {
             return 'ignore-this-and-nested-nodes'
           }
 
@@ -387,7 +385,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           node.expression.type === 'AssignmentExpression' &&
           node.expression.left.type === 'MemberExpression' &&
           node.expression.left.object.type === 'Identifier' &&
-          node.expression.left.object.name === '__vite_ssr_import_meta__'
+          isImportMeta(node.expression.left.object.name)
         ) {
           return true
         }
@@ -563,4 +561,13 @@ function removeStartsWith(filepath: string, start: string) {
   }
 
   return filepath
+}
+
+// the import variables of Vite's transform and of the module loader of `experimental.lazyImports`
+function isImportVariable(name: string): boolean {
+  return name.startsWith('__vite_ssr_import_') || name.startsWith('__module_runner_import_')
+}
+
+function isImportMeta(name: string): boolean {
+  return name === '__vite_ssr_import_meta__' || name === '__module_runner_import_meta__'
 }

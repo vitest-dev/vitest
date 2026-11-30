@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
+import { EXPORT_ALL, IMPORT, IMPORT_VARIABLE_PREFIX } from './names'
 
 const { readFileSync } = fs
 
-const IMPORT_CALL = '__vite_ssr_import__('
-const IMPORT_ID_RE = /const (__vite_ssr_import_\d+__) = /
+const IMPORT_CALL = `${IMPORT}(`
+const IMPORT_ID_RE = new RegExp(`const (${IMPORT_VARIABLE_PREFIX}\\d+__) = `)
 const IMPORT_OPTIONS_RE = /^, (\{.*\})\);\s*$/
 // whitespace and comments have no group
 const TOKEN_RE =
@@ -77,7 +78,7 @@ function findHoistedImport(
     const line = code.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
     if (name === null) {
       const id = IMPORT_ID_RE.exec(line)?.[1]
-      if (id && code.includes(`__vite_ssr_exportAll__(${id})`)) {
+      if (id && code.includes(`${EXPORT_ALL}(${id})`)) {
         return index
       }
       continue

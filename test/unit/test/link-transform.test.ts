@@ -36,85 +36,85 @@ test('the code that the loader runs', () => {
   )
   expect(output).toMatchInlineSnapshot(`
     {
-      "anonymous default class": "__vite_ssr_exportName__("default", () => __vite_ssr_export_default__);
-          const __vite_ssr_export_default__ = { default: class {} }.default",
-      "anonymous default function": "__vite_ssr_exportName__("default", () => __vite_ssr_export_default__);
-          function __vite_ssr_export_default__() {}",
-      "calls": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["fn","obj"]});
+      "anonymous default class": "__module_runner_export_name__("default", () => __module_runner_export_default__);
+          const __module_runner_export_default__ = { default: class {} }.default",
+      "anonymous default function": "__module_runner_export_name__("default", () => __module_runner_export_default__);
+          function __module_runner_export_default__() {}",
+      "calls": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["fn","obj"]});
 
-    (0,__vite_ssr_import_0__.fn)(1, 2);
-    (0,__vite_ssr_import_0__.fn)();
-    (0,__vite_ssr_import_0__.fn)?.();
-    __vite_ssr_import_0__.obj.m();
-    new __vite_ssr_import_0__.fn()",
-      "class extends an import": "__vite_ssr_exportName__("A", () => A);
-          const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["Base"]});
+    (0,__module_runner_import_0__.fn)(1, 2);
+    (0,__module_runner_import_0__.fn)();
+    (0,__module_runner_import_0__.fn)?.();
+    __module_runner_import_0__.obj.m();
+    new __module_runner_import_0__.fn()",
+      "class extends an import": "__module_runner_export_name__("A", () => A);
+          const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["Base"]});
 
-    const Base = __vite_ssr_import_0__.Base;
+    const Base = __module_runner_import_0__.Base;
     class A extends Base {}
     ",
-      "default expression in parentheses": "__vite_ssr_exportName__("default", () => __vite_ssr_export_default__);
-          const __vite_ssr_export_default__ = (1, 2)",
-      "destructuring assignment": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+      "default expression in parentheses": "__module_runner_export_name__("default", () => __module_runner_export_default__);
+          const __module_runner_export_default__ = (1, 2)",
+      "destructuring assignment": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     let b;
-    ({ a: b } = { a: __vite_ssr_import_0__.a });",
-      "dynamic imports": "const m = __vite_ssr_dynamic_import__('./y');
-    const n = __vite_ssr_dynamic_import__(name)",
-      "exported destructuring": "__vite_ssr_exportName__("w", () => w);
-    __vite_ssr_exportName__("x", () => x);
-    __vite_ssr_exportName__("z", () => z);
+    ({ a: b } = { a: __module_runner_import_0__.a });",
+      "dynamic imports": "const m = __module_runner_dynamic_import__('./y');
+    const n = __module_runner_dynamic_import__(name)",
+      "exported destructuring": "__module_runner_export_name__("w", () => w);
+    __module_runner_export_name__("x", () => x);
+    __module_runner_export_name__("z", () => z);
           let { x, y: [z] } = obj, w = 1",
       "hashbang": "#!/usr/bin/env node
-    __vite_ssr_exportName__("b", () => b);
-          const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    __module_runner_export_name__("b", () => b);
+          const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
-    const b = __vite_ssr_import_0__.a",
-      "import after code": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    const b = __module_runner_import_0__.a",
+      "import after code": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
     console.log(1);
 
     ",
-      "import exported as default": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+      "import exported as default": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     ",
-      "import.meta": "__vite_ssr_exportName__("u", () => u);
-          const u = __vite_ssr_import_meta__.url",
-      "labels": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+      "import.meta": "__module_runner_export_name__("u", () => u);
+          const u = __module_runner_import_meta__.url",
+      "labels": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     a: for (;;) { break a }",
-      "named default function": "__vite_ssr_exportName__("default", () => foo);
+      "named default function": "__module_runner_export_name__("default", () => foo);
           function foo() {};
     foo()",
-      "named imports": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a","b"]});
+      "named imports": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a","b"]});
 
-    console.log((0,__vite_ssr_import_0__.a), (0,__vite_ssr_import_0__.b))",
-      "re-exports": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a b","d"]});
-    ;const __vite_ssr_import_1__ = __vite_ssr_import__("./y");
-    ;const __vite_ssr_import_2__ = __vite_ssr_import__("./z");
-    __vite_ssr_exportAll__(__vite_ssr_import_2__);
+    console.log((0,__module_runner_import_0__.a), (0,__module_runner_import_0__.b))",
+      "re-exports": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a b","d"]});
+    ;const __module_runner_import_1__ = __module_runner_import__("./y");
+    ;const __module_runner_import_2__ = __module_runner_import__("./z");
+    __module_runner_export_all__(__module_runner_import_2__);
 
 
     ",
-      "shadowed imports": "__vite_ssr_exportName__("r", () => r);
-          const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+      "shadowed imports": "__module_runner_export_name__("r", () => r);
+          const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     function f(a) { return a }
     const g = () => { const a = 1; return a };
-    const r = __vite_ssr_import_0__.a",
-      "shorthand properties": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    const r = __module_runner_import_0__.a",
+      "shorthand properties": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
-    const o = { a: __vite_ssr_import_0__.a };
-    const { b = __vite_ssr_import_0__.a } = o",
-      "statements without semicolons": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    const o = { a: __module_runner_import_0__.a };
+    const { b = __module_runner_import_0__.a } = o",
+      "statements without semicolons": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
     const b = 1
-    ;[__vite_ssr_import_0__.a].forEach(x => x)",
-      "switch": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    ;[__module_runner_import_0__.a].forEach(x => x)",
+      "switch": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
-    switch (__vite_ssr_import_0__.a) { case 1: __vite_ssr_import_0__.a; }",
-      "top-level await": "const __vite_ssr_import_0__ = __vite_ssr_import__("./x", {"importedNames":["a"]});
+    switch (__module_runner_import_0__.a) { case 1: __module_runner_import_0__.a; }",
+      "top-level await": "const __module_runner_import_0__ = __module_runner_import__("./x", {"importedNames":["a"]});
 
-    await (0,__vite_ssr_import_0__.a)()",
+    await (0,__module_runner_import_0__.a)()",
     }
   `)
 })
@@ -142,7 +142,7 @@ test('the analysis lists imports and exports', () => {
           "./b",
         ],
       },
-      "exportsEnd": 39,
+      "exportsEnd": 45,
       "hoisted": false,
       "importedNames": {
         "./a": [
@@ -344,15 +344,15 @@ describe('vi.mock', () => {
     ].join('\n')
     expect(transform(code)).toMatchInlineSnapshot(`
       {
-        "code": "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-      __vite_ssr_exportName__("b", () => b);
-            const mocks = __vite_ssr_import_0__.vi.hoisted(() => ({ a: 1 }));
-      __vite_ssr_import_0__.vi.mock('./a', () => mocks);
-      __vite_ssr_import_0__.vi.mock('./b');
-      const __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
+        "code": "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
+      __module_runner_export_name__("b", () => b);
+            const mocks = __module_runner_import_0__.vi.hoisted(() => ({ a: 1 }));
+      __module_runner_import_0__.vi.mock('./a', () => mocks);
+      __module_runner_import_0__.vi.mock('./b');
+      const __module_runner_import_1__ = await __module_runner_import__("./a", {"importedNames":["a"],"wait":true});
 
 
-      const b = __vite_ssr_import_1__.a",
+      const b = __module_runner_import_1__.a",
         "hoisted": true,
         "staticMocks": [
           {
@@ -378,9 +378,9 @@ describe('vi.mock', () => {
   test('the vitest import moves before a mock at the start of the file', () => {
     const code = `vi.mock('node:path', () => ({}))\nimport { vi } from 'vitest'\nimport * as path from 'node:path'\nexport { path }`
     expect(transform(code).code).toMatchInlineSnapshot(`
-      "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-      __vite_ssr_import_0__.vi.mock('node:path', () => ({}));
-      const __vite_ssr_import_1__ = await __vite_ssr_import__("node:path", {"wait":true});
+      "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
+      __module_runner_import_0__.vi.mock('node:path', () => ({}));
+      const __module_runner_import_1__ = await __module_runner_import__("node:path", {"wait":true});
 
 
       "
@@ -390,9 +390,9 @@ describe('vi.mock', () => {
   test('the file imports vi if it does not', () => {
     expect(transform(`vi.mock('./a')\nimport { a } from './a'\nexport { a }`).code)
       .toMatchInlineSnapshot(`
-        "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-        __vite_ssr_import_0__.vi.mock('./a');
-        const __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
+        "const __module_runner_import_0__ = __module_runner_import__("vitest", {"importedNames":["vi"]});
+        __module_runner_import_0__.vi.mock('./a');
+        const __module_runner_import_1__ = await __module_runner_import__("./a", {"importedNames":["a"],"wait":true});
 
         "
       `)

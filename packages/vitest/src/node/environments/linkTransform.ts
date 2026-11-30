@@ -8,6 +8,15 @@ import MagicString from 'magic-string'
 import { basename, normalize, relative } from 'pathe'
 import { parseSync } from 'vite'
 import { distDir } from '../../paths'
+import {
+  DYNAMIC_IMPORT,
+  EXPORT_ALL,
+  EXPORT_DEFAULT,
+  EXPORT_NAME,
+  IMPORT,
+  IMPORT_META,
+  IMPORT_VARIABLE_PREFIX,
+} from '../../runtime/moduleRunner/moduleLoader/names'
 import { getTestCall } from '../testCalls'
 
 export interface LinkAnalysis {
@@ -44,12 +53,6 @@ interface LinkTransformResult {
 type Node = ESTree.Node
 type TopLevelStatement = ESTree.Program['body'][number]
 
-const IMPORT = '__vite_ssr_import__'
-const DYNAMIC_IMPORT = '__vite_ssr_dynamic_import__'
-const IMPORT_META = '__vite_ssr_import_meta__'
-const EXPORT_NAME = '__vite_ssr_exportName__'
-const EXPORT_ALL = '__vite_ssr_exportAll__'
-const EXPORT_DEFAULT = '__vite_ssr_export_default__'
 const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
 // as long as `yield;`
 const YIELD_SLOT = '      '
@@ -214,7 +217,7 @@ export function linkTransform(
       ...(waitForImports ? { wait: true } : {}),
     }
     const metadata = Object.keys(options).length ? `, ${JSON.stringify(options)}` : ''
-    const importId = `__vite_ssr_import_${uid++}__`
+    const importId = `${IMPORT_VARIABLE_PREFIX}${uid++}__`
     const line = `const ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${JSON.stringify(source)}${metadata});\n`
     // before the hoisted mocks, which can already be at the start of the file
     if (atStart) {
@@ -365,7 +368,7 @@ export function linkTransform(
       if (utils.some((name) => importedLocals.has(name))) {
         s.appendLeft(fileStartIndex, MOCK_API_NOT_FOUND_CHECK(utils))
       } else {
-        const importId = `__vite_ssr_import_${uid++}__`
+        const importId = `${IMPORT_VARIABLE_PREFIX}${uid++}__`
         deps.add('vitest')
         recordNames('vitest', utils)
         s.appendLeft(

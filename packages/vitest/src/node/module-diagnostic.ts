@@ -325,7 +325,7 @@ async function parseTransformResult(
   transformResult: TransformResult,
 ) {
   const code = transformResult.code
-  const regexp = /(?:__vite_ssr_import__|__vite_ssr_dynamic_import__)\("([^"]+)"/g
+  const regexp = /__(?:vite_ssr|module_runner)_(?:dynamic_)?import__\("([^"]+)"/g
   const lineColumnMap = createIndexLocationsMap(code)
   const importPositions: {
     raw: string
