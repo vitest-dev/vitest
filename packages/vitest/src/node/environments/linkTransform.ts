@@ -26,6 +26,8 @@ export interface LinkAnalysis {
   hoisted: boolean
   // the offset of the spaces after the export definitions, see `YIELD_SLOT`
   exportsEnd?: number
+  // the module has no ES module syntax and reads a CommonJS variable
+  commonjs?: boolean
 }
 
 interface LinkTransformResult {
@@ -57,6 +59,7 @@ const PURE_CONSTRUCTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 
 
 // the same value in every module
 const MODULE_VARIABLES = ['__filename', '__dirname']
+const COMMONJS_VARIABLES = ['module', 'exports', 'require', ...MODULE_VARIABLES]
 
 // copied from `hoistMocks` in `@vitest/mocker`
 const MOCK_API_RE =
@@ -163,7 +166,7 @@ export function linkTransform(
   const dynamicDeps = new Set<string>()
   const idToImportMap = new Map<string, string>()
   const declaredConst = new Set<string>()
-  const declared = new Set(MODULE_VARIABLES)
+  const declared = new Set<string>()
   const names: string[] = []
   const star: string[] = []
   // the import that a re-exported name comes from, `null` for the namespace of the import
@@ -265,6 +268,13 @@ export function linkTransform(
       imports.push(node)
       exports.push(node)
     }
+  }
+  // like Node, a module without ES module syntax that reads a CommonJS variable is a CommonJS module
+  const commonJsVariables = new Set(COMMONJS_VARIABLES.filter((name) => !declared.has(name)))
+  let readsCommonJsVariables = false
+  let usesImportMeta = false
+  for (const name of MODULE_VARIABLES) {
+    declared.add(name)
   }
 
   // `vi.mock`, `vi.unmock` and `vi.hoisted` run before the imports, the imports stay static
@@ -476,6 +486,9 @@ export function linkTransform(
     onIdentifier(id, parent, parents) {
       const binding = idToImportMap.get(id.name)
       if (!binding) {
+        if (commonJsVariables.has(id.name)) {
+          readsCommonJsVariables = true
+        }
         if (!declared.has(id.name)) {
           if (id.name === 'module' || id.name === 'exports') {
             knownExports = false
@@ -510,6 +523,7 @@ export function linkTransform(
       }
     },
     onImportMeta(node) {
+      usesImportMeta = true
       s.update(node.start, node.end, IMPORT_META)
     },
     onDynamicImport(node) {
@@ -601,6 +615,13 @@ export function linkTransform(
       readsGlobals,
       hoisted: !!mockCalls?.hoisted.length,
       ...(exportsEnd !== undefined ? { exportsEnd } : {}),
+      ...(readsCommonJsVariables &&
+      !imports.length &&
+      !exports.length &&
+      !usesImportMeta &&
+      !topLevelAwait
+        ? { commonjs: true }
+        : {}),
     },
   }
 }

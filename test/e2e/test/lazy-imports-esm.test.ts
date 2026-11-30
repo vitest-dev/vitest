@@ -315,6 +315,30 @@ test('benchmark mode counts the reads of export getters and names the source of 
   `)
 })
 
+test('a JSON file that mentions CommonJS variables is an ES module', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'schema.json': JSON.stringify({ data: { text: 'module.exports and require(x)' } }),
+    'basic.test.js': /* js */ `
+      import { expect, test } from 'vitest'
+      import schema, { data } from './schema.json'
+
+      test('json', () => {
+        expect(schema.data).toBe(data)
+        expect(data.text).toBe('module.exports and require(x)')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "json": "passed",
+      },
+    }
+  `)
+})
+
 test('a CommonJS module keeps the CommonJS variables, an ES module gets a hint', async () => {
   const { stderr, testTree, root } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },

@@ -377,7 +377,6 @@ export class ModuleTransformService {
           moduleGraphModule.file,
           moduleGraphModule.transformResult.code,
           moduleGraphModule.transformResult,
-          this.detectModuleType || isLinkedDevEnvironment(environment),
         ),
       }
     }
@@ -517,8 +516,6 @@ export class ModuleTransformService {
         result.file,
         result.code,
         moduleGraphModule.transformResult,
-        // the module loader gives the CommonJS variables only to CommonJS modules
-        this.detectModuleType || isLinkedDevEnvironment(environment),
       )
     }
     const transformResult = moduleGraphModule.transformResult
@@ -539,15 +536,14 @@ export class ModuleTransformService {
   // the module type is a pure function of the module, so detect it at most once
   // and memoize the verdict on the transform result. repeat fetches, the on-disk
   // cache (`cached`), and the `fetchWarmModules` snapshot all reuse it instead of
-  // re-detecting. a no-op unless `injectCjsGlobals` is disabled or the module loader
-  // runs the module — otherwise every module receives the CJS globals and the type is irrelevant.
+  // re-detecting. a no-op unless `injectCjsGlobals` is disabled — otherwise every
+  // module receives the CJS globals and the type is irrelevant.
   private async cachedModuleType(
     file: string | null,
     code: string,
     transformResult: TransformResult | null | undefined,
-    detect: boolean,
   ): Promise<ModuleType | undefined> {
-    if (!detect) {
+    if (!this.detectModuleType) {
       return undefined
     }
     const moduleType =

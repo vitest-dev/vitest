@@ -151,6 +151,22 @@ test('global reads at the top level', () => {
   ).toBe(false)
 })
 
+test('a module without ES module syntax that reads a CommonJS variable is CommonJS', () => {
+  expect(analyze(`module.exports = { a: 1 }`).commonjs).toBe(true)
+  expect(analyze(`exports.a = 1`).commonjs).toBe(true)
+  expect(analyze(`const fs = require('node:fs')`).commonjs).toBe(true)
+  expect(analyze(`console.log(__dirname)`).commonjs).toBe(true)
+  expect(analyze(`const __dirname = '/root'\nconsole.log(__dirname)`).commonjs).toBeUndefined()
+  expect(analyze(`console.log(1)`).commonjs).toBeUndefined()
+  // the code of a JSON file can mention the names in strings
+  expect(
+    analyze(`export const data = { text: 'module exports require' }\nexport default { data }`)
+      .commonjs,
+  ).toBeUndefined()
+  expect(analyze(`import fs from 'node:fs'\nmodule.exports = fs`).commonjs).toBeUndefined()
+  expect(analyze(`module.exports = import.meta.url`).commonjs).toBeUndefined()
+})
+
 test('CommonJS variables make the export names unknown', () => {
   expect(analyze(`module.exports = {}`).exports).toBe(null)
   expect(analyze(`exports.a = 1`).exports).toBe(null)

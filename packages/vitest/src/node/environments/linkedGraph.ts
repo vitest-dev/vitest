@@ -206,8 +206,8 @@ export async function fetchLinkedModuleGraph(
       url: result.url,
       file: result.file,
       ...source,
-      moduleType:
-        transformResult?.__vitestModuleType ?? ('cached' in result ? result.moduleType : undefined),
+      // the transformed code tells it, the source of a plugin (like JSON) can look like CommonJS
+      moduleType: analysis.commonjs ? 'cjs' : 'esm',
       topLevelAwait: analysis.topLevelAwait,
       imports,
       requiredNames: analysis.requiredNames,
