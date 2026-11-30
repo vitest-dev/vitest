@@ -15,6 +15,8 @@ export interface LinkAnalysis {
   imports: string[]
   // the names that the module reads from each import, null if it can read any name
   importedNames: Record<string, string[] | null>
+  // the names that each import must export, like the link step of ES modules checks them
+  requiredNames?: Record<string, string[]>
   exports: LinkedModuleExports | null
   sideEffects: boolean
   // a lazy module runs later, so it must not read global variables that tests
@@ -165,6 +167,12 @@ export function linkTransform(
   const from: Record<string, [specifier: string, name: string | null]> = Object.create(null)
   const importOrigins = new Map<string, [specifier: string, name: string | null]>()
   const namesBySpecifier: Record<string, string[] | null> = Object.create(null)
+  const requiredNames: Record<string, Set<string>> = Object.create(null)
+  const requireNames = (specifier: string, importedNames: string[]) => {
+    for (const name of importedNames) {
+      ;(requiredNames[specifier] ??= new Set()).add(name)
+    }
+  }
   const recordNames = (specifier: string, importedNames: string[] | null) => {
     const current = namesBySpecifier[specifier]
     namesBySpecifier[specifier] =
@@ -261,6 +269,7 @@ export function linkTransform(
       if (node.source) {
         const importedNames = node.specifiers.map((spec) => getName(spec.local))
         recordNames(node.source.value, importedNames)
+        requireNames(node.source.value, importedNames)
         reExportImportIds.set(node, defineImport(node, node.source.value, importedNames))
       }
       return
@@ -284,6 +293,7 @@ export function linkTransform(
         ? null
         : importedNames,
     )
+    requireNames(node.source.value, importedNames)
     const importId = defineImport(node, node.source.value, importedNames, atStart)
     for (const spec of node.specifiers) {
       importOrigins.set(spec.local.name, [
@@ -563,6 +573,13 @@ export function linkTransform(
       topLevelAwait,
       imports: [...deps],
       importedNames: namesBySpecifier,
+      ...(Object.keys(requiredNames).length
+        ? {
+            requiredNames: Object.fromEntries(
+              Object.entries(requiredNames).map(([specifier, names]) => [specifier, [...names]]),
+            ),
+          }
+        : {}),
       exports: knownExports
         ? { names, star, ...(Object.keys(from).length ? { from: { ...from } } : {}) }
         : null,

@@ -206,6 +206,7 @@ export async function fetchLinkedModuleGraph(
         transformResult?.__vitestModuleType ?? ('cached' in result ? result.moduleType : undefined),
       topLevelAwait: analysis.topLevelAwait,
       imports,
+      requiredNames: analysis.requiredNames,
       exports: analysis.exports,
       eager:
         analysis.readsGlobals ||

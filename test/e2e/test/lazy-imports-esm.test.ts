@@ -35,7 +35,13 @@ async function runCases(cases: Cases) {
         try {
           await cases[name]()
         } catch (error) {
-          lines.push(error.name + ': ' + error.message)
+          // Node prints the absolute path of a missing module, and Vitest names the
+          // resolved url of a module in a link error
+          lines.push(
+            error.code
+              ? error.name + ' ' + error.code
+              : error.name + ': ' + error.message.replace(/'[^']*[/]([^'/]+)'/, "'./$1'"),
+          )
         }
         return lines.splice(0)
       }
@@ -75,6 +81,121 @@ async function runCases(cases: Cases) {
   )
   return { vitest, node }
 }
+
+test('a missing module or export fails before a module of the graph runs', async () => {
+  const first = `import { log } from '../log.js'\nlog('first runs')`
+  const { vitest, node } = await runCases({
+    'missing-export': {
+      'index.js': `import './first.js'\nimport { missing } from './dep.js'`,
+      'first.js': first,
+      'dep.js': `export const a = 1`,
+    },
+    'missing-reexport': {
+      'index.js': `import './first.js'\nimport './barrel.js'`,
+      'first.js': first,
+      'barrel.js': `export { missing } from './dep.js'`,
+      'dep.js': `export const a = 1`,
+    },
+    'missing-in-lazy-module': {
+      'index.js': `import './first.js'\nimport './lazy.js'`,
+      'first.js': first,
+      'lazy.js': `import { missing } from './dep.js'\nexport function read() { return missing }`,
+      'dep.js': `export const a = 1`,
+    },
+    'ambiguous-import': {
+      'index.js': `import './first.js'\nimport { dup } from './star.js'`,
+      'first.js': first,
+      'star.js': `export * from './s1.js'\nexport * from './s2.js'`,
+      's1.js': `export const dup = 1`,
+      's2.js': `export const dup = 2`,
+    },
+    'missing-file': {
+      'index.js': `import './first.js'\nimport './missing-file.js'`,
+      'first.js': first,
+    },
+  })
+  expect(vitest).toEqual(node)
+  expect(node).toMatchInlineSnapshot(`
+    {
+      "ambiguous-import": [
+        "SyntaxError: The requested module './star.js' contains conflicting star exports for name 'dup'",
+      ],
+      "missing-export": [
+        "SyntaxError: The requested module './dep.js' does not provide an export named 'missing'",
+      ],
+      "missing-file": [
+        "Error ERR_MODULE_NOT_FOUND",
+      ],
+      "missing-in-lazy-module": [
+        "SyntaxError: The requested module './dep.js' does not provide an export named 'missing'",
+      ],
+      "missing-reexport": [
+        "SyntaxError: The requested module './dep.js' does not provide an export named 'missing'",
+      ],
+    }
+  `)
+})
+
+test('a mock can replace a module that does not exist or give a name that it does not export', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'dep.js': `export const a = 1`,
+    'basic.test.js': /* js */ `
+      import { expect, test, vi } from 'vitest'
+      import { missing } from './dep.js'
+      import { value } from './missing-file.js'
+
+      vi.mock('./dep.js', () => ({ missing: 'mocked' }))
+      vi.mock('./missing-file.js', () => ({ value: 'mocked' }))
+
+      test('mocks', () => {
+        expect(missing).toBe('mocked')
+        expect(value).toBe('mocked')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "mocks": "passed",
+      },
+    }
+  `)
+})
+
+test('an ES module package without an imported name fails when it loads', async () => {
+  const { stderr } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'node_modules/esm-pkg/package.json':
+      '{ "name": "esm-pkg", "type": "module", "main": "index.js" }',
+    'node_modules/esm-pkg/index.js': `export const a = 1`,
+    'basic.test.js': /* js */ `
+      import { test } from 'vitest'
+      import { missing } from 'esm-pkg'
+
+      test('never runs', () => {})
+    `,
+  })
+  expect(stderr).toMatchInlineSnapshot(`
+    "
+    ⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  basic.test.js [ basic.test.js ]
+    SyntaxError: The requested module '/node_modules/esm-pkg/index.js' does not provide an export named 'missing'
+     ❯ basic.test.js:3:7
+          1|
+          2|       import { test } from 'vitest'
+          3|       import { missing } from 'esm-pkg'
+           |       ^
+          4|
+          5|       test('never runs', () => {})
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+    "
+  `)
+})
 
 test('bindings and namespaces behave like ES modules', async () => {
   const { vitest, node } = await runCases({

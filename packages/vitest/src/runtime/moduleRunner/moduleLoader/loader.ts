@@ -32,7 +32,11 @@ import { splitSourceMap, withInlineSourceMap } from '../../../utils/moduleSource
 import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
-import { createModuleNamespace, patchModuleNamespaceCheck } from './namespace'
+import {
+  createModuleNamespace,
+  isNativeModuleNamespace,
+  patchModuleNamespaceCheck,
+} from './namespace'
 import {
   isAsyncExternal,
   isAncestor,
@@ -162,7 +166,77 @@ export class ModuleLoader {
         add(next, name)
       }
     }
+    // a mock can replace a module that cannot load, so these modules check their graph later
+    if (!added.some((record) => record.module.hoisted)) {
+      try {
+        this.checkLinks(added[0], new Set(added))
+      } catch (error) {
+        for (const record of added) {
+          this.entered.delete(record)
+        }
+        throw error
+      }
+    }
     this.markStaticMockImporters(added)
+  }
+
+  // like the link step of ES modules, a module that cannot load and a missing
+  // export fail before a module of the graph runs
+  private checkLinks(root: ModuleRecord, include: Set<ModuleRecord> | undefined): void {
+    const order: ModuleRecord[] = []
+    const visited = new Set<ModuleRecord>()
+    const visit = (record: ModuleRecord) => {
+      if (visited.has(record) || (include && !include.has(record))) {
+        return
+      }
+      visited.add(record)
+      order.push(record)
+      for (const dependency of record.dependencies.values()) {
+        const next =
+          typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
+        if (next) {
+          visit(next)
+        }
+      }
+    }
+    visit(root)
+    for (const record of order) {
+      for (const [specifier, dependency] of record.module.imports) {
+        if (
+          typeof dependency === 'object' &&
+          'error' in dependency &&
+          !this.findMock(dependency, specifier)
+        ) {
+          throw toModuleNotFoundError(
+            dependency.error,
+            specifier,
+            record.module.file || record.module.id,
+          )
+        }
+      }
+    }
+    for (const record of order) {
+      for (const [specifier, names] of Object.entries(record.module.requiredNames ?? {})) {
+        const dependency = record.dependencies.get(specifier)
+        if (typeof dependency !== 'string') {
+          continue
+        }
+        const source = this.shared.records.get(dependency)
+        if (
+          !source ||
+          !this.shared.hasKnownNames(source, new Set()) ||
+          this.findMock(dependency, specifier)
+        ) {
+          continue
+        }
+        for (const name of names) {
+          const problem = this.shared.findExportProblem(source, name)
+          if (problem) {
+            throw createLinkError(specifier, name, problem)
+          }
+        }
+      }
+    }
   }
 
   // the modules that a static `vi.mock` of the graph replaces: their importers can wait for a factory
@@ -773,8 +847,15 @@ export class ModuleLoader {
       return this.requestDependency(instance, specifier, dependency, 'static')
     }
     // like a dynamic import, a `vi.doMock` call before it applies
-    const request = () =>
-      this.afterExternals(() => this.requestDependency(instance, specifier, dependency, 'walk'))
+    const request = () => {
+      if (!instance.linkChecked) {
+        instance.linkChecked = true
+        this.checkLinks(instance.record, undefined)
+      }
+      return this.afterExternals(() =>
+        this.requestDependency(instance, specifier, dependency, 'walk'),
+      )
+    }
     const registering = this.applyPendingMocks('walk')
     const value = registering ? registering.then(request) : request()
     const imports = instance.record.module.imports
@@ -817,7 +898,29 @@ export class ModuleLoader {
     if (mock && !this.usesOriginal(mock, this.getScope(importer, mode))) {
       return this.requestMock(mock, dependency, importer, mode)
     }
-    return this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator)
+    const value = this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator)
+    const names =
+      (mode === 'static' || mode === 'walk') &&
+      typeof dependency === 'object' &&
+      'externalize' in dependency &&
+      dependency.type === 'module'
+        ? importer?.record.module.requiredNames?.[specifier]
+        : undefined
+    if (!names) {
+      return value
+    }
+    // like Vite, an ES module that Node loads is checked when it loads
+    const check = (namespace: any) => {
+      if (isNativeModuleNamespace(namespace)) {
+        for (const name of names) {
+          if (!(name in namespace)) {
+            throw createLinkError(specifier, name, 'missing')
+          }
+        }
+      }
+      return namespace
+    }
+    return value instanceof Promise ? value.then(check) : check(value)
   }
 
   private requestOriginal(
@@ -1498,6 +1601,18 @@ export class ModuleLoader {
     }
     return dependency.error
   }
+}
+
+function createLinkError(
+  specifier: string,
+  name: string,
+  problem: 'missing' | 'ambiguous',
+): SyntaxError {
+  return new SyntaxError(
+    problem === 'missing'
+      ? `The requested module '${specifier}' does not provide an export named '${name}'`
+      : `The requested module '${specifier}' contains conflicting star exports for name '${name}'`,
+  )
 }
 
 // `export *` adds its names when it runs, but a module namespace lists its keys in sorted order

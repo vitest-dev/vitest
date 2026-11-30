@@ -101,6 +101,14 @@ test('the analysis lists imports and exports', () => {
         "./c",
       ],
       "readsGlobals": false,
+      "requiredNames": {
+        "./a": [
+          "a",
+        ],
+        "./c": [
+          "c",
+        ],
+      },
       "sideEffects": false,
       "topLevelAwait": false,
     }

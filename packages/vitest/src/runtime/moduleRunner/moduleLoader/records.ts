@@ -234,6 +234,12 @@ export class ModuleRecords {
     return record.names
   }
 
+  // a name that an import of a module with known names cannot read
+  findExportProblem(record: ModuleRecord, name: string): 'missing' | 'ambiguous' | undefined {
+    const binding = this.getBindings(record, new Set()).get(name)
+    return binding === undefined ? 'missing' : binding === AMBIGUOUS ? 'ambiguous' : undefined
+  }
+
   // the names that two `export *` give with different bindings, the module does not export them
   getAmbiguousNames(record: ModuleRecord): Set<string> {
     this.getNames(record)

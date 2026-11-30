@@ -48,6 +48,8 @@ export interface ModuleInstance {
   walkPromise?: Promise<Record<string, any>>
   // the module that requested the evaluation, it finds cycles of async modules
   parent?: ModuleInstance
+  // a module with hoisted mocks checks its graph after the mocks register
+  linkChecked?: boolean
   // the `export *` source of each name, if the names of the module are not known before it runs
   starSources?: Map<string, any>
   ambiguousNames?: Set<string>

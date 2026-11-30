@@ -65,6 +65,8 @@ export interface LinkedModule {
   topLevelAwait: boolean
   // static imports in source order
   imports: [specifier: string, dependency: LinkedDependency][]
+  // the names that each import must export
+  requiredNames?: Record<string, string[]>
   // null if the export names cannot be known without evaluating the module
   exports: LinkedModuleExports | null
   // the module has side effects or reads global variables
