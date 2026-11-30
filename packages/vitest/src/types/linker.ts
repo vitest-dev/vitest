@@ -75,6 +75,8 @@ export interface LinkedModule {
   imports: [specifier: string, dependency: LinkedDependency][]
   // the import and export-from declarations in source order
   declarations: LinkedDeclaration[]
+  // the module has only import and export-from declarations, it is not compiled
+  reexportOnly?: boolean
   // like rolldown, a CommonJS import gets `module.exports` as the default export in an ES module package
   nodeMode?: boolean
   // the offset of the spaces after the export definitions, the module loader can put `yield;` there

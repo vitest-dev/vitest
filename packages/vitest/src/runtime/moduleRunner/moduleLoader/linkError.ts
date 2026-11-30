@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
-import { IMPORT } from './names'
+import { EXPORT_ALL, IMPORT } from './names'
 
 const { readFileSync } = fs
 
@@ -42,7 +42,9 @@ export function findImportLocation(
     return undefined
   }
   // the transform keeps one import call for each declaration, see `linkTransform`
-  const offset = new RegExp(`${IMPORT}\\(${declaration}[,)]`).exec(module.code)?.index
+  const offset = new RegExp(`(?:${IMPORT}|${EXPORT_ALL})\\(${declaration}[,)]`).exec(
+    module.code,
+  )?.index
   if (offset === undefined) {
     return undefined
   }

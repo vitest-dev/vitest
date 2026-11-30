@@ -106,8 +106,7 @@ test('the code that the loader runs', () => {
     console.log((0,__module_runner_import_0__.a), (0,__module_runner_import_0__.b))",
       "re-exports": "const __module_runner_import_0__ = __module_runner_import__(0);
     ;const __module_runner_import_1__ = __module_runner_import__(1);
-    ;const __module_runner_import_2__ = __module_runner_import__(2);
-    __module_runner_export_all__(__module_runner_import_2__);
+    ;__module_runner_export_all__(2);
 
 
     ",
@@ -199,6 +198,17 @@ test('the analysis lists imports and exports', () => {
       "topLevelAwait": false,
     }
   `)
+})
+
+test('a module with only import and export-from declarations is not compiled', () => {
+  expect(
+    analyze(
+      `import './a'\nimport { b } from './b'\nexport { b }\nexport * from './c'\nexport { d } from './d'`,
+    ).reexportOnly,
+  ).toBe(true)
+  expect(analyze(`export * from './a'\nexport const b = 1`).reexportOnly).toBeUndefined()
+  expect(analyze(`export * from './a'\nconsole.log(1)`).reexportOnly).toBeUndefined()
+  expect(analyze(`import { b } from './b'\nconst c = b\nexport { c }`).reexportOnly).toBeUndefined()
 })
 
 test('top-level await is found outside of functions only', () => {

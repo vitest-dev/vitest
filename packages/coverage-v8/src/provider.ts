@@ -284,6 +284,19 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           return true
         }
 
+        // `export *` of the module loader of `experimental.lazyImports`
+        if (type === 'statement' && node.type === 'ExpressionStatement') {
+          const expression =
+            node.expression.type === 'AwaitExpression' ? node.expression.argument : node.expression
+          if (
+            expression.type === 'CallExpression' &&
+            expression.callee.type === 'Identifier' &&
+            expression.callee.name === '__module_runner_export_all__'
+          ) {
+            return true
+          }
+        }
+
         // SSR transformed exports vite@>6.3.5
         if (
           type === 'statement' &&

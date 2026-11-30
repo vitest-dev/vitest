@@ -430,6 +430,104 @@ test('a re-export reads the spy and the mock of its source', async () => {
   `)
 })
 
+test('a name of export * reads the spy and the mock of its source', async () => {
+  const read = /* js */ `
+    import { writeFileSync } from 'node:fs'
+    import * as star from './src/star.js'
+    import * as nested from './src/nested.js'
+    import * as mixed from './src/mixed.js'
+
+    export function read(file) {
+      const values = [star, nested, mixed].map((namespace) => [
+        namespace.value(),
+        Object.keys(namespace).join(),
+        namespace.other,
+      ])
+      writeFileSync(import.meta.dirname + '/' + file, JSON.stringify(values))
+    }
+  `
+  const { stderr, testTree, fs } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/source.js': `export function value() { return 'real' }\nexport const other = 1`,
+    'src/star.js': `export * from './source.js'`,
+    'src/nested.js': `export * from './star.js'`,
+    'src/mixed.js': `export * from './source.js'\nexport const local = 1`,
+    'read.js': read,
+    'spy.test.js': /* js */ `
+      import { test, vi } from 'vitest'
+      import * as source from './src/source.js'
+      import { read } from './read.js'
+
+      test('spy', () => {
+        vi.spyOn(source, 'value').mockReturnValue('spy')
+        read('spy.json')
+      })
+    `,
+    'mock.test.js': /* js */ `
+      import { test, vi } from 'vitest'
+      import { read } from './read.js'
+
+      vi.mock('./src/source.js', () => ({ value: () => 'mock' }))
+
+      test('mock', () => {
+        read('mock.json')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "mock.test.js": {
+        "mock": "passed",
+      },
+      "spy.test.js": {
+        "spy": "passed",
+      },
+    }
+  `)
+  expect({
+    spy: JSON.parse(fs.readFile('spy.json')),
+    mock: JSON.parse(fs.readFile('mock.json')),
+  }).toMatchInlineSnapshot(`
+    {
+      "mock": [
+        [
+          "mock",
+          "value",
+          null,
+        ],
+        [
+          "mock",
+          "value",
+          null,
+        ],
+        [
+          "mock",
+          "local,value",
+          null,
+        ],
+      ],
+      "spy": [
+        [
+          "spy",
+          "other,value",
+          1,
+        ],
+        [
+          "spy",
+          "other,value",
+          1,
+        ],
+        [
+          "spy",
+          "local,other,value",
+          1,
+        ],
+      ],
+    }
+  `)
+})
+
 test('benchmark mode counts the reads of export getters and names the source of a re-export', async () => {
   const { stderr } = await runInlineTests(
     {

@@ -37,6 +37,8 @@ export interface LinkAnalysis {
   exportsEnd?: number
   // the module has no ES module syntax and reads a CommonJS variable
   commonjs?: boolean
+  // the module has only import and export-from declarations, the module loader does not compile it
+  reexportOnly?: boolean
 }
 
 interface LinkTransformResult {
@@ -220,16 +222,18 @@ export function linkTransform(
     const index = declarationIndexes.get(node)!
     declarations[index] = [addSpecifier(source), importedNames]
     const importId = `${IMPORT_VARIABLE_PREFIX}${index}__`
-    const line = waitForImports
-      ? `const ${importId} = await ${IMPORT}(${index}, true);\n`
-      : `const ${importId} = ${IMPORT}(${index});\n`
+    // the module loader links the names of `export *` itself
+    const call =
+      importedNames === null
+        ? `${waitForImports ? 'await ' : ''}${EXPORT_ALL}(${index}${waitForImports ? ', true' : ''});\n`
+        : `const ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${index}${waitForImports ? ', true' : ''});\n`
     // before the hoisted mocks, which can already be at the start of the file
     if (atStart) {
       s.remove(node.start, node.end)
-      s.appendLeft(fileStartIndex, line)
+      s.appendLeft(fileStartIndex, call)
       return importId
     }
-    s.update(node.start, node.end, line)
+    s.update(node.start, node.end, call)
     if (node.start === hoistIndex) {
       hoistIndex = node.end
     } else {
@@ -483,7 +487,6 @@ export function linkTransform(
         defineExport(getName(node.exported), `${importId}`, [node.source.value, null])
       } else {
         star.push(node.source.value)
-        s.appendLeft(node.end, `${EXPORT_ALL}(${importId});\n`)
       }
     }
   }
@@ -589,6 +592,16 @@ export function linkTransform(
     s.appendLeft(node.end, ' }')
   }
 
+  const reexportOnly =
+    !exportGetters.length &&
+    !mockCalls?.hoisted.length &&
+    program.body.every(
+      (node) =>
+        node.type === 'ImportDeclaration' ||
+        node.type === 'ExportAllDeclaration' ||
+        (node.type === 'ExportNamedDeclaration' && !node.declaration),
+    )
+
   let linkedExports: LinkedModuleExports | null = null
   if (knownExports) {
     linkedExports = { names, star }
@@ -649,6 +662,7 @@ export function linkTransform(
       readsGlobals,
       hoisted: !!mockCalls?.hoisted.length,
       ...(exportsEnd !== undefined ? { exportsEnd } : {}),
+      ...(reexportOnly ? { reexportOnly } : {}),
       ...(readsCommonJsVariables &&
       !imports.length &&
       !exports.length &&

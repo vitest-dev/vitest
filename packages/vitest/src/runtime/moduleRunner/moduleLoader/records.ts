@@ -290,6 +290,17 @@ export class ModuleRecords {
     return (record.names = names.sort())
   }
 
+  // the specifier of the first `export *` whose module exports the name, for a module with known names
+  findStarSource(record: ModuleRecord, name: string): string | undefined {
+    for (const specifier of record.module.exports?.star ?? []) {
+      const source = this.records.get(String(record.dependencies.get(specifier)))
+      if (source && includesSorted(this.getNames(source), name)) {
+        return specifier
+      }
+    }
+    return undefined
+  }
+
   // a name that an import of a module with known names cannot read
   findExportProblem(record: ModuleRecord, name: string): 'missing' | 'ambiguous' | undefined {
     if (includesSorted(this.getNames(record), name)) {

@@ -49,7 +49,8 @@ export interface LoaderContext {
   dynamicImport: (specifier: unknown) => Promise<unknown>
   // pairs of a name and its getter
   defineExports: (...definitions: (string | (() => unknown))[]) => void
-  exportAll: (source: unknown) => void
+  // the index of the `export *` declaration
+  exportAll: (index: number, wait?: boolean) => unknown
   meta: ModuleRunnerImportMeta
   // the namespace of the module, a CommonJS module gets the names of `module.exports`
   exports: Record<string, unknown>

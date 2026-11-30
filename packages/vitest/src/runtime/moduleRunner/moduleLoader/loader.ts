@@ -64,8 +64,8 @@ export class ModuleLoader {
   private externalImports = new Set<Promise<unknown>>()
   private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
-  // the module of each namespace, `export *` reports it in benchmark mode
-  private namespaceIds = new WeakMap<object, string>()
+  // the instance of each namespace, `export *` links to it and benchmark mode reports its module
+  private namespaceInstances = new WeakMap<object, ModuleInstance>()
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
   // a module that a mock replaces is in the static graph, the imports run in order before the module
@@ -333,7 +333,6 @@ export class ModuleLoader {
     }
     const node = this.options.evaluatedModules.ensureModule(id, record.module.url)
     const exports = createModuleNamespace()
-    this.namespaceIds.set(exports, id)
     if (isCurrentScope) {
       node.exports = exports
       node.evaluated = false
@@ -370,6 +369,7 @@ export class ModuleLoader {
         }
       }
     }
+    this.namespaceInstances.set(exports, instance)
     scope.set(id, instance)
     return instance
   }
@@ -409,9 +409,11 @@ export class ModuleLoader {
           throw instance.error
         }
         const descriptor = Reflect.getOwnPropertyDescriptor(instance.exports, name)
-        // a module in a cycle reads the binding while this module runs
         if (!descriptor || descriptor.get === get) {
-          return this.readBeforeRun(instance, name)
+          // a module in a cycle reads the binding while this module runs
+          return this.linkStarName(instance, name)
+            ? Reflect.get(instance.exports, name)
+            : this.readBeforeRun(instance, name)
         }
         return Reflect.get(instance.exports, name)
       }
@@ -516,10 +518,46 @@ export class ModuleLoader {
     )
   }
 
+  // like the link of ES modules, a name of `export *` reads the source module, once the line
+  // of its import ran
+  private linkStarName(instance: ModuleInstance, name: string): boolean {
+    const namespaces = instance.starNamespaces
+    const exports = instance.record.module.exports
+    if (!namespaces || !exports || exports.names.includes(name)) {
+      return false
+    }
+    const specifier = this.shared.findStarSource(instance.record, name)
+    const namespace = specifier === undefined ? undefined : namespaces.get(specifier)
+    if (!namespace) {
+      return false
+    }
+    Object.defineProperty(instance.exports, name, {
+      enumerable: true,
+      configurable: true,
+      get: this.trackExport(instance, name, () => namespace[name], namespace),
+    })
+    return true
+  }
+
+  // the names that the module did not define, the names of linked `export *` stay
   private removePlaceholders(instance: ModuleInstance): void {
-    for (const name of this.shared.getNames(instance.record)) {
+    const record = instance.record
+    const exports = record.module.exports
+    const namespaces = instance.starNamespaces
+    const names =
+      namespaces && exports && namespaces.size === exports.star.length
+        ? exports.names
+        : this.shared.getNames(record)
+    for (const name of names) {
       const getter = Reflect.getOwnPropertyDescriptor(instance.exports, name)?.get
-      if (getter && placeholders.has(getter)) {
+      if (!getter || !placeholders.has(getter)) {
+        continue
+      }
+      const specifier =
+        namespaces && exports && !exports.names.includes(name)
+          ? this.shared.findStarSource(record, name)
+          : undefined
+      if (specifier === undefined || !namespaces?.has(specifier)) {
         Reflect.deleteProperty(instance.exports, name)
       }
     }
@@ -816,6 +854,8 @@ export class ModuleLoader {
     try {
       if (instance.resume) {
         instance.resume()
+      } else if (this.hasNoCode(instance)) {
+        this.runDeclarations(instance)
       } else {
         instance.evaluator.runLinkedModule(
           this.createContext(instance),
@@ -877,6 +917,9 @@ export class ModuleLoader {
     if (instance.resume) {
       return instance.resume()
     }
+    if (this.hasNoCode(instance)) {
+      return this.runDeclarations(instance)
+    }
     return instance.evaluator.runLinkedModule(
       this.createContext(instance),
       this.getCode(instance),
@@ -890,6 +933,25 @@ export class ModuleLoader {
     instance.node.meta ??= toFetchResult(instance.record.module, source)
     // a debugger reads the source map from the code
     return this.options.inlineSourceMap?.() ? withInlineSourceMap(source).code : source.code
+  }
+
+  // a module with only import and export-from declarations is not compiled,
+  // with coverage it runs as code, so coverage reports it
+  private hasNoCode(instance: ModuleInstance): boolean {
+    return !!instance.record.module.reexportOnly && !this.options.compileReexports?.()
+  }
+
+  // what the code of a module with only import and export-from declarations does
+  private runDeclarations(instance: ModuleInstance): void {
+    const { declarations, imports } = instance.record.module
+    for (const [importIndex, names] of declarations) {
+      const [specifier, dependency] = imports[importIndex]
+      if (names === null) {
+        this.exportAllFrom(instance, specifier, dependency)
+      } else {
+        this.importStatic(instance, specifier, dependency)
+      }
+    }
   }
 
   // a lazy module that never runs is never read
@@ -963,7 +1025,10 @@ export class ModuleLoader {
       },
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
       exports,
-      exportAll: (source) => this.exportAll(instance, source),
+      exportAll: (index, wait) => {
+        const [specifier, dependency] = module.imports[module.declarations[index][0]]
+        return this.exportAllFrom(instance, specifier, dependency, wait)
+      },
       defineExports: (...definitions) => {
         for (let index = 0; index < definitions.length; index += 2) {
           const name = definitions[index]
@@ -1010,7 +1075,7 @@ export class ModuleLoader {
             ? dependency.externalize
             : from
     } else if (from) {
-      moduleId = this.namespaceIds.get(from)
+      moduleId = this.namespaceInstances.get(from)?.record.module.id
     }
     return tracker.track(
       instance.record.module.id,
@@ -1068,6 +1133,49 @@ export class ModuleLoader {
         ),
       })
     }
+  }
+
+  // the names of a lazy module link to the source when they are read, see `linkStarName`,
+  // otherwise the names of the source are copied after the line runs
+  private exportAllFrom(
+    instance: ModuleInstance,
+    specifier: string,
+    dependency: LinkedDependency,
+    wait = false,
+  ): unknown {
+    const link = (namespace: unknown) => {
+      const source =
+        typeof namespace === 'object' && namespace !== null
+          ? this.namespaceInstances.get(namespace)
+          : undefined
+      if (
+        source &&
+        instance.record.lazy &&
+        source.record.module.id === dependency &&
+        this.hasAllNames(source)
+      ) {
+        ;(instance.starNamespaces ??= new Map()).set(specifier, source.exports)
+      } else {
+        this.exportAll(instance, namespace)
+      }
+    }
+    const value = this.importStatic(instance, specifier, dependency, wait)
+    if (value instanceof Promise) {
+      return value.then(link)
+    }
+    link(value)
+  }
+
+  // the namespace has the names of the analysis: a lazy module before it runs, or a module
+  // whose imports were not mocked, its namespace can only lose names
+  private hasAllNames(instance: ModuleInstance): boolean {
+    if (instance.record.lazy && instance.status === 'linked') {
+      return true
+    }
+    return (
+      this.shared.hasKnownNames(instance.record) &&
+      Object.keys(instance.exports).length === this.shared.getNames(instance.record).length
+    )
   }
 
   // like `export *` of ES modules, a name that two sources give with different bindings is not exported

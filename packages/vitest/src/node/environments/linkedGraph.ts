@@ -211,6 +211,7 @@ export async function fetchLinkedModuleGraph(
       topLevelAwait: analysis.topLevelAwait,
       imports,
       declarations: analysis.declarations,
+      reexportOnly: analysis.reexportOnly,
       nodeMode: isNodeMode(result.file) || undefined,
       exportsEnd: analysis.exportsEnd,
       exports: analysis.exports,

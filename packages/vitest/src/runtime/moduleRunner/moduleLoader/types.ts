@@ -59,6 +59,8 @@ export interface ModuleInstance {
   resume?: () => void
   // the `export *` source of each name, if the names of the module are not known before it runs
   starSources?: Map<string, any>
+  // the namespace of each `export *` after its line ran, the names of a lazy module link to it when they are read
+  starNamespaces?: Map<string, Record<string, any>>
   ambiguousNames?: Set<string>
 }
 
@@ -108,4 +110,6 @@ export interface ModuleLoaderOptions {
   getResolvedId?: (id: string, importer?: string) => ResolveFunctionResult | null | undefined
   // counts the reads of export getters in benchmark mode
   getterTracker?: () => GetterTracker | undefined
+  // with coverage, the modules that only re-export run as code, so coverage reports them
+  compileReexports?: () => boolean
 }

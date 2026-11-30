@@ -58,6 +58,7 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
         },
         getResolvedId: options.transport.getResolvedId,
         getterTracker: () => state().getterTracker,
+        compileReexports: () => state().config.coverage.enabled,
       })
     }
     this.loader = mocker.loader
