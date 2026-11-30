@@ -8,7 +8,9 @@ import { ModuleLoader } from './moduleLoader/loader'
 import { ModuleRecords } from './moduleLoader/records'
 import { VitestModuleRunner } from './moduleRunner'
 
+// every runner of a linked environment imports the module loader from here, so it loads as one file
 export { LoaderEvaluator } from './moduleLoader/evaluator'
+export { ModuleLoader, ModuleRecords }
 
 export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
   evaluator: LoaderEvaluator

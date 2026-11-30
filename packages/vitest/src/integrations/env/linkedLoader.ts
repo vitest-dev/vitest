@@ -3,9 +3,11 @@ import type { WorkerRPC } from '../../types/worker'
 import { ModuleRunner } from 'vite/module-runner'
 import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
-import { LoaderEvaluator } from '../../runtime/moduleRunner/moduleLoader/evaluator'
-import { ModuleLoader } from '../../runtime/moduleRunner/moduleLoader/loader'
-import { ModuleRecords } from '../../runtime/moduleRunner/moduleLoader/records'
+import {
+  LoaderEvaluator,
+  ModuleLoader,
+  ModuleRecords,
+} from '../../runtime/moduleRunner/linkedModuleRunner'
 import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
 import { closeModuleGraph } from '../../runtime/moduleRunner/utils'
 

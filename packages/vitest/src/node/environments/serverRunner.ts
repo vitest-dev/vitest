@@ -72,12 +72,10 @@ export class ServerModuleRunner extends ModuleRunner {
   }
 
   private async createLoader(): Promise<ModuleLoader> {
-    const [{ ModuleLoader }, { ModuleRecords }, { createNodeImportMeta }, { LoaderEvaluator }] =
+    const [{ ModuleLoader, ModuleRecords, LoaderEvaluator }, { createNodeImportMeta }] =
       await Promise.all([
-        import('../../runtime/moduleRunner/moduleLoader/loader'),
-        import('../../runtime/moduleRunner/moduleLoader/records'),
+        import('../../runtime/moduleRunner/linkedModuleRunner'),
         import('../../runtime/moduleRunner/moduleRunner'),
-        import('../../runtime/moduleRunner/moduleLoader/evaluator'),
       ])
     const environment = this.environment
     const session = createLinkSession()
