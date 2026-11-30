@@ -33,6 +33,7 @@ import {
   isNativeModuleNamespace,
   patchModuleNamespaceCheck,
 } from './namespace'
+import { ModuleSelection } from './selection'
 import {
   isAsyncExternal,
   isAncestor,
@@ -55,7 +56,8 @@ type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
 
 /**
  * Loads the static import graph of a module in one request and evaluates it
- * synchronously, a module without side effects runs when its exports are read.
+ * synchronously. A module without side effects runs before its importer if the code
+ * uses its exports. A read of another module without side effects runs it at the read.
  */
 export class ModuleLoader {
   private shared: ModuleRecords
@@ -82,9 +84,40 @@ export class ModuleLoader {
   // a factory that runs before a module reads it throws at the read
   private factoryErrors = new WeakMap<MockedModule, unknown>()
 
+  private selection: ModuleSelection
+
   constructor(private options: ModuleLoaderOptions) {
     this.shared = options.records
+    this.selection = new ModuleSelection(this.shared)
     patchModuleNamespaceCheck()
+  }
+
+  private isLazy(record: ModuleRecord): boolean {
+    return record.lazy && !this.selection.selected.has(record)
+  }
+
+  private needsWalk(record: ModuleRecord, instance?: ModuleInstance): boolean {
+    if (!record.walk && !this.selection.walked.has(record)) {
+      return false
+    }
+    return !instance?.walked || this.isStale(instance)
+  }
+
+  // a module in the graph of this module was selected after its imports ran
+  private isStale(instance: ModuleInstance): boolean {
+    return (
+      !instance.walking &&
+      instance.walkVersion !== this.selection.version &&
+      this.selection.walked.has(instance.record)
+    )
+  }
+
+  // other code gets the namespace of the module, so it can read every export
+  private selectRoot(dependency: LinkedDependency): void {
+    const record = typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
+    if (record) {
+      this.selection.root(record)
+    }
   }
 
   // the modules that run for the first time get the evaluator of the runner
@@ -133,6 +166,7 @@ export class ModuleLoader {
       }
     }
     this.enter(resolved, importer ?? url)
+    this.selectRoot(resolved)
     return resolved
   }
 
@@ -181,6 +215,7 @@ export class ModuleLoader {
       }
     }
     this.markStaticMockImporters(added)
+    this.selection.enter(added)
   }
 
   // like the link step of ES modules, a module that cannot load and a missing
@@ -594,7 +629,7 @@ export class ModuleLoader {
 
     switch (instance.status) {
       case 'evaluated':
-        return instance.exports
+        return this.isStale(instance) ? this.walk(instance, importer, canWait) : instance.exports
       case 'failed':
         throw instance.error
       case 'evaluating':
@@ -607,7 +642,7 @@ export class ModuleLoader {
           : instance.exports
     }
 
-    const run = eager || !record.lazy
+    const run = eager || !this.isLazy(record)
     if (run && record.async) {
       if (canWait) {
         return this.evaluateAsync(instance, importer)
@@ -627,7 +662,7 @@ export class ModuleLoader {
     if (run) {
       return this.evaluate(instance, importer)
     }
-    if (record.walk && !instance.walked) {
+    if (this.needsWalk(record, instance)) {
       return this.walk(instance, importer, canWait)
     }
     if (canWait && instance.walkPromise && !isAncestor(instance, importer)) {
@@ -636,8 +671,8 @@ export class ModuleLoader {
     return instance.exports
   }
 
-  // a lazy module runs later, but the modules with side effects or top-level
-  // `await` in its graph run now, in the same order as without lazy modules
+  // a lazy module does not run with its importer, but the selected modules and the modules with
+  // side effects or top-level `await` in its graph run now, in the same order as without lazy modules
   private walk(
     instance: ModuleInstance,
     importer: ModuleInstance | undefined,
@@ -645,13 +680,14 @@ export class ModuleLoader {
   ): any {
     instance.walked = true
     instance.walking = true
+    instance.walkVersion = this.selection.version
     instance.parent = importer
     const imports = instance.record.module.imports.filter(([, dependency]) => {
       if (typeof dependency !== 'string') {
         return true
       }
       const record = this.shared.records.get(dependency)
-      return !!record && (!record.lazy || record.walk)
+      return !!record && (!this.isLazy(record) || this.needsWalk(record))
     })
     const done = () => {
       instance.walking = false
@@ -805,8 +841,8 @@ export class ModuleLoader {
     const record = this.shared.records.get(dependency)
     return (
       !!record &&
-      (!record.lazy ||
-        record.walk ||
+      (!this.isLazy(record) ||
+        this.needsWalk(record) ||
         this.mocked.has(record) ||
         !!this.findMock(dependency, specifier))
     )
@@ -976,6 +1012,7 @@ export class ModuleLoader {
   }
 
   private finish(instance: ModuleInstance): void {
+    instance.walkVersion = this.selection.version
     instance.status = 'evaluated'
     instance.parent = undefined
     instance.node.evaluated = true
@@ -1505,7 +1542,8 @@ export class ModuleLoader {
     const original =
       typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
     if (
-      original?.lazy &&
+      original &&
+      this.isLazy(original) &&
       !original.async &&
       !this.mocked.has(original) &&
       this.shared.hasKnownNames(original)
@@ -1802,6 +1840,7 @@ export class ModuleLoader {
     const dependency = this.shared.getRequired(importer, rawId, method)
     if (dependency !== undefined) {
       this.enter(dependency, importer)
+      this.selectRoot(dependency)
     }
     return dependency
   }

@@ -23,6 +23,7 @@ import type {
 import type { VitestResolver } from '../resolver'
 import type { ResolvedConfig } from '../types/config'
 import type { ExternalAnalysisStore } from './externalAnalysis'
+import type { LinkTransformOptions } from './linkTransform'
 import { hash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -35,6 +36,7 @@ import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
 import { linkTransform } from './linkTransform'
+import { getLinkTransformOptions } from './moduleSideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 
@@ -504,7 +506,10 @@ export class ModuleTransformService {
 
     if ('code' in moduleRunnerModule && isLinkedDevEnvironment(environment)) {
       try {
-        linkModule(moduleGraphModule, moduleRunnerModule, environment.config.root)
+        linkModule(moduleGraphModule, moduleRunnerModule, {
+          root: environment.config.root,
+          ...getLinkTransformOptions(this.config),
+        })
       } catch (error) {
         handleRollupError(error)
       }
@@ -649,13 +654,13 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
 function linkModule(
   node: EnvironmentModuleNode,
   fetchResult: { code: string },
-  root: string,
+  options: LinkTransformOptions,
 ): void {
   const transformResult = node.transformResult
   if (!transformResult) {
     fetchResult.code = linkTransform(fetchResult.code, null, node.url, {
+      ...options,
       file: node.file,
-      root,
     }).code
     return
   }
@@ -663,8 +668,8 @@ function linkModule(
     return
   }
   const linked = linkTransform(transformResult.code, transformResult.map, node.url, {
+    ...options,
     file: node.file,
-    root,
   })
   transformResult.code = linked.code
   transformResult.map = linked.map

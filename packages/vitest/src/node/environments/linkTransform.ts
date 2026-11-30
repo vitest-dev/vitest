@@ -1,6 +1,6 @@
 import type { StaticMockCall } from '@vitest/mocker/node'
 import type { ESTree, TransformResult } from 'vite'
-import type { LinkedModuleExports } from '../../types/linker'
+import type { LinkedModuleExports, LinkedModuleUses } from '../../types/linker'
 import type { TestCall, TestCallBindings } from '../testCalls'
 import remapping from '@jridgewell/remapping'
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping'
@@ -18,6 +18,13 @@ import {
   IMPORT_VARIABLE_PREFIX,
 } from '../../runtime/moduleRunner/moduleLoader/names'
 import { getTestCall } from '../testCalls'
+import {
+  isErrorConstructor,
+  isKnownGlobal,
+  isKnownGlobalProperty,
+  isKnownObjectPrototypeProperty,
+  isPureGlobalMethod,
+} from './knownGlobals'
 
 export interface LinkAnalysis {
   topLevelAwait: boolean
@@ -28,9 +35,6 @@ export interface LinkAnalysis {
   requiredNames?: Record<string, string[]>
   exports: LinkedModuleExports | null
   sideEffects: boolean
-  // a lazy module runs later, so it must not read global variables that tests
-  // can replace, like `Date` or `process`, while the module runs
-  readsGlobals: boolean
   // `vi.mock` or `vi.hoisted` run first, then the module waits for each of its imports
   hoisted: boolean
   // the offset of the spaces after the export definitions, see `YIELD_SLOT`
@@ -39,6 +43,16 @@ export interface LinkAnalysis {
   commonjs?: boolean
   // the module has only import and export-from declarations, the module loader does not compile it
   reexportOnly?: boolean
+  uses?: LinkedModuleUses
+}
+
+export interface LinkTransformOptions {
+  file?: string | null
+  root?: string
+  // a read of a property is a side effect, it can call a getter or throw
+  propertyReadSideEffects?: boolean
+  // a read of a global that is not known is a side effect, it can throw
+  unknownGlobalSideEffects?: boolean
 }
 
 interface LinkTransformResult {
@@ -59,8 +73,6 @@ const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
 // as long as `yield;`
 const YIELD_SLOT = '      '
 const PURE_ANNOTATION_RE = /\/\*\s*[#@]__PURE__\s*\*\/\s*$/
-const PURE_CALLS = new Set(['Symbol', 'Symbol.for', 'Object.freeze', 'Object.create'])
-const PURE_CONSTRUCTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 'RegExp'])
 
 // the same value in every module
 const MODULE_VARIABLES = ['__filename', '__dirname']
@@ -98,54 +110,6 @@ function MOCK_API_NOT_FOUND_CHECK(names: string[]): string {
   )
 }
 
-const INTRINSICS = new Set([
-  'undefined',
-  'NaN',
-  'Infinity',
-  'Object',
-  'Function',
-  'Array',
-  'Number',
-  'String',
-  'Boolean',
-  'Symbol',
-  'BigInt',
-  'Math',
-  'JSON',
-  'Reflect',
-  'Proxy',
-  'Promise',
-  'Map',
-  'Set',
-  'WeakMap',
-  'WeakSet',
-  'WeakRef',
-  'Error',
-  'TypeError',
-  'RangeError',
-  'SyntaxError',
-  'ReferenceError',
-  'AggregateError',
-  'RegExp',
-  'ArrayBuffer',
-  'DataView',
-  'Int8Array',
-  'Uint8Array',
-  'Uint8ClampedArray',
-  'Int16Array',
-  'Uint16Array',
-  'Int32Array',
-  'Uint32Array',
-  'Float32Array',
-  'Float64Array',
-  'BigInt64Array',
-  'BigUint64Array',
-  'parseInt',
-  'parseFloat',
-  'isNaN',
-  'isFinite',
-])
-
 /**
  * Transforms an ES module into the format of the module runner, like Vite's
  * `ssrTransform`, and analyzes it for the module loader with the same parse.
@@ -154,7 +118,7 @@ export function linkTransform(
   code: string,
   inMap: TransformResult['map'],
   url: string,
-  options: { file?: string | null; root?: string } = {},
+  options: LinkTransformOptions = {},
 ): LinkTransformResult {
   const parsed = parseSync(url, code, { lang: 'js', sourceType: 'module', preserveParens: false })
   const errors = parsed.errors.filter((error) => error.severity === 'Error')
@@ -176,6 +140,8 @@ export function linkTransform(
   // the import that a re-exported name comes from, `null` for the namespace of the import
   const from: Record<string, [specifier: string, name: string | null]> = Object.create(null)
   const importOrigins = new Map<string, [specifier: string, name: string | null]>()
+  // the local binding of each export that the module declares
+  const exportLocals = new Map<string, string>()
   const namesBySpecifier: Record<string, string[] | null> = Object.create(null)
   const requiredNames: Record<string, string[]> = Object.create(null)
   let uid = 0
@@ -199,7 +165,6 @@ export function linkTransform(
   }
   let sideEffects = false
   let topLevelAwait = false
-  let readsGlobals = false
   let knownExports = true
   let anonymousDefault = false
   const importBindings = new Map<string, string>()
@@ -259,6 +224,7 @@ export function linkTransform(
     } else {
       // like in ES modules, a read before the declaration throws
       exportGetters.push([name, local])
+      exportLocals.set(name, local === EXPORT_DEFAULT ? 'default' : local)
     }
   }
 
@@ -270,10 +236,37 @@ export function linkTransform(
   > = []
   const reExportImportIds = new Map<Node, string>()
 
+  // the bindings that each top-level statement reads when the module runs (`eager`)
+  // and in the code that runs later, like the body of a function (`deferred`)
+  const statementUses: StatementUses[] = []
   for (const node of program.body) {
     collectDeclaredNames(node, declared)
-    if (!sideEffects && !isPureModuleStatement(node, code)) {
+  }
+  const purity: PurityContext = {
+    code,
+    declared: new Set(declared),
+    propertyReadSideEffects: options.propertyReadSideEffects ?? true,
+    unknownGlobalSideEffects: options.unknownGlobalSideEffects ?? true,
+  }
+  for (const node of program.body) {
+    const pure = isPureModuleStatement(node, purity)
+    if (!pure) {
       sideEffects = true
+    }
+    if (node.type !== 'ImportDeclaration') {
+      const declares = new Set<string>()
+      collectDeclaredNames(node, declares)
+      if (node.type === 'ExportDefaultDeclaration' && !declares.size) {
+        declares.add('default')
+      }
+      statementUses.push({
+        start: node.start,
+        end: node.end,
+        pure,
+        declares: [...declares],
+        eager: new Set(),
+        deferred: new Set(),
+      })
     }
     if (node.type === 'ImportDeclaration') {
       imports.push(node)
@@ -356,6 +349,39 @@ export function linkTransform(
         idToImportMap.set(spec.local.name, importId)
       }
     }
+  }
+
+  function recordUse(id: ESTree.IdentifierReference, parent: Node, parents: Parents): void {
+    const statement = findStatement(statementUses, id.start)
+    if (!statement) {
+      return
+    }
+    let use: string
+    if (idToImportMap.has(id.name)) {
+      const origin = importOrigins.get(id.name)
+      const index = origin && specifierIndexes.get(origin[0])
+      if (!origin || index === undefined) {
+        return
+      }
+      if (origin[1] !== null) {
+        use = `${index}:${origin[1]}`
+      } else if (
+        parent.type === 'MemberExpression' &&
+        parent.object === id &&
+        !parent.computed &&
+        parent.property.type === 'Identifier'
+      ) {
+        // a static member of a namespace reads one name
+        use = `${index}:${parent.property.name}`
+      } else {
+        use = `${index}*`
+      }
+    } else if (declared.has(id.name) && !MODULE_VARIABLES.includes(id.name)) {
+      use = id.name
+    } else {
+      return
+    }
+    ;(isTopLevelEvaluation(parents) ? statement.eager : statement.deferred).add(use)
   }
 
   const processed = new Set<Node>()
@@ -515,6 +541,7 @@ export function linkTransform(
       }
     },
     onIdentifier(id, parent, parents) {
+      recordUse(id, parent, parents)
       const binding = idToImportMap.get(id.name)
       if (!binding) {
         if (commonJsVariables.has(id.name)) {
@@ -523,9 +550,6 @@ export function linkTransform(
         if (!declared.has(id.name)) {
           if (id.name === 'module' || id.name === 'exports') {
             knownExports = false
-          }
-          if (!readsGlobals && !INTRINSICS.has(id.name) && isTopLevelEvaluation(parents)) {
-            readsGlobals = true
           }
         }
         return
@@ -657,10 +681,10 @@ export function linkTransform(
       ...(Object.keys(requiredNames).length ? { requiredNames } : {}),
       exports: linkedExports,
       sideEffects,
-      readsGlobals,
       hoisted: !!mockCalls?.hoisted.length,
       ...(exportsEnd !== undefined ? { exportsEnd } : {}),
       ...(reexportOnly ? { reexportOnly } : {}),
+      uses: getModuleUses(statementUses, exportLocals),
       ...(readsCommonJsVariables &&
       !imports.length &&
       !exports.length &&
@@ -866,6 +890,101 @@ function collectDeclaredNames(node: TopLevelStatement, declared: Set<string>): v
       extractNames(declarator.id).forEach((name) => declared.add(name))
     }
   }
+}
+
+interface StatementUses {
+  start: number
+  end: number
+  pure: boolean
+  declares: string[]
+  eager: Set<string>
+  deferred: Set<string>
+}
+
+// the statements are in source order
+function findStatement(statements: StatementUses[], offset: number): StatementUses | undefined {
+  let low = 0
+  let high = statements.length - 1
+  while (low <= high) {
+    const middle = (low + high) >>> 1
+    const statement = statements[middle]
+    if (offset < statement.start) {
+      high = middle - 1
+    } else if (offset >= statement.end) {
+      low = middle + 1
+    } else {
+      return statement
+    }
+  }
+}
+
+// a declaration without side effects reads the bindings of its functions only if
+// other code uses the declared binding, every other read happens when the module runs
+function getModuleUses(
+  statements: StatementUses[],
+  exportLocals: Map<string, string>,
+): LinkedModuleUses {
+  const always: string[] = []
+  const bindings = new Map<string, Set<string>>()
+  for (const statement of statements) {
+    always.push(...statement.eager)
+    if (!statement.pure || !statement.declares.length) {
+      always.push(...statement.deferred)
+      continue
+    }
+    for (const name of statement.declares) {
+      let uses = bindings.get(name)
+      if (!uses) {
+        uses = new Set()
+        bindings.set(name, uses)
+      }
+      for (const use of statement.deferred) {
+        uses.add(use)
+      }
+    }
+  }
+  // the module loader needs only the imports, a read of a local binding leads to them
+  // a binding of the first walk is read when the module runs, the next walks do not visit it again
+  const visits = new Map<string, number>()
+  let walk = 0
+  const findImports = (starts: Iterable<string>, skip?: Set<string>): Set<string> => {
+    const imports = new Set<string>()
+    const stack = [...starts]
+    while (stack.length) {
+      const use = stack.pop()!
+      if (isImportUse(use)) {
+        if (!skip?.has(use)) {
+          imports.add(use)
+        }
+        continue
+      }
+      const visit = visits.get(use)
+      if (visit !== 0 && visit !== walk) {
+        visits.set(use, walk)
+        const next = bindings.get(use)
+        if (next) {
+          stack.push(...next)
+        }
+      }
+    }
+    return imports
+  }
+  const alwaysImports = findImports(always)
+  const uses: LinkedModuleUses = { always: [...alwaysImports] }
+  for (const [name, local] of exportLocals) {
+    walk++
+    const imports = findImports([local], alwaysImports)
+    if (imports.size) {
+      ;(uses.exports ??= Object.create(null) as Record<string, string[]>)[name] = [...imports]
+    }
+  }
+  return uses
+}
+
+// `2:name` or `2*`, a local binding does not start with a digit
+function isImportUse(use: string): boolean {
+  const code = use.charCodeAt(0)
+  return code >= 48 && code <= 57
 }
 
 // instance fields and functions do not run when the module runs
@@ -1177,26 +1296,34 @@ function isRefIdentifier(
   return id.type === 'Identifier' && id.name !== 'arguments'
 }
 
-function isPureModuleStatement(node: TopLevelStatement, code: string): boolean {
+interface PurityContext {
+  code: string
+  // the top-level bindings and the imports of the module
+  declared: Set<string>
+  propertyReadSideEffects: boolean
+  unknownGlobalSideEffects: boolean
+}
+
+function isPureModuleStatement(node: TopLevelStatement, context: PurityContext): boolean {
   switch (node.type) {
     case 'ImportDeclaration':
     case 'ExportAllDeclaration':
       return true
     case 'ExportNamedDeclaration':
-      return !node.declaration || isPure(node.declaration, code)
+      return !node.declaration || isPure(node.declaration, context)
     case 'ExportDefaultDeclaration':
-      return node.declaration.type === 'FunctionDeclaration' || isPure(node.declaration, code)
+      return node.declaration.type === 'FunctionDeclaration' || isPure(node.declaration, context)
     default:
-      return isPure(node, code)
+      return isPure(node, context)
   }
 }
 
-function isPureKey(key: Node, code: string): boolean {
-  return key.type === 'PrivateIdentifier' || isPure(key, code)
+function isPureKey(key: Node, context: PurityContext): boolean {
+  return key.type === 'PrivateIdentifier' || isPure(key, context)
 }
 
-function isPureClass(node: ESTree.Class, code: string): boolean {
-  if (node.decorators.length || (node.superClass && !isPure(node.superClass, code))) {
+function isPureClass(node: ESTree.Class, context: PurityContext): boolean {
+  if (node.decorators.length || (node.superClass && !isPure(node.superClass, context))) {
     return false
   }
   return node.body.body.every((element) => {
@@ -1206,28 +1333,27 @@ function isPureClass(node: ESTree.Class, code: string): boolean {
     if (element.type === 'TSIndexSignature') {
       return true
     }
-    if (element.decorators.length || (element.computed && !isPureKey(element.key, code))) {
+    if (element.decorators.length || (element.computed && !isPureKey(element.key, context))) {
       return false
     }
     if (
       (element.type === 'PropertyDefinition' || element.type === 'AccessorProperty') &&
       element.static
     ) {
-      return isPure(element.value, code)
+      return isPure(element.value, context)
     }
     return true
   })
 }
 
-// statements and expressions without side effects when the module runs
-function isPure(node: Node | null | undefined, code: string): boolean {
+// statements and expressions without side effects when the module runs, with the rules of rolldown
+function isPure(node: Node | null | undefined, context: PurityContext): boolean {
   if (!node) {
     return true
   }
   switch (node.type) {
     case 'EmptyStatement':
     case 'FunctionDeclaration':
-    case 'Identifier':
     case 'Literal':
     case 'PrivateIdentifier':
     case 'ThisExpression':
@@ -1236,6 +1362,13 @@ function isPure(node: Node | null | undefined, code: string): boolean {
     case 'FunctionExpression':
     case 'ArrowFunctionExpression':
       return true
+    case 'Identifier':
+      // a read of a global that does not exist throws
+      return (
+        context.declared.has(node.name) ||
+        !context.unknownGlobalSideEffects ||
+        isKnownGlobal(node.name)
+      )
     case 'ExpressionStatement':
       return node.directive != null
     case 'VariableDeclaration':
@@ -1243,72 +1376,247 @@ function isPure(node: Node | null | undefined, code: string): boolean {
         node.kind !== 'using' &&
         node.kind !== 'await using' &&
         node.declarations.every(
-          (declarator) => declarator.id.type === 'Identifier' && isPure(declarator.init, code),
+          (declarator) => declarator.id.type === 'Identifier' && isPure(declarator.init, context),
         )
       )
     case 'ClassDeclaration':
     case 'ClassExpression':
-      return isPureClass(node, code)
+      return isPureClass(node, context)
     case 'TemplateLiteral':
-      return node.expressions.every((expression) => isPure(expression, code))
+      return node.expressions.every((expression) => isPure(expression, context))
     case 'ArrayExpression':
       return node.elements.every(
-        (element) => element == null || (element.type !== 'SpreadElement' && isPure(element, code)),
+        (element) =>
+          element == null || (element.type !== 'SpreadElement' && isPure(element, context)),
       )
     case 'ObjectExpression':
       return node.properties.every(
         (property) =>
           property.type === 'Property' &&
-          (!property.computed || isPureKey(property.key, code)) &&
-          isPure(property.value, code),
+          (!property.computed || isPureKey(property.key, context)) &&
+          isPure(property.value, context),
       )
     case 'UnaryExpression':
-      return node.operator !== 'delete' && isPure(node.argument, code)
+      if (node.operator === 'delete') {
+        return false
+      }
+      // `typeof` does not throw for a global that does not exist
+      return (
+        (node.operator === 'typeof' && node.argument.type === 'Identifier') ||
+        isPure(node.argument, context)
+      )
     case 'BinaryExpression':
+      // `in` and `instanceof` throw for some right operands, and can call their methods
+      return (
+        node.operator !== 'in' &&
+        node.operator !== 'instanceof' &&
+        isPure(node.left, context) &&
+        isPure(node.right, context)
+      )
     case 'LogicalExpression':
-      return isPure(node.left, code) && isPure(node.right, code)
+      return isPure(node.left, context) && isPure(node.right, context)
     case 'ConditionalExpression':
       return (
-        isPure(node.test, code) && isPure(node.consequent, code) && isPure(node.alternate, code)
+        isPure(node.test, context) &&
+        isPure(node.consequent, context) &&
+        isPure(node.alternate, context)
       )
     case 'SequenceExpression':
-      return node.expressions.every((expression) => isPure(expression, code))
+      return node.expressions.every((expression) => isPure(expression, context))
     case 'MemberExpression':
-      return isPure(node.object, code) && (!node.computed || isPure(node.property, code))
+      return isPureMember(node, context)
     case 'ChainExpression':
-      return isPure(node.expression, code)
+      return isPure(node.expression, context)
     case 'CallExpression':
     case 'NewExpression': {
-      const pureCallee =
-        PURE_ANNOTATION_RE.test(code.slice(Math.max(0, node.start - 64), node.start)) ||
-        (node.type === 'CallExpression'
-          ? PURE_CALLS.has(getCalleeName(node.callee))
-          : PURE_CONSTRUCTORS.has(getCalleeName(node.callee)))
-      return (
-        pureCallee &&
-        node.arguments.every(
-          (argument) => argument.type !== 'SpreadElement' && isPure(argument, code),
+      if (
+        !node.arguments.every(
+          (argument) => argument.type !== 'SpreadElement' && isPure(argument, context),
         )
-      )
+      ) {
+        return false
+      }
+      if (PURE_ANNOTATION_RE.test(context.code.slice(Math.max(0, node.start - 64), node.start))) {
+        return true
+      }
+      return node.type === 'CallExpression'
+        ? isPureGlobalCall(node, context)
+        : isPureGlobalConstructor(node, context)
     }
     default:
       return false
   }
 }
 
-function getCalleeName(callee: Node): string {
+// a property can have a getter, and a read from `null` or `undefined` throws
+function isPureMember(node: ESTree.MemberExpression, context: PurityContext): boolean {
+  if (node.computed && !isPure(node.property, context)) {
+    return false
+  }
+  const object = node.object
+  // the module loader creates `import.meta`
+  if (object.type === 'MetaProperty') {
+    return true
+  }
+  if (!context.propertyReadSideEffects) {
+    return isPure(object, context)
+  }
+  if (node.computed || node.property.type !== 'Identifier') {
+    return false
+  }
+  const property = node.property.name
+  if (object.type === 'Identifier') {
+    return !context.declared.has(object.name) && isKnownGlobalProperty(object.name, property)
+  }
+  // `Object.prototype.hasOwnProperty`
+  return (
+    object.type === 'MemberExpression' &&
+    !object.computed &&
+    object.object.type === 'Identifier' &&
+    object.object.name === 'Object' &&
+    !context.declared.has('Object') &&
+    object.property.type === 'Identifier' &&
+    object.property.name === 'prototype' &&
+    isKnownObjectPrototypeProperty(property)
+  )
+}
+
+const PURE_GLOBAL_FUNCTIONS = new Set([
+  'Boolean',
+  'Date',
+  'Object',
+  'String',
+  'escape',
+  'isFinite',
+  'isNaN',
+  'parseFloat',
+  'parseInt',
+])
+const COLLECTIONS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet'])
+const TYPED_ARRAYS = new Set([
+  'Int8Array',
+  'Uint8Array',
+  'Uint8ClampedArray',
+  'Int16Array',
+  'Uint16Array',
+  'Int32Array',
+  'Uint32Array',
+  'Float32Array',
+  'Float64Array',
+  'BigInt64Array',
+  'BigUint64Array',
+])
+
+// the callee is the global: the module does not declare the name
+function isPureGlobalCall(node: ESTree.CallExpression, context: PurityContext): boolean {
+  const callee = node.callee
+  const args = node.arguments
   if (callee.type === 'Identifier') {
-    return callee.name
+    const name = callee.name
+    if (context.declared.has(name)) {
+      return false
+    }
+    if (name === 'Symbol' || name === 'Number' || isErrorConstructor(name)) {
+      return isNotSymbol(args[0])
+    }
+    if (name === 'RegExp') {
+      return isValidRegExp(args)
+    }
+    return PURE_GLOBAL_FUNCTIONS.has(name) && !args.some(isBigInt)
   }
   if (
-    callee.type === 'MemberExpression' &&
-    !callee.computed &&
-    callee.object.type === 'Identifier' &&
-    callee.property.type === 'Identifier'
+    callee.type !== 'MemberExpression' ||
+    callee.computed ||
+    callee.object.type !== 'Identifier' ||
+    callee.property.type !== 'Identifier' ||
+    context.declared.has(callee.object.name)
   ) {
-    return `${callee.object.name}.${callee.property.name}`
+    return false
   }
-  return ''
+  const global = callee.object.name
+  const method = callee.property.name
+  if (global === 'Object' && method === 'freeze') {
+    // no other code has the new object
+    return (
+      args.length === 1 &&
+      (args[0].type === 'ObjectExpression' || args[0].type === 'ArrayExpression')
+    )
+  }
+  if (global === 'Object' && method === 'create') {
+    return args.length === 1 && (isNullish(args[0]) || args[0].type === 'ObjectExpression')
+  }
+  if (global === 'Symbol' && method === 'for') {
+    return isNotSymbol(args[0])
+  }
+  return isPureGlobalMethod(global, method)
+}
+
+function isPureGlobalConstructor(node: ESTree.NewExpression, context: PurityContext): boolean {
+  const callee = node.callee
+  if (callee.type !== 'Identifier' || context.declared.has(callee.name)) {
+    return false
+  }
+  const name = callee.name
+  const [first, second] = node.arguments
+  if (COLLECTIONS.has(name)) {
+    // the constructor iterates any other argument
+    if (!first || isNullish(first)) {
+      return true
+    }
+    return (
+      first.type === 'ArrayExpression' &&
+      (name === 'Set' ||
+        name === 'WeakSet' ||
+        first.elements.every((element) => element?.type === 'ArrayExpression'))
+    )
+  }
+  if (isErrorConstructor(name)) {
+    return isNotSymbol(first) && (!second || second.type === 'ObjectExpression')
+  }
+  if (name === 'RegExp') {
+    return isValidRegExp(node.arguments)
+  }
+  if (name === 'String' || name === 'Number') {
+    return isNotSymbol(first)
+  }
+  if (name === 'Date' || TYPED_ARRAYS.has(name)) {
+    return !first || (first.type === 'Literal' && !isBigInt(first))
+  }
+  return name === 'Object' || name === 'Boolean'
+}
+
+// the conversion of a Symbol to a string or a number throws
+function isNotSymbol(node: Node | undefined): boolean {
+  return !node || node.type === 'Literal' || node.type === 'TemplateLiteral'
+}
+
+function isBigInt(node: Node): boolean {
+  return node.type === 'Literal' && 'bigint' in node
+}
+
+function isNullish(node: Node): boolean {
+  return (
+    (node.type === 'Literal' && node.value === null && !('regex' in node) && !isBigInt(node)) ||
+    (node.type === 'Identifier' && node.name === 'undefined')
+  )
+}
+
+// a pattern or flags that are not valid throw
+function isValidRegExp(args: Node[]): boolean {
+  const values: string[] = []
+  for (const arg of args.slice(0, 2)) {
+    if (arg.type !== 'Literal' || typeof arg.value !== 'string') {
+      return false
+    }
+    values.push(arg.value)
+  }
+  try {
+    // oxlint-disable-next-line no-new
+    new RegExp(values[0], values[1])
+    return true
+  } catch {
+    return false
+  }
 }
 
 declare module 'vite' {

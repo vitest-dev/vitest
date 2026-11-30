@@ -13,7 +13,8 @@ import { basename, dirname, join } from 'pathe'
 import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
-import { appendSourceMap, splitSourceMap } from '../../utils/moduleSourceMap'
+import { appendCacheMeta, appendSourceMap, splitCachedModule } from '../../utils/moduleSourceMap'
+import { getLinkTransformOptions } from '../environments/moduleSideEffects'
 import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
@@ -21,13 +22,10 @@ import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 const debugFs = createDebugger('vitest:cache:fs')
 const debugMemory = createDebugger('vitest:cache:memory')
 
-const cacheComment = '\n//# vitestCache='
-const cacheCommentLength = cacheComment.length
-
 const METADATA_FILE = '_metadata.json'
 const LINK_EXTERNALS_FILE = '_link-externals.json'
 // changes when the stored analysis of the module loader changes
-const LINK_ANALYSIS_VERSION = 20
+const LINK_ANALYSIS_VERSION = 23
 
 interface CacheManifest extends ManifestContent {
   name: string
@@ -158,11 +156,10 @@ export class FileSystemModuleCache {
         readFile(cachedFilePath, 'utf-8')
           .then(
             (content) => {
-              const { code, sourceMap } = splitSourceMap(content)
-              const matchIndex = code.lastIndexOf(cacheComment)
-              if (matchIndex === -1) {
+              const { code, sourceMap, meta } = splitCachedModule(content)
+              if (meta === undefined) {
                 debugFs?.(
-                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a ${cacheComment} comment, transforming by vite instead`,
+                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a "vitestCache" comment, transforming by vite instead`,
                 )
                 return
               }
@@ -170,7 +167,7 @@ export class FileSystemModuleCache {
               return {
                 code,
                 sourceMap,
-                meta: this.fromBase64(code.slice(matchIndex + cacheCommentLength)),
+                meta: this.fromBase64(meta),
               }
             },
             (error) => {
@@ -251,7 +248,7 @@ export class FileSystemModuleCache {
         atomicWriteFile(
           cachedFilePath,
           appendSourceMap(
-            `${fetchResult.code}${cacheComment}${this.toBase64(result)}`,
+            appendCacheMeta(fetchResult.code, this.toBase64(result)),
             fetchResult.sourceMap,
           ),
         ),
@@ -475,7 +472,9 @@ export class FileSystemModuleCache {
           resolve: config.resolve,
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
           // Vitest transforms these modules itself for the module loader
-          lazyImports: isLinkedDevEnvironment(environment) ? LINK_ANALYSIS_VERSION : false,
+          lazyImports: isLinkedDevEnvironment(environment)
+            ? [LINK_ANALYSIS_VERSION, getLinkTransformOptions(vitestConfig)]
+            : false,
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it
           plugins: config.plugins.filter((p) => !this.ignoresFsModuleCache(p)).map((p) => p.name),

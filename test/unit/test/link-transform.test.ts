@@ -175,7 +175,6 @@ test('the analysis lists imports and exports', () => {
         "./b",
         "./c",
       ],
-      "readsGlobals": false,
       "requiredNames": {
         "./a": [
           "a",
@@ -186,8 +185,35 @@ test('the analysis lists imports and exports', () => {
       },
       "sideEffects": false,
       "topLevelAwait": false,
+      "uses": {
+        "always": [
+          "0:a",
+        ],
+      },
     }
   `)
+})
+
+test('the analysis lists the imports that the module and each export read', () => {
+  const code = [
+    `import { a } from './a'`,
+    `import { b } from './b'`,
+    `import * as c from './c'`,
+    `import * as d from './d'`,
+    `function helper() { return b }`,
+    `export const first = a`,
+    `export function second() { return helper() }`,
+    `export function third() { return [a, c.value] }`,
+    `export function fourth() { return Object.keys(d) }`,
+    `export function fifth() { return 1 }`,
+    `function unused() { return d }`,
+  ].join('\n')
+  expect(analyze(code).uses).toEqual({
+    always: ['0:a'],
+    exports: { second: ['1:b'], third: ['2:value'], fourth: ['3*'] },
+  })
+  // a statement with side effects reads everything when the module runs
+  expect(analyze(`import { a } from './a'\nregister(() => a)`).uses).toEqual({ always: ['0:a'] })
 })
 
 test('a module with only import and export-from declarations is not compiled', () => {
@@ -221,17 +247,67 @@ test('side effects', () => {
   expect(analyze(`class C { static { run() } }`).sideEffects).toBe(true)
 })
 
-test('global reads at the top level', () => {
-  expect(analyze(`export const now = Date.now`).readsGlobals).toBe(true)
-  expect(analyze(`export const isBrowser = typeof window !== 'undefined'`).readsGlobals).toBe(true)
-  // like in ES modules, the top-level `this` is `undefined`
-  expect(analyze(`export const self = this`).readsGlobals).toBe(false)
-  expect(analyze(`export function now() { return Date.now() }`).readsGlobals).toBe(false)
-  expect(analyze(`export class C { now = Date.now() }`).readsGlobals).toBe(false)
+function hasSideEffects(
+  code: string,
+  options?: { propertyReadSideEffects?: boolean; unknownGlobalSideEffects?: boolean },
+) {
+  return linkTransform(code, null, '/src/m.ts', options).analysis.sideEffects
+}
+
+test('a call of a global has no side effects only with safe arguments', () => {
+  expect(hasSideEffects(`export const a = Symbol('a')`)).toBe(false)
+  expect(hasSideEffects(`export const a = Math.max(1, 2)`)).toBe(false)
+  expect(hasSideEffects(`export const a = Date.now()`)).toBe(false)
+  expect(hasSideEffects(`export const a = new Error('message')`)).toBe(false)
+  // the module declares the name, so the callee is not the global
+  expect(hasSideEffects(`function Symbol() {}\nexport const a = Symbol('a')`)).toBe(true)
+  expect(hasSideEffects(`import { Map } from './map'\nexport const a = new Map()`)).toBe(true)
+  // the constructor iterates the argument
+  expect(hasSideEffects(`export const a = new Set([1, 2])`)).toBe(false)
+  expect(hasSideEffects(`export const a = new Map([['a', 1]])`)).toBe(false)
+  expect(hasSideEffects(`export const a = new Map([1])`)).toBe(true)
+  expect(hasSideEffects(`import { items } from './items'\nexport const a = new Set(items)`)).toBe(
+    true,
+  )
+  // other code has the object
+  expect(hasSideEffects(`export const a = Object.freeze({ a: 1 })`)).toBe(false)
   expect(
-    analyze(`import { a } from './a'\nconst b = 1\nexport const c = [a, b, Object.keys]`)
-      .readsGlobals,
-  ).toBe(false)
+    hasSideEffects(`import { config } from './config'\nexport const a = Object.freeze(config)`),
+  ).toBe(true)
+  // a pattern that is not valid throws
+  expect(hasSideEffects(`export const a = new RegExp('a+', 'g')`)).toBe(false)
+  expect(hasSideEffects(`export const a = new RegExp('[')`)).toBe(true)
+})
+
+test('a read of a property is a side effect', () => {
+  const read = `import { config } from './config'\nexport const a = config.value`
+  expect(hasSideEffects(read)).toBe(true)
+  expect(hasSideEffects(read, { propertyReadSideEffects: false })).toBe(false)
+  expect(hasSideEffects(`export function f(config) { return config.value }`)).toBe(false)
+  // the properties of globals that have no getter
+  expect(hasSideEffects(`export const a = Math.PI`)).toBe(false)
+  expect(hasSideEffects(`export const a = Symbol.iterator`)).toBe(false)
+  expect(hasSideEffects(`export const a = Object.prototype.hasOwnProperty`)).toBe(false)
+  expect(hasSideEffects(`const Math = {}\nexport const a = Math.PI`)).toBe(true)
+  expect(hasSideEffects(`export const a = import.meta.url`)).toBe(false)
+})
+
+test('a read of a global that is not known is a side effect', () => {
+  expect(hasSideEffects(`export const a = missing`)).toBe(true)
+  expect(hasSideEffects(`export const a = missing`, { unknownGlobalSideEffects: false })).toBe(
+    false,
+  )
+  expect(hasSideEffects(`export const a = window`)).toBe(false)
+  expect(hasSideEffects(`export const a = process`)).toBe(false)
+  expect(hasSideEffects(`const missing = 1\nexport const a = missing`)).toBe(false)
+  // `typeof` does not throw
+  expect(hasSideEffects(`export const a = typeof missing !== 'undefined'`)).toBe(false)
+  // the code does not run when the module runs
+  expect(hasSideEffects(`export function f() { return missing }`)).toBe(false)
+  expect(hasSideEffects(`export class C { value = missing }`)).toBe(false)
+  expect(hasSideEffects(`export class C { static value = missing }`)).toBe(true)
+  // like in ES modules, the top-level `this` is `undefined`
+  expect(hasSideEffects(`export const self = this`)).toBe(false)
 })
 
 test('a module without ES module syntax that reads a CommonJS variable is CommonJS', () => {
@@ -339,15 +415,6 @@ test('the analysis of exports', () => {
     names: ['C', 'default'],
     star: [],
   })
-})
-
-test('global reads that make a module eager', () => {
-  expect(analyze(`export const url = import.meta.url`).readsGlobals).toBe(false)
-  expect(analyze(`export class C { static now = Date.now() }`).readsGlobals).toBe(true)
-  expect(analyze(`export const label = \`\${process.env.NAME}\``).readsGlobals).toBe(true)
-  expect(analyze(`const Date = 1\nexport const d = Date`).readsGlobals).toBe(false)
-  expect(analyze(`export function f(process) { return process }`).readsGlobals).toBe(false)
-  expect(analyze(`if (true) { const window = 1; console.log(window) }`).readsGlobals).toBe(true)
 })
 
 describe('vi.mock', () => {

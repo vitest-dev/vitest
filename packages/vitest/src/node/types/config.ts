@@ -1047,7 +1047,8 @@ export interface InlineConfig {
      */
     viteModuleRunner?: boolean
     /**
-     * Evaluate a module that has no side effects only when the code reads one of its exports.
+     * Do not run a module that has no side effects if the code of the test file does not
+     * use its exports. The modules that the code uses run before the module that imports them.
      * Vitest loads the static import graph of a test file in one request and evaluates
      * the modules without top-level `await` synchronously.
      *
@@ -1070,6 +1071,18 @@ export interface InlineConfig {
             | boolean
             | string[]
             | ((id: string) => boolean | 'no-treeshake' | undefined | null)
+          /**
+           * A read of a property at the top level of a module is a side effect,
+           * because it can call a getter or throw. Like `treeshake.propertyReadSideEffects` of Rolldown.
+           * @default 'always'
+           */
+          propertyReadSideEffects?: false | 'always'
+          /**
+           * A read of a global variable that Vitest does not know is a side effect,
+           * because it throws if the variable does not exist. Like `treeshake.unknownGlobalSideEffects` of Rolldown.
+           * @default true
+           */
+          unknownGlobalSideEffects?: boolean
         }
     /**
      * If module runner is disabled, Vitest uses a module loader to transform files to support

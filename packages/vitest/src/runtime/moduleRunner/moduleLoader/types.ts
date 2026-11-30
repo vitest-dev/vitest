@@ -47,6 +47,8 @@ export interface ModuleInstance {
   promise?: Promise<Record<string, any>>
   walked: boolean
   walking?: boolean
+  // the version of the selection that the walk saw
+  walkVersion?: number
   // the async modules of the walk did not finish yet
   walkPromise?: Promise<Record<string, any>>
   // the module that requested the evaluation, it finds cycles of async modules

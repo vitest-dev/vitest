@@ -26,7 +26,7 @@ const workerRecords = new Map<string, ModuleRecords>()
 
 /**
  * Loads the static import graph of a module in one request and evaluates it
- * synchronously, a module without side effects runs when its exports are read.
+ * synchronously, a module without side effects runs only if the code uses its exports.
  */
 export class VitestLinkedModuleRunner extends VitestModuleRunner {
   private loader: ModuleLoader

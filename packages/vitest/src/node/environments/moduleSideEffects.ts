@@ -1,5 +1,6 @@
 import type { Plugin } from 'vite'
 import type { ResolvedConfig } from '../types/config'
+import type { LinkTransformOptions } from './linkTransform'
 import { readFileSync } from 'node:fs'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { dirname, join, relative } from 'pathe'
@@ -165,4 +166,16 @@ function createPackageSideEffects(directory: string, content: string): PackageSi
     return { type, noSideEffects, test: (file) => isMatch(relative(directory, file)) }
   }
   return { type, noSideEffects, test: () => undefined }
+}
+
+// like the `treeshake` options of rolldown with the same names
+export function getLinkTransformOptions(
+  config: ResolvedConfig,
+): Required<Pick<LinkTransformOptions, 'propertyReadSideEffects' | 'unknownGlobalSideEffects'>> {
+  const lazyImports = config.experimental.lazyImports
+  const options = typeof lazyImports === 'object' ? lazyImports : undefined
+  return {
+    propertyReadSideEffects: options?.propertyReadSideEffects !== false,
+    unknownGlobalSideEffects: options?.unknownGlobalSideEffects !== false,
+  }
 }

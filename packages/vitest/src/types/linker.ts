@@ -55,6 +55,17 @@ export interface LinkedModuleExports {
   anonymousDefault?: true
 }
 
+/**
+ * The imports that the code of a module reads. `2:a` is the name `a` of the import
+ * with the index 2, `2*` is its namespace.
+ */
+export interface LinkedModuleUses {
+  // the reads that happen when the module runs
+  always: string[]
+  // the other reads in the code of each export, they happen only if other code uses the export
+  exports?: Record<string, string[]>
+}
+
 export interface LinkedModule {
   id: string
   url: string
@@ -86,6 +97,8 @@ export interface LinkedModule {
   requireMock?: Record<string, LinkedDependency>
   // `vi.mock` or `vi.hoisted` run before the imports, so the module requests its imports itself
   hoisted?: boolean
+  // only the imports of modules that the server sent, a module without them has no table
+  uses?: LinkedModuleUses
 }
 
 export interface LinkedMockPath {

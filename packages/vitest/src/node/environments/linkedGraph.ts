@@ -7,6 +7,7 @@ import type {
   LinkedMockPath,
   LinkedModule,
   LinkedModuleGraph,
+  LinkedModuleUses,
   LinkedProvider,
 } from '../../types/linker'
 import type { ExternalAnalysisStore } from './externalAnalysis'
@@ -217,13 +218,12 @@ export async function fetchLinkedModuleGraph(
       nodeMode: isNodeMode(result.file) || undefined,
       exportsEnd: analysis.exportsEnd,
       exports: analysis.exports,
-      eager:
-        analysis.readsGlobals ||
-        resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
+      eager: resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
       mocks,
       requireActual,
       requireMock,
       hoisted: analysis.hoisted || undefined,
+      uses: getInlinedUses(analysis.uses, imports),
     })
   }
 
@@ -259,6 +259,31 @@ export async function fetchLinkedModuleGraph(
   const response = ++session.lastResponse
   session.responses.set(response, { ids: modules.map((module) => module.id), urls })
   return { root, modules, response }
+}
+
+// the module loader follows only the imports of the modules that it has
+function getInlinedUses(
+  uses: LinkedModuleUses | undefined,
+  imports: LinkedModule['imports'],
+): LinkedModuleUses | undefined {
+  const isInlined = (use: string) => typeof imports[Number.parseInt(use)]?.[1] === 'string'
+  // the reads are not known, so the module can read every import
+  if (!uses) {
+    const always = imports.map((_, index) => `${index}*`).filter(isInlined)
+    return always.length ? { always } : undefined
+  }
+  const always = uses.always.filter(isInlined)
+  let exports: Record<string, string[]> | undefined
+  for (const name in uses.exports) {
+    const inlined = uses.exports[name].filter(isInlined)
+    if (inlined.length) {
+      ;(exports ??= {})[name] = inlined
+    }
+  }
+  if (!always.length && !exports) {
+    return undefined
+  }
+  return exports ? { always, exports } : { always }
 }
 
 function getSpecifiers(
