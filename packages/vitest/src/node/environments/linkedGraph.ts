@@ -212,6 +212,7 @@ export async function fetchLinkedModuleGraph(
       imports,
       requiredNames: analysis.requiredNames,
       nodeMode: isNodeMode(result.file) || undefined,
+      exportsEnd: analysis.exportsEnd,
       exports: analysis.exports,
       eager:
         analysis.readsGlobals ||

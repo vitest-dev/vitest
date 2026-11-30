@@ -52,6 +52,8 @@ function toLinkedCode(code: string): string {
   const name = (line: string): string => JSON.parse(EXPORT_NAME_RE.exec(line)![1])
   const sorted = lines.slice(start, end).sort((a, b) => (name(a) < name(b) ? -1 : 1))
   lines.splice(start, end - start, ...sorted)
+  // the space for `yield;` after the export definitions
+  lines[end] = `      ${lines[end]}`
   return lines.join('\n')
 }
 
@@ -85,6 +87,7 @@ test('the analysis lists imports and exports', () => {
           "./b",
         ],
       },
+      "exportsEnd": 101,
       "hoisted": false,
       "importedNames": {
         "./a": [
@@ -276,7 +279,7 @@ describe('vi.mock', () => {
       {
         "code": "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
       __vite_ssr_exportName__("b", () => b);
-      const mocks = __vite_ssr_import_0__.vi.hoisted(() => ({ a: 1 }));
+            const mocks = __vite_ssr_import_0__.vi.hoisted(() => ({ a: 1 }));
       __vite_ssr_import_0__.vi.mock('./a', () => mocks);
       __vite_ssr_import_0__.vi.mock('./b');
       var __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
@@ -310,7 +313,7 @@ describe('vi.mock', () => {
     expect(transform(code).code).toMatchInlineSnapshot(`
       "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
       __vite_ssr_exportName__("path", () => __vite_ssr_import_1__);
-      __vite_ssr_import_0__.vi.mock('node:path', () => ({}));
+            __vite_ssr_import_0__.vi.mock('node:path', () => ({}));
       var __vite_ssr_import_1__ = await __vite_ssr_import__("node:path", {"wait":true});
 
 
@@ -323,7 +326,7 @@ describe('vi.mock', () => {
       .toMatchInlineSnapshot(`
         "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
         __vite_ssr_exportName__("a", () => __vite_ssr_import_1__?.a);
-        __vite_ssr_import_0__.vi.mock('./a');
+              __vite_ssr_import_0__.vi.mock('./a');
         var __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
 
         "

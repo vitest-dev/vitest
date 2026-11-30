@@ -50,6 +50,10 @@ export interface ModuleInstance {
   parent?: ModuleInstance
   // a module with hoisted mocks checks its graph after the mocks register
   linkChecked?: boolean
+  // the getters of the exports, if a read during the walk created the scope of the module
+  getters?: Map<string, () => unknown>
+  // runs the module after the scope was created
+  resume?: () => void
   // the `export *` source of each name, if the names of the module are not known before it runs
   starSources?: Map<string, any>
   ambiguousNames?: Set<string>
@@ -61,7 +65,10 @@ export type FetchModuleGraph = (
   options: LinkRequest,
 ) => Promise<LinkedModuleGraph>
 
-export type LoaderEvaluator = Pick<VitestModuleEvaluator, 'runLinkedModule'>
+export type LoaderEvaluator = Pick<
+  VitestModuleEvaluator,
+  'runLinkedModule' | 'instantiateLinkedModule'
+>
 
 export type LoaderMocks = Pick<
   VitestLinkedMocker,

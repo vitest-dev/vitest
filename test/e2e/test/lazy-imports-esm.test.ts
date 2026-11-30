@@ -7,11 +7,11 @@ import { runInlineTests } from '#test-utils'
 type Cases = Record<string, Record<string, string>>
 
 // each case runs once with Node and once with the module loader of Vitest
-async function runCases(cases: Cases) {
+async function runCases(cases: Cases, config: Record<string, unknown> = {}) {
   const names = Object.keys(cases)
   const structure: Record<string, string | object> = {
     'package.json': '{ "type": "module" }',
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { ...config, experimental: { lazyImports: true } } },
     'log.js': /* js */ `
       export const lines = []
       export function log(...values) {
@@ -449,18 +449,21 @@ test('CommonJS packages follow the interop of rolldown, interopDefault restores 
   `)
 })
 
-test('bindings and namespaces behave like ES modules', async () => {
-  const { vitest, node } = await runCases({
-    'read-before-init': {
-      'index.js': `import './a.js'`,
-      'a.js': /* js */ `
+test.for(['forks', 'vmThreads'])(
+  'bindings and namespaces behave like ES modules (%s)',
+  async (pool) => {
+    const { vitest, node } = await runCases(
+      {
+        'read-before-init': {
+          'index.js': `import './a.js'`,
+          'a.js': /* js */ `
         import { log } from '../log.js'
         import './b.js'
         export const value = 1
         export function fn() {}
         log('a runs')
       `,
-      'b.js': /* js */ `
+          'b.js': /* js */ `
         import { inspect } from 'node:util'
         import * as a from './a.js'
         import { fn, value } from './a.js'
@@ -469,9 +472,35 @@ test('bindings and namespaces behave like ES modules', async () => {
         log('const:', attempt(() => value))
         log(inspect(a))
       `,
-    },
-    'namespace-keys': {
-      'index.js': /* js */ `
+        },
+        'read-during-walk': {
+          'index.js': `import { useA } from './a.js'\nimport { log } from '../log.js'\nlog('index:', useA())`,
+          'a.js': /* js */ `
+        import './b.js'
+        export function fn() { return 'fn' }
+        export var v = 1
+        export const c = 2
+        export { lazyValue } from './lazy.js'
+        export { eagerValue } from './eager.js'
+        export * from './star.js'
+        export function useA() { return 'a' }
+      `,
+          'b.js': /* js */ `
+        import { c, eagerValue, fn, lazyValue, starValue, v } from './a.js'
+        import { attempt, log } from '../log.js'
+        log('function:', attempt(() => typeof fn))
+        log('var:', attempt(() => v))
+        log('const:', attempt(() => c))
+        log('lazy re-export:', attempt(() => lazyValue))
+        log('eager re-export:', attempt(() => eagerValue))
+        log('star:', attempt(() => starValue))
+      `,
+          'lazy.js': `export const lazyValue = 'lazy'`,
+          'eager.js': `export const eagerValue = typeof window`,
+          'star.js': `export const starValue = 'star'`,
+        },
+        'namespace-keys': {
+          'index.js': /* js */ `
         import { log } from '../log.js'
         import * as local from './local.js'
         import * as lazyStar from './lazy-star.js'
@@ -480,12 +509,12 @@ test('bindings and namespaces behave like ES modules', async () => {
         log(Object.keys(lazyStar).join())
         log(Object.keys(eagerStar).join())
       `,
-      'local.js': `export const b = 1\nexport const a = 2\nexport function c() {}`,
-      'lazy-star.js': `export const z = 1\nexport * from './local.js'\nexport const y = 2`,
-      'eager-star.js': `export const w = typeof window\nexport * from './local.js'`,
-    },
-    'namespace-object': {
-      'index.js': /* js */ `
+          'local.js': `export const b = 1\nexport const a = 2\nexport function c() {}`,
+          'lazy-star.js': `export const z = 1\nexport * from './local.js'\nexport const y = 2`,
+          'eager-star.js': `export const w = typeof window\nexport * from './local.js'`,
+        },
+        'namespace-object': {
+          'index.js': /* js */ `
         import { inspect, types } from 'node:util'
         import { attempt, log } from '../log.js'
         import * as lazy from './lazy.js'
@@ -498,11 +527,11 @@ test('bindings and namespaces behave like ES modules', async () => {
           log(name, Object.isExtensible(namespace), Object.prototype.toString.call(namespace))
         }
       `,
-      'lazy.js': `export const b = 2\nexport function a() {}`,
-      'eager.js': `export const b = typeof window\nexport const a = 1`,
-    },
-    'star-conflict': {
-      'index.js': /* js */ `
+          'lazy.js': `export const b = 2\nexport function a() {}`,
+          'eager.js': `export const b = typeof window\nexport const a = 1`,
+        },
+        'star-conflict': {
+          'index.js': /* js */ `
         import { log } from '../log.js'
         import * as lazy from './lazy.js'
         import * as eager from './eager.js'
@@ -513,22 +542,25 @@ test('bindings and namespaces behave like ES modules', async () => {
           log(Object.keys(namespace).join(), namespace.dup)
         }
       `,
-      's1.js': `export const dup = 1\nexport const one = 1`,
-      's2.js': `export const dup = 2\nexport const two = 2\nexport default 2`,
-      'lazy.js': `export * from './s1.js'\nexport * from './s2.js'`,
-      'eager.js': `export * from './s1.js'\nexport * from './s2.js'\nexport const e = typeof window`,
-      'shared.js': `export const dup = 'shared'`,
-      'p1.js': `export * from './shared.js'`,
-      'p2.js': `export * from './shared.js'`,
-      'same.js': `export * from './p1.js'\nexport * from './p2.js'`,
-      'own.js': `export * from './s1.js'\nexport * from './s2.js'\nexport const dup = 'own'`,
-      'external.js': `export * from './s1.js'\nexport * from 'ext'`,
-      'node_modules/ext/package.json': '{ "name": "ext", "type": "module", "main": "index.js" }',
-      'node_modules/ext/index.js': `export const dup = 3\nexport const ext = 3`,
-    },
-  })
-  expect(vitest).toEqual(node)
-  expect(node).toMatchInlineSnapshot(`
+          's1.js': `export const dup = 1\nexport const one = 1`,
+          's2.js': `export const dup = 2\nexport const two = 2\nexport default 2`,
+          'lazy.js': `export * from './s1.js'\nexport * from './s2.js'`,
+          'eager.js': `export * from './s1.js'\nexport * from './s2.js'\nexport const e = typeof window`,
+          'shared.js': `export const dup = 'shared'`,
+          'p1.js': `export * from './shared.js'`,
+          'p2.js': `export * from './shared.js'`,
+          'same.js': `export * from './p1.js'\nexport * from './p2.js'`,
+          'own.js': `export * from './s1.js'\nexport * from './s2.js'\nexport const dup = 'own'`,
+          'external.js': `export * from './s1.js'\nexport * from 'ext'`,
+          'node_modules/ext/package.json':
+            '{ "name": "ext", "type": "module", "main": "index.js" }',
+          'node_modules/ext/index.js': `export const dup = 3\nexport const ext = 3`,
+        },
+      },
+      { pool },
+    )
+    expect(vitest).toEqual(node)
+    expect(node).toMatchInlineSnapshot(`
     {
       "namespace-keys": [
         "a,b,c",
@@ -549,6 +581,15 @@ test('bindings and namespaces behave like ES modules', async () => {
         "[Module: null prototype] { fn: [Function: fn], value: <uninitialized> }",
         "a runs",
       ],
+      "read-during-walk": [
+        "function: function",
+        "var: ",
+        "const: ReferenceError: Cannot access 'c' before initialization",
+        "lazy re-export: ReferenceError: Cannot access 'lazyValue' before initialization",
+        "eager re-export: ReferenceError: Cannot access 'eagerValue' before initialization",
+        "star: ReferenceError: Cannot access 'starValue' before initialization",
+        "index: a",
+      ],
       "star-conflict": [
         "one,two ",
         "e,one,two ",
@@ -558,4 +599,5 @@ test('bindings and namespaces behave like ES modules', async () => {
       ],
     }
   `)
-})
+  },
+)

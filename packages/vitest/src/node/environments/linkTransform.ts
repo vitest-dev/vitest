@@ -24,6 +24,8 @@ export interface LinkAnalysis {
   readsGlobals: boolean
   // `vi.mock` or `vi.hoisted` run first, then the module waits for each of its imports
   hoisted: boolean
+  // the offset of the spaces after the export definitions, see `YIELD_SLOT`
+  exportsEnd?: number
 }
 
 interface LinkTransformResult {
@@ -48,6 +50,8 @@ const EXPORT_ALL = '__vite_ssr_exportAll__'
 const EXPORT_DEFAULT = '__vite_ssr_export_default__'
 const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
 const IMPORT_ACCESS_RE = /^(__vite_ssr_import_\d+__)\.?(?=[\w$[])/
+// as long as `yield;`
+const YIELD_SLOT = '      '
 const PURE_ANNOTATION_RE = /\/\*\s*[#@]__PURE__\s*\*\/\s*$/
 const PURE_CALLS = new Set(['Symbol', 'Symbol.for', 'Object.freeze', 'Object.create'])
 const PURE_CONSTRUCTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 'RegExp'])
@@ -439,8 +443,12 @@ export function linkTransform(
     }
   }
   exportGetters.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  for (const [name, value] of exportGetters) {
-    s.appendLeft(fileStartIndex, `${EXPORT_NAME}(${JSON.stringify(name)}, () => ${value});\n`)
+  const exportDefinitions = exportGetters
+    .map(([name, value]) => `${EXPORT_NAME}(${JSON.stringify(name)}, () => ${value});\n`)
+    .join('')
+  if (exportDefinitions) {
+    // the module loader can put `yield;` here to create the scope of the module before it runs
+    s.appendLeft(fileStartIndex, `${exportDefinitions}${YIELD_SLOT}`)
   }
 
   walkModule(program, {
@@ -531,6 +539,9 @@ export function linkTransform(
   }
 
   const transformed = s.toString()
+  const exportsEnd = exportDefinitions
+    ? transformed.indexOf(exportDefinitions, fileStartIndex) + exportDefinitions.length
+    : undefined
 
   let map: TransformResult['map']
   if (inMap?.mappings === '') {
@@ -583,6 +594,7 @@ export function linkTransform(
       sideEffects,
       readsGlobals,
       hoisted: !!mockCalls?.hoisted.length,
+      ...(exportsEnd !== undefined ? { exportsEnd } : {}),
     },
   }
 }

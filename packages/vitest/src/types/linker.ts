@@ -69,6 +69,8 @@ export interface LinkedModule {
   requiredNames?: Record<string, string[]>
   // like rolldown, a CommonJS import gets `module.exports` as the default export in an ES module package
   nodeMode?: boolean
+  // the offset of the spaces after the export definitions, the module loader can put `yield;` there
+  exportsEnd?: number
   // null if the export names cannot be known without evaluating the module
   exports: LinkedModuleExports | null
   // the module has side effects or reads global variables

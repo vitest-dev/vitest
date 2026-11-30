@@ -105,6 +105,15 @@ function toCommonJsNamespace(value: unknown, nodeMode: boolean): Record<string, 
 // differently.
 const vmInlineScriptCache = new Map<string, vm.Script>()
 
+function isIterator(value: unknown): value is Iterator<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'next' in value &&
+    typeof value.next === 'function'
+  )
+}
+
 function getVmInlineScript(
   environment: string,
   id: string,
@@ -600,11 +609,66 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     })
   }
 
+  /**
+   * Creates the scope of a module of the module loader and runs only its export definitions,
+   * the code must have `yield;` after them. The returned function runs the rest of the module.
+   * @internal
+   */
+  instantiateLinkedModule(
+    context: ModuleRunnerContext,
+    code: string,
+    module: Readonly<EvaluatedModuleNode>,
+  ): () => void {
+    return this._otel.$('vitest.module.inline', (span) => {
+      const { argumentsList, argumentsValues, injectCjsGlobals, cjsExports } =
+        this._prepareInlinedModule(context, module, span, true)
+      const codeDefinition = `'use strict';(function*(${argumentsList.join(',')}){{`
+      const execution = this._compileInlinedModule(
+        module,
+        codeDefinition,
+        `${codeDefinition}${code}\n}})`,
+        'generator',
+      )
+      const fail = (error: unknown): never => {
+        throw injectCjsGlobals ? error : enhanceMissingCjsGlobalsError(error, true)
+      }
+      let generator: Iterator<unknown>
+      try {
+        const created = execution.initModule.call(cjsExports, ...argumentsValues)
+        if (!isIterator(created)) {
+          throw new TypeError(`[vitest] "${module.id}" was not compiled as a generator.`)
+        }
+        generator = created
+        generator.next()
+      } catch (error: unknown) {
+        return fail(error)
+      } finally {
+        execution.finish()
+      }
+      return () => {
+        const finish = execution.measure()
+        try {
+          generator.next()
+        } catch (error: unknown) {
+          fail(error)
+        } finally {
+          finish()
+        }
+      }
+    })
+  }
+
   private _compileInlinedModule(
     module: Readonly<EvaluatedModuleNode>,
     codeDefinition: string,
     wrappedCode: string,
-  ): { initModule: (...args: unknown[]) => unknown; finish: () => void } {
+    // the cache of compiled scripts in the vm pools keeps one script for each form
+    form = '',
+  ): {
+    initModule: (...args: unknown[]) => unknown
+    finish: () => void
+    measure: () => () => void
+  } {
     const options = {
       // use original id for auto spy module (vi.mock(..., { spy: true }))
       filename: module.id.startsWith('mock:') ? module.id.slice(5) : module.id,
@@ -623,29 +687,32 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       importer,
     })
 
-    const finishModuleExecutionInfo = this.debug.startCalculateModuleExecutionInfo(
-      options.filename,
-      {
-        startOffset: codeDefinition.length,
-        importer,
-      },
-    )
-    const finish = () => {
-      // moduleExecutionInfo needs to use Node filename instead of the normalized one
-      // because we rely on this behaviour in coverage-v8, for example
-      this.options.moduleExecutionInfo?.set(options.filename, finishModuleExecutionInfo())
+    const measure = () => {
+      const finishModuleExecutionInfo = this.debug.startCalculateModuleExecutionInfo(
+        options.filename,
+        {
+          startOffset: codeDefinition.length,
+          importer,
+        },
+      )
+      return () => {
+        // moduleExecutionInfo needs to use Node filename instead of the normalized one
+        // because we rely on this behaviour in coverage-v8, for example
+        this.options.moduleExecutionInfo?.set(options.filename, finishModuleExecutionInfo())
+      }
     }
+    const finish = measure()
 
     try {
       const initModule = this.vm
         ? getVmInlineScript(
             this.options.getEnvironmentName?.() ?? '',
-            module.id,
+            form ? `${module.id}\0${form}` : module.id,
             wrappedCode,
             options,
           ).runInContext(this.vm.context)
         : vm.runInThisContext(wrappedCode, options)
-      return { initModule, finish }
+      return { initModule, finish, measure }
     } catch (error) {
       finish()
       throw error

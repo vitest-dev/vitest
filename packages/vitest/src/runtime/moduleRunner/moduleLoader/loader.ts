@@ -47,6 +47,9 @@ import {
 
 const { readFileSync } = fs
 const placeholders = new WeakSet<() => unknown>()
+// the transform leaves spaces of the same length after the export definitions
+const YIELD = 'yield;'
+const YIELD_SLOT = ' '.repeat(YIELD.length)
 
 // `static`: a module reads the import synchronously
 // `walk`: the imports of a module run before it, a pending factory can be awaited
@@ -340,25 +343,112 @@ export class ModuleLoader {
     for (const name of this.shared.getNames(instance.record)) {
       const get = (): unknown => {
         if (instance.status === 'linked') {
-          // a module in a cycle reads the binding before this module runs,
-          // like the binding of a module that did not run yet
+          // a module in a cycle reads the binding before this module runs
           if (instance.walking) {
-            return undefined
+            return this.readBeforeRun(instance, name)
           }
           this.evaluate(instance, undefined)
         } else if (instance.status === 'failed') {
           throw instance.error
         }
         const descriptor = Reflect.getOwnPropertyDescriptor(instance.exports, name)
-        // the binding is not defined yet in a cycle
+        // a module in a cycle reads the binding while this module runs
         if (!descriptor || descriptor.get === get) {
-          return undefined
+          return this.readBeforeRun(instance, name)
         }
         return Reflect.get(instance.exports, name)
       }
       placeholders.add(get)
       Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
     }
+  }
+
+  // like ES modules, the scope of a module exists before it runs: a function declaration has its
+  // value, a `let` binding throws, and a re-export reads the binding of the module that declares it
+  private readBeforeRun(instance: ModuleInstance, name: string): unknown {
+    const exports = instance.record.module.exports
+    if (!exports) {
+      return undefined
+    }
+    const origin =
+      exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
+    if (origin) {
+      const source = this.peekImport(instance, origin[0])
+      if (!source) {
+        return undefined
+      }
+      if ('instance' in source) {
+        return origin[1] === null
+          ? source.instance.exports
+          : this.readBinding(source.instance, origin[1])
+      }
+      return origin[1] === null ? source.namespace : source.namespace[origin[1]]
+    }
+    if (exports.names.includes(name)) {
+      if (instance.status === 'linked' && !instance.resume) {
+        this.instantiate(instance)
+      }
+      return instance.getters ? instance.getters.get(name)?.() : Reflect.get(instance.exports, name)
+    }
+    for (const specifier of exports.star) {
+      const source = this.peekImport(instance, specifier)
+      if (source && 'instance' in source) {
+        const record = source.instance.record
+        const exported = this.shared.hasKnownNames(record, new Set())
+          ? this.shared.getNames(record).includes(name)
+          : name in source.instance.exports
+        if (exported) {
+          return this.readBinding(source.instance, name)
+        }
+      } else if (source && name in source.namespace) {
+        return source.namespace[name]
+      }
+    }
+    return undefined
+  }
+
+  // like the binding of an ES module that did not run yet
+  private readBinding(source: ModuleInstance, name: string): unknown {
+    return source.status === 'linked'
+      ? this.readBeforeRun(source, name)
+      : Reflect.get(source.exports, name)
+  }
+
+  // the instance of an inlined import or the namespace of an external that is loaded, without running them
+  private peekImport(
+    instance: ModuleInstance,
+    specifier: string,
+  ): { instance: ModuleInstance } | { namespace: Record<string, any> } | undefined {
+    const dependency = instance.record.dependencies.get(specifier)
+    if (typeof dependency === 'string') {
+      const record = this.shared.records.get(dependency)
+      return record && { instance: this.getInstance(record, instance.evaluator, instance.scope) }
+    }
+    if (typeof dependency === 'object' && 'externalize' in dependency) {
+      const namespace = this.externals.get(
+        this.externalKey(dependency.externalize, dependency.type, instance),
+      )
+      return namespace && { namespace }
+    }
+  }
+
+  // a generator creates the scope of the module and runs its export definitions,
+  // the rest of the module runs when the module is evaluated
+  private instantiate(instance: ModuleInstance): void {
+    const offset = instance.record.module.exportsEnd
+    const code = this.getCode(instance)
+    if (offset === undefined || code.slice(offset, offset + YIELD.length) !== YIELD_SLOT) {
+      return
+    }
+    // the placeholders of a lazy module stay until it runs
+    if (instance.record.lazy) {
+      instance.getters = new Map()
+    }
+    instance.resume = instance.evaluator.instantiateLinkedModule(
+      this.createContext(instance),
+      `${code.slice(0, offset)}${YIELD}${code.slice(offset + YIELD.length)}`,
+      instance.node,
+    )
   }
 
   private removePlaceholders(instance: ModuleInstance): void {
@@ -659,11 +749,15 @@ export class ModuleLoader {
 
   private run(instance: ModuleInstance): Record<string, any> {
     try {
-      instance.evaluator.runLinkedModule(
-        this.createContext(instance),
-        this.getCode(instance),
-        instance.node,
-      )
+      if (instance.resume) {
+        instance.resume()
+      } else {
+        instance.evaluator.runLinkedModule(
+          this.createContext(instance),
+          this.getCode(instance),
+          instance.node,
+        )
+      }
     } catch (error) {
       this.fail(instance, error)
       throw error
@@ -715,6 +809,9 @@ export class ModuleLoader {
   }
 
   private runAsyncModule(instance: ModuleInstance): Promise<void> | void {
+    if (instance.resume) {
+      return instance.resume()
+    }
     return instance.evaluator.runLinkedModule(
       this.createContext(instance),
       this.getCode(instance),
@@ -747,6 +844,13 @@ export class ModuleLoader {
     instance.status = 'evaluated'
     instance.parent = undefined
     instance.node.evaluated = true
+    if (instance.getters) {
+      for (const [name, get] of instance.getters) {
+        Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
+      }
+      instance.getters = undefined
+      instance.resume = undefined
+    }
     if (instance.record.lazy) {
       this.removePlaceholders(instance)
     } else if (instance.record.module.exports?.star.length !== 0) {
@@ -760,6 +864,8 @@ export class ModuleLoader {
     instance.error = error
     instance.parent = undefined
     instance.node.evaluated = true
+    instance.getters = undefined
+    instance.resume = undefined
     // like ES modules, every later read throws the error of the evaluation
     const get = () => {
       throw error
@@ -787,8 +893,17 @@ export class ModuleLoader {
       [ssrDynamicImportKey]: (specifier: string) => this.importDynamic(instance, specifier),
       [ssrModuleExportsKey]: exports,
       [ssrExportAllKey]: (source: any) => this.exportAll(instance, source),
-      __vite_ssr_exportName__: (name: string, getter: () => unknown) =>
-        Object.defineProperty(exports, name, { enumerable: true, configurable: true, get: getter }),
+      __vite_ssr_exportName__: (name: string, getter: () => unknown) => {
+        if (instance.getters) {
+          instance.getters.set(name, getter)
+        } else {
+          Object.defineProperty(exports, name, {
+            enumerable: true,
+            configurable: true,
+            get: getter,
+          })
+        }
+      },
       [ssrImportMetaKey]: meta,
     }
   }

@@ -29,13 +29,13 @@ test('import cycles', async () => {
     'basic.test.ts': /* ts */ `
       import { expect, test } from 'vitest'
       import { a, getB } from './src/a'
-      import { aSeenByB, callGetB } from './src/b'
+      import { callGetB } from './src/b'
 
+      // a read before the module runs differs: see lazy-imports-esm.test.ts
       test('cycle', () => {
         expect(a).toBe('a')
         expect(getB()).toBe('b')
         expect(callGetB()).toBe('b')
-        expect(aSeenByB).toBeUndefined()
       })
     `,
   })
