@@ -161,6 +161,9 @@ export function linkTransform(
   const declared = new Set(MODULE_VARIABLES)
   const names: string[] = []
   const star: string[] = []
+  // the import that a re-exported name comes from, `null` for the namespace of the import
+  const from: Record<string, [specifier: string, name: string | null]> = Object.create(null)
+  const importOrigins = new Map<string, [specifier: string, name: string | null]>()
   const namesBySpecifier: Record<string, string[] | null> = Object.create(null)
   const recordNames = (specifier: string, importedNames: string[] | null) => {
     const current = namesBySpecifier[specifier]
@@ -283,6 +286,14 @@ export function linkTransform(
     )
     const importId = defineImport(node, node.source.value, importedNames, atStart)
     for (const spec of node.specifiers) {
+      importOrigins.set(spec.local.name, [
+        node.source.value,
+        spec.type === 'ImportSpecifier'
+          ? getName(spec.imported)
+          : spec.type === 'ImportDefaultSpecifier'
+            ? 'default'
+            : null,
+      ])
       if (spec.type === 'ImportSpecifier') {
         importBindings.set(spec.local.name, getName(spec.imported))
       } else if (spec.type === 'ImportNamespaceSpecifier') {
@@ -373,6 +384,7 @@ export function linkTransform(
       } else if (node.source) {
         const importId = reExportImportIds.get(node)
         for (const spec of node.specifiers) {
+          from[getName(spec.exported)] = [node.source.value, getName(spec.local)]
           defineExport(
             getName(spec.exported),
             spec.local.type === 'Identifier'
@@ -384,6 +396,10 @@ export function linkTransform(
         s.remove(node.start, node.end)
         for (const spec of node.specifiers) {
           const local = getName(spec.local)
+          const origin = importOrigins.get(local)
+          if (origin) {
+            from[getName(spec.exported)] = origin
+          }
           defineExport(getName(spec.exported), idToImportMap.get(local) || local)
         }
       }
@@ -404,6 +420,7 @@ export function linkTransform(
     } else {
       const importId = reExportImportIds.get(node)
       if (node.exported) {
+        from[getName(node.exported)] = [node.source.value, null]
         defineExport(getName(node.exported), `${importId}`)
       } else {
         star.push(node.source.value)
@@ -546,7 +563,9 @@ export function linkTransform(
       topLevelAwait,
       imports: [...deps],
       importedNames: namesBySpecifier,
-      exports: knownExports ? { names, star } : null,
+      exports: knownExports
+        ? { names, star, ...(Object.keys(from).length ? { from: { ...from } } : {}) }
+        : null,
       sideEffects,
       readsGlobals,
       hoisted: !!mockCalls?.hoisted.length,

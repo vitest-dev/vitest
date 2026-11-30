@@ -128,6 +128,31 @@ test('bindings and namespaces behave like ES modules', async () => {
       'lazy.js': `export const b = 2\nexport function a() {}`,
       'eager.js': `export const b = typeof window\nexport const a = 1`,
     },
+    'star-conflict': {
+      'index.js': /* js */ `
+        import { log } from '../log.js'
+        import * as lazy from './lazy.js'
+        import * as eager from './eager.js'
+        import * as same from './same.js'
+        import * as own from './own.js'
+        import * as external from './external.js'
+        for (const namespace of [lazy, eager, same, own, external]) {
+          log(Object.keys(namespace).join(), namespace.dup)
+        }
+      `,
+      's1.js': `export const dup = 1\nexport const one = 1`,
+      's2.js': `export const dup = 2\nexport const two = 2\nexport default 2`,
+      'lazy.js': `export * from './s1.js'\nexport * from './s2.js'`,
+      'eager.js': `export * from './s1.js'\nexport * from './s2.js'\nexport const e = typeof window`,
+      'shared.js': `export const dup = 'shared'`,
+      'p1.js': `export * from './shared.js'`,
+      'p2.js': `export * from './shared.js'`,
+      'same.js': `export * from './p1.js'\nexport * from './p2.js'`,
+      'own.js': `export * from './s1.js'\nexport * from './s2.js'\nexport const dup = 'own'`,
+      'external.js': `export * from './s1.js'\nexport * from 'ext'`,
+      'node_modules/ext/package.json': '{ "name": "ext", "type": "module", "main": "index.js" }',
+      'node_modules/ext/index.js': `export const dup = 3\nexport const ext = 3`,
+    },
   })
   expect(vitest).toEqual(node)
   expect(node).toMatchInlineSnapshot(`
@@ -150,6 +175,13 @@ test('bindings and namespaces behave like ES modules', async () => {
         "const: ReferenceError: Cannot access 'value' before initialization",
         "[Module: null prototype] { fn: [Function: fn], value: <uninitialized> }",
         "a runs",
+      ],
+      "star-conflict": [
+        "one,two ",
+        "e,one,two ",
+        "dup shared",
+        "dup,one,two own",
+        "ext,one ",
       ],
     }
   `)

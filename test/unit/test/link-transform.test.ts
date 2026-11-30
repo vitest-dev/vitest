@@ -71,6 +71,12 @@ test('the analysis lists imports and exports', () => {
   expect(analyze(code)).toMatchInlineSnapshot(`
     {
       "exports": {
+        "from": {
+          "c": [
+            "./c",
+            "c",
+          ],
+        },
         "names": [
           "c",
           "d",
@@ -211,6 +217,16 @@ test('the analysis of exports', () => {
   ).toEqual({
     names: ['ns', 'default', 'c'],
     star: [],
+    from: { ns: ['./a', null], default: ['./b', 'default'], c: ['./c', 'default'] },
+  })
+  expect(
+    analyze(
+      `import { a } from './a'\nimport * as b from './b'\nexport { a as x, b }\nexport const c = 1`,
+    ).exports,
+  ).toEqual({
+    names: ['x', 'b', 'c'],
+    star: [],
+    from: { x: ['./a', 'a'], b: ['./b', null] },
   })
   expect(analyze(`export default function named() {}\nexport class C {}`).exports).toEqual({
     names: ['default', 'C'],

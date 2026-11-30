@@ -25,6 +25,9 @@ export interface ModuleRecord {
   dynamicImports?: Map<string, LinkedDependency>
   knownNames?: boolean
   names?: string[]
+  ambiguousNames?: Set<string>
+  // the module and the name that declare each export, see `ModuleRecords.getNames`
+  bindings?: Map<string, string>
   source?: { code: string; sourceMap: string | undefined }
 }
 
@@ -45,6 +48,9 @@ export interface ModuleInstance {
   walkPromise?: Promise<Record<string, any>>
   // the module that requested the evaluation, it finds cycles of async modules
   parent?: ModuleInstance
+  // the `export *` source of each name, if the names of the module are not known before it runs
+  starSources?: Map<string, any>
+  ambiguousNames?: Set<string>
 }
 
 export type FetchModuleGraph = (

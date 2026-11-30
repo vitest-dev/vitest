@@ -61,27 +61,6 @@ test('live bindings', async () => {
   expect(lazy).toEqual(classic)
 })
 
-test('export * keeps the first name and leaves out default', async () => {
-  const { classic, lazy } = await runInBothModes({
-    'src/index.ts': `export * from './a'\nexport * from './b'\nexport const own = 1`,
-    'src/a.ts': `export const shared = 'a'\nexport const a = 1`,
-    'src/b.ts': `export const shared = 'b'\nexport const b = 2\nexport default 'b-default'`,
-    'basic.test.ts': /* ts */ `
-      import { expect, test } from 'vitest'
-      import * as ns from './src/index'
-
-      test('names', () => {
-        expect(Object.keys(ns).sort()).toEqual(['a', 'b', 'own', 'shared'])
-        expect('default' in ns).toBe(false)
-        expect(ns.shared).toBe('a')
-        expect({ ...ns }).toEqual({ a: 1, b: 2, own: 1, shared: 'a' })
-      })
-    `,
-  })
-  expect(classic.stderr).toBe('')
-  expect(lazy).toEqual(classic)
-})
-
 test.for(['threads', 'vmThreads'] as const)(
   'packages from node_modules and builtins (%s)',
   async (pool) => {

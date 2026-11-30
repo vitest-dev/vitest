@@ -6,6 +6,8 @@ import { normalizeModuleId } from '../bareModuleMocker'
 import { toModuleNotFoundError } from '../utils'
 import { hasAsyncExternal } from './utils'
 
+const AMBIGUOUS = '\0ambiguous'
+
 /**
  * The modules that the server sent to the loaders of one Vite environment.
  * The server keeps a session for them, so it sends every module once.
@@ -214,21 +216,92 @@ export class ModuleRecords {
     return (record.knownNames = known)
   }
 
+  // the names of a module with known names, in the order of the keys of a module namespace
   getNames(record: ModuleRecord): string[] {
-    if (record.names) {
-      return record.names
-    }
-    const exports = record.module.exports!
-    const names = new Set(exports.names)
-    for (const specifier of exports.star) {
-      const source = this.records.get(String(record.dependencies.get(specifier)))!
-      for (const name of this.getNames(source)) {
-        if (name !== 'default') {
-          names.add(name)
+    if (!record.names) {
+      const names: string[] = []
+      const ambiguous = new Set<string>()
+      for (const [name, binding] of this.getBindings(record, new Set())) {
+        if (binding === AMBIGUOUS) {
+          ambiguous.add(name)
+        } else {
+          names.push(name)
         }
       }
+      record.names = names.sort()
+      record.ambiguousNames = ambiguous
     }
-    // the order of the keys of a module namespace
-    return (record.names = Array.from(names).sort())
+    return record.names
+  }
+
+  // the names that two `export *` give with different bindings, the module does not export them
+  getAmbiguousNames(record: ModuleRecord): Set<string> {
+    this.getNames(record)
+    return record.ambiguousNames!
+  }
+
+  // like ResolveExport of ECMA-262: the module and the name that declare each export
+  private getBindings(record: ModuleRecord, visiting: Set<ModuleRecord>): Map<string, string> {
+    if (record.bindings) {
+      return record.bindings
+    }
+    const bindings = new Map<string, string>()
+    const exports = record.module.exports
+    // a cycle of re-exports adds no names
+    if (!exports || visiting.has(record)) {
+      return bindings
+    }
+    visiting.add(record)
+    for (const name of exports.names) {
+      const origin =
+        exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
+      bindings.set(
+        name,
+        origin
+          ? this.resolveOrigin(record, origin[0], origin[1], visiting)
+          : `${record.module.id}\0${name}`,
+      )
+    }
+    const starBindings = new Map<string, string>()
+    for (const specifier of exports.star) {
+      const source = this.records.get(String(record.dependencies.get(specifier)))
+      if (!source) {
+        continue
+      }
+      for (const [name, binding] of this.getBindings(source, visiting)) {
+        if (name === 'default' || bindings.has(name)) {
+          continue
+        }
+        const current = starBindings.get(name)
+        starBindings.set(name, current === undefined || current === binding ? binding : AMBIGUOUS)
+      }
+    }
+    for (const [name, binding] of starBindings) {
+      bindings.set(name, binding)
+    }
+    visiting.delete(record)
+    record.bindings = bindings
+    return bindings
+  }
+
+  private resolveOrigin(
+    record: ModuleRecord,
+    specifier: string,
+    name: string | null,
+    visiting: Set<ModuleRecord>,
+  ): string {
+    const dependency = record.dependencies.get(specifier)
+    const source = typeof dependency === 'string' ? this.records.get(dependency) : undefined
+    if (!source) {
+      const key =
+        typeof dependency === 'object' && 'externalize' in dependency
+          ? dependency.externalize
+          : specifier
+      return `${key}\0${name ?? '*'}`
+    }
+    if (name === null) {
+      return `${source.module.id}\0*`
+    }
+    return this.getBindings(source, visiting).get(name) ?? `${source.module.id}\0${name}`
   }
 }

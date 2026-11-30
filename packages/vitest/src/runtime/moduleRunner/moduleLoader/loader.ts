@@ -711,10 +711,53 @@ export class ModuleLoader {
       ) => this.importStatic(instance, specifier, metadata?.wait),
       [ssrDynamicImportKey]: (specifier: string) => this.importDynamic(instance, specifier),
       [ssrModuleExportsKey]: exports,
-      [ssrExportAllKey]: (source: any) => exportAll(exports, source),
+      [ssrExportAllKey]: (source: any) => this.exportAll(instance, source),
       __vite_ssr_exportName__: (name: string, getter: () => unknown) =>
         Object.defineProperty(exports, name, { enumerable: true, configurable: true, get: getter }),
       [ssrImportMetaKey]: meta,
+    }
+  }
+
+  // like `export *` of ES modules, a name that two sources give with different bindings is not exported
+  private exportAll(instance: ModuleInstance, source: any): void {
+    const exports = instance.exports
+    if (
+      exports === source ||
+      isPrimitive(source) ||
+      Array.isArray(source) ||
+      source instanceof Promise
+    ) {
+      return
+    }
+    const record = instance.record
+    const known = this.shared.hasKnownNames(record, new Set())
+    // without known names, two sources give the same binding if they give the same value
+    const ambiguous = known
+      ? this.shared.getAmbiguousNames(record)
+      : (instance.ambiguousNames ??= new Set())
+    for (const key in source) {
+      if (key === 'default' || key === '__esModule' || ambiguous.has(key)) {
+        continue
+      }
+      const getter = Reflect.getOwnPropertyDescriptor(exports, key)?.get
+      if (key in exports && !(getter && placeholders.has(getter))) {
+        const previous = instance.starSources?.get(key)
+        if (previous !== undefined && previous !== source && previous[key] !== source[key]) {
+          ambiguous.add(key)
+          Reflect.deleteProperty(exports, key)
+        }
+        continue
+      }
+      if (!known) {
+        ;(instance.starSources ??= new Map()).set(key, source)
+      }
+      try {
+        Object.defineProperty(exports, key, {
+          enumerable: true,
+          configurable: true,
+          get: () => source[key],
+        })
+      } catch {}
     }
   }
 
@@ -1469,32 +1512,5 @@ function sortKeys(exports: Record<string, any>): void {
   }
   for (const key of keys.sort()) {
     Object.defineProperty(exports, key, descriptors[key])
-  }
-}
-
-function exportAll(exports: Record<string, any>, source: any): void {
-  if (
-    exports === source ||
-    isPrimitive(source) ||
-    Array.isArray(source) ||
-    source instanceof Promise
-  ) {
-    return
-  }
-  for (const key in source) {
-    if (key === 'default' || key === '__esModule') {
-      continue
-    }
-    const getter = Reflect.getOwnPropertyDescriptor(exports, key)?.get
-    if (key in exports && !(getter && placeholders.has(getter))) {
-      continue
-    }
-    try {
-      Object.defineProperty(exports, key, {
-        enumerable: true,
-        configurable: true,
-        get: () => source[key],
-      })
-    } catch {}
   }
 }
