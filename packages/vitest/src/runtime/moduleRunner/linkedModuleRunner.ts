@@ -8,6 +8,8 @@ import { ModuleLoader } from './moduleLoader/loader'
 import { ModuleRecords } from './moduleLoader/records'
 import { VitestModuleRunner } from './moduleRunner'
 
+export { LoaderEvaluator } from './moduleLoader/evaluator'
+
 export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
   evaluator: LoaderEvaluator
   createImportMeta: CreateImportMeta

@@ -12,9 +12,7 @@ import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { isInspectorOpen } from '../inspector'
 import { getSafeWorkerState } from '../utils'
 import { getCachedVitestImport } from './cachedResolver'
-import { VitestLinkedModuleRunner } from './linkedModuleRunner'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
-import { LoaderEvaluator } from './moduleLoader/evaluator'
 import { VitestMocker } from './moduleMocker'
 import { createNodeImportMeta, VitestModuleRunner } from './moduleRunner'
 import { removeQuery, toModuleNotFoundError } from './utils'
@@ -38,6 +36,8 @@ export interface ContextModuleRunnerOptions {
   createImportMeta?: CreateImportMeta
   // the variables of a web worker in the scope of each module, for the module loader
   moduleScope?: Record<string, unknown>
+  // the module loader of `experimental.lazyImports`, the worker loads it only with the flag
+  linked?: typeof import('./linkedModuleRunner')
 }
 
 const cwd = process.cwd()
@@ -127,8 +127,12 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     return resolved
   }
 
-  const loaderEvaluator = state().config.experimental.lazyImports
-    ? new LoaderEvaluator(
+  const linked = state().config.experimental.lazyImports ? options.linked : undefined
+  if (state().config.experimental.lazyImports && !linked) {
+    throw new Error('[vitest] The module loader of "experimental.lazyImports" was not loaded.')
+  }
+  const loaderEvaluator = linked
+    ? new linked.LoaderEvaluator(
         {
           metaEnv: state().metaEnv,
           evaluatedModules: options.evaluatedModules,
@@ -312,9 +316,10 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     vm,
     createImportMeta: options.createImportMeta,
   }
-  moduleRunner = linkedOptions
-    ? new VitestLinkedModuleRunner({ ...runnerOptions, ...linkedOptions })
-    : new VitestModuleRunner(runnerOptions)
+  moduleRunner =
+    linked && linkedOptions
+      ? new linked.VitestLinkedModuleRunner({ ...runnerOptions, ...linkedOptions })
+      : new VitestModuleRunner(runnerOptions)
 
   return moduleRunner
 }

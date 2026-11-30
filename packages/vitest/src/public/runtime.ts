@@ -1,5 +1,6 @@
 // #region internal
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
+import * as linked from '../runtime/moduleRunner/linkedModuleRunner'
 import { VitestModuleEvaluator } from '../runtime/moduleRunner/moduleEvaluator'
 import { createNodeImportMeta, VitestModuleRunner } from '../runtime/moduleRunner/moduleRunner'
 import {
@@ -38,7 +39,9 @@ export const __INTERNAL: {
 } = {
   VitestModuleEvaluator,
   VitestModuleRunner,
-  startVitestModuleRunner,
+  // a web worker of a test with `experimental.lazyImports` shares the module loader of the test
+  startVitestModuleRunner: (options: Parameters<typeof startVitestModuleRunner>[0]) =>
+    startVitestModuleRunner({ linked, ...options }),
   VITEST_VM_CONTEXT_SYMBOL,
   getWorkerState,
   createNodeImportMeta,

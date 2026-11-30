@@ -7,14 +7,7 @@ import { isBuiltin } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'pathe'
 import { EvaluatedModules, ModuleRunner } from 'vite/module-runner'
-import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
-import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
-import { LoaderEvaluator } from '../../runtime/moduleRunner/moduleLoader/evaluator'
-import { ModuleLoader } from '../../runtime/moduleRunner/moduleLoader/loader'
-import { ModuleRecords } from '../../runtime/moduleRunner/moduleLoader/records'
-import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
 import { VitestTransport } from '../../runtime/moduleRunner/moduleTransport'
-import { closeModuleGraph } from '../../runtime/moduleRunner/utils'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { environments } from './index'
 
@@ -25,46 +18,11 @@ function isBuiltinEnvironment(env: VitestEnvironment): env is BuiltinEnvironment
 const isWindows = process.platform === 'win32'
 const _loaders = new Map<string, ModuleRunner>()
 
-// with `experimental.lazyImports`, the modules of the `__vitest__` environment are linked
-class LinkedEnvironmentModuleRunner extends ModuleRunner {
-  private loader: ModuleLoader
-  private records: ModuleRecords
-
-  constructor(root: string, rpc: WorkerRPC, transport: VitestTransport) {
-    const evaluatedModules = new VitestEvaluatedModules()
-    const evaluator = new LoaderEvaluator()
-    super(
-      { hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport, evaluatedModules },
-      evaluator,
-    )
-    this.records = new ModuleRecords((session) => closeModuleGraph(rpc, session))
-    this.loader = new ModuleLoader({
-      records: this.records,
-      evaluator,
-      evaluatedModules,
-      createImportMeta: createNodeImportMeta,
-      fetchModuleGraph: (url, importer, request) =>
-        rpc.fetchModuleGraph(url, importer, '__vitest__', request),
-      inlineSourceMap: () => true,
-      getVitestExternal: (id) => getCachedVitestImport(id, root),
-    })
-  }
-
-  override import(url: string): Promise<any> {
-    return this.loader.import(url)
-  }
-
-  override async close(): Promise<void> {
-    await super.close()
-    this.records.close()
-  }
-}
-
-function createEnvironmentModuleRunner(
+async function createEnvironmentModuleRunner(
   root: string,
   rpc: WorkerRPC,
   lazyImports: boolean,
-): ModuleRunner {
+): Promise<ModuleRunner> {
   const cachedLoader = _loaders.get(root)
   if (!cachedLoader || cachedLoader.isClosed()) {
     _loaders.delete(root)
@@ -97,8 +55,9 @@ function createEnvironmentModuleRunner(
       evaluatedModules,
       new WeakMap(),
     )
+    // the module loader of `experimental.lazyImports` loads only with the flag
     const moduleRunner = lazyImports
-      ? new LinkedEnvironmentModuleRunner(root, rpc, transport)
+      ? new (await import('./linkedLoader')).LinkedEnvironmentModuleRunner(root, rpc, transport)
       : new ModuleRunner({ hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport })
     _loaders.set(root, moduleRunner)
   }
@@ -167,7 +126,7 @@ export async function loadEnvironment(
   if (!viteModuleRunner) {
     return { environment: await loadNativeEnvironment(name, root, traces) }
   }
-  const loader = createEnvironmentModuleRunner(root, rpc, lazyImports)
+  const loader = await createEnvironmentModuleRunner(root, rpc, lazyImports)
   const packageId =
     name[0] === '.' || name[0] === '/'
       ? resolve(root, name)
