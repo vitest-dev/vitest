@@ -179,6 +179,7 @@ test('states of running tests are reported', async () => {
 
      Test Files  2 passed (2)
           Tests  6 passed (6)
+          Cache  <cache>
        Start at  <time>
        Duration  <time> (<breakdown>)
 
@@ -208,6 +209,7 @@ function trimReporterOutput(report: string) {
     .replace(normalize(process.cwd()), '<process-cwd>')
     .replace(/RUN {2}v([\w\-.]+) /, 'RUN  v[...] ')
     .replace(/(Start at {1,2})\d+:\d+:\d+/, '$1<time>')
+    .replace(/(Cache {2}).*/, '$1<cache>')
     .split('\n')
     .join('\n')
 }

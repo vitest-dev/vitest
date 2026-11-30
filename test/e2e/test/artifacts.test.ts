@@ -415,6 +415,7 @@ describe('reporters', () => {
         .replace(/\d+\.\d+\.\d+(-(beta|rc)\.\d+)?/, '<version>')
         .replace(ctx!.config.root, '<root>')
         .replace(/\d+:\d+:\d+/, '<time>')
+        .replace(/(Cache {2}).*/, '$1<cache>')
         .replace(/\((?:[a-z]+ \d+%(?:, )?)+\)/g, '(<breakdown>)')
         .replace(/\d+(?:\.\d+)?m?s/g, '<duration>'),
     ).toMatchInlineSnapshot(`
@@ -426,6 +427,7 @@ describe('reporters', () => {
 
        Test Files  1 passed (1)
             Tests  2 passed (2)
+            Cache  <cache>
          Start at  <time>
          Duration  <duration> (<breakdown>)
 
@@ -448,6 +450,7 @@ describe('reporters', () => {
         .replace(/\d+\.\d+\.\d+(-(beta|rc)\.\d+)?/, '<version>')
         .replace(ctx!.config.root, '<root>')
         .replace(/\d+:\d+:\d+/, '<time>')
+        .replace(/(Cache {2}).*/, '$1<cache>')
         .replace(/\((?:[a-z]+ \d+%(?:, )?)+\)/g, '(<breakdown>)')
         .replace(/\d+(?:\.\d+)?m?s/g, '<duration>'),
     ).toMatchInlineSnapshot(`
@@ -458,6 +461,7 @@ describe('reporters', () => {
 
        Test Files  1 passed (1)
             Tests  2 passed (2)
+            Cache  <cache>
          Start at  <time>
          Duration  <duration> (<breakdown>)
 

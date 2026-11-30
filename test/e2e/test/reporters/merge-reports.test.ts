@@ -552,6 +552,7 @@ function trimReporterOutput(report: string) {
     .replace(/\d+ms/g, '<time>')
     .replace(/\d+\.\d+s/g, '<time>')
     .replace(/blob report written to (.*)/g, 'blob report written to <path>')
+    .replace(/(Cache {2}).*/g, '$1<cache>')
     .split('\n')
 
   // Trim start and end, capture just rendered tree
@@ -655,6 +656,7 @@ test("macos only", () => {})
 
      Test Files  1 failed | 1 passed (2)
           Tests  1 failed | 3 passed (4)
+          Cache  <cache>
        Duration  <time> (<breakdown>)
 
     blob report written to <path>"

@@ -35,6 +35,7 @@ describe.each(['forks', 'threads', 'vmForks', 'vmThreads'] as const)('%s', (pool
 
  Test Files  12 passed (12)
       Tests  12 passed (12)
+      Cache  <cache>
    Start at  [...]
    Duration  [...]ms (<breakdown>)
 
@@ -47,6 +48,7 @@ describe.each(['forks', 'threads', 'vmForks', 'vmThreads'] as const)('%s', (pool
 function normalizeOutput(stdtout: string) {
   const rows = stdtout
     .replace(/\((?:[a-z]+ \d+%(?:, )?)+\)/g, '(<breakdown>)')
+    .replace(/(Cache {2}).*/, '$1<cache>')
     .replace(/\d?\.?\d+m?s/g, '[...]ms')
     .split('\n')
     .map((row) => {

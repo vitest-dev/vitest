@@ -1112,6 +1112,7 @@ export class Vitest {
       })().finally(() => {
         this.runningPromise = undefined
         this.isFirstRun = false
+        this.cache._modules.resetRunStats()
 
         // all subsequent runs will treat this as a fresh run
         this.config.changed = false

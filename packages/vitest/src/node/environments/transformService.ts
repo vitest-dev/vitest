@@ -227,6 +227,9 @@ export class ModuleTransformService {
       moduleGraphModule,
       options,
     )
+    if ('code' in result) {
+      this.fsCache.recordTransform(cachePath)
+    }
     const imports = this.getCachedImports(environment, moduleGraphModule)
     const map = moduleGraphModule.transformResult?.map
     const mappings = map && !('version' in map) && map.mappings === ''
@@ -420,6 +423,8 @@ export class ModuleTransformService {
       moduleNode.importers.add(moduleGraphModule)
       moduleGraphModule.importedModules.add(moduleNode)
     }
+
+    this.fsCache.recordRead(cachePath)
 
     return {
       cached: true as const,

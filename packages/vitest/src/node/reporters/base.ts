@@ -691,6 +691,25 @@ export abstract class BaseReporter implements Reporter {
     this.log(padSummaryTitle('Last Failed'), `${result.selected} of ${result.total} test files`)
   }
 
+  private printModuleCacheSummary(): void {
+    const { read, transformed, createdDirectories } = this.ctx.cache._modules.getRunStats()
+    const counts: string[] = []
+    if (read) {
+      counts.push(c.green(`${read} from disk`))
+    }
+    if (transformed) {
+      counts.push(c.yellow(`${transformed} transformed`))
+    }
+    if (!counts.length) {
+      return
+    }
+    const directories = createdDirectories.map((directory) =>
+      relative(this.ctx.config.root, directory),
+    )
+    const saved = directories.length ? c.dim(` · saved to ${directories.join(', ')}`) : ''
+    this.log(padSummaryTitle('Cache'), counts.join(c.dim(', ')) + saved)
+  }
+
   reportTestSummary(files: File[], errors: unknown[], leakCount: number): void {
     this.log()
 
@@ -736,6 +755,7 @@ export abstract class BaseReporter implements Reporter {
       )
     }
 
+    this.printModuleCacheSummary()
     this.log(padSummaryTitle('Start at'), this._timeStart)
 
     const collectTime = sum(files, (file) => file.collectDuration)
