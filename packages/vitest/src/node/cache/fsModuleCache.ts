@@ -89,7 +89,7 @@ export class FileSystemModuleCache {
   private manifests = new Map<string, ManifestState>()
   private manifestEntries = new WeakMap<DevEnvironment, ManifestEntries>()
 
-  private createdCache = false
+  private createdCachePath: string | undefined
   private readModules = new Set<string>()
   private transformedModules = new Set<string>()
 
@@ -305,18 +305,16 @@ export class FileSystemModuleCache {
     this.transformedModules.add(cachePath)
   }
 
-  getRunStats(): { read: number; transformed: number; createdDirectories: string[] } {
+  getRunStats(): { read: number; transformed: number; createdCachePath: string | undefined } {
     return {
       read: this.readModules.size,
       transformed: this.transformedModules.size,
-      createdDirectories: this.createdCache
-        ? Array.from(new Set(Array.from(this.transformedModules, (path) => dirname(path))))
-        : [],
+      createdCachePath: this.createdCachePath,
     }
   }
 
   resetRunStats(): void {
-    this.createdCache = false
+    this.createdCachePath = undefined
     this.readModules.clear()
     this.transformedModules.clear()
   }
@@ -626,7 +624,7 @@ export class FileSystemModuleCache {
     if (!metadata) {
       debugFs?.(`fs metadata file was created with hash ${currentLockfileHash}`)
       await this.writeMetadata(currentLockfileHash)
-      this.createdCache = true
+      this.createdCachePath = this.rootCache
       return
     }
 

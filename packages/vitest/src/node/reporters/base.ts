@@ -692,7 +692,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   private printModuleCacheSummary(): void {
-    const { read, transformed, createdDirectories } = this.ctx.cache._modules.getRunStats()
+    const { read, transformed, createdCachePath } = this.ctx.cache._modules.getRunStats()
     const counts: string[] = []
     if (read) {
       counts.push(c.green(`${read} from disk`))
@@ -703,10 +703,9 @@ export abstract class BaseReporter implements Reporter {
     if (!counts.length) {
       return
     }
-    const directories = createdDirectories.map((directory) =>
-      relative(this.ctx.config.root, directory),
-    )
-    const saved = directories.length ? c.dim(` · saved to ${directories.join(', ')}`) : ''
+    const saved = createdCachePath
+      ? c.dim(` · saved to ${relative(this.ctx.config.root, createdCachePath)}`)
+      : ''
     this.log(padSummaryTitle('Cache'), counts.join(c.dim(', ')) + saved)
   }
 
