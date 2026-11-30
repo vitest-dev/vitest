@@ -45,6 +45,7 @@ const EXPORT_NAME = '__vite_ssr_exportName__'
 const EXPORT_ALL = '__vite_ssr_exportAll__'
 const EXPORT_DEFAULT = '__vite_ssr_export_default__'
 const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
+const IMPORT_ACCESS_RE = /^(__vite_ssr_import_\d+__)\.?(?=[\w$[])/
 const PURE_ANNOTATION_RE = /\/\*\s*[#@]__PURE__\s*\*\/\s*$/
 const PURE_CALLS = new Set(['Symbol', 'Symbol.for', 'Object.freeze', 'Object.create'])
 const PURE_CONSTRUCTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Error', 'RegExp'])
@@ -196,7 +197,7 @@ export function linkTransform(
     }
     const metadata = Object.keys(options).length ? `, ${JSON.stringify(options)}` : ''
     const importId = `__vite_ssr_import_${uid++}__`
-    const line = `const ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${JSON.stringify(source)}${metadata});\n`
+    const line = `var ${importId} = ${waitForImports ? 'await ' : ''}${IMPORT}(${JSON.stringify(source)}${metadata});\n`
     // before the hoisted mocks, which can already be at the start of the file
     if (atStart) {
       s.remove(node.start, node.end)
@@ -212,12 +213,13 @@ export function linkTransform(
     return importId
   }
 
+  // like the keys of a module namespace, the exports are defined in sorted order
+  const exportGetters: [name: string, value: string][] = []
   function defineExport(name: string, local = name): void {
     names.push(name)
-    s.appendLeft(
-      fileStartIndex,
-      `${EXPORT_NAME}(${JSON.stringify(name)}, () => { try { return ${local} } catch {} });\n`,
-    )
+    // an import is `undefined` before its line runs, a read of a local binding
+    // before its declaration throws like in ES modules
+    exportGetters.push([name, local.replace(IMPORT_ACCESS_RE, '$1?.')])
   }
 
   const imports: Array<
@@ -325,7 +327,7 @@ export function linkTransform(
         recordNames('vitest', utils)
         s.appendLeft(
           fileStartIndex,
-          `const ${importId} = ${IMPORT}("vitest", ${JSON.stringify({ importedNames: utils })});\n`,
+          `var ${importId} = ${IMPORT}("vitest", ${JSON.stringify({ importedNames: utils })});\n`,
         )
         for (const name of utils) {
           importBindings.set(name, name)
@@ -408,6 +410,10 @@ export function linkTransform(
         s.appendLeft(node.end, `${EXPORT_ALL}(${importId});\n`)
       }
     }
+  }
+  exportGetters.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  for (const [name, value] of exportGetters) {
+    s.appendLeft(fileStartIndex, `${EXPORT_NAME}(${JSON.stringify(name)}, () => ${value});\n`)
   }
 
   walkModule(program, {

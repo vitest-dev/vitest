@@ -228,6 +228,7 @@ export class ModuleRecords {
         }
       }
     }
-    return (record.names = Array.from(names))
+    // the order of the keys of a module namespace
+    return (record.names = Array.from(names).sort())
   }
 }

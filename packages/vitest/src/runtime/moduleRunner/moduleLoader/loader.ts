@@ -676,6 +676,8 @@ export class ModuleLoader {
     instance.node.evaluated = true
     if (instance.record.lazy) {
       this.removePlaceholders(instance)
+    } else if (instance.record.module.exports?.star.length !== 0) {
+      sortKeys(instance.exports)
     }
   }
 
@@ -1452,6 +1454,21 @@ export class ModuleLoader {
       }
     }
     return dependency.error
+  }
+}
+
+// `export *` adds its names when it runs, but a module namespace lists its keys in sorted order
+function sortKeys(exports: Record<string, any>): void {
+  const keys = Object.keys(exports)
+  if (keys.every((key, index) => index === 0 || keys[index - 1] < key)) {
+    return
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(exports)
+  for (const key of keys) {
+    Reflect.deleteProperty(exports, key)
+  }
+  for (const key of keys.sort()) {
+    Object.defineProperty(exports, key, descriptors[key])
   }
 }
 

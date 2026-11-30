@@ -27,15 +27,38 @@ const cases: Record<string, string> = {
   switch: `import { a } from './x'\nswitch (a) { case 1: a; }`,
 }
 
-// the linker evaluates the static imports before the module, so they have no `await`
-function withoutImportAwaits(code: string): string {
-  return code.replace(/(const __vite_ssr_import_\d+__ = )await /g, '$1')
+const EXPORT_NAME_RE = /^__vite_ssr_exportName__\(("(?:[^"\\]|\\.)*")/
+
+// the loader evaluates the static imports before the module, so they have no `await`,
+// the exports are defined in sorted order, and their getters do not catch errors
+function toLinkedCode(code: string): string {
+  const lines = code
+    .replace(/const (__vite_ssr_import_\d+__ = )await /g, 'var $1')
+    .replace(
+      /\(\) => \{ try \{ return (.+?) \} catch \{\} \}/g,
+      (_, value: string) =>
+        `() => ${value.replace(/^(__vite_ssr_import_\d+__)\.?(?=[\w$[])/, '$1?.')}`,
+    )
+    .split('\n')
+  const isExport = (line: string) => EXPORT_NAME_RE.test(line)
+  const start = lines.findIndex(isExport)
+  if (start === -1) {
+    return lines.join('\n')
+  }
+  let end = start
+  while (end < lines.length && isExport(lines[end])) {
+    end++
+  }
+  const name = (line: string): string => JSON.parse(EXPORT_NAME_RE.exec(line)![1])
+  const sorted = lines.slice(start, end).sort((a, b) => (name(a) < name(b) ? -1 : 1))
+  lines.splice(start, end - start, ...sorted)
+  return lines.join('\n')
 }
 
-describe('the code is the same as the output of Vite without the import await', () => {
+describe('the code is the same as the output of Vite in the form of the loader', () => {
   test.for(Object.entries(cases))('%s', async ([, code]) => {
     const vite = await moduleRunnerTransform(code, null, '/src/m.ts', code)
-    expect(linkTransform(code, null, '/src/m.ts').code).toBe(withoutImportAwaits(vite!.code))
+    expect(linkTransform(code, null, '/src/m.ts').code).toBe(toLinkedCode(vite!.code))
   })
 })
 
@@ -164,7 +187,7 @@ test('the source map is the same as the map of Vite', async () => {
   const inMap = JSON.parse(JSON.stringify(plugin.map))
   const vite = await moduleRunnerTransform(plugin.code, inMap, '/src/m.test.ts', source)
   const linked = linkTransform(plugin.code, inMap, '/src/m.test.ts')
-  expect(linked.code).toBe(withoutImportAwaits(vite!.code))
+  expect(linked.code).toBe(toLinkedCode(vite!.code))
   const viteMap = new DecodedMap(JSON.parse(JSON.stringify(vite!.map)), '/src/m.test.ts')
   const linkedMap = new DecodedMap(JSON.parse(JSON.stringify(linked.map)), '/src/m.test.ts')
   const helperCall = linked.code.split('\n').findIndex((line) => line.includes('helper)('))
@@ -226,12 +249,12 @@ describe('vi.mock', () => {
     ].join('\n')
     expect(transform(code)).toMatchInlineSnapshot(`
       {
-        "code": "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-      __vite_ssr_exportName__("b", () => { try { return b } catch {} });
+        "code": "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
+      __vite_ssr_exportName__("b", () => b);
       const mocks = __vite_ssr_import_0__.vi.hoisted(() => ({ a: 1 }));
       __vite_ssr_import_0__.vi.mock('./a', () => mocks);
       __vite_ssr_import_0__.vi.mock('./b');
-      const __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
+      var __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
 
 
       const b = __vite_ssr_import_1__.a",
@@ -260,10 +283,10 @@ describe('vi.mock', () => {
   test('the vitest import moves before a mock at the start of the file', () => {
     const code = `vi.mock('node:path', () => ({}))\nimport { vi } from 'vitest'\nimport * as path from 'node:path'\nexport { path }`
     expect(transform(code).code).toMatchInlineSnapshot(`
-      "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-      __vite_ssr_exportName__("path", () => { try { return __vite_ssr_import_1__ } catch {} });
+      "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
+      __vite_ssr_exportName__("path", () => __vite_ssr_import_1__);
       __vite_ssr_import_0__.vi.mock('node:path', () => ({}));
-      const __vite_ssr_import_1__ = await __vite_ssr_import__("node:path", {"wait":true});
+      var __vite_ssr_import_1__ = await __vite_ssr_import__("node:path", {"wait":true});
 
 
       "
@@ -273,13 +296,13 @@ describe('vi.mock', () => {
   test('the file imports vi if it does not', () => {
     expect(transform(`vi.mock('./a')\nimport { a } from './a'\nexport { a }`).code)
       .toMatchInlineSnapshot(`
-      "const __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-      __vite_ssr_exportName__("a", () => { try { return __vite_ssr_import_1__.a } catch {} });
-      __vite_ssr_import_0__.vi.mock('./a');
-      const __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
+        "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
+        __vite_ssr_exportName__("a", () => __vite_ssr_import_1__?.a);
+        __vite_ssr_import_0__.vi.mock('./a');
+        var __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
 
-      "
-    `)
+        "
+      `)
   })
 
   test('a mock outside of the top level throws', () => {
