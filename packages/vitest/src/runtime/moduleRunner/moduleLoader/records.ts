@@ -104,9 +104,13 @@ export class ModuleRecords {
       if (this.records.has(module.id)) {
         continue
       }
+      const dependencies = new Map<string, LinkedDependency>()
+      for (const [specifier, dependency] of module.imports) {
+        dependencies.set(specifier, dependency)
+      }
       const record: ModuleRecord = {
         module,
-        dependencies: new Map(module.imports),
+        dependencies,
         async:
           module.topLevelAwait ||
           module.imports.some(([, dependency]) => hasAsyncExternal(dependency, canRequire)),

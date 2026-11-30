@@ -30,39 +30,39 @@ export function createLinkError(
 }
 
 /**
- * The place in the original file of the import or export-from declaration with the index
- * `declaration`: the imported name, or the `*` if `name` is `null`.
+ * The place in the original file of the import with the index `importIndex`: the imported name
+ * in the line of the import, or the `*` of `export *` if `name` is `null`.
  */
 export function findImportLocation(
   module: { code: string; sourceMap: string | undefined; file: string },
-  declaration: number,
+  importIndex: number,
   name: string | null,
 ): string | undefined {
   if (!module.sourceMap) {
     return undefined
   }
-  // the transform keeps one import call for each declaration, see `linkTransform`
-  const offset = new RegExp(`(?:${IMPORT}|${EXPORT_ALL})\\(${declaration}[,)]`).exec(
-    module.code,
-  )?.index
-  if (offset === undefined) {
-    return undefined
-  }
   const map = new DecodedMap(JSON.parse(module.sourceMap), module.file)
-  // the transform replaces the declaration, so the start of the declaration is mapped
-  const original = getOriginalPosition(map, getPosition(module.code, offset))
-  if (!original || original.line == null || !original.source) {
-    return undefined
+  // the transform keeps one call for each line of the import, see `linkTransform`
+  const call = new RegExp(`${name === null ? EXPORT_ALL : IMPORT}\\(${importIndex}[,)]`, 'g')
+  let fallback: string | undefined
+  for (const match of module.code.matchAll(call)) {
+    // the transform replaces the declaration, so the start of the declaration is mapped
+    const original = getOriginalPosition(map, getPosition(module.code, match.index))
+    if (!original || original.line == null || !original.source) {
+      continue
+    }
+    fallback ??= `${original.source}:${original.line}:${original.column + 1}`
+    const source = readOriginal(map, original.source)
+    const start =
+      source === undefined ? undefined : getOffset(source, original.line, original.column)
+    const entry =
+      source === undefined || start === undefined ? undefined : findEntry(source, start, name)
+    if (source !== undefined && entry !== undefined) {
+      const position = getPosition(source, entry)
+      return `${original.source}:${position.line}:${position.column + 1}`
+    }
   }
-  const source = readOriginal(map, original.source)
-  const start = source === undefined ? undefined : getOffset(source, original.line, original.column)
-  const entry =
-    source === undefined || start === undefined ? undefined : findEntry(source, start, name)
-  const position =
-    source === undefined || entry === undefined
-      ? { line: original.line, column: original.column }
-      : getPosition(source, entry)
-  return `${original.source}:${position.line}:${position.column + 1}`
+  return fallback
 }
 
 // the printed code frame reads the file, the source map can have other code for it

@@ -1,6 +1,6 @@
 import type { StaticMockCall } from '@vitest/mocker/node'
 import type { ESTree, TransformResult } from 'vite'
-import type { LinkedDeclaration, LinkedModuleExports } from '../../types/linker'
+import type { LinkedModuleExports } from '../../types/linker'
 import type { TestCall, TestCallBindings } from '../testCalls'
 import remapping from '@jridgewell/remapping'
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping'
@@ -24,8 +24,8 @@ export interface LinkAnalysis {
   imports: string[]
   // the names that the module reads from each import, null if it can read any name
   importedNames: Record<string, string[] | null>
-  // the import and export-from declarations in source order, `__module_runner_import__(index)` names one
-  declarations: LinkedDeclaration[]
+  // the names that each import must export, like the link step of ES modules checks them
+  requiredNames?: Record<string, string[]>
   exports: LinkedModuleExports | null
   sideEffects: boolean
   // a lazy module runs later, so it must not read global variables that tests
@@ -177,8 +177,9 @@ export function linkTransform(
   const from: Record<string, [specifier: string, name: string | null]> = Object.create(null)
   const importOrigins = new Map<string, [specifier: string, name: string | null]>()
   const namesBySpecifier: Record<string, string[] | null> = Object.create(null)
-  const declarations: LinkedDeclaration[] = []
-  const declarationIndexes = new Map<Node, number>()
+  const requiredNames: Record<string, string[]> = Object.create(null)
+  let uid = 0
+  // `__module_runner_import__(index)` imports `imports[index]`
   const specifierIndexes = new Map<string, number>()
   const addSpecifier = (specifier: string): number => {
     let index = specifierIndexes.get(specifier)
@@ -219,9 +220,11 @@ export function linkTransform(
     importedNames: string[] | null,
     atStart = false,
   ): string {
-    const index = declarationIndexes.get(node)!
-    declarations[index] = [addSpecifier(source), importedNames]
-    const importId = `${IMPORT_VARIABLE_PREFIX}${index}__`
+    const index = addSpecifier(source)
+    if (importedNames?.length) {
+      requiredNames[source] = [...new Set([...(requiredNames[source] ?? []), ...importedNames])]
+    }
+    const importId = `${IMPORT_VARIABLE_PREFIX}${uid++}__`
     // the module loader links the names of `export *` itself
     const call =
       importedNames === null
@@ -279,11 +282,6 @@ export function linkTransform(
     } else if (node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration') {
       imports.push(node)
       exports.push(node)
-    }
-  }
-  for (const node of imports) {
-    if (node.type !== 'ExportNamedDeclaration' || node.source) {
-      declarationIndexes.set(node, declarationIndexes.size)
     }
   }
   // like Node, a module without ES module syntax that reads a CommonJS variable is a CommonJS module
@@ -379,9 +377,8 @@ export function linkTransform(
       if (utils.some((name) => importedLocals.has(name))) {
         s.appendLeft(fileStartIndex, MOCK_API_NOT_FOUND_CHECK(utils))
       } else {
-        const index = declarationIndexes.size
-        declarations[index] = [addSpecifier('vitest'), utils]
-        const importId = `${IMPORT_VARIABLE_PREFIX}${index}__`
+        const index = addSpecifier('vitest')
+        const importId = `${IMPORT_VARIABLE_PREFIX}${uid++}__`
         recordNames('vitest', utils)
         s.appendLeft(fileStartIndex, `const ${importId} = ${IMPORT}(${index});\n`)
         for (const name of utils) {
@@ -656,7 +653,7 @@ export function linkTransform(
       topLevelAwait,
       imports: [...deps],
       importedNames: namesBySpecifier,
-      declarations,
+      ...(Object.keys(requiredNames).length ? { requiredNames } : {}),
       exports: linkedExports,
       sideEffects,
       readsGlobals,

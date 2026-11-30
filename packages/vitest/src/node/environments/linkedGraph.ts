@@ -181,16 +181,16 @@ export async function fetchLinkedModuleGraph(
     }
     const importer = result.file || result.id
     const imports = await Promise.all(
-      analysis.imports.map(async (specifier): Promise<[string, LinkedDependency]> => {
+      analysis.imports.map(async (specifier): Promise<LinkedModule['imports'][number]> => {
+        const names = analysis.importedNames?.[specifier]
+        let dependency: LinkedDependency
         try {
-          const names = analysis.importedNames?.[specifier]
-          return [
-            specifier,
-            await resolve(specifier, importer, Array.isArray(names) ? names : null),
-          ]
+          dependency = await resolve(specifier, importer, Array.isArray(names) ? names : null)
         } catch (error) {
-          return [specifier, { error }]
+          dependency = { error }
         }
+        const requiredNames = analysis.requiredNames?.[specifier]
+        return requiredNames ? [specifier, dependency, requiredNames] : [specifier, dependency]
       }),
     )
     const mocks = await resolveMockPaths(
@@ -210,7 +210,6 @@ export async function fetchLinkedModuleGraph(
       moduleType: analysis.commonjs ? 'cjs' : 'esm',
       topLevelAwait: analysis.topLevelAwait,
       imports,
-      declarations: analysis.declarations,
       reexportOnly: analysis.reexportOnly,
       nodeMode: isNodeMode(result.file) || undefined,
       exportsEnd: analysis.exportsEnd,

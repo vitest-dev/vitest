@@ -5,6 +5,7 @@ import type {
   LinkedMockedModule,
   LinkedMockPath,
   LinkedModuleError,
+  LinkedModule,
   LinkedProvider,
 } from '../../../types/linker'
 import type { LoaderContext } from './evaluator'
@@ -220,14 +221,10 @@ export class ModuleLoader {
       }
     }
     for (const record of linkOrder) {
-      const { declarations, imports } = record.module
-      for (let index = 0; index < declarations.length; index++) {
-        const [importIndex, names] = declarations[index]
-        if (!names?.length) {
-          continue
-        }
-        const [specifier, dependency] = imports[importIndex]
-        if (typeof dependency !== 'string') {
+      const imports = record.module.imports
+      for (let index = 0; index < imports.length; index++) {
+        const [specifier, dependency, names] = imports[index]
+        if (!names || typeof dependency !== 'string') {
           continue
         }
         const source = this.shared.records.get(dependency)
@@ -244,7 +241,7 @@ export class ModuleLoader {
           throw conflict
             ? this.createLinkError(
                 conflict.record,
-                findDeclaration(conflict.record, conflict.specifier, conflict.imported),
+                findImport(conflict.record, conflict.specifier),
                 conflict.specifier,
                 conflict.name,
                 problem,
@@ -256,22 +253,22 @@ export class ModuleLoader {
     }
   }
 
-  // `declaration` is the index of the line of the import in the module, `imported` is the
-  // name in that line, `null` for `export *`
+  // `importIndex` is the index of the import in the module, `imported` is the name
+  // in its line, `null` for `export *`
   private createLinkError(
     record: ModuleRecord,
-    declaration: number | undefined,
+    importIndex: number | undefined,
     specifier: string,
     name: string,
     problem: 'missing' | 'ambiguous',
     imported: string | null = name,
   ): SyntaxError {
     let location: string | undefined
-    if (declaration !== undefined) {
+    if (importIndex !== undefined) {
       try {
         location = findImportLocation(
           { ...this.getSource(record), file: cleanUrl(record.module.file || record.module.id) },
-          declaration,
+          importIndex,
           imported,
         )
       } catch {
@@ -692,7 +689,7 @@ export class ModuleLoader {
   // because `import()` does not tell when the external reaches its first `await`
   private requestAll(
     instance: ModuleInstance,
-    imports: [string, LinkedDependency][],
+    imports: LinkedModule['imports'],
     mode: RequestMode,
     start = 0,
     pending: Promise<unknown>[] = [],
@@ -948,10 +945,9 @@ export class ModuleLoader {
 
   // what the code of a module with only import and export-from declarations does
   private runDeclarations(instance: ModuleInstance): void {
-    const { declarations, imports } = instance.record.module
-    for (const [importIndex, names] of declarations) {
-      const [specifier, dependency] = imports[importIndex]
-      if (names === null) {
+    const { imports, exports } = instance.record.module
+    for (const [specifier, dependency] of imports) {
+      if (exports?.star.includes(specifier)) {
         this.exportAllFrom(instance, specifier, dependency)
       } else {
         this.importStatic(instance, specifier, dependency)
@@ -1025,13 +1021,13 @@ export class ModuleLoader {
     const exports = instance.exports
     return {
       import: (index, wait) => {
-        const [specifier, dependency] = module.imports[module.declarations[index][0]]
+        const [specifier, dependency] = module.imports[index]
         return this.importStatic(instance, specifier, dependency, wait)
       },
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
       exports,
       exportAll: (index, wait) => {
-        const [specifier, dependency] = module.imports[module.declarations[index][0]]
+        const [specifier, dependency] = module.imports[index]
         return this.exportAllFrom(instance, specifier, dependency, wait)
       },
       defineExports: (...definitions) => {
@@ -1315,16 +1311,12 @@ export class ModuleLoader {
       if (!isNativeModuleNamespace(namespace)) {
         return namespace
       }
-      const { declarations, imports } = importer.record.module
-      for (let index = 0; index < declarations.length; index++) {
-        const [importIndex, names] = declarations[index]
-        if (imports[importIndex][0] !== specifier) {
-          continue
-        }
-        for (const name of names ?? []) {
-          if (!(name in namespace)) {
-            throw this.createLinkError(importer.record, index, specifier, name, 'missing')
-          }
+      const index = findImport(importer.record, specifier)
+      for (const name of (index === undefined
+        ? undefined
+        : importer.record.module.imports[index][2]) ?? []) {
+        if (!(name in namespace)) {
+          throw this.createLinkError(importer.record, index, specifier, name, 'missing')
         }
       }
       return namespace
@@ -2045,22 +2037,9 @@ export class ModuleLoader {
   }
 }
 
-// the import or export-from line of a name, `null` for `export *`
-function findDeclaration(
-  record: ModuleRecord,
-  specifier: string,
-  imported: string | null,
-): number | undefined {
-  const { declarations, imports } = record.module
-  for (let index = 0; index < declarations.length; index++) {
-    const [importIndex, names] = declarations[index]
-    if (
-      imports[importIndex][0] === specifier &&
-      (imported === null ? names === null : names?.includes(imported))
-    ) {
-      return index
-    }
-  }
+function findImport(record: ModuleRecord, specifier: string): number | undefined {
+  const index = record.module.imports.findIndex(([value]) => value === specifier)
+  return index === -1 ? undefined : index
 }
 
 // `export *` adds its names when it runs, but a module namespace lists its keys in sorted order

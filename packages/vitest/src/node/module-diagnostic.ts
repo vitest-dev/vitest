@@ -325,7 +325,7 @@ async function parseTransformResult(
   transformResult: TransformResult,
 ) {
   const code = transformResult.code
-  // the module loader of `experimental.lazyImports` imports a declaration of the analysis by its index
+  // the module loader of `experimental.lazyImports` imports a module by its index in the analysis
   const analysis = transformResult.__vitestLinkAnalysis
   const regexp =
     /__(?:vite_ssr_(?:dynamic_)?import|module_runner_(?:dynamic_import|import|export_all))__\((?:"([^"]+)"|(\d+))/g
@@ -338,9 +338,7 @@ async function parseTransformResult(
   let match: RegExpMatchArray | null
   // oxlint-disable-next-line no-cond-assign
   while ((match = regexp.exec(code))) {
-    const declaration =
-      match[2] === undefined ? undefined : analysis?.declarations[Number(match[2])]
-    const raw = declaration ? analysis?.imports[declaration[0]] : match[1]
+    const raw = match[2] === undefined ? match[1] : analysis?.imports[Number(match[2])]
     if (raw === undefined) {
       continue
     }

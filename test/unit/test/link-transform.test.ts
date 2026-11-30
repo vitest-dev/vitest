@@ -144,24 +144,6 @@ test('the analysis lists imports and exports', () => {
   const code = `import { a } from './a'\nexport * from './b'\nexport { c } from './c'\nexport const d = a`
   expect(analyze(code)).toMatchInlineSnapshot(`
     {
-      "declarations": [
-        [
-          0,
-          [
-            "a",
-          ],
-        ],
-        [
-          1,
-          null,
-        ],
-        [
-          2,
-          [
-            "c",
-          ],
-        ],
-      ],
       "exports": {
         "from": {
           "c": [
@@ -194,6 +176,14 @@ test('the analysis lists imports and exports', () => {
         "./c",
       ],
       "readsGlobals": false,
+      "requiredNames": {
+        "./a": [
+          "a",
+        ],
+        "./c": [
+          "c",
+        ],
+      },
       "sideEffects": false,
       "topLevelAwait": false,
     }
@@ -430,9 +420,9 @@ describe('vi.mock', () => {
   test('the file imports vi if it does not', () => {
     expect(transform(`vi.mock('./a')\nimport { a } from './a'\nexport { a }`).code)
       .toMatchInlineSnapshot(`
-        "const __module_runner_import_1__ = __module_runner_import__(1);
-        __module_runner_import_1__.vi.mock('./a');
-        const __module_runner_import_0__ = await __module_runner_import__(0, true);
+        "const __module_runner_import_0__ = __module_runner_import__(0);
+        __module_runner_import_0__.vi.mock('./a');
+        const __module_runner_import_1__ = await __module_runner_import__(1, true);
 
         "
       `)
