@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@testing-library/dom": "^10.4.2",
-    "@testing-library/user-event": "^14.6.12",
+    "@testing-library/user-event": "^14.6.13",
     "@vitest/browser": "workspace:*"
   },
   "devDependencies": {
