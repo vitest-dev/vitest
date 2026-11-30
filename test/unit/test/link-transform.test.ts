@@ -29,16 +29,32 @@ const cases: Record<string, string> = {
 
 const EXPORT_NAME_RE = /^__vite_ssr_exportName__\(("(?:[^"\\]|\\.)*")/
 
+const IMPORT_RE =
+  /const (__vite_ssr_import_\d+__) = await __vite_ssr_import__\(("(?:[^"\\]|\\.)*")/g
+const IMPORT_READ_RE = /^(__vite_ssr_import_\d+__)(?:\.([\w$]+)|\[("(?:[^"\\]|\\.)*")\])?$/
+
 // the loader evaluates the static imports before the module, so they have no `await`,
-// the exports are defined in sorted order, and their getters do not catch errors
+// the exports are defined in sorted order, their getters do not catch errors,
+// and a re-export reads the source module before the line of the import runs
 function toLinkedCode(code: string): string {
+  const specifiers = new Map(
+    Array.from(code.matchAll(IMPORT_RE), ([, id, specifier]) => [id, specifier]),
+  )
   const lines = code
     .replace(/const (__vite_ssr_import_\d+__ = )await /g, 'var $1')
-    .replace(
-      /\(\) => \{ try \{ return (.+?) \} catch \{\} \}/g,
-      (_, value: string) =>
-        `() => ${value.replace(/^(__vite_ssr_import_\d+__)\.?(?=[\w$[])/, '$1?.')}`,
-    )
+    .replace(/\(\) => \{ try \{ return (.+?) \} catch \{\} \}/g, (_, value: string) => {
+      const read = IMPORT_READ_RE.exec(value)
+      if (!read) {
+        return `() => ${value}`
+      }
+      const [, id, member, quoted] = read
+      const specifier = specifiers.get(id)
+      if (member === undefined && quoted === undefined) {
+        return `() => ${id} ?? __vitest_reexport__(${specifier}, null)`
+      }
+      const name = JSON.stringify(member ?? JSON.parse(quoted))
+      return `() => ${id} ? ${value} : __vitest_reexport__(${specifier}, ${name})`
+    })
     .split('\n')
   const isExport = (line: string) => EXPORT_NAME_RE.test(line)
   const start = lines.findIndex(isExport)
@@ -87,7 +103,7 @@ test('the analysis lists imports and exports', () => {
           "./b",
         ],
       },
-      "exportsEnd": 101,
+      "exportsEnd": 158,
       "hoisted": false,
       "importedNames": {
         "./a": [
@@ -312,7 +328,7 @@ describe('vi.mock', () => {
     const code = `vi.mock('node:path', () => ({}))\nimport { vi } from 'vitest'\nimport * as path from 'node:path'\nexport { path }`
     expect(transform(code).code).toMatchInlineSnapshot(`
       "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-      __vite_ssr_exportName__("path", () => __vite_ssr_import_1__);
+      __vite_ssr_exportName__("path", () => __vite_ssr_import_1__ ?? __vitest_reexport__("node:path", null));
             __vite_ssr_import_0__.vi.mock('node:path', () => ({}));
       var __vite_ssr_import_1__ = await __vite_ssr_import__("node:path", {"wait":true});
 
@@ -325,7 +341,7 @@ describe('vi.mock', () => {
     expect(transform(`vi.mock('./a')\nimport { a } from './a'\nexport { a }`).code)
       .toMatchInlineSnapshot(`
         "var __vite_ssr_import_0__ = __vite_ssr_import__("vitest", {"importedNames":["vi"]});
-        __vite_ssr_exportName__("a", () => __vite_ssr_import_1__?.a);
+        __vite_ssr_exportName__("a", () => __vite_ssr_import_1__ ? __vite_ssr_import_1__.a : __vitest_reexport__("./a", "a"));
               __vite_ssr_import_0__.vi.mock('./a');
         var __vite_ssr_import_1__ = await __vite_ssr_import__("./a", {"importedNames":["a"],"wait":true});
 

@@ -1,5 +1,4 @@
 import type { ManualMockedModule, MockedModule } from '@vitest/mocker'
-import type { ModuleRunnerContext } from 'vite/module-runner'
 import type {
   LinkedDependency,
   LinkedExternal,
@@ -8,6 +7,7 @@ import type {
   LinkedModuleError,
   LinkedProvider,
 } from '../../../types/linker'
+import type { LinkedModuleContext } from '../moduleEvaluator'
 import type { ModuleRecords } from './records'
 import type {
   ModuleRecord,
@@ -373,16 +373,7 @@ export class ModuleLoader {
     const origin =
       exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
     if (origin) {
-      const source = this.peekImport(instance, origin[0])
-      if (!source) {
-        return undefined
-      }
-      if ('instance' in source) {
-        return origin[1] === null
-          ? source.instance.exports
-          : this.readBinding(source.instance, origin[1])
-      }
-      return origin[1] === null ? source.namespace : source.namespace[origin[1]]
+      return this.readImportBinding(instance, origin[0], origin[1])
     }
     if (exports.names.includes(name)) {
       if (instance.status === 'linked' && !instance.resume) {
@@ -405,6 +396,23 @@ export class ModuleLoader {
       }
     }
     return undefined
+  }
+
+  // like the link of ES modules, a re-export reads the binding in the module that declares it,
+  // also before the line of the import runs. `null` reads the namespace
+  private readImportBinding(
+    instance: ModuleInstance,
+    specifier: string,
+    name: string | null,
+  ): unknown {
+    const source = this.peekImport(instance, specifier)
+    if (!source) {
+      return undefined
+    }
+    if ('instance' in source) {
+      return name === null ? source.instance.exports : this.readBinding(source.instance, name)
+    }
+    return name === null ? source.namespace : source.namespace[name]
   }
 
   // like the binding of an ES module that did not run yet
@@ -876,7 +884,7 @@ export class ModuleLoader {
     Object.preventExtensions(instance.exports)
   }
 
-  private createContext(instance: ModuleInstance): ModuleRunnerContext {
+  private createContext(instance: ModuleInstance): LinkedModuleContext {
     const module = instance.record.module
     const meta = this.options.createImportMeta(cleanUrl(module.file || module.id))
     if (meta instanceof Promise) {
@@ -905,6 +913,8 @@ export class ModuleLoader {
         }
       },
       [ssrImportMetaKey]: meta,
+      __vitest_reexport__: (specifier: string, name: string | null) =>
+        this.readImportBinding(instance, specifier, name),
     }
   }
 

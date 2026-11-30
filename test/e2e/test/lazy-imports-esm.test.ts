@@ -499,6 +499,18 @@ test.for(['forks', 'vmThreads'])(
           'eager.js': `export const eagerValue = typeof window`,
           'star.js': `export const starValue = 'star'`,
         },
+        're-export-after-the-source-ran': {
+          'index.js': `import './s.js'\nimport './m.js'`,
+          's.js': `import { log } from '../log.js'\nlog('s runs')\nexport const x = 'x'`,
+          'm.js': `import { log } from '../log.js'\nexport { read } from './reader.js'\nexport { x } from './s.js'\nexport * as ns from './s.js'\nlog('m runs')`,
+          'reader.js': `import { ns, x } from './m.js'\nimport { attempt, log } from '../log.js'\nlog('reader reads x:', attempt(() => x), typeof ns)\nexport const read = 1`,
+        },
+        're-export-before-the-source-runs': {
+          'index.js': `import './m.js'`,
+          's.js': `import { log } from '../log.js'\nlog('s runs')\nexport const x = 'x'`,
+          'm.js': `import { log } from '../log.js'\nexport { read } from './reader.js'\nexport { x } from './s.js'\nexport * as ns from './s.js'\nlog('m runs')`,
+          'reader.js': `import { ns, x } from './m.js'\nimport { attempt, log } from '../log.js'\nlog('reader reads x:', attempt(() => x), typeof ns)\nexport const read = 1`,
+        },
         'namespace-keys': {
           'index.js': /* js */ `
         import { log } from '../log.js'
@@ -561,43 +573,53 @@ test.for(['forks', 'vmThreads'])(
     )
     expect(vitest).toEqual(node)
     expect(node).toMatchInlineSnapshot(`
-    {
-      "namespace-keys": [
-        "a,b,c",
-        "a,b,c,y,z",
-        "a,b,c,w",
-      ],
-      "namespace-object": [
-        "lazy true [Module: null prototype] { a: [Function: a], b: 2 }",
-        "lazy TypeError: Cannot add property extra, object is not extensible",
-        "lazy false [object Module]",
-        "eager true [Module: null prototype] { a: 1, b: 'undefined' }",
-        "eager TypeError: Cannot add property extra, object is not extensible",
-        "eager false [object Module]",
-      ],
-      "read-before-init": [
-        "function: function",
-        "const: ReferenceError: Cannot access 'value' before initialization",
-        "[Module: null prototype] { fn: [Function: fn], value: <uninitialized> }",
-        "a runs",
-      ],
-      "read-during-walk": [
-        "function: function",
-        "var: ",
-        "const: ReferenceError: Cannot access 'c' before initialization",
-        "lazy re-export: ReferenceError: Cannot access 'lazyValue' before initialization",
-        "eager re-export: ReferenceError: Cannot access 'eagerValue' before initialization",
-        "star: ReferenceError: Cannot access 'starValue' before initialization",
-        "index: a",
-      ],
-      "star-conflict": [
-        "one,two ",
-        "e,one,two ",
-        "dup shared",
-        "dup,one,two own",
-        "ext,one ",
-      ],
-    }
-  `)
+      {
+        "namespace-keys": [
+          "a,b,c",
+          "a,b,c,y,z",
+          "a,b,c,w",
+        ],
+        "namespace-object": [
+          "lazy true [Module: null prototype] { a: [Function: a], b: 2 }",
+          "lazy TypeError: Cannot add property extra, object is not extensible",
+          "lazy false [object Module]",
+          "eager true [Module: null prototype] { a: 1, b: 'undefined' }",
+          "eager TypeError: Cannot add property extra, object is not extensible",
+          "eager false [object Module]",
+        ],
+        "re-export-after-the-source-ran": [
+          "s runs",
+          "reader reads x: x object",
+          "m runs",
+        ],
+        "re-export-before-the-source-runs": [
+          "reader reads x: ReferenceError: Cannot access 'x' before initialization object",
+          "s runs",
+          "m runs",
+        ],
+        "read-before-init": [
+          "function: function",
+          "const: ReferenceError: Cannot access 'value' before initialization",
+          "[Module: null prototype] { fn: [Function: fn], value: <uninitialized> }",
+          "a runs",
+        ],
+        "read-during-walk": [
+          "function: function",
+          "var: ",
+          "const: ReferenceError: Cannot access 'c' before initialization",
+          "lazy re-export: ReferenceError: Cannot access 'lazyValue' before initialization",
+          "eager re-export: ReferenceError: Cannot access 'eagerValue' before initialization",
+          "star: ReferenceError: Cannot access 'starValue' before initialization",
+          "index: a",
+        ],
+        "star-conflict": [
+          "one,two ",
+          "e,one,two ",
+          "dup shared",
+          "dup,one,two own",
+          "ext,one ",
+        ],
+      }
+    `)
   },
 )

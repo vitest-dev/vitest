@@ -49,7 +49,9 @@ const EXPORT_NAME = '__vite_ssr_exportName__'
 const EXPORT_ALL = '__vite_ssr_exportAll__'
 const EXPORT_DEFAULT = '__vite_ssr_export_default__'
 const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
-const IMPORT_ACCESS_RE = /^(__vite_ssr_import_\d+__)\.?(?=[\w$[])/
+const IMPORT_PREFIX = '__vite_ssr_import_'
+// reads a binding of an import before the line of the import runs
+const REEXPORT = '__vitest_reexport__'
 // as long as `yield;`
 const YIELD_SLOT = '      '
 const PURE_ANNOTATION_RE = /\/\*\s*[#@]__PURE__\s*\*\/\s*$/
@@ -230,11 +232,26 @@ export function linkTransform(
 
   // like the keys of a module namespace, the exports are defined in sorted order
   const exportGetters: [name: string, value: string][] = []
-  function defineExport(name: string, local = name): void {
+  function defineExport(
+    name: string,
+    local = name,
+    origin?: [specifier: string, name: string | null],
+  ): void {
     names.push(name)
-    // an import is `undefined` before its line runs, a read of a local binding
-    // before its declaration throws like in ES modules
-    exportGetters.push([name, local.replace(IMPORT_ACCESS_RE, '$1?.')])
+    if (!origin) {
+      // like in ES modules, a read before the declaration throws
+      exportGetters.push([name, local])
+      return
+    }
+    from[name] = origin
+    // before the line of the import runs, the module loader reads the binding
+    // in the module that declares it, like the link of ES modules
+    const importId = local.slice(0, local.indexOf('__', IMPORT_PREFIX.length) + 2)
+    const read = `${REEXPORT}(${JSON.stringify(origin[0])}, ${JSON.stringify(origin[1])})`
+    exportGetters.push([
+      name,
+      origin[1] === null ? `${importId} ?? ${read}` : `${importId} ? ${local} : ${read}`,
+    ])
   }
 
   const imports: Array<
@@ -398,23 +415,23 @@ export function linkTransform(
       } else if (node.source) {
         const importId = reExportImportIds.get(node)
         for (const spec of node.specifiers) {
-          from[getName(spec.exported)] = [node.source.value, getName(spec.local)]
           defineExport(
             getName(spec.exported),
             spec.local.type === 'Identifier'
               ? `${importId}.${spec.local.name}`
               : `${importId}[${JSON.stringify(spec.local.value)}]`,
+            [node.source.value, getName(spec.local)],
           )
         }
       } else {
         s.remove(node.start, node.end)
         for (const spec of node.specifiers) {
           const local = getName(spec.local)
-          const origin = importOrigins.get(local)
-          if (origin) {
-            from[getName(spec.exported)] = origin
-          }
-          defineExport(getName(spec.exported), idToImportMap.get(local) || local)
+          defineExport(
+            getName(spec.exported),
+            idToImportMap.get(local) || local,
+            importOrigins.get(local),
+          )
         }
       }
     } else if (node.type === 'ExportDefaultDeclaration') {
@@ -434,8 +451,7 @@ export function linkTransform(
     } else {
       const importId = reExportImportIds.get(node)
       if (node.exported) {
-        from[getName(node.exported)] = [node.source.value, null]
-        defineExport(getName(node.exported), `${importId}`)
+        defineExport(getName(node.exported), `${importId}`, [node.source.value, null])
       } else {
         star.push(node.source.value)
         s.appendLeft(node.end, `${EXPORT_ALL}(${importId});\n`)
