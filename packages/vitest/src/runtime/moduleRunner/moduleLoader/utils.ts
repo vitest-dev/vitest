@@ -57,16 +57,6 @@ export function isMockedDependency(
   return typeof dependency === 'object' && 'mocked' in dependency
 }
 
-export function createNamespace(): Record<string, any> {
-  const namespace: Record<string, any> = Object.create(null)
-  Object.defineProperty(namespace, Symbol.toStringTag, {
-    value: 'Module',
-    configurable: true,
-    writable: true,
-  })
-  return namespace
-}
-
 export function removeExtension(path: string): string {
   const extension = extname(path)
   return extension ? path.slice(0, -extension.length) : path

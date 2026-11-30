@@ -32,11 +32,11 @@ import { splitSourceMap, withInlineSourceMap } from '../../../utils/moduleSource
 import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
+import { createModuleNamespace, patchModuleNamespaceCheck } from './namespace'
 import {
   isAsyncExternal,
   isAncestor,
   isMockedDependency,
-  createNamespace,
   removeExtension,
   toFetchResult,
 } from './utils'
@@ -77,6 +77,7 @@ export class ModuleLoader {
 
   constructor(private options: ModuleLoaderOptions) {
     this.shared = options.records
+    patchModuleNamespaceCheck()
   }
 
   // the modules that run for the first time get the evaluator of the runner
@@ -215,12 +216,7 @@ export class ModuleLoader {
       return current
     }
     const node = this.options.evaluatedModules.ensureModule(id, record.module.url)
-    const exports: Record<string, any> = Object.create(null)
-    Object.defineProperty(exports, Symbol.toStringTag, {
-      value: 'Module',
-      enumerable: false,
-      configurable: false,
-    })
+    const exports = createModuleNamespace()
     if (isCurrentScope) {
       node.exports = exports
       node.evaluated = false
@@ -237,6 +233,8 @@ export class ModuleLoader {
     }
     if (record.lazy) {
       this.definePlaceholders(instance)
+      // like a module namespace, it has every name before the module runs
+      Object.preventExtensions(exports)
     }
     scope.set(id, instance)
     return instance
@@ -679,6 +677,7 @@ export class ModuleLoader {
     } else if (instance.record.module.exports?.star.length !== 0) {
       sortKeys(instance.exports)
     }
+    Object.preventExtensions(instance.exports)
   }
 
   private fail(instance: ModuleInstance, error: unknown): void {
@@ -693,6 +692,7 @@ export class ModuleLoader {
     for (const name of Object.keys(instance.exports)) {
       Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
     }
+    Object.preventExtensions(instance.exports)
   }
 
   private createContext(instance: ModuleInstance): ModuleRunnerContext {
@@ -929,7 +929,7 @@ export class ModuleLoader {
       return node.exports
     }
     const type = mock.type === 'autospy' ? 'autospy' : 'automock'
-    const exports = createNamespace()
+    const exports = createModuleNamespace()
     node.exports = exports
     const fill = (original: Record<string, any>) => {
       for (const name of Object.keys(exports)) {
@@ -1397,10 +1397,9 @@ export class ModuleLoader {
   ): Record<string, unknown> {
     let namespace = this.providerNamespaces.get(dependency)
     if (!namespace) {
-      const created: Record<string, unknown> = Object.create(null)
-      namespace = created
-      Object.defineProperty(namespace, Symbol.toStringTag, { value: 'Module' })
-      for (const [name, provider] of Object.entries(providers)) {
+      namespace = createModuleNamespace()
+      for (const name of Object.keys(providers).sort()) {
+        const provider = providers[name]
         Object.defineProperty(namespace, name, {
           enumerable: true,
           configurable: true,
@@ -1410,6 +1409,7 @@ export class ModuleLoader {
           },
         })
       }
+      Object.preventExtensions(namespace)
       this.providerNamespaces.set(dependency, namespace)
     }
     return namespace

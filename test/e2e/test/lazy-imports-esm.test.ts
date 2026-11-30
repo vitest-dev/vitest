@@ -88,10 +88,13 @@ test('bindings and namespaces behave like ES modules', async () => {
         log('a runs')
       `,
       'b.js': /* js */ `
+        import { inspect } from 'node:util'
+        import * as a from './a.js'
         import { fn, value } from './a.js'
         import { attempt, log } from '../log.js'
         log('function:', attempt(() => typeof fn))
         log('const:', attempt(() => value))
+        log(inspect(a))
       `,
     },
     'namespace-keys': {
@@ -108,6 +111,23 @@ test('bindings and namespaces behave like ES modules', async () => {
       'lazy-star.js': `export const z = 1\nexport * from './local.js'\nexport const y = 2`,
       'eager-star.js': `export const w = typeof window\nexport * from './local.js'`,
     },
+    'namespace-object': {
+      'index.js': /* js */ `
+        import { inspect, types } from 'node:util'
+        import { attempt, log } from '../log.js'
+        import * as lazy from './lazy.js'
+        import * as eager from './eager.js'
+        for (const [name, namespace] of [['lazy', lazy], ['eager', eager]]) {
+          log(name, types.isModuleNamespaceObject(namespace), inspect(namespace))
+          log(name, attempt(() => {
+            namespace.extra = 1
+          }))
+          log(name, Object.isExtensible(namespace), Object.prototype.toString.call(namespace))
+        }
+      `,
+      'lazy.js': `export const b = 2\nexport function a() {}`,
+      'eager.js': `export const b = typeof window\nexport const a = 1`,
+    },
   })
   expect(vitest).toEqual(node)
   expect(node).toMatchInlineSnapshot(`
@@ -117,9 +137,18 @@ test('bindings and namespaces behave like ES modules', async () => {
         "a,b,c,y,z",
         "a,b,c,w",
       ],
+      "namespace-object": [
+        "lazy true [Module: null prototype] { a: [Function: a], b: 2 }",
+        "lazy TypeError: Cannot add property extra, object is not extensible",
+        "lazy false [object Module]",
+        "eager true [Module: null prototype] { a: 1, b: 'undefined' }",
+        "eager TypeError: Cannot add property extra, object is not extensible",
+        "eager false [object Module]",
+      ],
       "read-before-init": [
         "function: function",
         "const: ReferenceError: Cannot access 'value' before initialization",
+        "[Module: null prototype] { fn: [Function: fn], value: <uninitialized> }",
         "a runs",
       ],
     }

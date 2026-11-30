@@ -13,7 +13,6 @@ import type { VitestVmOptions } from './moduleRunner'
 import { createRequire, isBuiltin } from 'node:module'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { types } from 'node:util'
 import vm from 'node:vm'
 import {
   ssrDynamicImportKey,
@@ -24,6 +23,7 @@ import {
 } from 'vite/module-runner'
 import { Traces } from '../../utils/traces'
 import { ModuleDebug } from './moduleDebug'
+import { createModuleNamespace, isNativeModuleNamespace } from './moduleLoader/namespace'
 
 const isWindows = process.platform === 'win32'
 const nodeRequire = createRequire(import.meta.url)
@@ -44,24 +44,23 @@ function toRequirePath(id: string): string {
 
 // https://nodejs.org/api/esm.html#commonjs-namespaces
 function createCommonJsNamespace(value: unknown, builtin: boolean): Record<string, unknown> {
-  const namespace: Record<string, unknown> = Object.create(null)
-  Object.defineProperty(namespace, Symbol.toStringTag, { value: 'Module' })
-  if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
-    for (const key of Object.keys(value)) {
-      if (key !== 'default' && key !== 'module.exports') {
-        Object.defineProperty(namespace, key, {
-          enumerable: true,
-          configurable: true,
-          get: () => Reflect.get(value, key),
-        })
-      }
-    }
-  }
-  namespace.default = value
+  const namespace = createModuleNamespace()
+  const source =
+    (typeof value === 'object' && value !== null) || typeof value === 'function' ? value : undefined
+  const keys = new Set(['default', ...Object.keys(source ?? {})])
   if (hasModuleExportsName && !builtin) {
-    namespace['module.exports'] = value
+    keys.add('module.exports')
   }
-  return namespace
+  for (const key of Array.from(keys).sort()) {
+    Object.defineProperty(
+      namespace,
+      key,
+      key === 'default' || key === 'module.exports'
+        ? { value, writable: true, enumerable: true, configurable: true }
+        : { enumerable: true, configurable: true, get: () => source && Reflect.get(source, key) },
+    )
+  }
+  return Object.preventExtensions(namespace)
 }
 
 // Compiled scripts of inlined modules, shared across vm contexts: vm pools
@@ -221,7 +220,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     } else {
       required = nodeRequire(toRequirePath(id))
     }
-    const namespace = types.isModuleNamespaceObject(required)
+    const namespace = isNativeModuleNamespace(required)
       ? required
       : createCommonJsNamespace(required, isBuiltin(id))
     return this.interopExternalModule(file, namespace)
