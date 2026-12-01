@@ -3,6 +3,30 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { cleanUrl, withTrailingSlash, wrapId } from '@vitest/utils/helpers'
 
+export function stripViteOptimizerVersionQuery(id: string): string {
+  const queryIndex = id.indexOf('?')
+  if (queryIndex === -1) {
+    return id
+  }
+
+  const hashIndex = id.indexOf('#')
+  if (hashIndex !== -1 && hashIndex < queryIndex) {
+    return id
+  }
+
+  const queryEnd = hashIndex === -1 ? id.length : hashIndex
+  const params = id.slice(queryIndex + 1, queryEnd).split('&')
+  const remainingParams = params.filter((param) => !param.startsWith('v='))
+
+  if (remainingParams.length === params.length) {
+    return id
+  }
+
+  const query = remainingParams.length ? `?${remainingParams.join('&')}` : ''
+  const hash = hashIndex === -1 ? '' : id.slice(hashIndex)
+  return `${id.slice(0, queryIndex)}${query}${hash}`
+}
+
 // this is copy pasted from vite
 export function normalizeResolvedIdToUrl(environment: DevEnvironment, resolvedId: string): string {
   const root = environment.config.root

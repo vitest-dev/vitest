@@ -1,6 +1,56 @@
 import { expect, test } from 'vitest'
 import { runInlineTests, runVitest } from '#test-utils'
 
+test('externalized imports share identity when SSR deps are optimized', async () => {
+  const { stderr, testTree } = await runInlineTests(
+    {
+      'node_modules/dep/package.json': JSON.stringify({
+        name: 'dep',
+        type: 'module',
+        exports: {
+          '.': './index.js',
+          './logger': './logger.js',
+        },
+      }),
+      'node_modules/dep/index.js': `export { logger } from './logger.js'`,
+      'node_modules/dep/logger.js': `export const logger = {}`,
+      'node_modules/opt-dep/package.json': JSON.stringify({
+        name: 'opt-dep',
+        type: 'module',
+        main: 'index.js',
+      }),
+      'node_modules/opt-dep/index.js': `export const value = 1; export const moduleUrl = import.meta.url`,
+      'identity.test.js': /* js */ `
+        import { expect, test } from 'vitest'
+        import { logger as fromRoot } from 'dep'
+        import { logger as fromSubpath } from 'dep/logger'
+        import { moduleUrl, value } from 'opt-dep'
+
+        test('uses one instance of the external module', () => {
+          expect(value).toBe(1)
+          expect(moduleUrl).toMatch(/\\?v=/)
+          expect(fromRoot).toBe(fromSubpath)
+        })
+      `,
+    },
+    {
+      deps: {
+        optimizer: {
+          ssr: {
+            enabled: true,
+            noDiscovery: true,
+            include: ['opt-dep'],
+          },
+        },
+      },
+    },
+  )
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchObject({
+    'identity.test.js': { 'uses one instance of the external module': 'passed' },
+  })
+})
+
 test('a transform cached against a previous optimizer run is not reused', async () => {
   const { fs, testTree } = await runInlineTests(
     {

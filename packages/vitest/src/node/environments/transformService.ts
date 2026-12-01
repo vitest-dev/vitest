@@ -32,7 +32,7 @@ import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
-import { normalizeResolvedIdToUrl } from './normalizeUrl'
+import { normalizeResolvedIdToUrl, stripViteOptimizerVersionQuery } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 
 const debugFs = createDebugger('vitest:cache:fs')
@@ -147,15 +147,21 @@ export class ModuleTransformService {
 
     const externalize = await this.resolver.shouldExternalize(moduleGraphModule.id!)
     if (externalize) {
+      const optimizer = environment.depsOptimizer
+      const externalizedId =
+        optimizer && !optimizer.isOptimizedDepFile(moduleGraphModule.file ?? moduleGraphModule.id!)
+          ? stripViteOptimizerVersionQuery(externalize)
+          : externalize
+
       if (this.fsCacheEnabled) {
         this.fsCache.recordManifestExternal(
           this.config,
           environment,
           moduleGraphModule.url,
-          externalize,
+          externalizedId,
         )
       }
-      return { externalize, type: 'module' }
+      return { externalize: externalizedId, type: 'module' }
     }
 
     const cachePath = await this.getCachePath(environment, moduleGraphModule)
