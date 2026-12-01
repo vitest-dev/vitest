@@ -81,8 +81,8 @@ catalog:
   magicast: ^0.5.5
   msw: ^3.0.7
   obug: ^3.0.0
-  oxfmt: ^0.75.0
-  oxlint: ^1.90.0
+  oxfmt: ^0.80.0
+  oxlint: ^1.95.0
   pathe: ^2.0.3
   playwright: ^1.65.1
   rollup: ^4.68.8
