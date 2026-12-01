@@ -23,7 +23,6 @@ const debugFs = createDebugger('vitest:cache:fs')
 const debugMemory = createDebugger('vitest:cache:memory')
 
 const METADATA_FILE = '_metadata.json'
-const LINK_EXTERNALS_FILE = '_link-externals.json'
 // changes when the stored analysis of the module loader changes
 const LINK_ANALYSIS_VERSION = 23
 
@@ -91,9 +90,6 @@ export class FileSystemModuleCache {
     Map<string, string | null>
   >()
   private manifests = new Map<string, ManifestState>()
-  private linkExternals: Promise<Map<string, boolean>> | undefined
-  private linkExternalsWrite: Promise<void> = Promise.resolve()
-  private pendingLinkExternals = new Map<string, boolean>()
   private manifestEntries = new WeakMap<DevEnvironment, ManifestEntries>()
 
   private createdCachePath: string | undefined
@@ -141,7 +137,6 @@ export class FileSystemModuleCache {
       ...this.vitest.projects.map((r) => r.config.fsModuleCachePath || this.rootCache),
     ]
     const uniquePaths = Array.from(new Set(fsCachePaths))
-    this.linkExternals = undefined
     uniquePaths.forEach(forgetCacheDirTag)
     await Promise.all(uniquePaths.map((directory) => removeDirectory(directory)))
     if (log) {
@@ -254,59 +249,6 @@ export class FileSystemModuleCache {
         ),
       ])
     }
-  }
-
-  /**
-   * Whether the ES module graph of an external module has top-level `await`.
-   * The lockfile does not change while the result is stored, a change clears the cache.
-   */
-  async getLinkExternal(file: string): Promise<boolean | undefined> {
-    return (await this.loadLinkExternals()).get(file)
-  }
-
-  private loadLinkExternals(): Promise<Map<string, boolean>> {
-    this.linkExternals ??= readFile(join(this.rootCache, LINK_EXTERNALS_FILE), 'utf-8')
-      .then((content) => {
-        const stored: unknown = JSON.parse(content)
-        const externals = new Map<string, boolean>()
-        if (typeof stored === 'object' && stored !== null) {
-          for (const [key, value] of Object.entries(stored)) {
-            if (typeof value === 'boolean') {
-              externals.set(key, value)
-            }
-          }
-        }
-        return externals
-      })
-      .catch(() => new Map<string, boolean>())
-    return this.linkExternals
-  }
-
-  saveLinkExternal(file: string, topLevelAwait: boolean): void {
-    const pending = this.pendingLinkExternals
-    const scheduled = pending.size > 0
-    pending.set(file, topLevelAwait)
-    // the results that arrive before the next write are written together
-    if (scheduled) {
-      return
-    }
-    this.linkExternalsWrite = this.linkExternalsWrite
-      .then(async () => {
-        const entries = Array.from(pending)
-        pending.clear()
-        const externals = await this.loadLinkExternals()
-        for (const [file, topLevelAwait] of entries) {
-          externals.set(file, topLevelAwait)
-        }
-        mkdirSync(this.rootCache, { recursive: true })
-        await atomicWriteFile(
-          join(this.rootCache, LINK_EXTERNALS_FILE),
-          JSON.stringify(Object.fromEntries(externals)),
-        )
-      })
-      .catch((error) => {
-        debugFs?.(`failed to save the analysis of external modules: ${error}`)
-      })
   }
 
   getCoverageData(environment: DevEnvironment, id: string): unknown {

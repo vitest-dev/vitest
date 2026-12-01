@@ -271,6 +271,70 @@ test('a module that reads a value that a test changes later runs before the test
   `)
 })
 
+test('a file of a package that a later test file of the worker reads runs before its tests', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': `
+      import { BaseSequencer } from 'vitest/node'
+      class Sequencer extends BaseSequencer {
+        async sort(files) {
+          return [...files].sort((a, b) => a.moduleId.localeCompare(b.moduleId))
+        }
+      }
+      export default {
+        test: {
+          experimental: { lazyImports: true },
+          isolate: false,
+          fileParallelism: false,
+          sequence: { sequencer: Sequencer },
+        },
+      }
+    `,
+    'node_modules/pure-lib/package.json': JSON.stringify({
+      name: 'pure-lib',
+      type: 'module',
+      sideEffects: false,
+      exports: './index.js',
+    }),
+    'node_modules/pure-lib/index.js': `export * from './a.js'\nexport * from './b.js'`,
+    'node_modules/pure-lib/a.js': `(globalThis.loaded ??= []).push('a')\nexport const a = 'a'`,
+    'node_modules/pure-lib/b.js': `(globalThis.loaded ??= []).push('b')\nexport const b = 'b'`,
+    'src/letters.ts': /* ts */ `
+      import { a, b } from 'pure-lib'
+      export function getA() { return a }
+      export function getB() { return b }
+    `,
+    'a.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { getA } from './src/letters'
+
+      test('a', () => {
+        expect(globalThis.loaded).toEqual(['a'])
+        expect(getA()).toBe('a')
+      })
+    `,
+    'b.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { getB } from './src/letters'
+
+      test('b', () => {
+        expect(globalThis.loaded).toEqual(['a', 'b'])
+        expect(getB()).toBe('b')
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.ts": {
+        "a": "passed",
+      },
+      "b.test.ts": {
+        "b": "passed",
+      },
+    }
+  `)
+})
+
 test('a module that a later test file of the worker refers to runs before its tests', async () => {
   const { stderr, stdout } = await runInlineTests({
     'vitest.config.js': `

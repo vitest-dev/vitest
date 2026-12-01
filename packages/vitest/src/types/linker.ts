@@ -3,8 +3,6 @@ import type { ModuleType } from './general'
 export interface LinkedExternal {
   externalize: string
   type: 'builtin' | 'module' | 'commonjs' | 'network'
-  // the ES module graph of the external has top-level `await`
-  topLevelAwait?: boolean
   // the files that declare the imported names, if the package has no side effects
   providers?: Record<string, LinkedProvider>
 }
@@ -13,7 +11,6 @@ export interface LinkedProvider {
   externalize: string
   // `*` is the namespace of the file
   name: string
-  topLevelAwait?: boolean
 }
 
 export interface LinkedModuleError {
@@ -97,7 +94,8 @@ export interface LinkedModule {
   requireMock?: Record<string, LinkedDependency>
   // `vi.mock` or `vi.hoisted` run before the imports, so the module requests its imports itself
   hoisted?: boolean
-  // only the imports of modules that the server sent, a module without them has no table
+  // only the imports of modules that the server sent and of packages with `providers`,
+  // a module without them has no table
   uses?: LinkedModuleUses
 }
 

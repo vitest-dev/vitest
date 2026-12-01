@@ -35,9 +35,11 @@ import {
 } from './namespace'
 import { ModuleSelection } from './selection'
 import {
+  AsyncExternalError,
   isAsyncExternal,
   isAncestor,
   isMockedDependency,
+  isRequireAsyncError,
   removeExtension,
   SyncRequestError,
   toFetchResult,
@@ -447,7 +449,7 @@ export class ModuleLoader {
         if (instance.walking) {
           return this.readBeforeRun(instance, name)
         }
-        this.evaluate(instance, undefined)
+        this.withoutRestart(() => this.evaluate(instance, undefined))
       } else if (instance.status === 'failed') {
         throw instance.error
       }
@@ -649,10 +651,7 @@ export class ModuleLoader {
       }
       // a lazy module runs synchronously after the async modules of its walk
       if (!record.lazy || !instance.walked || instance.walkPromise) {
-        throw new SyncRequestError(
-          `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await. ` +
-            `Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.`,
-        )
+        throw new SyncRequestError(createTopLevelAwaitMessage(id))
       }
       return this.evaluate(instance, importer)
     }
@@ -705,6 +704,9 @@ export class ModuleLoader {
       }
     } catch (error) {
       done()
+      if (error instanceof AsyncExternalError) {
+        this.rewind(instance)
+      }
       throw error
     }
     if (!pending) {
@@ -803,7 +805,9 @@ export class ModuleLoader {
       return waiting ? waiting.then(() => this.run(instance)) : this.run(instance)
     }
     const fail = (error: unknown) => {
-      if (run) {
+      if (error instanceof AsyncExternalError) {
+        this.rewind(instance)
+      } else if (run) {
         this.fail(instance, error)
       } else {
         endWalk()
@@ -907,11 +911,45 @@ export class ModuleLoader {
         )
       }
     } catch (error) {
-      this.fail(instance, error)
+      if (error instanceof AsyncExternalError) {
+        this.rewind(instance)
+      } else {
+        this.fail(instance, error)
+      }
       throw error
     }
     this.finish(instance)
     return instance.exports
+  }
+
+  // `require` cannot load an external in the graph of the module. The module only requested
+  // its imports, so an import that can wait requests the module again
+  private rewind(instance: ModuleInstance): void {
+    instance.parent = undefined
+    instance.walking = false
+    instance.walkPromise = undefined
+    if (instance.status !== 'evaluating') {
+      instance.walked = false
+      instance.walkVersion = undefined
+      return
+    }
+    instance.status = 'linked'
+    instance.resume = undefined
+    instance.getters = undefined
+    instance.starNamespaces = undefined
+    if (instance.record.lazy) {
+      // the getters of the call that stopped read a scope that never gets its values
+      this.definePlaceholders(instance)
+    }
+  }
+
+  // the code that reads the module is on the stack, so its modules cannot be requested again
+  private withoutRestart<T>(request: () => T): T {
+    try {
+      return request()
+    } catch (error) {
+      throw error instanceof AsyncExternalError ? new SyncRequestError(error.message) : error
+    }
   }
 
   // like ES modules, the static imports of an async module start before
@@ -1373,6 +1411,25 @@ export class ModuleLoader {
     eager = mode === 'root',
     evaluator?: LoaderEvaluator,
   ): any {
+    try {
+      return this.loadOriginalModule(importer, dependency, mode, eager, evaluator)
+    } catch (error) {
+      if (mode === 'static' || !(error instanceof AsyncExternalError)) {
+        throw error
+      }
+      // this import can wait, and the modules between it and the external did not run their
+      // own code: they are requested again and wait for `import()` at the import of the external
+      return this.requestOriginal(importer, dependency, mode, eager, evaluator)
+    }
+  }
+
+  private loadOriginalModule(
+    importer: ModuleInstance | undefined,
+    dependency: LinkedDependency,
+    mode: RequestMode,
+    eager: boolean,
+    evaluator: LoaderEvaluator | undefined,
+  ): any {
     if (typeof dependency === 'string') {
       return this.request(dependency, importer, mode, eager, evaluator)
     }
@@ -1406,12 +1463,11 @@ export class ModuleLoader {
     dependency: LinkedExternal,
     importer: ModuleInstance | undefined,
   ): Promise<any> | undefined {
-    const providers = dependency.providers
-    const externals = providers ? Object.values(providers) : [dependency]
+    const externals = dependency.providers ? this.getUsedProviders(dependency) : [dependency]
     const pending = externals
       .filter(
         (external) =>
-          isAsyncExternal(external, (id) => this.options.evaluator.canRequireExternalModule(id)) &&
+          isAsyncExternal(external, (id) => this.shared.canRequire(id, this.options.evaluator)) &&
           !this.externals.has(
             this.externalKey(
               external.externalize,
@@ -1555,7 +1611,9 @@ export class ModuleLoader {
           configurable: true,
           get: () => {
             if (!filled) {
-              const value = this.requestOriginal(importer, dependency, 'static', true)
+              const value = this.withoutRestart(() =>
+                this.requestOriginal(importer, dependency, 'static', true),
+              )
               filled = true
               fill(value)
             }
@@ -1821,14 +1879,14 @@ export class ModuleLoader {
     const dependency =
       this.enterRequired(importer, rawId, 'requireActual') ??
       this.resolveInGraph(rawId, importer, 'vi.requireActual', 'vi.importActual')
-    return this.requestOriginal(undefined, dependency, 'static')
+    return this.withoutRestart(() => this.requestOriginal(undefined, dependency, 'static'))
   }
 
   requireMock(rawId: string, importer: string): any {
     const dependency =
       this.enterRequired(importer, rawId, 'requireMock') ??
       this.resolveInGraph(rawId, importer, 'vi.requireMock', 'vi.importMock')
-    return this.loadMock(rawId, dependency, 'static')
+    return this.withoutRestart(() => this.loadMock(rawId, dependency, 'static'))
   }
 
   // the server adds the module of a static path to the graph of the file, it is linked when the call needs it
@@ -2010,10 +2068,23 @@ export class ModuleLoader {
       return cached
     }
     const vitest = this.options.getVitestExternal?.(externalize)
-    const namespace = this.options.evaluator.requireExternalModule(
-      vitest?.externalize ?? externalize,
-      !!importer?.record.module.nodeMode,
-    )
+    let namespace: any
+    try {
+      namespace = this.options.evaluator.requireExternalModule(
+        vitest?.externalize ?? externalize,
+        !!importer?.record.module.nodeMode,
+      )
+    } catch (error) {
+      // `require` checks the graph of an ES module before a module of the graph runs
+      if (type === 'module' && isRequireAsyncError(error)) {
+        const message = createTopLevelAwaitMessage(externalize)
+        // the importers of a known external wait for `import()`, so only a new one starts requests again
+        throw this.shared.markAsyncExternal(externalize)
+          ? new AsyncExternalError(message)
+          : new SyncRequestError(message)
+      }
+      throw error
+    }
     this.externals.set(key, namespace)
     return namespace
   }
@@ -2029,7 +2100,8 @@ export class ModuleLoader {
       : externalize
   }
 
-  // a package without side effects runs only the files of the names that are read
+  // a package without side effects runs only the files of the names that the code reads:
+  // the files of the selected names run with the importer, a read runs the file of another name
   private getProviderNamespace(
     dependency: LinkedExternal,
     providers: Record<string, LinkedProvider>,
@@ -2043,7 +2115,9 @@ export class ModuleLoader {
           enumerable: true,
           configurable: true,
           get: () => {
-            const exports = this.requireExternal(provider.externalize, 'module', undefined)
+            const exports = this.withoutRestart(() =>
+              this.requireExternal(provider.externalize, 'module', undefined),
+            )
             return provider.name === '*' ? exports : exports[provider.name]
           },
         })
@@ -2051,7 +2125,26 @@ export class ModuleLoader {
       Object.preventExtensions(namespace)
       this.providerNamespaces.set(dependency, namespace)
     }
+    for (const provider of this.getUsedProviders(dependency)) {
+      this.requireExternal(provider.externalize, 'module', undefined)
+    }
     return namespace
+  }
+
+  // in the order of the names in the import declaration
+  private getUsedProviders(dependency: LinkedExternal): LinkedProvider[] {
+    const names = this.selection.providers.get(dependency)
+    const providers = dependency.providers
+    if (!names || !providers) {
+      return []
+    }
+    const used: LinkedProvider[] = []
+    for (const name in providers) {
+      if (names.has(name)) {
+        used.push(providers[name])
+      }
+    }
+    return used
   }
 
   private async importExternal(
@@ -2096,6 +2189,13 @@ export class ModuleLoader {
     }
     return dependency.error
   }
+}
+
+function createTopLevelAwaitMessage(id: string): string {
+  return (
+    `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await. ` +
+    `Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.`
+  )
 }
 
 function findImport(record: ModuleRecord, specifier: string): number | undefined {

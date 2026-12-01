@@ -203,6 +203,84 @@ test('a package with top-level await runs before the next import', async () => {
   `)
 })
 
+// `require` finds the top-level await when `inner.ts` requests the package
+test.for(['threads', 'vmThreads'] as const)(
+  'the modules that import a package with top-level await run once (%s)',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+        'node_modules/esm-tla/package.json': JSON.stringify({
+          name: 'esm-tla',
+          type: 'module',
+          exports: './index.js',
+        }),
+        'node_modules/esm-tla/index.js': `export { ready } from './deep.js'`,
+        'node_modules/esm-tla/deep.js': /* js */ `
+          globalThis.log.push('package:start')
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          globalThis.log.push('package:end')
+          export const ready = true
+        `,
+        'src/log.ts': `globalThis.log = []`,
+        'src/first.ts': `globalThis.log.push('first')`,
+        'src/inner.ts': /* ts */ `
+          import './first'
+          import { ready } from 'esm-tla'
+          globalThis.log.push('inner')
+          export const inner = ready
+        `,
+        'src/outer.ts': /* ts */ `
+          import { inner } from './inner'
+          globalThis.log.push('outer')
+          export const outer = inner
+        `,
+        'src/last.ts': `globalThis.log.push('last')`,
+        'src/mocked.ts': `export const mocked = 'original'`,
+        'basic.test.ts': /* ts */ `
+          import { expect, test } from 'vitest'
+          import './src/log'
+          import { outer } from './src/outer'
+          import './src/last'
+
+          // like ES modules, a module that does not wait for the package runs before the modules that wait
+          test('order', () => {
+            expect(globalThis.log).toEqual(['first', 'package:start', 'package:end', 'last', 'inner', 'outer'])
+            expect(outer).toBe(true)
+          })
+        `,
+        'mock.test.ts': /* ts */ `
+          import { expect, test, vi } from 'vitest'
+          import './src/log'
+          import { outer } from './src/outer'
+          import './src/last'
+          import { mocked } from './src/mocked'
+
+          vi.mock('./src/mocked', () => ({ mocked: 'mock' }))
+
+          // the test file waits for each import after vi.mock
+          test('order', () => {
+            expect(globalThis.log).toEqual(['first', 'package:start', 'package:end', 'inner', 'outer', 'last'])
+            expect([outer, mocked]).toEqual([true, 'mock'])
+          })
+        `,
+      },
+      { pool },
+    )
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "order": "passed",
+        },
+        "mock.test.ts": {
+          "order": "passed",
+        },
+      }
+    `)
+  },
+)
+
 test('plugins, package.json and the config mark modules without side effects', async () => {
   const { stderr, testTree } = await runInlineTests({
     'vitest.config.ts': /* ts */ `
@@ -750,6 +828,59 @@ test('a sync original with top-level await shows how to load it', async () => {
   `)
 })
 
+test('a sync read of a package with top-level await shows how to load it', async () => {
+  const { errorTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'node_modules/esm-tla/package.json': JSON.stringify({
+      name: 'esm-tla',
+      type: 'module',
+      exports: './index.js',
+    }),
+    'node_modules/esm-tla/index.js': `export const ready = await Promise.resolve(true)`,
+    'node_modules/tla-pure/package.json': JSON.stringify({
+      name: 'tla-pure',
+      type: 'module',
+      sideEffects: false,
+      exports: './index.js',
+    }),
+    'node_modules/tla-pure/index.js': `export * from './inner.js'`,
+    'node_modules/tla-pure/inner.js': `export const pure = await Promise.resolve('pure')`,
+    'src/pure.ts': `import { pure } from 'tla-pure'\nexport function getPure() { return pure }`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import './src/pure'
+
+      test('vi.requireActual', () => {
+        vi.requireActual('esm-tla')
+      })
+
+      test('vi.importActual', async () => {
+        const actual = await vi.importActual<typeof import('esm-tla')>('esm-tla')
+        expect(actual.ready).toBe(true)
+      })
+
+      // no code of the module graph reads the name, so its file did not run at the import
+      test('a name that the code does not read', async () => {
+        const path = './src/pure'
+        expect(() => vi.requireActual(path).getPure()).toThrow('cannot run synchronously')
+        const actual = await vi.importActual<typeof import('./src/pure')>(path)
+        expect(actual.getPure()).toBe('pure')
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "a name that the code does not read": "passed",
+        "vi.importActual": "passed",
+        "vi.requireActual": [
+          "[vitest] "<root>/node_modules/esm-tla/index.js" cannot run synchronously, because it or one of its imports has top-level await. Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.",
+        ],
+      },
+    }
+  `)
+})
+
 test('sync mock APIs need lazyImports', async () => {
   const { errorTree } = await runInlineTests({
     'src/math.ts': `export const name = 'math'`,
@@ -1226,20 +1357,30 @@ const rewritePackages = {
   'node_modules/effect-lib/b.js': `(globalThis.loaded ??= []).push('effect b')\nexport const eb = 'b'`,
 }
 
-test('imports from a package without side effects load only the files of the names', async () => {
+test('imports from a package without side effects load only the files of the names that the code reads', async () => {
   const { stderr, testTree } = await runInlineTests({
     ...rewritePackages,
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'src/letters.ts': /* ts */ `
+      import { a, b } from 'pure-lib'
+      export function getA() { return a }
+      export function getB() { return b }
+    `,
+    'src/more.ts': `import { b } from 'pure-lib'\nexport function getB() { return b }`,
     'basic.test.ts': /* ts */ `
       import { expect, test } from 'vitest'
-      import { a, C, ns } from 'pure-lib'
+      import { C, ns } from 'pure-lib'
       import { ea } from 'effect-lib'
+      import { getA } from './src/letters'
 
-      test('providers', () => {
-        expect(globalThis.loaded).toEqual(['effect a', 'effect b'])
-        expect([a, C, ns.n]).toEqual(['a', 'c', 'n'])
-        expect(globalThis.loaded).toEqual(['effect a', 'effect b', 'a', 'c', 'ns'])
-        expect(ea).toBe('a')
+      test('providers', async () => {
+        // the files run at the import declaration, in the order of its names
+        expect(globalThis.loaded).toEqual(['c', 'ns', 'effect a', 'effect b', 'a'])
+        expect([C, ns.n, ea, getA()]).toEqual(['c', 'n', 'a', 'a'])
+        // the file of a name runs when code that reads the name is imported
+        const more = await import('./src/more')
+        expect(globalThis.loaded).toEqual(['c', 'ns', 'effect a', 'effect b', 'a', 'b'])
+        expect(more.getB()).toBe('b')
       })
     `,
   })

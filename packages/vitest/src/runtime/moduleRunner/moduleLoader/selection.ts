@@ -1,3 +1,4 @@
+import type { LinkedDependency, LinkedExternal } from '../../../types/linker'
 import type { ModuleRecords } from './records'
 import type { ModuleRecord } from './types'
 
@@ -15,6 +16,9 @@ export class ModuleSelection {
   readonly selected: Set<ModuleRecord> = new Set()
   // the lazy modules with a selected module in their graph, their walk runs it
   readonly walked: Set<ModuleRecord> = new Set()
+  // the names that the code reads from an import of a package without side effects,
+  // the files that declare them run before the module that imports them
+  readonly providers: Map<LinkedExternal, Set<string>> = new Map()
   // changes when a module is selected, a walk before the change did not run it
   version = 0
   private exports = new Map<ModuleRecord, Set<string>>()
@@ -83,17 +87,44 @@ export class ModuleSelection {
     for (const use of uses) {
       const index = Number.parseInt(use)
       const dependency = record.module.imports[index]?.[1]
+      const end = String(index).length
+      const namespace = use[end] === '*'
+      const name = namespace ? '' : use.slice(end + 1)
       const source =
         typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
       if (source) {
-        const end = String(index).length
-        const namespace = use[end] === '*'
-        this.steps.push([
-          source,
-          namespace ? NAMESPACE : EXPORT,
-          namespace ? '' : use.slice(end + 1),
-        ])
+        this.steps.push([source, namespace ? NAMESPACE : EXPORT, name])
+      } else {
+        this.useProvider(record, dependency, namespace ? null : name)
       }
+    }
+  }
+
+  // `null` uses every name of the import
+  private useProvider(
+    record: ModuleRecord,
+    dependency: LinkedDependency | undefined,
+    name: string | null,
+  ): void {
+    if (typeof dependency !== 'object' || !('externalize' in dependency) || !dependency.providers) {
+      return
+    }
+    let used = this.providers.get(dependency)
+    if (!used) {
+      used = new Set()
+      this.providers.set(dependency, used)
+    }
+    const size = used.size
+    for (const provided of name === null ? Object.keys(dependency.providers) : [name]) {
+      if (Object.hasOwn(dependency.providers, provided)) {
+        used.add(provided)
+      }
+    }
+    // a module that ran before the name was used loads the file in its next walk
+    if (used.size !== size) {
+      this.version++
+      this.walked.add(record)
+      this.walkImporters(record)
     }
   }
 
@@ -121,6 +152,8 @@ export class ModuleSelection {
       const source = this.getSource(record, origin[0])
       if (source) {
         this.steps.push([source, origin[1] === null ? NAMESPACE : EXPORT, origin[1] ?? ''])
+      } else {
+        this.useProvider(record, record.dependencies.get(origin[0]), origin[1])
       }
       return
     }

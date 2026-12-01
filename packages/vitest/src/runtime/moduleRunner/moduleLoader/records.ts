@@ -1,5 +1,5 @@
 import type { LinkedDependency, LinkedMockPath, LinkedModule } from '../../../types/linker'
-import type { ModuleRecord, ModuleLoaderOptions } from './types'
+import type { LoaderEvaluator, ModuleRecord, ModuleLoaderOptions } from './types'
 import { randomUUID } from 'node:crypto'
 import { isBuiltin, toBuiltin } from '../../../utils/modules'
 import { normalizeModuleId } from '../bareModuleMocker'
@@ -46,6 +46,8 @@ export class ModuleRecords {
   // the modules that import a dependency, by the id and the url that a mock can have
   readonly importersOf: Map<string, ModuleRecord[]> = new Map()
   private pendingFetches = new Map<string, Promise<LinkedDependency>>()
+  // the externals with top-level `await` in their graph, `require` finds them
+  private asyncExternals = new Set<string>()
   private session = randomUUID()
   // the responses that are in the graph, the next request sends them to the server
   private acks: number[] = []
@@ -87,13 +89,36 @@ export class ModuleRecords {
         acks: this.acks.splice(0),
         original,
       })
-      this.insert(graph.modules, (id) => options.evaluator.canRequireExternalModule(id))
+      this.insert(graph.modules, (id) => this.canRequire(id, options.evaluator))
       this.acks.push(graph.response)
       this.links.set(key, graph.root)
       return graph.root
     } catch (error) {
       throw toModuleNotFoundError(error, url, importer)
     }
+  }
+
+  canRequire(id: string, evaluator: Pick<LoaderEvaluator, 'canRequireExternalModule'>): boolean {
+    return !this.asyncExternals.has(id) && evaluator.canRequireExternalModule(id)
+  }
+
+  // the modules with the external in their graph wait for `import()` from now on,
+  // returns `false` if the external is known
+  markAsyncExternal(externalize: string): boolean {
+    if (this.asyncExternals.has(externalize)) {
+      return false
+    }
+    this.asyncExternals.add(externalize)
+    const records = Array.from(this.records.values())
+    for (const record of records) {
+      if (
+        record.module.imports.some(([, dependency]) => importsExternal(dependency, externalize))
+      ) {
+        record.async = true
+      }
+    }
+    this.propagate(records, 'async')
+    return true
   }
 
   // the imports of known modules are known, so the flags of new modules
@@ -498,6 +523,15 @@ export class ModuleRecords {
     }
     return this.resolveExport(source, name, visiting) ?? `${source.module.id}\0${name}`
   }
+}
+
+function importsExternal(dependency: LinkedDependency, externalize: string): boolean {
+  if (typeof dependency !== 'object' || !('externalize' in dependency)) {
+    return false
+  }
+  return dependency.providers
+    ? Object.values(dependency.providers).some((provider) => provider.externalize === externalize)
+    : dependency.externalize === externalize
 }
 
 // a binary search, `names` is sorted like `Array.prototype.sort()` sorts strings

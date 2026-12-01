@@ -10,7 +10,6 @@ import type {
   LinkedModuleUses,
   LinkedProvider,
 } from '../../types/linker'
-import type { ExternalAnalysisStore } from './externalAnalysis'
 import type { ModuleSideEffectsResolver } from './moduleSideEffects'
 import type { ReplacedModules } from './staticMocks'
 import { readFileSync } from 'node:fs'
@@ -20,7 +19,7 @@ import { dirname, extname, normalize } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
-import { findExternalProviders, getExternalModuleType, hasTopLevelAwait } from './externalAnalysis'
+import { findExternalProviders, getExternalModuleType } from './externalAnalysis'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 import { getTransformResultSource } from './transformService'
@@ -76,7 +75,6 @@ export async function fetchLinkedModuleGraph(
   session: LinkSession,
   fetch: Fetch,
   resolveSideEffects: ModuleSideEffectsResolver,
-  externalStore: ExternalAnalysisStore | undefined,
   getReplaced: (() => Promise<ReplacedModules | undefined>) | undefined,
   original = false,
 ): Promise<LinkedModuleGraph> {
@@ -139,21 +137,10 @@ export async function fetchLinkedModuleGraph(
           : undefined
       if (providers) {
         const linkedProviders: Record<string, LinkedProvider> = {}
-        await Promise.all(
-          Object.entries(providers).map(async ([name, provider]) => {
-            const linked: LinkedProvider = { externalize: provider.file, name: provider.name }
-            linkedProviders[name] = linked
-            if (await hasTopLevelAwait(environment, provider.file, externalStore)) {
-              linked.topLevelAwait = true
-            }
-          }),
-        )
+        for (const [name, provider] of Object.entries(providers)) {
+          linkedProviders[name] = { externalize: provider.file, name: provider.name }
+        }
         external.providers = linkedProviders
-      } else if (
-        type === 'module' &&
-        (await hasTopLevelAwait(environment, result.externalize, externalStore))
-      ) {
-        external.topLevelAwait = true
       }
       return external
     }
@@ -223,7 +210,7 @@ export async function fetchLinkedModuleGraph(
       requireActual,
       requireMock,
       hoisted: analysis.hoisted || undefined,
-      uses: getInlinedUses(analysis.uses, imports),
+      uses: getSelectionUses(analysis.uses, imports),
     })
   }
 
@@ -261,23 +248,29 @@ export async function fetchLinkedModuleGraph(
   return { root, modules, response }
 }
 
-// the module loader follows only the imports of the modules that it has
-function getInlinedUses(
+// the module loader selects only the modules that it has and the files of a package without side effects
+function getSelectionUses(
   uses: LinkedModuleUses | undefined,
   imports: LinkedModule['imports'],
 ): LinkedModuleUses | undefined {
-  const isInlined = (use: string) => typeof imports[Number.parseInt(use)]?.[1] === 'string'
+  const isSelected = (use: string) => {
+    const dependency = imports[Number.parseInt(use)]?.[1]
+    return (
+      typeof dependency === 'string' ||
+      (typeof dependency === 'object' && 'externalize' in dependency && !!dependency.providers)
+    )
+  }
   // the reads are not known, so the module can read every import
   if (!uses) {
-    const always = imports.map((_, index) => `${index}*`).filter(isInlined)
+    const always = imports.map((_, index) => `${index}*`).filter(isSelected)
     return always.length ? { always } : undefined
   }
-  const always = uses.always.filter(isInlined)
+  const always = uses.always.filter(isSelected)
   let exports: Record<string, string[]> | undefined
   for (const name in uses.exports) {
-    const inlined = uses.exports[name].filter(isInlined)
-    if (inlined.length) {
-      ;(exports ??= {})[name] = inlined
+    const selected = uses.exports[name].filter(isSelected)
+    if (selected.length) {
+      ;(exports ??= {})[name] = selected
     }
   }
   if (!always.length && !exports) {

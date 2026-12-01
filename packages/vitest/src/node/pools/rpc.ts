@@ -191,7 +191,6 @@ export function createMethodsRPC(
         session,
         (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
         getModuleSideEffectsResolver(project.config),
-        project._transformService.getExternalAnalysisStore(),
         getReplaced,
         options.original,
       )

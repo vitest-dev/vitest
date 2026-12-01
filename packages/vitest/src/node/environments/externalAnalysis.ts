@@ -1,4 +1,4 @@
-import type { DevEnvironment, ESTree } from 'vite'
+import type { DevEnvironment } from 'vite'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { cleanUrl } from '@vitest/utils/helpers'
@@ -11,43 +11,8 @@ import { declaresNoSideEffects, isEsmFile } from './moduleSideEffects'
 
 type Resolve = (id: string, importer: string) => Promise<string | undefined>
 
-const results = new Map<string, Promise<boolean>>()
 const moduleTypes = new Map<string, Promise<'module' | 'commonjs'>>()
 const resolvers = new WeakMap<object, Resolve>()
-
-export interface ExternalAnalysisStore {
-  get: (file: string) => Promise<boolean | undefined>
-  set: (file: string, topLevelAwait: boolean) => void
-}
-
-/**
- * Reads the ES module graph of an external module without a transform.
- * `require` cannot load a graph with top-level `await`.
- */
-export function hasTopLevelAwait(
-  environment: DevEnvironment,
-  externalize: string,
-  store?: ExternalAnalysisStore,
-): Promise<boolean> {
-  const file = toFile(externalize)
-  if (!file) {
-    return Promise.resolve(false)
-  }
-  let result = results.get(file)
-  if (!result) {
-    result = (async () => {
-      const stored = await store?.get(file)
-      if (stored !== undefined) {
-        return stored
-      }
-      const topLevelAwait = await checkGraph(file, getResolver(environment))
-      store?.set(file, topLevelAwait)
-      return topLevelAwait
-    })()
-    results.set(file, result)
-  }
-  return result
-}
 
 function getResolver(environment: DevEnvironment): Resolve {
   const config = environment.getTopLevelConfig()
@@ -113,146 +78,6 @@ function toFile(externalize: string): string | undefined {
   return isAbsolute(file) ? file : undefined
 }
 
-// the result of every file in a walked graph, so the next graphs stop at these files
-const graphResults = new WeakMap<Resolve, Map<string, boolean>>()
-
-async function checkGraph(root: string, resolve: Resolve): Promise<boolean> {
-  let known = graphResults.get(resolve)
-  if (!known) {
-    known = new Map()
-    graphResults.set(resolve, known)
-  }
-  const imports = new Map<string, string[]>()
-  const own = new Set<string>()
-  const discover = async (file: string): Promise<void> => {
-    if (known.has(file) || imports.has(file)) {
-      return
-    }
-    imports.set(file, [])
-    const node = await readGraphNode(file, resolve)
-    if (node.topLevelAwait) {
-      own.add(file)
-    }
-    imports.set(file, node.imports)
-    await Promise.all(node.imports.map(discover))
-  }
-  await discover(root)
-  return findTopLevelAwait(root, imports, own, known)
-}
-
-async function readGraphNode(
-  file: string,
-  resolve: Resolve,
-): Promise<{ topLevelAwait: boolean; imports: string[] }> {
-  const analysis = isEsmFile(file) ? await analyzeFile(file) : undefined
-  if (!analysis || analysis.topLevelAwait) {
-    return { topLevelAwait: !!analysis?.topLevelAwait, imports: [] }
-  }
-  const resolved = await Promise.all(
-    analysis.specifiers.map((specifier) =>
-      isBuiltin(specifier) ? undefined : resolve(specifier, file),
-    ),
-  )
-  return {
-    topLevelAwait: false,
-    imports: resolved.flatMap((id) => (id ? [cleanUrl(id)] : [])),
-  }
-}
-
-// Tarjan's algorithm: the files of an import cycle get the same result
-function findTopLevelAwait(
-  root: string,
-  imports: Map<string, string[]>,
-  own: Set<string>,
-  known: Map<string, boolean>,
-): boolean {
-  const index = new Map<string, number>()
-  const low = new Map<string, number>()
-  const stack: string[] = []
-  const frames: { file: string; next: number }[] = []
-  const visit = (file: string) => {
-    const order = index.size
-    index.set(file, order)
-    low.set(file, order)
-    stack.push(file)
-    frames.push({ file, next: 0 })
-  }
-  if (!known.has(root)) {
-    visit(root)
-  }
-  while (frames.length) {
-    const frame = frames[frames.length - 1]
-    const children = imports.get(frame.file)!
-    if (frame.next < children.length) {
-      const child = children[frame.next++]
-      if (known.has(child)) {
-        continue
-      }
-      if (index.has(child)) {
-        // the child is on the stack, it is in the same cycle
-        low.set(frame.file, Math.min(low.get(frame.file)!, index.get(child)!))
-      } else {
-        visit(child)
-      }
-      continue
-    }
-    frames.pop()
-    const parent = frames[frames.length - 1]
-    if (parent) {
-      low.set(parent.file, Math.min(low.get(parent.file)!, low.get(frame.file)!))
-    }
-    if (low.get(frame.file) === index.get(frame.file)) {
-      const component = stack.splice(stack.lastIndexOf(frame.file))
-      const result = component.some(
-        (file) => own.has(file) || imports.get(file)!.some((child) => known.get(child) === true),
-      )
-      for (const file of component) {
-        known.set(file, result)
-      }
-    }
-  }
-  return known.get(root)!
-}
-
-function hasOwnTopLevelAwait(program: ESTree.Program): boolean {
-  let found = false
-  const visit = (node: unknown): void => {
-    if (found || typeof node !== 'object' || node === null) {
-      return
-    }
-    if (Array.isArray(node)) {
-      node.forEach(visit)
-      return
-    }
-    if (!('type' in node)) {
-      return
-    }
-    const type = node.type
-    if (
-      type === 'FunctionDeclaration' ||
-      type === 'FunctionExpression' ||
-      type === 'ArrowFunctionExpression'
-    ) {
-      return
-    }
-    if (
-      type === 'AwaitExpression' ||
-      (type === 'ForOfStatement' && Reflect.get(node, 'await') === true) ||
-      (type === 'VariableDeclaration' && Reflect.get(node, 'kind') === 'await using')
-    ) {
-      found = true
-      return
-    }
-    for (const key in node) {
-      if (key !== 'parent') {
-        visit(Reflect.get(node, key))
-      }
-    }
-  }
-  visit(program.body)
-  return found
-}
-
 export interface ExternalProvider {
   file: string
   // `*` is the namespace of the file
@@ -265,14 +90,7 @@ interface FileExports {
   star: string[]
 }
 
-interface FileAnalysis {
-  exports: FileExports
-  // the sources of static imports and re-exports
-  specifiers: string[]
-  topLevelAwait: boolean
-}
-
-const fileAnalyses = new Map<string, Promise<FileAnalysis | undefined>>()
+const fileExports = new Map<string, Promise<FileExports | undefined>>()
 
 /**
  * Finds the files that declare the imported names of an external module
@@ -319,7 +137,7 @@ async function findProvider(
     return 'missing'
   }
   visited.add(file)
-  const exports = (await analyzeFile(file))?.exports
+  const exports = await readExports(file)
   if (!exports) {
     return 'unknown'
   }
@@ -366,28 +184,23 @@ async function resolveFile(
   return resolved && isAbsolute(cleanUrl(resolved)) ? cleanUrl(resolved) : undefined
 }
 
-// both analyses read the same files, so each file is parsed once
-function analyzeFile(file: string): Promise<FileAnalysis | undefined> {
-  let analysis = fileAnalyses.get(file)
-  if (!analysis) {
-    analysis = readFile(file, 'utf-8').then(
-      (code) => parseFile(file, code),
+function readExports(file: string): Promise<FileExports | undefined> {
+  let exports = fileExports.get(file)
+  if (!exports) {
+    exports = readFile(file, 'utf-8').then(
+      (code) => parseExports(file, code),
       () => undefined,
     )
-    fileAnalyses.set(file, analysis)
+    fileExports.set(file, exports)
   }
-  return analysis
+  return exports
 }
 
-function parseFile(file: string, code: string): FileAnalysis {
-  // es-module-lexer plus a separate top-level `await` check would be faster than a full parse
-  const parsed = parseSync(file, code, { lang: 'js', sourceType: 'module' })
-  const module = parsed.module
-  const specifiers = new Set<string>()
+function parseExports(file: string, code: string): FileExports {
+  const module = parseSync(file, code, { lang: 'js', sourceType: 'module' }).module
   // `import { a } from './a'; export { a }` re-exports the binding of './a'
   const imports = new Map<string, { specifier: string; name: string }>()
   for (const statement of module.staticImports) {
-    specifiers.add(statement.moduleRequest.value)
     for (const entry of statement.entries) {
       imports.set(entry.localName.value, {
         specifier: statement.moduleRequest.value,
@@ -405,7 +218,6 @@ function parseFile(file: string, code: string): FileAnalysis {
     for (const entry of statement.entries) {
       const exportName = entry.exportName.kind === 'Default' ? 'default' : entry.exportName.name
       if (entry.moduleRequest) {
-        specifiers.add(entry.moduleRequest.value)
         if (entry.importName.kind === 'AllButDefault') {
           exports.star.push(entry.moduleRequest.value)
         } else if (exportName) {
@@ -424,10 +236,5 @@ function parseFile(file: string, code: string): FileAnalysis {
       }
     }
   }
-  return {
-    exports,
-    specifiers: Array.from(specifiers),
-    // the AST is read only if the code can have top-level `await`
-    topLevelAwait: code.includes('await') && hasOwnTopLevelAwait(parsed.program),
-  }
+  return exports
 }

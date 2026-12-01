@@ -22,7 +22,6 @@ import type {
 } from '../cache/fsModuleCache'
 import type { VitestResolver } from '../resolver'
 import type { ResolvedConfig } from '../types/config'
-import type { ExternalAnalysisStore } from './externalAnalysis'
 import type { LinkTransformOptions } from './linkTransform'
 import { hash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -65,17 +64,6 @@ export class ModuleTransformService {
   ) {
     this.fsCacheEnabled = config.fsModuleCache === true
     this.detectModuleType = config.injectCjsGlobals === false
-  }
-
-  // the top-level `await` checks of external modules are stored in the module cache
-  getExternalAnalysisStore(): ExternalAnalysisStore | undefined {
-    if (!this.fsCacheEnabled) {
-      return undefined
-    }
-    return {
-      get: (file) => this.fsCache.getLinkExternal(file),
-      set: (file, topLevelAwait) => this.fsCache.saveLinkExternal(file, topLevelAwait),
-    }
   }
 
   async fetch(

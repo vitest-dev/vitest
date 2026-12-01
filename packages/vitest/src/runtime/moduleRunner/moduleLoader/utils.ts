@@ -14,13 +14,28 @@ const WASM_RE = /\.wasm(?:$|\?)/
 // a synchronous request cannot wait for the module, the message says what to use instead
 export class SyncRequestError extends Error {}
 
+/**
+ * `require` found top-level `await` in the graph of an external, before a module of that graph ran.
+ * The modules that wait for the external did not run their own code, so the first import
+ * that can wait requests its module again, and the importer of the external waits for `import()`.
+ */
+export class AsyncExternalError extends SyncRequestError {}
+
+export function isRequireAsyncError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'ERR_REQUIRE_ASYNC_MODULE'
+  )
+}
+
 // `require` cannot load these externals, the importer waits for `import()`
 export function isAsyncExternal(
   external: LinkedExternal | LinkedProvider,
   canRequire: (id: string) => boolean,
 ): boolean {
   if (
-    external.topLevelAwait ||
     WASM_RE.test(external.externalize) ||
     external.externalize.startsWith('data:') ||
     ('type' in external && external.type === 'network')

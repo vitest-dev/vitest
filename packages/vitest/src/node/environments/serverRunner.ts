@@ -80,7 +80,6 @@ export class ServerModuleRunner extends ModuleRunner {
     const environment = this.environment
     const session = createLinkSession()
     const resolveSideEffects = getModuleSideEffectsResolver(this.config)
-    const externalStore = this.transformService.getExternalAnalysisStore()
     const fetch = (url: string, importer: string | undefined) =>
       this.transformService.fetch(url, importer, environment, false)
     return new ModuleLoader({
@@ -97,7 +96,6 @@ export class ServerModuleRunner extends ModuleRunner {
           session,
           fetch,
           resolveSideEffects,
-          externalStore,
           undefined,
           request.original,
         )
