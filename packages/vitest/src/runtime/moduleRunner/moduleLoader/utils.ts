@@ -1,7 +1,6 @@
 import type { VitestFetchResult } from '../../../types/general'
 import type { LoaderExternal, LoaderProvider } from '../../../types/moduleLoader'
 import type { ModuleRecord, ModuleSource } from './record'
-import type { ModuleInstance } from './types'
 import { extname } from 'pathe'
 
 const WASM_RE = /\.wasm(?:$|\?)/
@@ -49,18 +48,6 @@ export function hasAsyncExternal(
     : isAsyncExternal(external, canRequire)
 }
 
-export function isAncestor(
-  instance: ModuleInstance,
-  importer: ModuleInstance | undefined,
-): boolean {
-  for (let current = importer; current; current = current.parent) {
-    if (current === instance) {
-      return true
-    }
-  }
-  return false
-}
-
 export function removeExtension(path: string): string {
   const extension = extname(path)
   return extension ? path.slice(0, -extension.length) : path
@@ -78,5 +65,21 @@ export function toFetchResult(
     invalidate: false,
     sourceMap: source.sourceMap,
     moduleType: record.commonjs ? 'cjs' : undefined,
+  }
+}
+
+export function createTopLevelAwaitMessage(id: string): string {
+  return (
+    `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await. ` +
+    `Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.`
+  )
+}
+
+// the code that reads the module is on the stack, so its modules cannot be requested again
+export function withoutRestart<T>(request: () => T): T {
+  try {
+    return request()
+  } catch (error) {
+    throw error instanceof AsyncExternalError ? new SyncRequestError(error.message) : error
   }
 }

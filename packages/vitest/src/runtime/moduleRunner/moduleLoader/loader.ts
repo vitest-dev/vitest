@@ -3,13 +3,14 @@ import type {
   LoaderError,
   LoaderExternal,
   LoaderMockPath,
-  LoaderProvider,
   LoaderReplaced,
 } from '../../../types/moduleLoader'
+import type { GetterTracker } from '../../getter-tracker'
 import type { LoaderContext } from './evaluator'
 import type { ModuleGraph, ModuleGraphClient } from './graph'
+import type { InstanceHost } from './instance'
 import type { ImportTarget } from './record'
-import type { LoaderEvaluator, LoaderMocks, ModuleInstance, ModuleLoaderOptions } from './types'
+import type { LoaderEvaluator, LoaderMocks, ModuleLoaderOptions } from './types'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
 import { cleanUrl, noop } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
@@ -19,15 +20,9 @@ import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
 import { toCommonJsNamespace } from './evaluator'
-import {
-  exportsName,
-  findConflict,
-  findExportProblem,
-  findStarSource,
-  getAmbiguousNames,
-  getNames,
-  hasKnownNames,
-} from './exports'
+import { findConflict, findExportProblem, getNames, hasKnownNames } from './exports'
+import { ExternalModules } from './externals'
+import { isAncestor, ModuleInstance } from './instance'
 import { createLinkError, findImportLocation } from './linkError'
 import {
   createModuleNamespace,
@@ -38,15 +33,13 @@ import { isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
   AsyncExternalError,
-  isAncestor,
-  isAsyncExternal,
-  isRequireAsyncError,
+  createTopLevelAwaitMessage,
   removeExtension,
   SyncRequestError,
   toFetchResult,
+  withoutRestart,
 } from './utils'
 
-const placeholders = new WeakSet<() => unknown>()
 // the transform leaves spaces of the same length after the export definitions
 const YIELD = 'yield;'
 const YIELD_SLOT = ' '.repeat(YIELD.length)
@@ -61,18 +54,13 @@ type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
  * synchronously. A module without side effects runs before its importer if the code
  * uses its exports. A read of another module without side effects runs it at the read.
  */
-export class ModuleLoader {
+export class ModuleLoader implements InstanceHost {
   private graph: ModuleGraph
   private client: ModuleGraphClient
   private instances = new Map<ModuleRecord, ModuleInstance>()
   private resets = 0
-  private externals = new Map<string, any>()
-  // `require` throws for a file that Node loads for one of these
-  private externalImports = new Set<Promise<unknown>>()
-  private providerNamespaces = new WeakMap<LoaderExternal, Record<string, unknown>>()
+  private externals: ExternalModules
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
-  // the instance of each namespace, `export *` links to it and benchmark mode reports its module
-  private namespaceInstances = new WeakMap<object, ModuleInstance>()
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
   // a module that a mock replaces is in the static graph, the imports run in order before the module
@@ -96,6 +84,13 @@ export class ModuleLoader {
       canRequire: (id) => options.evaluator.canRequireExternalModule(id),
     }
     this.selection = new ModuleSelection(this.graph)
+    this.externals = new ExternalModules({
+      evaluator: options.evaluator,
+      graph: this.graph,
+      client: this.client,
+      usedProviders: this.selection.providers,
+      getVitestExternal: options.getVitestExternal,
+    })
     patchModuleNamespaceCheck()
   }
 
@@ -132,7 +127,7 @@ export class ModuleLoader {
     const root = await this.load(url, undefined)
     await this.prepareMocks()
     return this.afterPendingFactories(
-      this.afterExternals(() => this.requestDependency(undefined, url, root, 'root', evaluator)),
+      this.externals.after(() => this.requestDependency(undefined, url, root, 'root', evaluator)),
       undefined,
     )
   }
@@ -358,44 +353,12 @@ export class ModuleLoader {
       return current
     }
     const node = this.options.evaluatedModules.ensureModule(record.id, record.url)
-    const exports = createModuleNamespace()
+    const instance = new ModuleInstance(this, record, node, evaluator, scope)
     if (isCurrentScope) {
-      node.exports = exports
+      node.exports = instance.exports
       node.evaluated = false
       node.promise = undefined
     }
-    const instance: ModuleInstance = {
-      record,
-      node,
-      evaluator,
-      exports,
-      scope,
-      status: 'linked',
-      walked: false,
-    }
-    if (record.lazy) {
-      this.definePlaceholders(instance)
-      // like a module namespace, it has every name before the module runs
-      Object.preventExtensions(exports)
-    } else if (record.reexports) {
-      // until the line of the import runs, a re-export reads the binding of the module that declares it
-      for (const [index, names] of record.reexports) {
-        for (const [name, imported] of names) {
-          Object.defineProperty(exports, name, {
-            enumerable: true,
-            configurable: true,
-            get: this.trackExport(
-              instance,
-              name,
-              () => this.readImportBinding(instance, index, imported),
-              index,
-              imported,
-            ),
-          })
-        }
-      }
-    }
-    this.namespaceInstances.set(exports, instance)
     scope.set(record, instance)
     return instance
   }
@@ -421,115 +384,28 @@ export class ModuleLoader {
     return importer && (mode === 'static' || mode === 'walk') ? importer.scope : this.instances
   }
 
-  // the evaluation replaces every placeholder with the getter of the binding
-  private definePlaceholders(instance: ModuleInstance): void {
-    const names = getNames(instance.record)
-    for (let index = 0; index < names.length; index++) {
-      const name = names[index]
-      const get = this.createPlaceholder(instance, name)
-      placeholders.add(get)
-      Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
-    }
+  evaluateAtRead(instance: ModuleInstance): void {
+    withoutRestart(() => this.evaluate(instance, undefined))
   }
 
-  // each placeholder keeps only the scope of this call, a module can have thousands of names
-  private createPlaceholder(instance: ModuleInstance, name: string): () => unknown {
-    return () => {
-      if (instance.status === 'linked') {
-        // a module in a cycle reads the binding before this module runs
-        if (instance.walking) {
-          return this.readBeforeRun(instance, name)
-        }
-        this.withoutRestart(() => this.evaluate(instance, undefined))
-      } else if (instance.status === 'failed') {
-        throw instance.error
-      }
-      const descriptor = Reflect.getOwnPropertyDescriptor(instance.exports, name)
-      if (!descriptor || (descriptor.get && placeholders.has(descriptor.get))) {
-        // a module in a cycle reads the binding while this module runs
-        return this.linkStarName(instance, name)
-          ? Reflect.get(instance.exports, name)
-          : this.readBeforeRun(instance, name)
-      }
-      return Reflect.get(instance.exports, name)
-    }
+  getImportInstance(record: ModuleRecord, importer: ModuleInstance): ModuleInstance {
+    return this.getInstance(record, importer.evaluator, importer.scope)
   }
 
-  // like ES modules, the scope of a module exists before it runs: a function declaration has its
-  // value, a `let` binding throws, and a re-export reads the binding of the module that declares it
-  private readBeforeRun(instance: ModuleInstance, name: string): unknown {
-    const exports = instance.record.exports
-    if (!exports) {
-      return undefined
-    }
-    const origin =
-      exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
-    if (origin) {
-      return this.readImportBinding(instance, origin[0], origin[1])
-    }
-    if (exports.names.includes(name)) {
-      if (instance.status === 'linked' && !instance.resume) {
-        this.instantiate(instance)
-      }
-      return instance.getters ? instance.getters.get(name)?.() : Reflect.get(instance.exports, name)
-    }
-    for (const index of exports.star) {
-      const source = this.peekImport(instance, index)
-      if (source && 'instance' in source) {
-        const record = source.instance.record
-        const exported = hasKnownNames(record)
-          ? exportsName(record, name)
-          : name in source.instance.exports
-        if (exported) {
-          return this.readBinding(source.instance, name)
-        }
-      } else if (source && name in source.namespace) {
-        return source.namespace[name]
-      }
-    }
-    return undefined
+  getExternalNamespace(
+    external: LoaderExternal,
+    importer: ModuleInstance,
+  ): Record<string, any> | undefined {
+    return this.externals.peek(external, importer)
   }
 
-  // like the link of ES modules, a re-export reads the binding in the module that declares it,
-  // also before the line of the import runs. `null` reads the namespace
-  private readImportBinding(instance: ModuleInstance, index: number, name: string | null): unknown {
-    const source = this.peekImport(instance, index)
-    if (!source) {
-      return undefined
-    }
-    if ('instance' in source) {
-      return name === null ? source.instance.exports : this.readBinding(source.instance, name)
-    }
-    return name === null ? source.namespace : source.namespace[name]
-  }
-
-  // like the binding of an ES module that did not run yet
-  private readBinding(source: ModuleInstance, name: string): unknown {
-    return source.status === 'linked'
-      ? this.readBeforeRun(source, name)
-      : Reflect.get(source.exports, name)
-  }
-
-  // the instance of an inlined import or the namespace of an external that is loaded, without running them
-  private peekImport(
-    instance: ModuleInstance,
-    index: number,
-  ): { instance: ModuleInstance } | { namespace: Record<string, any> } | undefined {
-    const target = instance.record.targets[index]
-    if (target instanceof ModuleRecord) {
-      return { instance: this.getInstance(target, instance.evaluator, instance.scope) }
-    }
-    if (isExternal(target)) {
-      const namespace = this.externals.get(
-        this.externalKey(target.externalize, target.type, instance),
-      )
-      return namespace && { namespace }
-    }
+  getterTracker(): GetterTracker | undefined {
+    return this.options.getterTracker?.()
   }
 
   // a generator creates the scope of the module and runs its export definitions,
   // the rest of the module runs when the module is evaluated
-  private instantiate(instance: ModuleInstance): void {
+  instantiate(instance: ModuleInstance): void {
     const offset = instance.record.exportsEnd
     const code = this.getCode(instance)
     if (offset === undefined || code.slice(offset, offset + YIELD.length) !== YIELD_SLOT) {
@@ -537,59 +413,13 @@ export class ModuleLoader {
     }
     // the placeholders of a lazy module stay until it runs
     if (instance.record.lazy) {
-      instance.getters = new Map()
+      instance.deferExports()
     }
     instance.resume = instance.evaluator.instantiateModule(
       this.createContext(instance),
       `${code.slice(0, offset)}${YIELD}${code.slice(offset + YIELD.length)}`,
       instance.node,
     )
-  }
-
-  // like the link of ES modules, a name of `export *` reads the source module, once the line
-  // of its import ran
-  private linkStarName(instance: ModuleInstance, name: string): boolean {
-    const namespaces = instance.starNamespaces
-    const exports = instance.record.exports
-    if (!namespaces || !exports || exports.names.includes(name)) {
-      return false
-    }
-    const index = findStarSource(instance.record, name)
-    const namespace = index === undefined ? undefined : namespaces.get(index)
-    if (!namespace) {
-      return false
-    }
-    Object.defineProperty(instance.exports, name, {
-      enumerable: true,
-      configurable: true,
-      get: this.trackExport(instance, name, () => namespace[name], namespace),
-    })
-    return true
-  }
-
-  // the names that the module did not define, the names of linked `export *` stay
-  private removePlaceholders(instance: ModuleInstance): void {
-    const record = instance.record
-    const exports = record.exports
-    const namespaces = instance.starNamespaces
-    const names =
-      namespaces && exports && namespaces.size === exports.star.length
-        ? exports.names
-        : getNames(record)
-    for (let index = 0; index < names.length; index++) {
-      const name = names[index]
-      const getter = Reflect.getOwnPropertyDescriptor(instance.exports, name)?.get
-      if (!getter || !placeholders.has(getter)) {
-        continue
-      }
-      const source =
-        namespaces && exports && !exports.names.includes(name)
-          ? findStarSource(record, name)
-          : undefined
-      if (source === undefined || !namespaces?.has(source)) {
-        Reflect.deleteProperty(instance.exports, name)
-      }
-    }
   }
 
   private request(
@@ -693,7 +523,7 @@ export class ModuleLoader {
     } catch (error) {
       done()
       if (error instanceof AsyncExternalError) {
-        this.rewind(instance)
+        instance.rewind()
       }
       throw error
     }
@@ -728,7 +558,7 @@ export class ModuleLoader {
   ): Promise<unknown> | undefined {
     const count = indexes ? indexes.length : instance.record.imports.length
     for (let position = start; position < count; position++) {
-      const waiting = this.waitForExternals()
+      const waiting = this.externals.wait()
       if (waiting) {
         return waiting.then(() => this.requestAll(instance, indexes, mode, position, pending))
       }
@@ -738,19 +568,6 @@ export class ModuleLoader {
       }
     }
     return pending.length ? Promise.all(pending) : undefined
-  }
-
-  private waitForExternals(): Promise<void> | undefined {
-    if (!this.externalImports.size) {
-      return undefined
-    }
-    return Promise.allSettled(this.externalImports).then(() => this.waitForExternals())
-  }
-
-  // another `import()` can start while this one waits, so the check runs again right before `fn`
-  private afterExternals<T>(fn: () => T): T | Promise<T> {
-    const waiting = this.waitForExternals()
-    return waiting ? waiting.then(() => this.afterExternals(fn)) : fn()
   }
 
   // the imports run in source order before the module (or its walk), and the
@@ -793,9 +610,9 @@ export class ModuleLoader {
     }
     const fail = (error: unknown) => {
       if (error instanceof AsyncExternalError) {
-        this.rewind(instance)
+        instance.rewind()
       } else if (run) {
-        this.fail(instance, error)
+        instance.fail(error)
       } else {
         endWalk()
       }
@@ -815,7 +632,7 @@ export class ModuleLoader {
       }
       return result
     }
-    const promise = pending.then(() => this.afterExternals(done), fail)
+    const promise = pending.then(() => this.externals.after(done), fail)
     if (run) {
       instance.promise = promise
       instance.node.promise = promise
@@ -850,7 +667,7 @@ export class ModuleLoader {
       if (include && !include(index)) {
         continue
       }
-      const waiting = mode === 'static' ? undefined : this.waitForExternals()
+      const waiting = mode === 'static' ? undefined : this.externals.wait()
       if (waiting) {
         return waiting.then(() => this.requestInOrder(instance, include, mode, index))
       }
@@ -898,44 +715,14 @@ export class ModuleLoader {
       }
     } catch (error) {
       if (error instanceof AsyncExternalError) {
-        this.rewind(instance)
+        instance.rewind()
       } else {
-        this.fail(instance, error)
+        instance.fail(error)
       }
       throw error
     }
     this.finish(instance)
     return instance.exports
-  }
-
-  // `require` cannot load an external in the graph of the module. The module only requested
-  // its imports, so an import that can wait requests the module again
-  private rewind(instance: ModuleInstance): void {
-    instance.parent = undefined
-    instance.walking = false
-    instance.walkPromise = undefined
-    if (instance.status !== 'evaluating') {
-      instance.walked = false
-      instance.walkVersion = undefined
-      return
-    }
-    instance.status = 'linked'
-    instance.resume = undefined
-    instance.getters = undefined
-    instance.starNamespaces = undefined
-    if (instance.record.lazy) {
-      // the getters of the call that stopped read a scope that never gets its values
-      this.definePlaceholders(instance)
-    }
-  }
-
-  // the code that reads the module is on the stack, so its modules cannot be requested again
-  private withoutRestart<T>(request: () => T): T {
-    try {
-      return request()
-    } catch (error) {
-      throw error instanceof AsyncExternalError ? new SyncRequestError(error.message) : error
-    }
   }
 
   // like ES modules, the static imports of an async module start before
@@ -954,7 +741,7 @@ export class ModuleLoader {
           ? this.requestInOrder(instance, undefined, 'walk')
           : this.requestAll(instance, undefined, 'walk')
       const run = () =>
-        this.afterExternals(() => {
+        this.externals.after(() => {
           // a module with hoisted mocks reads each import when it waits for it
           const waiting = instance.record.hoistedMocks ? undefined : this.runFactoriesOf(instance)
           return waiting
@@ -971,7 +758,7 @@ export class ModuleLoader {
         return instance.exports
       },
       (error) => {
-        this.fail(instance, error)
+        instance.fail(error)
         throw error
       },
     )
@@ -1020,115 +807,26 @@ export class ModuleLoader {
     }
   }
 
-  private finish(instance: ModuleInstance): void {
-    instance.walkVersion = this.selection.version
-    instance.status = 'evaluated'
-    instance.parent = undefined
-    instance.node.evaluated = true
-    if (instance.getters) {
-      for (const [name, get] of instance.getters) {
-        Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
-      }
-      instance.getters = undefined
-      instance.resume = undefined
-    }
-    if (instance.record.lazy) {
-      this.removePlaceholders(instance)
-    } else if (
-      !instance.record.exports ||
-      instance.record.exports.star.length ||
-      instance.record.reexports
-    ) {
-      sortKeys(instance.exports)
-    }
-    Object.preventExtensions(instance.exports)
-  }
-
-  private fail(instance: ModuleInstance, error: unknown): void {
-    instance.status = 'failed'
-    instance.error = error
-    instance.parent = undefined
-    instance.node.evaluated = true
-    instance.getters = undefined
-    instance.resume = undefined
-    // like ES modules, every later read throws the error of the evaluation
-    const get = () => {
-      throw error
-    }
-    for (const name of Object.keys(instance.exports)) {
-      Object.defineProperty(instance.exports, name, { enumerable: true, configurable: true, get })
-    }
-    Object.preventExtensions(instance.exports)
-  }
-
   private createContext(instance: ModuleInstance): LoaderContext {
-    const record = instance.record
-    const meta = this.options.createImportMeta(cleanUrl(record.path))
+    const meta = this.options.createImportMeta(cleanUrl(instance.record.path))
     if (meta instanceof Promise) {
       throw new TypeError(
         '[vitest] "createImportMeta" must be synchronous with "experimental.lazyImports".',
       )
     }
-    const exports = instance.exports
     return {
       import: (index, wait) => this.importStatic(instance, index, wait),
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
-      exports,
+      exports: instance.exports,
       exportAll: (index, wait) => this.exportAllFrom(instance, index, wait),
-      defineExports: (...definitions) => {
-        for (let index = 0; index < definitions.length; index += 2) {
-          const name = definitions[index]
-          const getter = definitions[index + 1]
-          if (typeof name !== 'string' || typeof getter !== 'function') {
-            continue
-          }
-          if (name === 'default' && record.exports?.anonymousDefault) {
-            // the function declaration is hoisted, so it exists before the module runs
-            Object.defineProperty(getter(), 'name', { value: 'default', configurable: true })
-          }
-          const get = this.trackExport(instance, name, getter)
-          if (instance.getters) {
-            instance.getters.set(name, get)
-          } else {
-            Object.defineProperty(exports, name, { enumerable: true, configurable: true, get })
-          }
-        }
-      },
+      defineExports: (...definitions) => instance.defineExports(definitions),
       meta,
     }
   }
 
-  // in benchmark mode, every export getter counts its reads, a re-export reports
-  // the module and the name that it reads. `from` is the index of an import or a namespace
-  private trackExport(
-    instance: ModuleInstance,
-    name: string,
-    getter: () => unknown,
-    from?: number | object,
-    imported: string | null = name,
-  ): () => unknown {
-    const tracker = this.options.getterTracker?.()
-    if (!tracker) {
-      return getter
-    }
-    let moduleId: string | undefined
-    if (typeof from === 'number') {
-      const target = instance.record.targets[from]
-      moduleId =
-        target instanceof ModuleRecord
-          ? target.id
-          : isExternal(target)
-            ? target.externalize
-            : instance.record.imports[from][0]
-    } else if (from) {
-      moduleId = this.namespaceInstances.get(from)?.record.id
-    }
-    return tracker.track(
-      instance.record.id,
-      name,
-      getter,
-      moduleId === undefined ? undefined : { moduleId, exportName: imported },
-    )
+  private finish(instance: ModuleInstance): void {
+    instance.walkVersion = this.selection.version
+    instance.finish()
   }
 
   // like rolldown, an importer outside of node mode gets `module.exports.default` as the
@@ -1156,112 +854,20 @@ export class ModuleLoader {
     return value instanceof Promise ? value.then(interop) : interop(value)
   }
 
-  // like the link of ES modules, a re-export reads the binding of the import, without a getter
-  // of this module in between. The import is the mock if a mock replaces the module
-  private linkReexports(instance: ModuleInstance, index: number, namespace: any): void {
-    const names = instance.record.reexports?.get(index)
-    if (!names || namespace instanceof Promise) {
-      return
-    }
-    for (const [name, imported] of names) {
-      Object.defineProperty(instance.exports, name, {
-        enumerable: true,
-        configurable: true,
-        get: this.trackExport(
-          instance,
-          name,
-          imported === null ? () => namespace : () => namespace[imported],
-          index,
-          imported,
-        ),
-      })
-    }
-  }
-
-  // the names of a lazy module link to the source when they are read, see `linkStarName`,
-  // otherwise the names of the source are copied after the line runs
+  // the names of `export *` link to the namespace of the import after the line runs
   private exportAllFrom(instance: ModuleInstance, index: number, wait = false): unknown {
-    const link = (namespace: unknown) => {
-      const source =
-        typeof namespace === 'object' && namespace !== null
-          ? this.namespaceInstances.get(namespace)
-          : undefined
-      if (
-        source &&
-        instance.record.lazy &&
-        source.record === instance.record.targets[index] &&
-        this.hasAllNames(source)
-      ) {
-        ;(instance.starNamespaces ??= new Map()).set(index, source.exports)
-      } else {
-        this.exportAll(instance, namespace)
-      }
-    }
     const value = this.importStatic(instance, index, wait)
     if (value instanceof Promise) {
-      return value.then(link)
+      return value.then((namespace) => instance.linkStar(index, namespace))
     }
-    link(value)
-  }
-
-  // the namespace has the names of the analysis: a lazy module before it runs, or a module
-  // whose imports were not mocked, its namespace can only lose names
-  private hasAllNames(instance: ModuleInstance): boolean {
-    if (instance.record.lazy && instance.status === 'linked') {
-      return true
-    }
-    return (
-      hasKnownNames(instance.record) &&
-      Object.keys(instance.exports).length === getNames(instance.record).length
-    )
-  }
-
-  // like `export *` of ES modules, a name that two sources give with different bindings is not exported
-  private exportAll(instance: ModuleInstance, source: any): void {
-    const exports = instance.exports
-    if (
-      exports === source ||
-      isPrimitive(source) ||
-      Array.isArray(source) ||
-      source instanceof Promise
-    ) {
-      return
-    }
-    const record = instance.record
-    const known = hasKnownNames(record)
-    // without known names, two sources give the same binding if they give the same value
-    const ambiguous = known ? getAmbiguousNames(record) : (instance.ambiguousNames ??= new Set())
-    for (const key in source) {
-      if (key === 'default' || key === '__esModule' || ambiguous.has(key)) {
-        continue
-      }
-      const getter = Reflect.getOwnPropertyDescriptor(exports, key)?.get
-      if (key in exports && !(getter && placeholders.has(getter))) {
-        const previous = instance.starSources?.get(key)
-        if (previous !== undefined && previous !== source && previous[key] !== source[key]) {
-          ambiguous.add(key)
-          Reflect.deleteProperty(exports, key)
-        }
-        continue
-      }
-      if (!known) {
-        ;(instance.starSources ??= new Map()).set(key, source)
-      }
-      try {
-        Object.defineProperty(exports, key, {
-          enumerable: true,
-          configurable: true,
-          get: this.trackExport(instance, key, () => source[key], source),
-        })
-      } catch {}
-    }
+    instance.linkStar(index, value)
   }
 
   // an import after `vi.mock` can wait, the module awaits it
   private importStatic(instance: ModuleInstance, index: number, wait = false): any {
     if (!wait) {
       const value = this.requestImport(instance, index, 'static')
-      this.linkReexports(instance, index, value)
+      instance.linkReexports(index, value)
       return value
     }
     // like a dynamic import, a `vi.doMock` call before it applies
@@ -1270,13 +876,13 @@ export class ModuleLoader {
         instance.linkChecked = true
         this.checkLinks(instance.record, undefined)
       }
-      return this.afterExternals(() => this.requestImport(instance, index, 'walk'))
+      return this.externals.after(() => this.requestImport(instance, index, 'walk'))
     }
     const registering = this.applyPendingMocks('walk')
     const requested = registering ? registering.then(request) : request()
     const value = instance.record.reexports?.has(index)
       ? Promise.resolve(requested).then((namespace) => {
-          this.linkReexports(instance, index, namespace)
+          instance.linkReexports(index, namespace)
           return namespace
         })
       : requested
@@ -1305,7 +911,7 @@ export class ModuleLoader {
     await this.prepareMocks()
     const loaded = target
     return this.afterPendingFactories(
-      this.afterExternals(() => this.requestDependency(instance, specifier, loaded, 'dynamic')),
+      this.externals.after(() => this.requestDependency(instance, specifier, loaded, 'dynamic')),
       instance,
     )
   }
@@ -1393,49 +999,24 @@ export class ModuleLoader {
         .then(() => this.loadOriginals())
         .then(() => this.requestOriginal(importer, target, mode, eager, evaluator))
     }
-    if (mode === 'dynamic' || mode === 'root') {
-      return this.importExternal(target, importer)
+    if (isError(target)) {
+      const error = this.toImportError(target, importer)
+      if (mode === 'dynamic' || mode === 'root') {
+        return Promise.reject(error)
+      }
+      throw error
     }
-    if (mode === 'walk' && isExternal(target)) {
-      const pending = this.importAsyncExternal(target, importer)
+    if (mode === 'dynamic' || mode === 'root') {
+      return this.externals.import(target, importer)
+    }
+    if (mode === 'walk') {
+      // `require` cannot load some externals, so an importer that can wait uses `import()`
+      const pending = this.externals.importAsync(target, importer)
       if (pending) {
         return pending
       }
     }
-    return this.loadDependency(target, importer)
-  }
-
-  // `require` cannot load these externals, so the async importer waits for `import()`
-  private importAsyncExternal(
-    target: LoaderExternal,
-    importer: ModuleInstance | undefined,
-  ): Promise<any> | undefined {
-    const externals = target.providers ? this.getUsedProviders(target) : [target]
-    const pending = externals
-      .filter(
-        (external) =>
-          isAsyncExternal(external, (id) => this.graph.canRequire(id, this.client)) &&
-          !this.externals.has(
-            this.externalKey(
-              external.externalize,
-              'type' in external ? external.type : 'module',
-              importer,
-            ),
-          ),
-      )
-      .map((external) =>
-        this.importExternal(
-          {
-            externalize: external.externalize,
-            type: 'type' in external ? external.type : 'module',
-          },
-          importer,
-        ),
-      )
-    if (!pending.length) {
-      return undefined
-    }
-    return Promise.all(pending).then(() => this.loadDependency(target, importer))
+    return this.externals.load(target, importer)
   }
 
   private resolveMocks(): Promise<void> | undefined {
@@ -1558,7 +1139,7 @@ export class ModuleLoader {
           configurable: true,
           get: () => {
             if (!filled) {
-              const value = this.withoutRestart(() =>
+              const value = withoutRestart(() =>
                 this.requestOriginal(importer, target, 'static', true),
               )
               filled = true
@@ -1807,7 +1388,7 @@ export class ModuleLoader {
   async importActual(rawId: string, importer: string): Promise<any> {
     const target = await this.loadMocked(rawId, importer)
     return this.afterPendingFactories(
-      this.afterExternals(() => this.requestOriginal(undefined, target, 'dynamic')),
+      this.externals.after(() => this.requestOriginal(undefined, target, 'dynamic')),
       undefined,
     )
   }
@@ -1815,7 +1396,7 @@ export class ModuleLoader {
   async importMock(rawId: string, importer: string): Promise<any> {
     const target = await this.loadMocked(rawId, importer)
     return this.afterPendingFactories(
-      this.afterExternals(() => this.loadMock(rawId, target, 'dynamic')),
+      this.externals.after(() => this.loadMock(rawId, target, 'dynamic')),
       undefined,
     )
   }
@@ -1824,14 +1405,14 @@ export class ModuleLoader {
     const target =
       this.enterRequired(importer, rawId, 'requireActual') ??
       this.resolveInGraph(rawId, importer, 'vi.requireActual', 'vi.importActual')
-    return this.withoutRestart(() => this.requestOriginal(undefined, target, 'static'))
+    return withoutRestart(() => this.requestOriginal(undefined, target, 'static'))
   }
 
   requireMock(rawId: string, importer: string): any {
     const target =
       this.enterRequired(importer, rawId, 'requireMock') ??
       this.resolveInGraph(rawId, importer, 'vi.requireMock', 'vi.importMock')
-    return this.withoutRestart(() => this.loadMock(rawId, target, 'static'))
+    return withoutRestart(() => this.loadMock(rawId, target, 'static'))
   }
 
   // the server adds the module of a static path to the graph of the file, it is linked when the call needs it
@@ -1908,9 +1489,7 @@ export class ModuleLoader {
         this.loadedHere(this.graph.getTarget(resolved.url)) ??
         this.originals.get(resolved.id) ??
         this.replaced.get(resolved.id)?.target ??
-        (this.externals.has(id) || this.externals.has(`${id}\0node`)
-          ? { externalize: id, type: 'module' as const }
-          : undefined)
+        (this.externals.has(id) ? { externalize: id, type: 'module' as const } : undefined)
       if (loaded !== undefined) {
         return loaded
       }
@@ -1984,134 +1563,6 @@ export class ModuleLoader {
     )
   }
 
-  private loadDependency(
-    target: LoaderExternal | LoaderError,
-    importer: ModuleInstance | undefined,
-  ): any {
-    if ('error' in target) {
-      throw this.toImportError(target, importer)
-    }
-    if (target.providers) {
-      return this.getProviderNamespace(target, target.providers)
-    }
-    return this.requireExternal(target.externalize, target.type, importer)
-  }
-
-  private requireExternal(
-    externalize: string,
-    type: LoaderExternal['type'],
-    importer: ModuleInstance | undefined,
-  ): any {
-    const key = this.externalKey(externalize, type, importer)
-    const cached = this.externals.get(key)
-    if (cached !== undefined) {
-      return cached
-    }
-    const vitest = this.options.getVitestExternal?.(externalize)
-    let namespace: any
-    try {
-      namespace = this.options.evaluator.requireExternalModule(
-        vitest?.externalize ?? externalize,
-        !!importer?.record.nodeMode,
-      )
-    } catch (error) {
-      // `require` checks the graph of an ES module before a module of the graph runs
-      if (type === 'module' && isRequireAsyncError(error)) {
-        const message = createTopLevelAwaitMessage(externalize)
-        // the importers of a known external wait for `import()`, so only a new one starts requests again
-        throw this.graph.markAsyncExternal(externalize)
-          ? new AsyncExternalError(message)
-          : new SyncRequestError(message)
-      }
-      throw error
-    }
-    this.externals.set(key, namespace)
-    return namespace
-  }
-
-  // the namespace of a CommonJS external depends on the mode of the importer, see `nodeMode`
-  private externalKey(
-    externalize: string,
-    type: LoaderExternal['type'],
-    importer: ModuleInstance | undefined,
-  ): string {
-    return type === 'commonjs' && importer?.record.nodeMode ? `${externalize}\0node` : externalize
-  }
-
-  // a package without side effects runs only the files of the names that the code reads:
-  // the files of the selected names run with the importer, a read runs the file of another name
-  private getProviderNamespace(
-    target: LoaderExternal,
-    providers: Record<string, LoaderProvider>,
-  ): Record<string, unknown> {
-    let namespace = this.providerNamespaces.get(target)
-    if (!namespace) {
-      namespace = createModuleNamespace()
-      for (const name of Object.keys(providers).sort()) {
-        const provider = providers[name]
-        Object.defineProperty(namespace, name, {
-          enumerable: true,
-          configurable: true,
-          get: () => {
-            const exports = this.withoutRestart(() =>
-              this.requireExternal(provider.externalize, 'module', undefined),
-            )
-            return provider.name === '*' ? exports : exports[provider.name]
-          },
-        })
-      }
-      Object.preventExtensions(namespace)
-      this.providerNamespaces.set(target, namespace)
-    }
-    for (const provider of this.getUsedProviders(target)) {
-      this.requireExternal(provider.externalize, 'module', undefined)
-    }
-    return namespace
-  }
-
-  // in the order of the names in the import declaration
-  private getUsedProviders(target: LoaderExternal): LoaderProvider[] {
-    const names = this.selection.providers.get(target)
-    const providers = target.providers
-    if (!names || !providers) {
-      return []
-    }
-    const used: LoaderProvider[] = []
-    for (const name in providers) {
-      if (names.has(name)) {
-        used.push(providers[name])
-      }
-    }
-    return used
-  }
-
-  private async importExternal(
-    target: LoaderExternal | LoaderError,
-    importer?: ModuleInstance,
-  ): Promise<any> {
-    if ('error' in target) {
-      throw this.toImportError(target, importer)
-    }
-    const key = this.externalKey(target.externalize, target.type, importer)
-    const cached = this.externals.get(key)
-    if (cached !== undefined) {
-      return cached
-    }
-    const vitest = this.options.getVitestExternal?.(target.externalize)
-    const loading = this.options.evaluator.runExternalModule(
-      vitest?.externalize ?? target.externalize,
-      { commonjs: target.type === 'commonjs', nodeMode: !!importer?.record.nodeMode },
-    )
-    this.externalImports.add(loading)
-    try {
-      const namespace = await loading
-      this.externals.set(key, namespace)
-      return namespace
-    } finally {
-      this.externalImports.delete(loading)
-    }
-  }
-
   private toImportError(target: LoaderError, importer: ModuleInstance | undefined): unknown {
     if (!importer) {
       return target.error
@@ -2124,29 +1575,7 @@ export class ModuleLoader {
   }
 }
 
-function createTopLevelAwaitMessage(id: string): string {
-  return (
-    `[vitest] "${id}" cannot run synchronously, because it or one of its imports has top-level await. ` +
-    `Use "vi.importActual", "vi.importMock" or "await importOriginal()" in an async "vi.mock" factory instead.`
-  )
-}
-
 function findImport(record: ModuleRecord, specifier: string): number | undefined {
   const index = record.imports.findIndex(([value]) => value === specifier)
   return index === -1 ? undefined : index
-}
-
-// `export *` adds its names when it runs, but a module namespace lists its keys in sorted order
-function sortKeys(exports: Record<string, any>): void {
-  const keys = Object.keys(exports)
-  if (keys.every((key, index) => index === 0 || keys[index - 1] < key)) {
-    return
-  }
-  const descriptors = Object.getOwnPropertyDescriptors(exports)
-  for (const key of keys) {
-    Reflect.deleteProperty(exports, key)
-  }
-  for (const key of keys.sort()) {
-    Object.defineProperty(exports, key, descriptors[key])
-  }
 }
