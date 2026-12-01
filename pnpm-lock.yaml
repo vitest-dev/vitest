@@ -738,9 +738,6 @@ importers:
       '@vitest/spy':
         specifier: workspace:*
         version: link:../spy
-      estree-walker:
-        specifier: ^3.0.3
-        version: 3.0.3
       magic-string:
         specifier: 'catalog:'
         version: 1.4.5
@@ -751,9 +748,6 @@ importers:
       '@vitest/utils':
         specifier: workspace:*
         version: link:../utils
-      acorn-walk:
-        specifier: 'catalog:'
-        version: 8.3.5
       cjs-module-lexer:
         specifier: ^2.3.0
         version: 2.3.0

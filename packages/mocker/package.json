@@ -89,13 +89,11 @@
   "dependencies": {
     "@jridgewell/trace-mapping": "catalog:",
     "@vitest/spy": "workspace:*",
-    "estree-walker": "^3.0.3",
     "magic-string": "catalog:"
   },
   "devDependencies": {
     "@types/estree": "catalog:",
     "@vitest/utils": "workspace:*",
-    "acorn-walk": "catalog:",
     "cjs-module-lexer": "^2.3.0",
     "es-module-lexer": "^3.0.5",
     "msw": "catalog:",
