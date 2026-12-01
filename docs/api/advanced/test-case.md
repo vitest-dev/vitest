@@ -414,5 +414,13 @@ interface UserConsoleLog {
    */
   time: number
   size: number
+  /**
+   * The zero-based retry index of the attempt that printed the log.
+   */
+  retryIndex?: number
+  /**
+   * The zero-based repeat index of the attempt that printed the log.
+   */
+  repeatIndex?: number
 }
 ```
