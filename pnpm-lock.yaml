@@ -913,8 +913,8 @@ importers:
         specifier: ^3.3.14
         version: 3.3.14(typescript@5.9.3)
       vue-virtual-scroller:
-        specifier: 2.0.1
-        version: 2.0.1(vue@3.5.46(typescript@5.9.3))
+        specifier: 3.0.5
+        version: 3.0.5(vue@3.5.46(typescript@5.9.3))
 
   packages/utils:
     dependencies:
@@ -7975,9 +7975,6 @@ packages:
     resolution: {integrity: sha512-bAxsR8BVfj60DWXHE3u30oHzfl4G7khkSuPW+qvpd7jFRHm7dLxOjUk1EHACJ/hxLY8phGJ0YhYHZo7jil7Qdg==}
     engines: {node: '>= 8'}
 
-  mitt@2.1.0:
-    resolution: {integrity: sha512-ILj2TpLiysu2wkBbWjAmww7TkZb65aiQO+DkVdUTBpBXq+MHYiETENkKFMtsJZX1Lf4pe4QOrTSjIfUwN5lRdg==}
-
   mitt@3.0.1:
     resolution: {integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==}
 
@@ -9840,8 +9837,8 @@ packages:
     peerDependencies:
       typescript: '>=5.0.0'
 
-  vue-virtual-scroller@2.0.1:
-    resolution: {integrity: sha512-3Drq8C61C4B3reSaZJr5nXBf/B7Beq1+h5/kYZB25MLYljTy97ISeUufRX9z6ZSZlFDXyafAOLK9XwajOWJY1A==}
+  vue-virtual-scroller@3.0.5:
+    resolution: {integrity: sha512-5YXD+5DiLOGsngaubXmeNKLYsAnokSMKITT8BqlNIGJ7Pggy8udTg00vKVHZDE5ElPXPdxhTXnJBQqpGnzKAgw==}
     peerDependencies:
       vue: ^3.3.0
 
@@ -16262,8 +16259,6 @@ snapshots:
       minipass: 3.3.4
       yallist: 4.0.0
 
-  mitt@2.1.0: {}
-
   mitt@3.0.1: {}
 
   mkdirp@1.0.4: {}
@@ -18448,9 +18443,8 @@ snapshots:
       '@vue/language-core': 3.3.14
       typescript: 5.9.3
 
-  vue-virtual-scroller@2.0.1(vue@3.5.46(typescript@5.9.3)):
+  vue-virtual-scroller@3.0.5(vue@3.5.46(typescript@5.9.3)):
     dependencies:
-      mitt: 2.1.0
       vue: 3.5.46(typescript@5.9.3)
 
   vue@3.5.46(typescript@5.9.3):
