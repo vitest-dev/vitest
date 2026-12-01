@@ -272,10 +272,9 @@ export class Vitest {
       onUnhandledError: resolved.onUnhandledError,
     })
     this.cache = new VitestCache(this)
-    const otelSdkPath = this.config.experimental.openTelemetry?.sdkPath
     this._traces = new Traces({
-      enabled: !!this.config.experimental.openTelemetry?.enabled,
-      sdkPath: otelSdkPath,
+      enabled: !!this.config.openTelemetry?.enabled,
+      sdkPath: this.config.openTelemetry?.sdkPath,
       watchMode: this.config.watch,
     })
     this.snapshot = new SnapshotManager({ ...resolved.snapshotOptions })

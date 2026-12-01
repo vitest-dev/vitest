@@ -624,6 +624,10 @@ export default ({ mode }: { mode: string }) => {
                     link: '/config/changed',
                   },
                   {
+                    text: 'openTelemetry',
+                    link: '/config/opentelemetry',
+                  },
+                  {
                     text: 'experimental',
                     link: '/config/experimental',
                   },

@@ -922,6 +922,27 @@ Collect test and suite locations in the `location` property
 
 The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)
 
+### openTelemetry.enabled
+
+- **CLI:** `--openTelemetry.enabled`
+- **Config:** [openTelemetry.enabled](/config/opentelemetry#opentelemetry-enabled)
+
+Collect OpenTelemetry traces (default: `false`)
+
+### openTelemetry.sdkPath
+
+- **CLI:** `--openTelemetry.sdkPath <path>`
+- **Config:** [openTelemetry.sdkPath](/config/opentelemetry#opentelemetry-sdkpath)
+
+Path to a module that exports a started OpenTelemetry SDK for Node.js
+
+### openTelemetry.browserSdkPath
+
+- **CLI:** `--openTelemetry.browserSdkPath <path>`
+- **Config:** [openTelemetry.browserSdkPath](/config/opentelemetry#opentelemetry-browsersdkpath)
+
+Path to a module that exports a started OpenTelemetry SDK for the browser
+
 ### run
 
 - **CLI:** `--run`
