@@ -1,5 +1,5 @@
 import type { DevEnvironment, ViteDevServer } from 'vite'
-import type { ModuleLoader } from '../../runtime/moduleRunner/moduleLoader/loader'
+import type { TestModuleRunner } from '../../runtime/moduleRunner/testModuleRunner'
 import type { FetchCachedFileSystemResult, VitestFetchResult } from '../../types/general'
 import type { ResolvedConfig } from '../types/config'
 import type { ModuleTransformService } from './transformService'
@@ -14,15 +14,12 @@ import { ModuleGraphSession } from '../moduleLoader/session'
 import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 
-export class ServerModuleRunner extends ModuleRunner {
-  private loader: Promise<ModuleLoader> | undefined
-
+class ServerModuleRunner extends ModuleRunner {
   constructor(
     private environment: DevEnvironment,
-    private transformService: ModuleTransformService,
+    transformService: ModuleTransformService,
     private config: ResolvedConfig,
   ) {
-    const evaluator = new VitestModuleEvaluator()
     super(
       {
         hmr: false,
@@ -55,56 +52,61 @@ export class ServerModuleRunner extends ModuleRunner {
           },
         },
       },
-      evaluator,
+      new VitestModuleEvaluator(),
     )
   }
 
   async import(rawId: string): Promise<any> {
     const resolved = await this.environment.pluginContainer.resolveId(rawId, this.config.root)
+    if (!resolved) {
+      return super.import(rawId)
+    }
     // Vite will make "@vitest/coverage-v8" into "@vitest/coverage-v8.js" url
     // instead of using an actual file path-like URL, so we resolve it here first
-    const url = resolved ? normalizeResolvedIdToUrl(this.environment, resolved.id) : rawId
-    if (usesModuleLoader(this.environment)) {
-      const loader = await (this.loader ??= this.createLoader())
-      return loader.import(url)
-    }
+    const url = normalizeResolvedIdToUrl(this.environment, resolved.id)
     return super.import(url)
   }
+}
 
-  private async createLoader(): Promise<ModuleLoader> {
-    const [{ ModuleLoader, ModuleGraph, LoaderEvaluator }, { createNodeImportMeta }] =
-      await Promise.all([
-        import('../../runtime/moduleRunner/moduleLoader/runner'),
-        import('../../runtime/moduleRunner/moduleRunner'),
-      ])
-    const environment = this.environment
-    const session = new ModuleGraphSession(environment, {
-      fetch: (url, importer) => this.transformService.fetch(url, importer, environment, false),
-      hasSideEffects: getModuleSideEffectsResolver(this.config),
-    })
-    return new ModuleLoader({
-      graph: new ModuleGraph(),
-      evaluator: new LoaderEvaluator(),
-      evaluatedModules: this.evaluatedModules,
-      createImportMeta: createNodeImportMeta,
-      fetchModuleGraph: (url, importer, request) => session.fetch(url, importer, request),
-      inlineSourceMap: () => this.config.inspector.openInMainProcess === true,
-    })
+/**
+ * The runner of the main process for an environment. With `experimental.lazyImports`,
+ * the module loader runs the modules, and the server answers its graph requests directly.
+ */
+export async function createServerModuleRunner(
+  environment: DevEnvironment,
+  transformService: ModuleTransformService,
+  config: ResolvedConfig,
+): Promise<ModuleRunner & TestModuleRunner> {
+  if (!usesModuleLoader(environment)) {
+    return new ServerModuleRunner(environment, transformService, config)
   }
+  const { createStandaloneRunner } = await import('../../runtime/moduleRunner/moduleLoader/runner')
+  const session = new ModuleGraphSession(environment, {
+    fetch: (url, importer) => transformService.fetch(url, importer, environment, false),
+    hasSideEffects: getModuleSideEffectsResolver(config),
+  })
+  return createStandaloneRunner({
+    fetchModuleGraph: (url, importer, request) => session.fetch(url, importer, request),
+    async resolveUrl(rawId) {
+      const resolved = await environment.pluginContainer.resolveId(rawId, config.root)
+      return resolved ? normalizeResolvedIdToUrl(environment, resolved.id) : rawId
+    },
+    inlineSourceMap: config.inspector.openInMainProcess === true,
+  })
 }
 
 // Override the SSR environment's runner so user `configureServer` hooks that
 // call `server.environments.ssr.runner.import(...)` get Vitest's module runner.
-export function installSsrModuleRunner(
+export async function installSsrModuleRunner(
   server: ViteDevServer,
   transformService: ModuleTransformService,
   config: ResolvedConfig,
-): void {
+): Promise<void> {
   const ssrEnvironment = server.environments.ssr
   if (!isRunnableDevEnvironment(ssrEnvironment)) {
     return
   }
-  const ssrRunner = new ServerModuleRunner(ssrEnvironment, transformService, config)
+  const ssrRunner = await createServerModuleRunner(ssrEnvironment, transformService, config)
   Object.defineProperty(ssrEnvironment, 'runner', {
     value: ssrRunner,
     writable: true,

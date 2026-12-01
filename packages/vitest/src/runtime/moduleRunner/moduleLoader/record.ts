@@ -147,3 +147,14 @@ export function isReplaced(target: ImportTarget | undefined): target is LoaderRe
 export function isError(target: ImportTarget | undefined): target is LoaderError {
   return target !== undefined && 'error' in target
 }
+
+// the index of the static import with the specifier
+export function findImport(record: ModuleRecord, specifier: string): number | undefined {
+  const imports = record.imports
+  for (let index = 0; index < imports.length; index++) {
+    if (imports[index][0] === specifier) {
+      return index
+    }
+  }
+  return undefined
+}

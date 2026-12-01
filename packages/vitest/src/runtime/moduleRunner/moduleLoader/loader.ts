@@ -1,40 +1,29 @@
-import type { ManualMockedModule, MockedModule } from '@vitest/mocker'
-import type {
-  LoaderError,
-  LoaderExternal,
-  LoaderMockPath,
-  LoaderReplaced,
-} from '../../../types/moduleLoader'
+import type { LoaderError, LoaderExternal } from '../../../types/moduleLoader'
 import type { GetterTracker } from '../../getter-tracker'
 import type { LoaderContext } from './evaluator'
 import type { ModuleGraph, ModuleGraphClient } from './graph'
 import type { InstanceHost } from './instance'
 import type { ImportTarget } from './record'
-import type { LoaderEvaluator, LoaderMocks, ModuleLoaderOptions } from './types'
-import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
-import { cleanUrl, noop } from '@vitest/utils/helpers'
+import type { LoaderEvaluator, LoaderMocks, ModuleLoaderOptions, RequestMode } from './types'
+import { cleanUrl } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../../utils/modules'
 import { withInlineSourceMap } from '../../../utils/moduleSourceMap'
-import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
 import { toCommonJsNamespace } from './evaluator'
-import { findConflict, findExportProblem, getNames, hasKnownNames } from './exports'
+import { findConflict, findExportProblem, hasKnownNames } from './exports'
 import { ExternalModules } from './externals'
+import { createImportMeta } from './importMeta'
 import { isAncestor, ModuleInstance } from './instance'
 import { createLinkError, findImportLocation } from './linkError'
-import {
-  createModuleNamespace,
-  isNativeModuleNamespace,
-  patchModuleNamespaceCheck,
-} from './namespace'
-import { isError, isExternal, isReplaced, ModuleRecord } from './record'
+import { isNativeModuleNamespace, patchModuleNamespaceCheck } from './namespace'
+import { findImport, isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
   AsyncExternalError,
   createTopLevelAwaitMessage,
-  removeExtension,
+  NOT_MOCKED,
   SyncRequestError,
   toFetchResult,
   withoutRestart,
@@ -44,41 +33,26 @@ import {
 const YIELD = 'yield;'
 const YIELD_SLOT = ' '.repeat(YIELD.length)
 
-// `static`: a module reads the import synchronously
-// `walk`: the imports of a module run before it, a pending factory can be awaited
-// `dynamic`: `import()`, `root`: an evaluated module for `runner.import()`
-type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
-
 /**
  * Loads the static import graph of a module in one request and evaluates it
  * synchronously. A module without side effects runs before its importer if the code
  * uses its exports. A read of another module without side effects runs it at the read.
  */
 export class ModuleLoader implements InstanceHost {
-  private graph: ModuleGraph
+  readonly graph: ModuleGraph
+  readonly externals: ExternalModules
   private client: ModuleGraphClient
+  private mocks: LoaderMocks | undefined
   private instances = new Map<ModuleRecord, ModuleInstance>()
   private resets = 0
-  private externals: ExternalModules
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
-  // a module that a mock replaces is in the static graph, the imports run in order before the module
-  private mocked = new Set<ModuleRecord>()
-  // the `__mocks__` files that redirect mocks load
-  private redirects = new Map<string, ImportTarget>()
-  // modules that a static mock replaced, with the original once it is needed
-  private replaced = new Map<string, { target: LoaderReplaced; importer: string }>()
-  private originals = new Map<string, ImportTarget>()
-  private loadingOriginals = new Map<string, Promise<ImportTarget>>()
-  private staticMockTargets = new Set<string>()
-  // a factory that runs before a module reads it throws at the read
-  private factoryErrors = new WeakMap<MockedModule, unknown>()
-
   private selection: ModuleSelection
 
   constructor(private options: ModuleLoaderOptions) {
     this.graph = options.graph
+    this.mocks = options.mocks
     this.client = {
       fetchModuleGraph: options.fetchModuleGraph,
       canRequire: (id) => options.evaluator.canRequireExternalModule(id),
@@ -94,7 +68,7 @@ export class ModuleLoader implements InstanceHost {
     patchModuleNamespaceCheck()
   }
 
-  private isLazy(record: ModuleRecord): boolean {
+  isLazy(record: ModuleRecord): boolean {
     return record.lazy && !this.selection.selected.has(record)
   }
 
@@ -114,8 +88,22 @@ export class ModuleLoader implements InstanceHost {
     )
   }
 
-  // other code gets the namespace of the module, so it can read every export
-  private selectRoot(target: ImportTarget): void {
+  // the modules of other loaders are not in the graph of this loader
+  isEntered(record: ModuleRecord): boolean {
+    return this.entered.has(record)
+  }
+
+  // the instance of the module after the last `vi.resetModules`
+  getCurrentInstance(record: ModuleRecord): ModuleInstance | undefined {
+    return this.instances.get(record)
+  }
+
+  /**
+   * Adds the module and its static graph to the graph of this loader. Other code gets
+   * the namespace of the module, so it can read every export.
+   */
+  use(target: ImportTarget, importer: string): void {
+    this.enter(target, importer)
     if (target instanceof ModuleRecord) {
       this.selection.root(target)
     }
@@ -123,20 +111,29 @@ export class ModuleLoader implements InstanceHost {
 
   // the modules that run for the first time get the evaluator of the runner
   async import(url: string, evaluator: LoaderEvaluator = this.options.evaluator): Promise<any> {
-    await this.resolveMocks()
+    await this.mocks?.resolvePending()
     const root = await this.load(url, undefined)
-    await this.prepareMocks()
+    await this.mocks?.prepare()
     return this.afterPendingFactories(
       this.externals.after(() => this.requestDependency(undefined, url, root, 'root', evaluator)),
       undefined,
     )
   }
 
-  private async load(
-    url: string,
-    importer: string | undefined,
-    original = false,
-  ): Promise<ImportTarget> {
+  private async afterPendingFactories(
+    value: any,
+    waiter: ModuleInstance | undefined,
+  ): Promise<any> {
+    const exports = value instanceof Promise ? await value : value
+    await this.mocks?.runPendingFactories(waiter)
+    return exports
+  }
+
+  /**
+   * Fetches the static graph of the module, if the loader does not have it.
+   * `original` loads the module also if a mock replaces it.
+   */
+  async load(url: string, importer: string | undefined, original = false): Promise<ImportTarget> {
     const vitest = this.options.getVitestExternal?.(url)
     if (vitest) {
       return vitest
@@ -151,12 +148,9 @@ export class ModuleLoader implements InstanceHost {
     const key = url[0] === '/' ? url : `${importer}\0${url}`
     let resolved = this.graph.getTarget(key)
     if (resolved === undefined || (original && isReplaced(resolved))) {
-      // like the module runner, a module that a factory or a `__mocks__` file replaces is not fetched
-      const mock = original ? undefined : this.options.mocks?.findMock(normalizeModuleId(url), url)
-      if (mock?.type === 'manual' || mock?.type === 'redirect') {
-        const target: LoaderReplaced = { mocked: mock.id, url }
-        this.addReplaced(target, importer ?? url)
-        return target
+      const replaced = original ? undefined : this.mocks?.getReplaced(url, importer ?? url)
+      if (replaced) {
+        return replaced
       }
       const resolvingModules = this.options.tracking?.resolvingModules()
       resolvingModules?.add(url)
@@ -166,8 +160,7 @@ export class ModuleLoader implements InstanceHost {
         resolvingModules?.delete(url)
       }
     }
-    this.enter(resolved, importer ?? url)
-    this.selectRoot(resolved)
+    this.use(resolved, importer ?? url)
     return resolved
   }
 
@@ -177,9 +170,8 @@ export class ModuleLoader implements InstanceHost {
     const stack: ModuleRecord[] = []
     const add = (target: ImportTarget, importer: string) => {
       if (isReplaced(target)) {
-        const original = this.originals.get(target.mocked)
+        const original = this.mocks?.getOriginal(target, importer)
         if (original === undefined) {
-          this.addReplaced(target, importer)
           return
         }
         target = original
@@ -213,7 +205,7 @@ export class ModuleLoader implements InstanceHost {
         throw error
       }
     }
-    this.markStaticMockImporters(added)
+    this.mocks?.enter(added)
     this.selection.enter(added)
   }
 
@@ -242,7 +234,7 @@ export class ModuleLoader implements InstanceHost {
       for (let index = 0; index < record.targets.length; index++) {
         const target = record.targets[index]
         const specifier = record.imports[index][0]
-        if (isError(target) && !this.findMock(target, specifier)) {
+        if (isError(target) && !this.mocks?.isMocked(target, specifier)) {
           throw toModuleNotFoundError(target.error, specifier, record.path)
         }
       }
@@ -256,7 +248,7 @@ export class ModuleLoader implements InstanceHost {
           continue
         }
         const specifier = imports[index][0]
-        if (!hasKnownNames(source) || this.findMock(source, specifier)) {
+        if (!hasKnownNames(source) || this.mocks?.isMocked(source, specifier)) {
           continue
         }
         for (const name of names) {
@@ -305,42 +297,6 @@ export class ModuleLoader implements InstanceHost {
     return createLinkError(specifier, name, problem, location)
   }
 
-  // the modules that a static `vi.mock` of the graph replaces: their importers can wait for a factory
-  private markStaticMockImporters(added: ModuleRecord[]): void {
-    for (const record of added) {
-      for (const [specifier, resolved] of Object.entries(record.mocks ?? {})) {
-        this.staticMockTargets.add(normalizeModuleId(resolved?.id ?? specifier))
-        this.staticMockTargets.add(resolved?.url ?? specifier)
-      }
-    }
-    if (!this.staticMockTargets.size) {
-      return
-    }
-    const queue: ModuleRecord[] = []
-    const mark = (key: string) => {
-      for (const record of this.graph.importersOf(key)) {
-        if (this.entered.has(record) && !this.mocked.has(record)) {
-          this.mocked.add(record)
-          queue.push(record)
-        }
-      }
-    }
-    for (const key of this.staticMockTargets) {
-      mark(key)
-    }
-    while (queue.length) {
-      mark(queue.pop()!.id)
-    }
-  }
-
-  /**
-   * The path of a static `vi.mock` or `vi.unmock` call, resolved by the server.
-   * `undefined` if the server did not resolve it.
-   */
-  getResolvedMock(importer: string, rawId: string): LoaderMockPath | null | undefined {
-    return this.graph.getResolvedMock(importer, rawId)
-  }
-
   private getInstance(
     record: ModuleRecord,
     evaluator: LoaderEvaluator,
@@ -365,7 +321,7 @@ export class ModuleLoader implements InstanceHost {
 
   // like evaluated modules, the static imports of a module linked before
   // `vi.resetModules` get the instances of its graph
-  private getScope(
+  getScope(
     importer: ModuleInstance | undefined,
     mode: RequestMode,
   ): Map<ModuleRecord, ModuleInstance> {
@@ -451,7 +407,7 @@ export class ModuleLoader implements InstanceHost {
         return canWait &&
           instance.promise &&
           !isAncestor(instance, importer) &&
-          !this.options.mocks?.isWaitingForFactory(instance.node)
+          !this.mocks?.isWaitingForFactory(instance)
           ? instance.promise
           : instance.exports
     }
@@ -467,7 +423,7 @@ export class ModuleLoader implements InstanceHost {
       }
       return this.evaluate(instance, importer)
     }
-    if (this.mocked.has(record)) {
+    if (this.mocks?.ordersImports(record)) {
       return this.prepare(instance, importer, run, canWait)
     }
     if (run) {
@@ -583,7 +539,7 @@ export class ModuleLoader implements InstanceHost {
       return canWait &&
         instance.walkPromise &&
         !isAncestor(instance, parent) &&
-        !this.options.mocks?.isWalkWaitingForFactory(instance.node.id)
+        !this.mocks?.isWaitingForFactory(instance, true)
         ? instance.walkPromise
         : instance.exports
     }
@@ -605,7 +561,7 @@ export class ModuleLoader implements InstanceHost {
         endWalk()
         return instance.exports
       }
-      const waiting = canWait ? this.runFactoriesOf(instance) : undefined
+      const waiting = canWait ? this.mocks?.runFactoriesOf(instance) : undefined
       return waiting ? waiting.then(() => this.run(instance)) : this.run(instance)
     }
     const fail = (error: unknown) => {
@@ -651,8 +607,8 @@ export class ModuleLoader implements InstanceHost {
     return (
       !this.isLazy(target) ||
       this.needsWalk(target) ||
-      this.mocked.has(target) ||
-      !!this.findMock(target, record.imports[index][0])
+      !!this.mocks?.ordersImports(target) ||
+      !!this.mocks?.isMocked(target, record.imports[index][0])
     )
   }
 
@@ -688,7 +644,8 @@ export class ModuleLoader implements InstanceHost {
     if (mode === 'static') {
       return undefined
     }
-    return this.resolveMocks()?.then(() => this.prepareMocks())
+    const mocks = this.mocks
+    return mocks?.resolvePending()?.then(() => mocks.prepare())
   }
 
   private evaluate(
@@ -737,13 +694,15 @@ export class ModuleLoader implements InstanceHost {
     try {
       const pending = instance.record.hoistedMocks
         ? undefined
-        : this.mocked.has(instance.record)
+        : this.mocks?.ordersImports(instance.record)
           ? this.requestInOrder(instance, undefined, 'walk')
           : this.requestAll(instance, undefined, 'walk')
       const run = () =>
         this.externals.after(() => {
           // a module with hoisted mocks reads each import when it waits for it
-          const waiting = instance.record.hoistedMocks ? undefined : this.runFactoriesOf(instance)
+          const waiting = instance.record.hoistedMocks
+            ? undefined
+            : this.mocks?.runFactoriesOf(instance)
           return waiting
             ? waiting.then(() => this.runAsyncModule(instance))
             : this.runAsyncModule(instance)
@@ -808,19 +767,13 @@ export class ModuleLoader implements InstanceHost {
   }
 
   private createContext(instance: ModuleInstance): LoaderContext {
-    const meta = this.options.createImportMeta(cleanUrl(instance.record.path))
-    if (meta instanceof Promise) {
-      throw new TypeError(
-        '[vitest] "createImportMeta" must be synchronous with "experimental.lazyImports".',
-      )
-    }
     return {
       import: (index, wait) => this.importStatic(instance, index, wait),
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
       exports: instance.exports,
       exportAll: (index, wait) => this.exportAllFrom(instance, index, wait),
       defineExports: (...definitions) => instance.defineExports(definitions),
-      meta,
+      meta: createImportMeta(cleanUrl(instance.record.path), instance.evaluator.env),
     }
   }
 
@@ -891,13 +844,13 @@ export class ModuleLoader implements InstanceHost {
       return value
     }
     return Promise.resolve(value).then((exports) => {
-      const waiting = this.runFactoriesOf(instance)
+      const waiting = this.mocks?.runFactoriesOf(instance)
       return waiting ? waiting.then(() => exports) : exports
     })
   }
 
   private async importDynamic(instance: ModuleInstance, rawSpecifier: unknown): Promise<any> {
-    await this.resolveMocks()
+    await this.mocks?.resolvePending()
     const specifier = String(rawSpecifier)
     const record = instance.record
     // a static import of the module has the same specifier
@@ -908,7 +861,7 @@ export class ModuleLoader implements InstanceHost {
       target = await this.load(url, record.path)
       ;(record.dynamicImports ??= new Map()).set(specifier, target)
     }
-    await this.prepareMocks()
+    await this.mocks?.prepare()
     const loaded = target
     return this.afterPendingFactories(
       this.externals.after(() => this.requestDependency(instance, specifier, loaded, 'dynamic')),
@@ -923,9 +876,9 @@ export class ModuleLoader implements InstanceHost {
     mode: RequestMode,
     evaluator?: LoaderEvaluator,
   ): any {
-    const mock = this.findMock(target, specifier)
-    if (mock && !this.usesOriginal(mock, this.getScope(importer, mode))) {
-      return this.requestMock(mock, target, importer, mode)
+    const mocked = this.mocks ? this.mocks.request(importer, specifier, target, mode) : NOT_MOCKED
+    if (mocked !== NOT_MOCKED) {
+      return mocked
     }
     const value = this.interopCommonJs(
       target,
@@ -957,11 +910,11 @@ export class ModuleLoader implements InstanceHost {
     return value instanceof Promise ? value.then(check) : check(value)
   }
 
-  private requestOriginal(
+  requestOriginal(
     importer: ModuleInstance | undefined,
     target: ImportTarget,
     mode: RequestMode,
-    eager = mode === 'root',
+    eager: boolean = mode === 'root',
     evaluator?: LoaderEvaluator,
   ): any {
     try {
@@ -987,17 +940,12 @@ export class ModuleLoader implements InstanceHost {
       return this.request(target, importer, mode, eager, evaluator)
     }
     if (isReplaced(target)) {
-      const original = this.originals.get(target.mocked)
-      if (original !== undefined) {
-        return this.requestOriginal(importer, original, mode, eager, evaluator)
+      if (!this.mocks) {
+        throw new Error(
+          `[vitest] "${target.url}" has a mock, but this module runner has no mocker.`,
+        )
       }
-      if (mode === 'static') {
-        throw this.createReplacedError(target.url, importer)
-      }
-      const replaced = this.replaced.get(target.mocked)
-      return this.loadOriginal(target, replaced?.importer)
-        .then(() => this.loadOriginals())
-        .then(() => this.requestOriginal(importer, target, mode, eager, evaluator))
+      return this.mocks.requestReplaced(importer, target, mode, eager, evaluator)
     }
     if (isError(target)) {
       const error = this.toImportError(target, importer)
@@ -1019,550 +967,6 @@ export class ModuleLoader implements InstanceHost {
     return this.externals.load(target, importer)
   }
 
-  private resolveMocks(): Promise<void> | undefined {
-    return this.options.mocks?.resolvePendingMocks()
-  }
-
-  // only a runner with a mocker finds mocks
-  private get mocks(): LoaderMocks {
-    if (!this.options.mocks) {
-      throw new Error('[vitest] This module runner does not support mocks.')
-    }
-    return this.options.mocks
-  }
-
-  private findMock(target: ImportTarget, specifier: string): MockedModule | undefined {
-    const mocks = this.options.mocks
-    if (!mocks?.hasRegisteredMocks()) {
-      return undefined
-    }
-    return mocks.findMock(...this.graph.getMockKeys(target, specifier))
-  }
-
-  // a factory imports the module that it mocks, or the original
-  // module (or its `__mocks__` file) imports itself in a cycle
-  private usesOriginal(mock: MockedModule, scope: Map<ModuleRecord, ModuleInstance>): boolean {
-    if (mock.type === 'automock' || mock.type === 'autospy') {
-      return false
-    }
-    const mocker = this.mocks
-    if (mocker.isResolvingMock(mocker.getMockPath(mock.id))) {
-      return true
-    }
-    const original = this.graph.get(mock.id)
-    if (original && scope.get(original)?.status === 'evaluating') {
-      return true
-    }
-    if (mock.type === 'redirect') {
-      const redirect = this.redirects.get(mock.redirect)
-      return redirect instanceof ModuleRecord && scope.get(redirect)?.status === 'evaluating'
-    }
-    return false
-  }
-
-  private requestMock(
-    mock: MockedModule,
-    target: ImportTarget,
-    importer: ModuleInstance | undefined,
-    mode: RequestMode,
-  ): any {
-    if (mock.type === 'manual') {
-      if (this.factoryErrors.has(mock)) {
-        throw this.factoryErrors.get(mock)
-      }
-      const mocker = this.mocks
-      const exports = mocker.resolveFactory(mock)
-      if (exports instanceof Promise) {
-        if (mode === 'static') {
-          exports.catch(() => {})
-          throw this.createAsyncFactoryError(mock, importer)
-        }
-        for (let current = importer; current; current = current.parent) {
-          mocker.addFactoryWaiter(mock, current.node.id)
-        }
-      }
-      return exports
-    }
-    if (mock.type === 'redirect') {
-      const redirect = this.redirects.get(mock.redirect)
-      if (redirect !== undefined) {
-        return this.requestOriginal(importer, redirect, mode)
-      }
-      if (mode === 'static') {
-        throw this.createReplacedError(mock.redirect, importer)
-      }
-      return this.loadRedirect(mock.redirect).then((loaded) =>
-        this.loadOriginals().then(() => this.requestOriginal(importer, loaded, mode)),
-      )
-    }
-    return this.requestAutomock(mock, target, importer, mode)
-  }
-
-  // the original module runs when the test reads an export of the mock,
-  // unless its imports wait for a factory
-  private requestAutomock(
-    mock: MockedModule,
-    target: ImportTarget,
-    importer: ModuleInstance | undefined,
-    mode: RequestMode,
-  ): any {
-    const mocker = this.mocks
-    const node = this.options.evaluatedModules.ensureModule(
-      mocker.getMockPath(mock.id),
-      mocker.getMockPath(mock.url),
-    )
-    if (node.exports) {
-      return node.exports
-    }
-    const type = mock.type === 'autospy' ? 'autospy' : 'automock'
-    const exports = createModuleNamespace()
-    node.exports = exports
-    const fill = (original: Record<string, any>) => {
-      for (const name of Object.keys(exports)) {
-        Reflect.deleteProperty(exports, name)
-      }
-      mocker.mockObject(original, exports, type)
-      return exports
-    }
-    const original = target instanceof ModuleRecord ? target : undefined
-    if (
-      original &&
-      this.isLazy(original) &&
-      !original.async &&
-      !this.mocked.has(original) &&
-      hasKnownNames(original)
-    ) {
-      let filled = false
-      for (const name of getNames(original)) {
-        Object.defineProperty(exports, name, {
-          enumerable: true,
-          configurable: true,
-          get: () => {
-            if (!filled) {
-              const value = withoutRestart(() =>
-                this.requestOriginal(importer, target, 'static', true),
-              )
-              filled = true
-              fill(value)
-            }
-            return Reflect.get(exports, name)
-          },
-        })
-      }
-      return exports
-    }
-    const reset = (error: unknown): never => {
-      node.exports = undefined
-      throw error
-    }
-    try {
-      const value = this.requestOriginal(importer, target, mode, true)
-      return value instanceof Promise ? value.then(fill, reset) : fill(value)
-    } catch (error) {
-      return reset(error)
-    }
-  }
-
-  // before the graph runs: load the `__mocks__` files and the originals of the
-  // replaced modules, and mark the modules that wait for a factory
-  private async prepareMocks(): Promise<void> {
-    const mocker = this.options.mocks
-    const mocks = mocker?.hasRegisteredMocks() ? mocker.getRegisteredMocks() : []
-    await Promise.all(
-      mocks.flatMap((mock) =>
-        mock.type === 'redirect' && !this.redirects.has(mock.redirect)
-          ? [this.loadRedirect(mock.redirect)]
-          : [],
-      ),
-    )
-    await this.loadOriginals()
-    if (!mocker || !mocks.length) {
-      return
-    }
-    const factories = mocks.filter((mock) => mock.type === 'manual' && !mocker.getMockExports(mock))
-    if (!factories.length) {
-      return
-    }
-    // the importers of a mocked module get its `__mocks__` file
-    const redirected = new Map<string, MockedModule[]>()
-    for (const mock of mocks) {
-      const target = mock.type === 'redirect' ? this.redirects.get(mock.redirect) : undefined
-      if (target instanceof ModuleRecord) {
-        redirected.set(target.id, [...(redirected.get(target.id) ?? []), mock])
-      }
-    }
-    const marked = new Set<ModuleRecord>()
-    const queue: ModuleRecord[] = []
-    const markImporters = (id: string, url: string) => {
-      for (const key of [id, url]) {
-        for (const record of this.graph.importersOf(key)) {
-          if (this.entered.has(record) && !marked.has(record)) {
-            marked.add(record)
-            queue.push(record)
-          }
-        }
-      }
-    }
-    for (const mock of factories) {
-      markImporters(mock.id, mock.url)
-    }
-    while (queue.length) {
-      const record = queue.pop()!
-      this.mocked.add(record)
-      markImporters(record.id, record.url)
-      for (const mock of redirected.get(record.id) ?? []) {
-        markImporters(mock.id, mock.url)
-      }
-    }
-  }
-
-  private async afterPendingFactories(
-    value: any,
-    waiter: ModuleInstance | undefined,
-  ): Promise<any> {
-    const exports = value instanceof Promise ? await value : value
-    await this.runPendingFactories(waiter)
-    return exports
-  }
-
-  // a module that did not run yet reads its imports synchronously when it runs
-  private runPendingFactories(waiter: ModuleInstance | undefined): Promise<void> | undefined {
-    const mocker = this.options.mocks
-    if (!mocker?.hasRegisteredMocks() || mocker.isInFactory()) {
-      return undefined
-    }
-    return this.runFactories(this.getPendingFactories(), waiter)
-  }
-
-  // a module reads its imports when its code runs, and the code of the
-  // module that a step imports can run modules that did not run yet
-  private runFactoriesOf(instance: ModuleInstance): Promise<void> | undefined {
-    const mocker = this.options.mocks
-    if (!mocker?.hasRegisteredMocks()) {
-      return undefined
-    }
-    const factories = new Set<ManualMockedModule>()
-    const { imports, targets } = instance.record
-    for (let index = 0; index < imports.length; index++) {
-      const mock = this.findMock(targets[index], imports[index][0])
-      if (mock?.type === 'manual') {
-        factories.add(mock)
-      }
-    }
-    if (!instance.parent && !mocker.isInFactory()) {
-      for (const mock of this.getPendingFactories()) {
-        factories.add(mock)
-      }
-    }
-    return this.runFactories(factories, instance)
-  }
-
-  private getPendingFactories(): ManualMockedModule[] {
-    const mocker = this.mocks
-    return mocker
-      .getRegisteredMocks()
-      .filter(
-        (mock): mock is ManualMockedModule =>
-          mock.type === 'manual' && !mocker.getMockExports(mock) && this.hasImporterToRun(mock),
-      )
-  }
-
-  private hasImporterToRun(mock: MockedModule): boolean {
-    for (const key of [mock.id, mock.url]) {
-      for (const record of this.graph.importersOf(key)) {
-        if (!this.entered.has(record)) {
-          continue
-        }
-        const instance = this.instances.get(record)
-        if (
-          !instance ||
-          instance.node.exports !== instance.exports ||
-          instance.status === 'linked' ||
-          instance.status === 'evaluating'
-        ) {
-          return true
-        }
-      }
-    }
-    return false
-  }
-
-  private runFactories(
-    factories: Iterable<ManualMockedModule>,
-    waiter: ModuleInstance | undefined,
-  ): Promise<void> | undefined {
-    const mocker = this.mocks
-    const pending: Promise<void>[] = []
-    const scope = this.getScope(waiter, 'static')
-    for (const mock of factories) {
-      if (
-        mocker.getMockExports(mock) ||
-        this.factoryErrors.has(mock) ||
-        this.usesOriginal(mock, scope)
-      ) {
-        continue
-      }
-      let exports: unknown
-      try {
-        exports = mocker.resolveFactory(mock)
-      } catch (error) {
-        this.factoryErrors.set(mock, error)
-        continue
-      }
-      if (exports instanceof Promise) {
-        for (let current = waiter; current; current = current.parent) {
-          mocker.addFactoryWaiter(mock, current.node.id)
-        }
-        pending.push(
-          exports.then(noop, (error) => {
-            this.factoryErrors.set(mock, error)
-          }),
-        )
-      }
-    }
-    return pending.length ? Promise.all(pending).then(noop) : undefined
-  }
-
-  private loadRedirect(redirect: string): Promise<ImportTarget> {
-    return this.load(redirect, undefined).then(
-      (loaded) => {
-        this.redirects.set(redirect, loaded)
-        return loaded
-      },
-      (error) => {
-        const loaded = { error }
-        this.redirects.set(redirect, loaded)
-        return loaded
-      },
-    )
-  }
-
-  private addReplaced(target: LoaderReplaced, importer: string): void {
-    if (!this.originals.has(target.mocked) && !this.loadingOriginals.has(target.mocked)) {
-      this.replaced.set(target.mocked, { target, importer })
-    }
-  }
-
-  // a replaced module is loaded when no factory or `__mocks__` file replaces it anymore,
-  // and the graph of the original can import modules that the mocks of other files replaced
-  private async loadOriginals(): Promise<void> {
-    for (;;) {
-      const pending = Array.from(this.loadingOriginals.values())
-      for (const { target, importer } of this.replaced.values()) {
-        // a static `vi.mock` of the graph registers it when its module runs,
-        // the walk loads the original if a `vi.unmock` removes the mock
-        if (this.staticMockTargets.has(target.mocked) || this.staticMockTargets.has(target.url)) {
-          continue
-        }
-        const mock = this.findMock(target, target.url)
-        if (mock?.type !== 'manual' && mock?.type !== 'redirect') {
-          pending.push(this.loadOriginal(target, importer))
-        }
-      }
-      if (!pending.length) {
-        return
-      }
-      await Promise.all(pending)
-    }
-  }
-
-  private loadOriginal(
-    target: LoaderReplaced,
-    importer: string | undefined,
-  ): Promise<ImportTarget> {
-    const linking = this.loadingOriginals.get(target.mocked)
-    if (linking) {
-      return linking
-    }
-    this.replaced.delete(target.mocked)
-    const save = (original: ImportTarget) => {
-      this.loadingOriginals.delete(target.mocked)
-      this.originals.set(target.mocked, original)
-      return original
-    }
-    const promise = this.load(target.url, importer, true).then(save, (error) => save({ error }))
-    this.loadingOriginals.set(target.mocked, promise)
-    return promise
-  }
-
-  async importActual(rawId: string, importer: string): Promise<any> {
-    const target = await this.loadMocked(rawId, importer)
-    return this.afterPendingFactories(
-      this.externals.after(() => this.requestOriginal(undefined, target, 'dynamic')),
-      undefined,
-    )
-  }
-
-  async importMock(rawId: string, importer: string): Promise<any> {
-    const target = await this.loadMocked(rawId, importer)
-    return this.afterPendingFactories(
-      this.externals.after(() => this.loadMock(rawId, target, 'dynamic')),
-      undefined,
-    )
-  }
-
-  requireActual(rawId: string, importer: string): any {
-    const target =
-      this.enterRequired(importer, rawId, 'requireActual') ??
-      this.resolveInGraph(rawId, importer, 'vi.requireActual', 'vi.importActual')
-    return withoutRestart(() => this.requestOriginal(undefined, target, 'static'))
-  }
-
-  requireMock(rawId: string, importer: string): any {
-    const target =
-      this.enterRequired(importer, rawId, 'requireMock') ??
-      this.resolveInGraph(rawId, importer, 'vi.requireMock', 'vi.importMock')
-    return withoutRestart(() => this.loadMock(rawId, target, 'static'))
-  }
-
-  // the server adds the module of a static path to the graph of the file, it is linked when the call needs it
-  private enterRequired(
-    importer: string,
-    rawId: string,
-    method: 'requireActual' | 'requireMock',
-  ): ImportTarget | undefined {
-    const target = this.graph.getRequired(importer, rawId, method)
-    if (target !== undefined) {
-      this.enter(target, importer)
-      this.selectRoot(target)
-    }
-    return target
-  }
-
-  private async loadMocked(rawId: string, importer: string): Promise<ImportTarget> {
-    await this.resolveMocks()
-    // a factory usually loads the path of its own `vi.mock` call
-    const resolved = this.getResolvedMock(importer, rawId)
-    const url =
-      resolved === undefined
-        ? (await this.mocks.resolveId(rawId, importer)).url
-        : (resolved?.url ?? rawId)
-    const target = await this.load(url, importer, true)
-    await this.prepareMocks()
-    return target
-  }
-
-  // like `vi.importMock`, a module without a registered mock gets its `__mocks__` file or a new automock
-  private loadMock(rawId: string, target: ImportTarget, mode: RequestMode): any {
-    const mocker = this.mocks
-    let mock = this.findMock(target, rawId)
-    if (!mock) {
-      const record = target instanceof ModuleRecord ? target : undefined
-      const id = normalizeModuleId(
-        record ? record.id : isExternal(target) ? target.externalize : rawId,
-      )
-      const external = record && !mocker.isExternalPath(record.path) ? null : rawId
-      const redirect = mocker.findMockRedirect(id, external, rawId)
-      mock = redirect
-        ? new RedirectedModule(rawId, id, rawId, redirect)
-        : new AutomockedModule(rawId, id, rawId)
-    }
-    if (mock.type !== 'automock' && mock.type !== 'autospy') {
-      return this.requestMock(mock, target, undefined, mode)
-    }
-    const type = mock.type
-    const create = (original: Record<string, any>) => mocker.mockObject(original, type)
-    const original = this.requestOriginal(undefined, target, mode, true)
-    return original instanceof Promise ? original.then(create) : create(original)
-  }
-
-  // a path that is not static is found without the server, so the module must be in the graph already
-  private resolveInGraph(
-    rawId: string,
-    importer: string,
-    api: string,
-    asyncApi: string,
-  ): ImportTarget {
-    const vitest = this.options.getVitestExternal?.(rawId)
-    if (vitest) {
-      return vitest
-    }
-    if (isBuiltin(rawId)) {
-      return { externalize: rawId, type: 'builtin' }
-    }
-    const resolved =
-      this.options.getResolvedId?.(rawId, importer) ?? this.getResolvedMock(importer, rawId)
-    if (resolved) {
-      const id = normalizeModuleId(resolved.id)
-      const loaded =
-        this.loadedHere(this.graph.get(resolved.id)) ??
-        this.loadedHere(this.graph.getTarget(resolved.url)) ??
-        this.originals.get(resolved.id) ??
-        this.replaced.get(resolved.id)?.target ??
-        (this.externals.has(id) ? { externalize: id, type: 'module' as const } : undefined)
-      if (loaded !== undefined) {
-        return loaded
-      }
-    }
-    const record = this.graph.getImporter(importer)
-    const loaded = record && this.findImport(record, rawId)
-    if (loaded !== undefined) {
-      return loaded
-    }
-    throw new SyncRequestError(
-      `[vitest] "${rawId}" is not in the module graph of the test file, so "${api}" in "${importer}" ` +
-        `cannot return it. Use "${asyncApi}" instead.`,
-    )
-  }
-
-  private findImport(record: ModuleRecord, rawId: string): ImportTarget | undefined {
-    const importer = record.path
-    if (rawId[0] !== '.' && rawId[0] !== '/') {
-      const index = findImport(record, rawId)
-      return index === undefined
-        ? this.loadedHere(this.graph.getTarget(`${importer}\0${rawId}`))
-        : record.targets[index]
-    }
-    const url = rawId[0] === '.' ? resolve(dirname(record.url), rawId) : rawId
-    const loaded = this.loadedHere(this.graph.getTarget(url))
-    if (loaded !== undefined) {
-      return loaded
-    }
-    const isSamePath = (specifier: string) => {
-      const path = cleanUrl(specifier)
-      const base = path[0] === '.' ? resolve(dirname(record.url), path) : path
-      return (
-        base === url || removeExtension(base) === url || removeExtension(base) === `${url}/index`
-      )
-    }
-    for (let index = 0; index < record.imports.length; index++) {
-      const found = isSamePath(record.imports[index][0])
-        ? this.loadedHere(record.targets[index])
-        : undefined
-      if (found !== undefined) {
-        return found
-      }
-    }
-    for (const [specifier, target] of record.dynamicImports ?? []) {
-      const found = isSamePath(specifier) ? this.loadedHere(target) : undefined
-      if (found !== undefined) {
-        return found
-      }
-    }
-  }
-
-  // the modules that only other loaders loaded are not loaded here
-  private loadedHere(target: ImportTarget | undefined): ImportTarget | undefined {
-    return !(target instanceof ModuleRecord) || this.entered.has(target) ? target : undefined
-  }
-
-  private createAsyncFactoryError(mock: MockedModule, importer: ModuleInstance | undefined): Error {
-    const module = importer ? importer.record.path : undefined
-    return new Error(
-      `[vitest] The factory of "${mock.raw}" returns a promise that did not resolve before ` +
-        `${module ? `"${module}"` : 'the module'} read it. Import the module again after the mock is added, ` +
-        `or return the exports from the factory without a promise.`,
-    )
-  }
-
-  private createReplacedError(url: string, importer: ModuleInstance | undefined): Error {
-    const module = importer ? importer.record.path : undefined
-    return new SyncRequestError(
-      `[vitest] "${url}" is not in the module graph of the test file, because a mock replaced it when ` +
-        `${module ? `"${module}"` : 'the module'} was imported. Import the module again after the mock changes.`,
-    )
-  }
-
   private toImportError(target: LoaderError, importer: ModuleInstance | undefined): unknown {
     if (!importer) {
       return target.error
@@ -1573,9 +977,4 @@ export class ModuleLoader implements InstanceHost {
       ? target.error
       : toModuleNotFoundError(target.error, record.imports[index][0], record.path)
   }
-}
-
-function findImport(record: ModuleRecord, specifier: string): number | undefined {
-  const index = record.imports.findIndex(([value]) => value === specifier)
-  return index === -1 ? undefined : index
 }

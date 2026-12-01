@@ -1,5 +1,5 @@
 import type { ManualMockedModule, MockedModule, ModuleMockContext } from '@vitest/mocker'
-import type { EvaluatedModuleNode, EvaluatedModules } from 'vite/module-runner'
+import type { EvaluatedModuleNode } from 'vite/module-runner'
 import type { BareModuleMockerOptions } from './bareModuleMocker'
 import type { VitestModuleRunner } from './moduleRunner'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -16,12 +16,12 @@ export interface VitestMockerOptions extends BareModuleMockerOptions {
   context?: vm.Context
 }
 
-export interface FactoryContext {
+interface FactoryContext {
   mockId: string
   callstack: string[]
 }
 
-export interface PendingFactory {
+interface PendingFactory {
   promise: Promise<any>
   // ids of modules and mocks that wait for this factory
   waiting: Set<string>
@@ -30,8 +30,8 @@ export interface PendingFactory {
 export class VitestMocker extends BareModuleMocker {
   private filterPublicKeys: (symbol | string)[]
   // factories that run in the current async context, the innermost is last
-  protected factoryContexts: AsyncLocalStorage<FactoryContext[]> = new AsyncLocalStorage()
-  protected pendingFactories: Map<string, PendingFactory> = new Map()
+  private factoryContexts = new AsyncLocalStorage<FactoryContext[]>()
+  private pendingFactories = new Map<string, PendingFactory>()
   private waitListeners = new Set<() => void>()
 
   constructor(
@@ -68,7 +68,7 @@ export class VitestMocker extends BareModuleMocker {
     ]
   }
 
-  protected get evaluatedModules(): EvaluatedModules {
+  private get evaluatedModules() {
     return this.moduleRunner.evaluatedModules
   }
 
@@ -146,7 +146,7 @@ export class VitestMocker extends BareModuleMocker {
     return (this.factoryContexts.getStore() ?? []).map((context) => context.mockId)
   }
 
-  protected waitsForFactories(id: string, factories: string[] = this.currentFactories()): boolean {
+  private waitsForFactories(id: string, factories = this.currentFactories()): boolean {
     const queue = [...factories]
     const visited = new Set(factories)
     // a factory that waits for the current one makes everything that waits for it wait too
@@ -165,7 +165,7 @@ export class VitestMocker extends BareModuleMocker {
     return false
   }
 
-  protected ensureModule(id: string, url: string): EvaluatedModuleNode {
+  private ensureModule(id: string, url: string) {
     const node = this.evaluatedModules.ensureModule(id, url)
     // TODO
     node.meta = { id, url, code: '', file: null, invalidate: false }
@@ -244,13 +244,8 @@ export class VitestMocker extends BareModuleMocker {
 
   private async resolveFunctionMock(node: EvaluatedModuleNode, mock: ManualMockedModule) {
     const exports = await mock.resolve()
-    const moduleExports = this.createMockExports(exports, mock)
-    node.exports = moduleExports
-    return moduleExports
-  }
 
-  protected createMockExports(exports: any, mock: ManualMockedModule): any {
-    return new Proxy(exports, {
+    const moduleExports = new Proxy(exports, {
       get: (target, prop) => {
         const val = target[prop]
 
@@ -280,6 +275,10 @@ export class VitestMocker extends BareModuleMocker {
         return val
       },
     })
+
+    node.exports = moduleExports
+
+    return moduleExports
   }
 
   public async importActual<T>(

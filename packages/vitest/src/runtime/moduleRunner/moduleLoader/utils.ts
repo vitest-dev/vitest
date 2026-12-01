@@ -5,6 +5,9 @@ import { extname } from 'pathe'
 
 const WASM_RE = /\.wasm(?:$|\?)/
 
+// the result of the mocker for an import that no mock replaces
+export const NOT_MOCKED: unique symbol = Symbol('not mocked')
+
 // a synchronous request cannot wait for the module, the message says what to use instead
 export class SyncRequestError extends Error {}
 

@@ -1,11 +1,12 @@
 import type vm from 'node:vm'
 import type { EvaluatedModules, FetchResult } from 'vite/module-runner'
 import type { FetchCachedFileSystemResult, ResolveFunctionResult } from '../../types/general'
-import type { ModuleGraphRequest } from '../../types/moduleLoader'
 import type { WorkerGlobalState } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
-import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
+import type { LoaderMocker } from './moduleLoader/mocker'
+import type { ModuleLoaderRunner } from './moduleLoader/runner'
+import type { CreateImportMeta } from './moduleRunner'
 import fs from 'node:fs'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
@@ -14,7 +15,7 @@ import { getSafeWorkerState } from '../utils'
 import { getCachedVitestImport } from './cachedResolver'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
-import { createNodeImportMeta, VitestModuleRunner } from './moduleRunner'
+import { VitestModuleRunner } from './moduleRunner'
 import { removeQuery, toModuleNotFoundError } from './utils'
 
 const { readFileSync } = fs
@@ -23,7 +24,7 @@ export const VITEST_VM_CONTEXT_SYMBOL: string = '__vitest_vm_context__'
 
 export interface ContextModuleRunnerOptions {
   evaluatedModules: EvaluatedModules
-  mocker?: VitestMocker
+  mocker?: VitestMocker | LoaderMocker
   evaluator?: VitestModuleEvaluator
   context?: vm.Context
   externalModulesExecutor?: ExternalModulesExecutor
@@ -36,14 +37,26 @@ export interface ContextModuleRunnerOptions {
   createImportMeta?: CreateImportMeta
   // the variables of a web worker in the scope of each module, for the module loader
   moduleScope?: Record<string, unknown>
-  // the module loader of `experimental.lazyImports`, the worker loads it only with the flag
-  linked?: typeof import('./moduleLoader/runner')
+}
+
+export type WorkerModuleRunner = VitestModuleRunner | ModuleLoaderRunner<LoaderMocker>
+
+export async function startVitestModuleRunner(
+  options: ContextModuleRunnerOptions,
+): Promise<WorkerModuleRunner> {
+  const state = getSafeWorkerState() || options.state
+  if (state.config.experimental.lazyImports) {
+    // the module loader loads only with the flag
+    const { startModuleLoaderRunner } = await import('./moduleLoader/runner')
+    return startModuleLoaderRunner(options)
+  }
+  return startClassicModuleRunner(options)
 }
 
 const cwd = process.cwd()
 const isWindows = process.platform === 'win32'
 
-export function startVitestModuleRunner(options: ContextModuleRunnerOptions): VitestModuleRunner {
+function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestModuleRunner {
   const traces = options.traces
   const state = (): WorkerGlobalState => getSafeWorkerState() || options.state
   const rpc = () => state().rpc
@@ -108,11 +121,6 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     ResolveFunctionResult | null | Promise<ResolveFunctionResult | null>
   >()
 
-  function getResolvedId(id: string, importer?: string) {
-    const resolved = resolvedIds.get(`${environment()}\0${importer ?? ''}\0${id}`)
-    return resolved instanceof Promise ? undefined : resolved
-  }
-
   async function resolveId(id: string, importer?: string) {
     const key = `${environment()}\0${importer ?? ''}\0${id}`
     if (resolvedIds.has(key)) {
@@ -127,31 +135,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     return resolved
   }
 
-  const linked = state().config.experimental.lazyImports ? options.linked : undefined
-  if (state().config.experimental.lazyImports && !linked) {
-    throw new Error('[vitest] The module loader of "experimental.lazyImports" was not loaded.')
-  }
-  const loaderEvaluator = linked
-    ? new linked.LoaderEvaluator(
-        {
-          metaEnv: state().metaEnv,
-          evaluatedModules: options.evaluatedModules,
-          get moduleExecutionInfo() {
-            return state().moduleExecutionInfo
-          },
-          get interopDefault() {
-            return state().config.deps.interopDefault
-          },
-          getCurrentTestFilepath: () => state().filepath,
-          getEnvironmentName: environment,
-          scope: options.moduleScope,
-        },
-        vm,
-      )
-    : undefined
-
   const evaluator =
-    loaderEvaluator ||
     options.evaluator ||
     new VitestModuleEvaluator(
       {
@@ -174,32 +158,12 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
       vm,
     )
 
-  const linkedOptions = loaderEvaluator
-    ? {
-        evaluator: loaderEvaluator,
-        createImportMeta: options.createImportMeta ?? createNodeImportMeta,
-        fetchModuleGraph: (
-          url: string,
-          importer: string | undefined,
-          options: ModuleGraphRequest,
-        ) =>
-          trackFetchTime(
-            rpc().fetchModuleGraph(url, importer, environment(), {
-              ...options,
-              testFile: state().filepath,
-            }),
-          ),
-        environment: environment(),
-      }
-    : undefined
-
-  let moduleRunner: VitestModuleRunner
-  const runnerOptions: VitestModuleRunnerOptions = {
+  const moduleRunner: VitestModuleRunner = new VitestModuleRunner({
     spyModule: options.spyModule,
     evaluatedModules: options.evaluatedModules,
     evaluator,
     traces,
-    mocker: options.mocker,
+    mocker: options.mocker && !('loader' in options.mocker) ? options.mocker : undefined,
     transport: {
       get inlineSourceMap() {
         // a debugger attached to the main process can attach to worker threads too
@@ -314,16 +278,11 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
         }
       },
       resolveId,
-      getResolvedId,
     },
     getWorkerState: state,
     vm,
     createImportMeta: options.createImportMeta,
-  }
-  moduleRunner =
-    linked && linkedOptions
-      ? new linked.ModuleLoaderRunner({ ...runnerOptions, ...linkedOptions })
-      : new VitestModuleRunner(runnerOptions)
+  })
 
   return moduleRunner
 }

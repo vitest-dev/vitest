@@ -26,7 +26,7 @@ import { NativeModuleRunner } from '../utils/nativeModuleRunner'
 import { createLabelRandom } from '../utils/random'
 import { BenchmarkManager } from './benchmark'
 import { serializeConfig } from './config/serializeConfig'
-import { ServerModuleRunner } from './environments/serverRunner'
+import { createServerModuleRunner } from './environments/serverRunner'
 import { ModuleTransformService } from './environments/transformService'
 import { loadGlobalSetupFiles } from './globalSetup'
 import { listenClusterServer } from './plugins/browserLoader'
@@ -102,7 +102,7 @@ export class TestProject {
   }
 
   /** @internal */
-  _initializeRunners(server: ViteDevServer) {
+  async _initializeRunners(server: ViteDevServer): Promise<void> {
     this._serializedDefines = createDefinesScript(this.config._scriptDefines)
     this._resolver = new VitestResolver(server.config.cacheDir, this.config)
     this._transformService = new ModuleTransformService(
@@ -117,7 +117,7 @@ export class TestProject {
     this.runner =
       this.config.experimental.viteModuleRunner === false
         ? new NativeModuleRunner(this.config.root)
-        : new ServerModuleRunner(environment, this._transformService, this.config)
+        : await createServerModuleRunner(environment, this._transformService, this.config)
   }
 
   // "provide" is a property, not a method to keep the context when destructed in the global setup,

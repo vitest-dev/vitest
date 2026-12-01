@@ -1,17 +1,12 @@
 import type { __TYPES } from 'vitest/runtime'
 import { __INTERNAL } from 'vitest/runtime'
 
-const {
-  VitestModuleEvaluator,
-  startVitestModuleRunner,
-  VITEST_VM_CONTEXT_SYMBOL,
-  getWorkerState,
-  createNodeImportMeta,
-} = __INTERNAL
+const { VitestModuleEvaluator, startVitestModuleRunner, VITEST_VM_CONTEXT_SYMBOL, getWorkerState } =
+  __INTERNAL
 
 export function startWebWorkerModuleRunner(
   context: Record<string, unknown>,
-): __TYPES['VitestModuleRunner'] {
+): Promise<__TYPES['WorkerModuleRunner']> {
   const state = getWorkerState()
   const mocker = (globalThis as any).__vitest_mocker__
 
@@ -22,17 +17,20 @@ export function startWebWorkerModuleRunner(
 
   const vm = (globalThis as any)[VITEST_VM_CONTEXT_SYMBOL]
 
-  const evaluator = new VitestModuleEvaluator(
-    {
-      interopDefault: state.config.deps.interopDefault,
-      injectCjsGlobals: state.config.injectCjsGlobals,
-      moduleExecutionInfo: state.moduleExecutionInfo,
-      getCurrentTestFilepath: () => state.filepath,
-      compiledFunctionArgumentsNames,
-      compiledFunctionArgumentsValues,
-    },
-    vm,
-  )
+  // the module loader of `experimental.lazyImports` has its own evaluator, it gets `moduleScope`
+  const evaluator = state.config.experimental.lazyImports
+    ? undefined
+    : new VitestModuleEvaluator(
+        {
+          interopDefault: state.config.deps.interopDefault,
+          injectCjsGlobals: state.config.injectCjsGlobals,
+          moduleExecutionInfo: state.moduleExecutionInfo,
+          getCurrentTestFilepath: () => state.filepath,
+          compiledFunctionArgumentsNames,
+          compiledFunctionArgumentsValues,
+        },
+        vm,
+      )
 
   return startVitestModuleRunner({
     evaluator,
@@ -40,7 +38,6 @@ export function startWebWorkerModuleRunner(
     evaluatedModules: state.evaluatedModules,
     mocker,
     state,
-    createImportMeta: createNodeImportMeta,
   })
 }
 

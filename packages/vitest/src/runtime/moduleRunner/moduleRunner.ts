@@ -4,61 +4,39 @@ import type { WorkerGlobalState } from '../../types/worker'
 import type { ExternalModulesExecutor } from '../external-executor'
 import type { ModuleExecutionInfo } from './moduleDebug'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
-import type { LoaderEvaluator } from './moduleLoader/evaluator'
-import type { VitestMockerOptions } from './moduleMocker'
 import type { VitestTransportOptions } from './moduleTransport'
 import type { TestModuleRunner } from './testModuleRunner'
-import { pathToFileURL } from 'node:url'
-import { dirname } from 'pathe'
 import * as viteModuleRunner from 'vite/module-runner'
 import { Traces } from '../../utils/traces'
-import { createImportMetaEnvProxy } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { VitestTransport } from './moduleTransport'
 import { injectQuery } from './utils'
-
-const isWindows = process.platform === 'win32'
-const metaEnv = createImportMetaEnvProxy()
 
 export type CreateImportMeta = (
   modulePath: string,
 ) => viteModuleRunner.ModuleRunnerImportMeta | Promise<viteModuleRunner.ModuleRunnerImportMeta>
 export const createNodeImportMeta: CreateImportMeta = (modulePath: string) => {
-  // unlike the global `URL`, `pathToFileURL` keeps working when a test stubs `URL`
-  const href = pathToFileURL(modulePath).href
-  const directory = dirname(modulePath)
-  const importMetaResolver = createImportMetaResolver()
+  if (!viteModuleRunner.createDefaultImportMeta) {
+    throw new Error(`createNodeImportMeta is not supported in this version of Vite.`)
+  }
 
-  const meta = {
-    url: href,
-    filename: isWindows ? toWindowsPath(modulePath) : modulePath,
-    dirname: isWindows ? toWindowsPath(directory) : directory,
-    env: metaEnv,
+  const defaultMeta = viteModuleRunner.createDefaultImportMeta(modulePath)
+  const href = defaultMeta.url
+
+  const importMetaResolver = createImportMetaResolver() ?? defaultMeta.resolve
+
+  return {
+    ...defaultMeta,
     main: false,
     resolve(id: string, parent?: string) {
       return importMetaResolver(id, parent ?? href)
     },
-    glob() {
-      throw new Error(
-        '[vitest] "import.meta.glob" is statically replaced during file transformation. Make sure to reference it by the full name.',
-      )
-    },
   }
-  // like in Node, `Object.keys(import.meta)` lists only the keys of Node
-  Object.defineProperty(meta, 'env', { enumerable: false })
-  Object.defineProperty(meta, 'glob', { enumerable: false })
-  return meta
-}
-
-function toWindowsPath(path: string) {
-  return path.replace(/\//g, '\\')
 }
 
 function createImportMetaResolver() {
   if (!import.meta.resolve) {
-    return () => {
-      throw new Error('[vitest] "import.meta.resolve" is not supported.')
-    }
+    return
   }
 
   return (specifier: string, importer: string) => import.meta.resolve(specifier, importer)
@@ -71,7 +49,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
   private _otel: Traces
   private _callstacks: WeakMap<EvaluatedModuleNode, string[]>
 
-  constructor(protected vitestOptions: VitestModuleRunnerOptions) {
+  constructor(private vitestOptions: VitestModuleRunnerOptions) {
     const options = vitestOptions
     const evaluatedModules = options.evaluatedModules
     const callstacks = new WeakMap<EvaluatedModuleNode, string[]>()
@@ -91,7 +69,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
     this.moduleExecutionInfo = options.getWorkerState().moduleExecutionInfo
     this.mocker =
       options.mocker ||
-      this.createMocker({
+      new VitestMocker(this, {
         spyModule: options.spyModule,
         context: options.vm?.context,
         traces: this._otel,
@@ -116,10 +94,6 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         value: this.mocker,
       })
     }
-  }
-
-  protected createMocker(options: VitestMockerOptions): VitestMocker {
-    return new VitestMocker(this, options)
   }
 
   /**
@@ -269,7 +243,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
 
 export interface VitestModuleRunnerOptions {
   transport: VitestTransportOptions
-  evaluator: VitestModuleEvaluator | LoaderEvaluator
+  evaluator: VitestModuleEvaluator
   evaluatedModules: EvaluatedModules
   getWorkerState: () => WorkerGlobalState
   mocker?: VitestMocker

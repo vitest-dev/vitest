@@ -1493,7 +1493,7 @@ export async function attachProjectsFromEntries(
         )
         const project = new TestProject(vitest, primary.vite, viteConfig, projectConfig)
         project._sharedViteServer = true
-        project._initializeRunners(primary.vite)
+        await project._initializeRunners(primary.vite)
         projects.push(project)
         continue
       }
@@ -1525,7 +1525,7 @@ export async function attachProjectsFromEntries(
     // a shared entry can create the container's server on first use,
     // but the server still belongs to the declaring config
     project._sharedViteServer = !!entry.sharedServer
-    project._initializeRunners(server)
+    await project._initializeRunners(server)
     if (parent) {
       project._parentBrowser = parent
     }

@@ -250,7 +250,6 @@ export class LoaderEvaluator implements ModuleEvaluator {
 
   private createScope(context: LoaderContext, module: Readonly<EvaluatedModuleNode>): ModuleScope {
     const meta = context.meta
-    meta.env = this.env
     const globalObject: Record<string, any> = this.vmOptions?.context ?? globalThis
     // `import.meta` defines evaluated by the runtime defines script;
     // `import.meta.env.*` entries are applied through `process.env` instead

@@ -148,11 +148,8 @@ export async function runVmTests(
 
   listenForErrors(() => state)
 
-  const moduleRunner = startVitestModuleRunner({
+  const moduleRunner = await startVitestModuleRunner({
     context,
-    linked: state.config.experimental.lazyImports
-      ? await import('../moduleRunner/moduleLoader/runner')
-      : undefined,
     evaluatedModules: state.evaluatedModules,
     state,
     externalModulesExecutor,

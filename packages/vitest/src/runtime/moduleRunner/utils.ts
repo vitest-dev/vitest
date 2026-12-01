@@ -1,4 +1,3 @@
-import type { WorkerGlobalState } from '../../types/worker'
 import { isBareImport } from '@vitest/utils/helpers'
 
 // copied from vite
@@ -45,10 +44,4 @@ export function toModuleNotFoundError(
     return error
   }
   return cause
-}
-
-// the server keeps the modules of each module loader until it closes, the worker
-// does not wait for an answer because the pool does not answer while it stops
-export function closeModuleGraph(rpc: WorkerGlobalState['rpc'], session: string): void {
-  rpc.closeModuleGraph.asEvent(session).catch(() => {})
 }

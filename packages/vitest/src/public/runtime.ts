@@ -1,8 +1,8 @@
+import type { WorkerModuleRunner } from '../runtime/moduleRunner/startVitestModuleRunner'
 // #region internal
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import { VitestModuleEvaluator } from '../runtime/moduleRunner/moduleEvaluator'
-import * as linked from '../runtime/moduleRunner/moduleLoader/runner'
-import { createNodeImportMeta, VitestModuleRunner } from '../runtime/moduleRunner/moduleRunner'
+import { VitestModuleRunner } from '../runtime/moduleRunner/moduleRunner'
 import {
   startVitestModuleRunner,
   VITEST_VM_CONTEXT_SYMBOL,
@@ -25,6 +25,7 @@ export type { SnapshotEnvironment } from '@vitest/snapshot/environment'
  */
 export interface __TYPES {
   VitestModuleRunner: VitestModuleRunner
+  WorkerModuleRunner: WorkerModuleRunner
   TestModuleRunner: TestModuleRunner
 }
 /**
@@ -35,15 +36,11 @@ export const __INTERNAL: {
   startVitestModuleRunner: typeof startVitestModuleRunner
   VITEST_VM_CONTEXT_SYMBOL: typeof VITEST_VM_CONTEXT_SYMBOL
   getWorkerState: typeof getWorkerState
-  createNodeImportMeta: typeof createNodeImportMeta
 } = {
   VitestModuleEvaluator,
   VitestModuleRunner,
-  // a web worker of a test with `experimental.lazyImports` shares the module loader of the test
-  startVitestModuleRunner: (options: Parameters<typeof startVitestModuleRunner>[0]) =>
-    startVitestModuleRunner({ linked, ...options }),
+  startVitestModuleRunner,
   VITEST_VM_CONTEXT_SYMBOL,
   getWorkerState,
-  createNodeImportMeta,
 } as any
 // #endregion
