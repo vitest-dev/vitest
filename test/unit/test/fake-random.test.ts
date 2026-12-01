@@ -209,7 +209,7 @@ test('restores node:crypto imports', () => {
 test('an install that throws restores the functions that it replaced', () => {
   const realm = runInNewContext('globalThis')
   realm.crypto = Object.freeze({
-    getRandomValues: (array: Uint8Array) => crypto.getRandomValues(array),
+    getRandomValues: (array: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(array),
   })
   const realRandom = realm.Math.random
   const fake = new FakeRandom(realm, () => createRandomSource('0000000000000000'))
