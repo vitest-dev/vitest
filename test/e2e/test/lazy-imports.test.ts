@@ -1,6 +1,6 @@
 import type { TestModule, TestSuite } from 'vitest/node'
 import { expect, onTestFinished, test } from 'vitest'
-import { createVitest } from 'vitest/node'
+import { createVitest, rolldownVersion } from 'vitest/node'
 import { runInlineTests, runVitest } from '#test-utils'
 
 // the files of `src/` that ran in this worker
@@ -950,15 +950,14 @@ describe('suite', () => {
     vitest.getRootProject().createSpecification('simple.test.ts'),
   )
   expect(testModule.moduleId).toBe('simple.test.ts')
-  expect(tree(testModule)).toMatchInlineSnapshot(`
-    {
-      "suite": {
-        "aliased": "run 6:3",
-        "each %s": "run 8:21",
-        "namespace": "skip 7:3",
-      },
-    }
-  `)
+  expect(tree(testModule)).toEqual({
+    suite: {
+      aliased: 'run 6:3',
+      // the source map of esbuild in Vite 7 has another column
+      'each %s': rolldownVersion ? 'run 8:21' : 'run 8:20',
+      namespace: 'skip 7:3',
+    },
+  })
 })
 
 function tree(entity: TestModule | TestSuite): Record<string, unknown> {

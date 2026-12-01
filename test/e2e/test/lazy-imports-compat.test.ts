@@ -1,5 +1,6 @@
 import type { TestFsStructure } from '#test-utils'
 import { expect, test } from 'vitest'
+import { rolldownVersion } from 'vitest/node'
 import { runInlineTests } from '#test-utils'
 
 type InlineConfig = NonNullable<Parameters<typeof runInlineTests>[1]>
@@ -186,7 +187,8 @@ test('an import that cannot be resolved in a dependency', async () => {
   expect(lazy.errors).toEqual(classic.errors)
 })
 
-test('a syntax error in a dependency', async () => {
+// the parser of Vite 7 has another message
+test.skipIf(!rolldownVersion)('a syntax error in a dependency', async () => {
   const { errorTree, stderr } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },
     'src/broken.js': `export const broken = ;`,
