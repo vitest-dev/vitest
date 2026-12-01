@@ -137,6 +137,6 @@ function sendLog(type: 'stdout' | 'stderr', content: string, disableStack?: bool
     taskId,
     type,
     size: content.length,
-    ...(task && getCurrentAttempt(task)),
+    ...(task?.type === 'test' && getCurrentAttempt(task)),
   })
 }

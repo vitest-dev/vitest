@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
 import { runInlineTests } from '../../test-utils'
 
+// Vitest tracks the current task only on Node 24 and later
+const tracksCurrentTask = Number(process.versions.node.split('.')[0]) >= 24
+
 // TODO: share with `extractTimelines` in test/browser/specs/trace-timeline.test.ts via test-utils
 function extractTimelines(stderr: string) {
   return [...stderr.matchAll(/\nTrace\b.*?\n\n/gs)].map((match) => {
@@ -156,7 +159,7 @@ test('names steps with message', async () => {
   `)
 })
 
-test('skips waits while tests run concurrently', async () => {
+test('keeps steps of each concurrent test', async () => {
   const { stderr, errorTree } = await runInlineTests(
     {
       'basic.test.ts': /* ts */ `
@@ -193,17 +196,85 @@ test('skips waits while tests run concurrently', async () => {
       },
     }
   `)
+  if (!tracksCurrentTask) {
+    // only the test context expect.poll is recorded while tests run concurrently
+    expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+      [
+        "Trace:
+      step                  start    duration  location
+      expect.poll().toBe()  +<time>  <time>    basic.test.ts:7:54",
+        "Trace:
+      step                  start    duration  location
+      expect.poll().toBe()  +<time>  <time>    basic.test.ts:13:54",
+      ]
+    `)
+    return
+  }
   expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
     [
       "Trace:
     step                  start    duration  location
+    vi.waitFor()          +<time>  <time>    basic.test.ts:5:18
+    expect.poll().toBe()  +<time>  <time>    basic.test.ts:6:42
     expect.poll().toBe()  +<time>  <time>    basic.test.ts:7:54",
+      "Trace:
+    step                  start    duration  location
+    vi.waitFor()          +<time>  <time>    basic.test.ts:11:18
+    expect.poll().toBe()  +<time>  <time>    basic.test.ts:12:42
+    expect.poll().toBe()  +<time>  <time>    basic.test.ts:13:54",
+    ]
+  `)
+})
+
+test.runIf(tracksCurrentTask)(
+  'keeps leftover steps of a timed out test out of the next test',
+  async () => {
+    const { stderr, errorTree } = await runInlineTests(
+      {
+        'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+      test('a', async () => {
+        await sleep(100)
+        await vi.waitFor(() => {})
+      }, 50)
+
+      test('b', async () => {
+        await sleep(100)
+        await expect.poll(() => 1, { timeout: 100 }).toBe(10)
+      })
+    `,
+      },
+      {
+        reporters: 'default',
+        experimental: { traceTimeline: true },
+      },
+    )
+
+    expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "a": [
+          "Test timed out in 50ms.
+    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
+        ],
+        "b": [
+          "expected 1 to be 10 // Object.is equality",
+        ],
+      },
+    }
+  `)
+    expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
       "Trace:
     step                  start    duration  location
     expect.poll().toBe()  +<time>  <time>    basic.test.ts:13:54",
     ]
   `)
-})
+  },
+)
 
 test('resolves locations like errors', async () => {
   const { stderr, errorTree } = await runInlineTests(
@@ -302,6 +373,37 @@ test('prints the timeline of each failed attempt', async () => {
       "Trace (retry 1):
     step                  start    duration  location
     expect.poll().toBe()  +<time>  <time>    basic.test.ts:5:75",
+    ]
+  `)
+})
+
+test('prints the timeline of the replay seed, not of its replay', async () => {
+  const { stderr } = await runInlineTests(
+    {
+      'queue.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+
+      test('drains the queue', { repeats: 1 }, async ({ random }) => {
+        const pending = random.int(0, 3)
+        await expect.poll(() => pending).toBeGreaterThanOrEqual(0)
+        await expect.poll(() => pending, { timeout: 50 }).toBeLessThan(2)
+      })
+    `,
+    },
+    {
+      // the timelines are those of this seed
+      seed: 5,
+      reporters: 'default',
+      experimental: { traceTimeline: true },
+    },
+  )
+
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                                    start    duration  location
+    expect.poll().toBeGreaterThanOrEqual()  +<time>  <time>    queue.test.ts:6:42
+    expect.poll().toBeLessThan()            +<time>  <time>    queue.test.ts:7:59",
     ]
   `)
 })

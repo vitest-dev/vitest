@@ -5,8 +5,7 @@ export {
   stopCoverageInsideWorker,
   takeCoverageInsideWorker,
 } from '../integrations/coverage'
-export { collectTests, startTests } from '../runtime/runner/run'
-export { getCurrentAttempt } from '../runtime/runner/test-state'
+export { collectTests, getCurrentAttempt, startTests } from '../runtime/runner/run'
 export type { FileSpecification } from '../runtime/runner/types'
 export {
   loadDiffConfig,

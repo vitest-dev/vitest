@@ -1,11 +1,11 @@
 import type { WorkerGlobalState } from '../types/worker'
-import type { TestAttemptIndex } from './runner/test-state'
 import { Console } from 'node:console'
 import { relative } from 'node:path'
 import { Writable } from 'node:stream'
 import { getSafeTimers } from '@vitest/utils/timers'
 import c from 'tinyrainbow'
-import { getCurrentAttempt } from './runner/test-state'
+import { getCurrentAttempt } from './runner/run'
+import { getCurrentTask } from './runner/test-state'
 import { EnvironmentTeardownError, getWorkerState } from './utils'
 
 const RealDate = globalThis.Date
@@ -42,7 +42,7 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
     string,
     {
       taskId: string
-      attempt?: TestAttemptIndex
+      attempt?: { retryIndex: number; repeatIndex: number }
       stdoutTime: number
       stderrTime: number
       cancel?: () => void
@@ -67,8 +67,9 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
 
   function getLogTarget() {
     const s = state()
-    const taskId = s.current?.id || getTaskIdByStack(s.config.root)
-    const attempt = s.current && getCurrentAttempt(s.current)
+    const task = getCurrentTask() ?? s.current
+    const taskId = task?.id || getTaskIdByStack(s.config.root)
+    const attempt = task?.type === 'test' ? getCurrentAttempt(task) : undefined
     const key = attempt ? `${taskId}:${attempt.repeatIndex}:${attempt.retryIndex}` : taskId
     return { key, taskId, attempt }
   }

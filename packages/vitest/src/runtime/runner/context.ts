@@ -12,7 +12,8 @@ import type {
 import { manageArtifactAttachment, recordArtifact, recordAsyncOperation } from './artifact'
 import { TaskDeadline } from './deadline'
 import { HookTimeoutError, PendingError, TestRunAbortError, TestTimeoutError } from './errors'
-import { finishSendTasksUpdate } from './run'
+import { finishSendTasksUpdate, getCurrentAttempt } from './run'
+import { defineRandomContext } from './seed'
 import { getRunner } from './suite'
 
 export const collectorContext: RuntimeContext = {
@@ -48,6 +49,7 @@ export function withTimeout<T extends (...args: any[]) => any>(
   // this function name is used to filter error in test/e2e/test/fails.test.ts
   return function runWithTimeout(...args: T extends (...args: infer A) => any ? A : never) {
     const runner = getRunner()
+    // TODO: keep the deadline in the current test context (#9751)
     const previousDeadline = runner._deadline
     return new Promise((resolve_, reject_) => {
       let settled = false
@@ -206,6 +208,7 @@ export function createTestContext(test: Test, runner: VitestRunner): TestContext
     const annotation: TestAnnotation = {
       message,
       type: typeof type === 'object' || type === undefined ? 'notice' : type,
+      ...getCurrentAttempt(test),
     }
     const annotationAttachment = typeof type === 'object' ? type : attachment
 
@@ -258,6 +261,8 @@ export function createTestContext(test: Test, runner: VitestRunner): TestContext
       ),
     )
   }
+
+  defineRandomContext(context, test, runner)
 
   return runner.extendTaskContext?.(context) || context
 }
