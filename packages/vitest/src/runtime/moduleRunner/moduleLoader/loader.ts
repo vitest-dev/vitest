@@ -1,15 +1,15 @@
 import type { ManualMockedModule, MockedModule } from '@vitest/mocker'
 import type {
-  LinkedDependency,
-  LinkedExternal,
-  LinkedMockedModule,
-  LinkedMockPath,
-  LinkedModuleError,
-  LinkedModule,
-  LinkedProvider,
-} from '../../../types/linker'
+  LoaderTarget,
+  LoaderExternal,
+  LoaderReplaced,
+  LoaderMockPath,
+  LoaderError,
+  LoaderModule,
+  LoaderProvider,
+} from '../../../types/moduleLoader'
 import type { LoaderContext } from './evaluator'
-import type { ModuleRecords } from './records'
+import type { ModuleGraph } from './graph'
 import type {
   ModuleRecord,
   ModuleInstance,
@@ -38,7 +38,7 @@ import {
   AsyncExternalError,
   isAsyncExternal,
   isAncestor,
-  isMockedDependency,
+  isReplaced,
   isRequireAsyncError,
   removeExtension,
   SyncRequestError,
@@ -62,13 +62,13 @@ type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
  * uses its exports. A read of another module without side effects runs it at the read.
  */
 export class ModuleLoader {
-  private shared: ModuleRecords
+  private shared: ModuleGraph
   private instances = new Map<string, ModuleInstance>()
   private resets = 0
   private externals = new Map<string, any>()
   // `require` throws for a file that Node loads for one of these
   private externalImports = new Set<Promise<unknown>>()
-  private providerNamespaces = new WeakMap<LinkedExternal, Record<string, unknown>>()
+  private providerNamespaces = new WeakMap<LoaderExternal, Record<string, unknown>>()
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
   // the instance of each namespace, `export *` links to it and benchmark mode reports its module
   private namespaceInstances = new WeakMap<object, ModuleInstance>()
@@ -77,11 +77,11 @@ export class ModuleLoader {
   // a module that a mock replaces is in the static graph, the imports run in order before the module
   private mocked = new Set<ModuleRecord>()
   // the `__mocks__` files that redirect mocks load
-  private redirects = new Map<string, LinkedDependency>()
+  private redirects = new Map<string, LoaderTarget>()
   // modules that a static mock replaced, with the original once it is needed
-  private replaced = new Map<string, { dependency: LinkedMockedModule; importer: string }>()
-  private originals = new Map<string, LinkedDependency>()
-  private loadingOriginals = new Map<string, Promise<LinkedDependency>>()
+  private replaced = new Map<string, { dependency: LoaderReplaced; importer: string }>()
+  private originals = new Map<string, LoaderTarget>()
+  private loadingOriginals = new Map<string, Promise<LoaderTarget>>()
   private staticMockTargets = new Set<string>()
   // a factory that runs before a module reads it throws at the read
   private factoryErrors = new WeakMap<MockedModule, unknown>()
@@ -115,7 +115,7 @@ export class ModuleLoader {
   }
 
   // other code gets the namespace of the module, so it can read every export
-  private selectRoot(dependency: LinkedDependency): void {
+  private selectRoot(dependency: LoaderTarget): void {
     const record = typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
     if (record) {
       this.selection.root(record)
@@ -137,7 +137,7 @@ export class ModuleLoader {
     url: string,
     importer: string | undefined,
     original = false,
-  ): Promise<LinkedDependency> {
+  ): Promise<LoaderTarget> {
     const vitest = this.options.getVitestExternal?.(url)
     if (vitest) {
       return vitest
@@ -151,11 +151,11 @@ export class ModuleLoader {
     // bare specifiers resolve differently for each importer
     const key = url[0] === '/' ? url : `${importer}\0${url}`
     let resolved = this.shared.links.get(key)
-    if (resolved === undefined || (original && isMockedDependency(resolved))) {
+    if (resolved === undefined || (original && isReplaced(resolved))) {
       // like the module runner, a module that a factory or a `__mocks__` file replaces is not fetched
       const mock = original ? undefined : this.options.mocks?.findMock(normalizeModuleId(url), url)
       if (mock?.type === 'manual' || mock?.type === 'redirect') {
-        const dependency: LinkedMockedModule = { mocked: mock.id, url }
+        const dependency: LoaderReplaced = { mocked: mock.id, url }
         this.addReplaced(dependency, importer ?? url)
         return dependency
       }
@@ -174,10 +174,10 @@ export class ModuleLoader {
 
   // adds the records that the dependency imports, the modules of other loaders
   // and their mocks do not change how the modules of this loader run
-  private enter(dependency: LinkedDependency, importer: string): void {
+  private enter(dependency: LoaderTarget, importer: string): void {
     const stack: ModuleRecord[] = []
-    const add = (dependency: LinkedDependency, importer: string) => {
-      if (isMockedDependency(dependency)) {
+    const add = (dependency: LoaderTarget, importer: string) => {
+      if (isReplaced(dependency)) {
         const original = this.originals.get(dependency.mocked)
         if (original === undefined) {
           this.addReplaced(dependency, importer)
@@ -350,7 +350,7 @@ export class ModuleLoader {
    * The path of a static `vi.mock` or `vi.unmock` call, resolved by the server.
    * `undefined` if the server did not resolve it.
    */
-  getResolvedMock(importer: string, rawId: string): LinkedMockPath | null | undefined {
+  getResolvedMock(importer: string, rawId: string): LoaderMockPath | null | undefined {
     return this.shared.getResolvedMock(importer, rawId)
   }
 
@@ -553,7 +553,7 @@ export class ModuleLoader {
     if (instance.record.lazy) {
       instance.getters = new Map()
     }
-    instance.resume = instance.evaluator.instantiateLinkedModule(
+    instance.resume = instance.evaluator.instantiateModule(
       this.createContext(instance),
       `${code.slice(0, offset)}${YIELD}${code.slice(offset + YIELD.length)}`,
       instance.node,
@@ -732,7 +732,7 @@ export class ModuleLoader {
   // because `import()` does not tell when the external reaches its first `await`
   private requestAll(
     instance: ModuleInstance,
-    imports: LinkedModule['imports'],
+    imports: LoaderModule['imports'],
     mode: RequestMode,
     start = 0,
     pending: Promise<unknown>[] = [],
@@ -790,7 +790,7 @@ export class ModuleLoader {
     }
     const include = run
       ? undefined
-      : (specifier: string, dependency: LinkedDependency) => this.isWalked(specifier, dependency)
+      : (specifier: string, dependency: LoaderTarget) => this.isWalked(specifier, dependency)
     const endWalk = () => {
       instance.walking = false
       instance.parent = undefined
@@ -838,7 +838,7 @@ export class ModuleLoader {
     return promise
   }
 
-  private isWalked(specifier: string, dependency: LinkedDependency): boolean {
+  private isWalked(specifier: string, dependency: LoaderTarget): boolean {
     if (typeof dependency !== 'string') {
       return true
     }
@@ -854,7 +854,7 @@ export class ModuleLoader {
 
   private requestInOrder(
     instance: ModuleInstance,
-    include: ((specifier: string, dependency: LinkedDependency) => boolean) | undefined,
+    include: ((specifier: string, dependency: LoaderTarget) => boolean) | undefined,
     mode: RequestMode,
     start = 0,
   ): Promise<void> | void {
@@ -904,7 +904,7 @@ export class ModuleLoader {
       } else if (this.hasNoCode(instance)) {
         this.runDeclarations(instance)
       } else {
-        instance.evaluator.runLinkedModule(
+        instance.evaluator.runModule(
           this.createContext(instance),
           this.getCode(instance),
           instance.node,
@@ -1001,7 +1001,7 @@ export class ModuleLoader {
     if (this.hasNoCode(instance)) {
       return this.runDeclarations(instance)
     }
-    return instance.evaluator.runLinkedModule(
+    return instance.evaluator.runModule(
       this.createContext(instance),
       this.getCode(instance),
       instance.node,
@@ -1169,7 +1169,7 @@ export class ModuleLoader {
   // like rolldown, an importer outside of node mode gets `module.exports.default` as the
   // default export of an inlined CommonJS module with `__esModule`
   private interopCommonJs(
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     importer: ModuleInstance | undefined,
     value: any,
   ): any {
@@ -1221,7 +1221,7 @@ export class ModuleLoader {
   private exportAllFrom(
     instance: ModuleInstance,
     specifier: string,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     wait = false,
   ): unknown {
     const link = (namespace: unknown) => {
@@ -1306,7 +1306,7 @@ export class ModuleLoader {
   private importStatic(
     instance: ModuleInstance,
     specifier: string,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     wait = false,
   ): any {
     if (!wait) {
@@ -1364,7 +1364,7 @@ export class ModuleLoader {
   private requestDependency(
     importer: ModuleInstance | undefined,
     specifier: string,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     mode: RequestMode,
     evaluator?: LoaderEvaluator,
   ): any {
@@ -1406,7 +1406,7 @@ export class ModuleLoader {
 
   private requestOriginal(
     importer: ModuleInstance | undefined,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     mode: RequestMode,
     eager = mode === 'root',
     evaluator?: LoaderEvaluator,
@@ -1425,7 +1425,7 @@ export class ModuleLoader {
 
   private loadOriginalModule(
     importer: ModuleInstance | undefined,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     mode: RequestMode,
     eager: boolean,
     evaluator: LoaderEvaluator | undefined,
@@ -1460,7 +1460,7 @@ export class ModuleLoader {
 
   // `require` cannot load these externals, so the async importer waits for `import()`
   private importAsyncExternal(
-    dependency: LinkedExternal,
+    dependency: LoaderExternal,
     importer: ModuleInstance | undefined,
   ): Promise<any> | undefined {
     const externals = dependency.providers ? this.getUsedProviders(dependency) : [dependency]
@@ -1503,7 +1503,7 @@ export class ModuleLoader {
     return this.options.mocks
   }
 
-  private findMock(dependency: LinkedDependency, specifier: string): MockedModule | undefined {
+  private findMock(dependency: LoaderTarget, specifier: string): MockedModule | undefined {
     const mocks = this.options.mocks
     if (!mocks?.hasRegisteredMocks()) {
       return undefined
@@ -1533,7 +1533,7 @@ export class ModuleLoader {
 
   private requestMock(
     mock: MockedModule,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     importer: ModuleInstance | undefined,
     mode: RequestMode,
   ): any {
@@ -1573,7 +1573,7 @@ export class ModuleLoader {
   // unless its imports wait for a factory
   private requestAutomock(
     mock: MockedModule,
-    dependency: LinkedDependency,
+    dependency: LoaderTarget,
     importer: ModuleInstance | undefined,
     mode: RequestMode,
   ): any {
@@ -1794,7 +1794,7 @@ export class ModuleLoader {
     return pending.length ? Promise.all(pending).then(noop) : undefined
   }
 
-  private loadRedirect(redirect: string): Promise<LinkedDependency> {
+  private loadRedirect(redirect: string): Promise<LoaderTarget> {
     return this.load(redirect, undefined).then(
       (loaded) => {
         this.redirects.set(redirect, loaded)
@@ -1808,7 +1808,7 @@ export class ModuleLoader {
     )
   }
 
-  private addReplaced(dependency: LinkedMockedModule, importer: string): void {
+  private addReplaced(dependency: LoaderReplaced, importer: string): void {
     if (!this.originals.has(dependency.mocked) && !this.loadingOriginals.has(dependency.mocked)) {
       this.replaced.set(dependency.mocked, { dependency, importer })
     }
@@ -1841,15 +1841,15 @@ export class ModuleLoader {
   }
 
   private loadOriginal(
-    dependency: LinkedMockedModule,
+    dependency: LoaderReplaced,
     importer: string | undefined,
-  ): Promise<LinkedDependency> {
+  ): Promise<LoaderTarget> {
     const linking = this.loadingOriginals.get(dependency.mocked)
     if (linking) {
       return linking
     }
     this.replaced.delete(dependency.mocked)
-    const save = (original: LinkedDependency) => {
+    const save = (original: LoaderTarget) => {
       this.loadingOriginals.delete(dependency.mocked)
       this.originals.set(dependency.mocked, original)
       return original
@@ -1894,7 +1894,7 @@ export class ModuleLoader {
     importer: string,
     rawId: string,
     method: 'requireActual' | 'requireMock',
-  ): LinkedDependency | undefined {
+  ): LoaderTarget | undefined {
     const dependency = this.shared.getRequired(importer, rawId, method)
     if (dependency !== undefined) {
       this.enter(dependency, importer)
@@ -1903,7 +1903,7 @@ export class ModuleLoader {
     return dependency
   }
 
-  private async loadMocked(rawId: string, importer: string): Promise<LinkedDependency> {
+  private async loadMocked(rawId: string, importer: string): Promise<LoaderTarget> {
     await this.resolveMocks()
     // a factory usually loads the path of its own `vi.mock` call
     const resolved = this.getResolvedMock(importer, rawId)
@@ -1917,7 +1917,7 @@ export class ModuleLoader {
   }
 
   // like `vi.importMock`, a module without a registered mock gets its `__mocks__` file or a new automock
-  private loadMock(rawId: string, dependency: LinkedDependency, mode: RequestMode): any {
+  private loadMock(rawId: string, dependency: LoaderTarget, mode: RequestMode): any {
     const mocker = this.mocks
     let mock = this.findMock(dependency, rawId)
     if (!mock) {
@@ -1952,7 +1952,7 @@ export class ModuleLoader {
     importer: string,
     api: string,
     asyncApi: string,
-  ): LinkedDependency {
+  ): LoaderTarget {
     const vitest = this.options.getVitestExternal?.(rawId)
     if (vitest) {
       return vitest
@@ -1987,7 +1987,7 @@ export class ModuleLoader {
     )
   }
 
-  private findImport(record: ModuleRecord, rawId: string): LinkedDependency | undefined {
+  private findImport(record: ModuleRecord, rawId: string): LoaderTarget | undefined {
     const importer = record.module.file || record.module.id
     if (rawId[0] !== '.' && rawId[0] !== '/') {
       return (
@@ -2019,7 +2019,7 @@ export class ModuleLoader {
   }
 
   // the modules that only other loaders loaded are not loaded here
-  private loadedHere(dependency: LinkedDependency | undefined): LinkedDependency | undefined {
+  private loadedHere(dependency: LoaderTarget | undefined): LoaderTarget | undefined {
     if (typeof dependency !== 'string') {
       return dependency
     }
@@ -2045,7 +2045,7 @@ export class ModuleLoader {
   }
 
   private loadDependency(
-    dependency: LinkedExternal | LinkedModuleError,
+    dependency: LoaderExternal | LoaderError,
     importer: ModuleInstance | undefined,
   ): any {
     if ('error' in dependency) {
@@ -2059,7 +2059,7 @@ export class ModuleLoader {
 
   private requireExternal(
     externalize: string,
-    type: LinkedExternal['type'],
+    type: LoaderExternal['type'],
     importer: ModuleInstance | undefined,
   ): any {
     const key = this.externalKey(externalize, type, importer)
@@ -2092,7 +2092,7 @@ export class ModuleLoader {
   // the namespace of a CommonJS external depends on the mode of the importer, see `nodeMode`
   private externalKey(
     externalize: string,
-    type: LinkedExternal['type'],
+    type: LoaderExternal['type'],
     importer: ModuleInstance | undefined,
   ): string {
     return type === 'commonjs' && importer?.record.module.nodeMode
@@ -2103,8 +2103,8 @@ export class ModuleLoader {
   // a package without side effects runs only the files of the names that the code reads:
   // the files of the selected names run with the importer, a read runs the file of another name
   private getProviderNamespace(
-    dependency: LinkedExternal,
-    providers: Record<string, LinkedProvider>,
+    dependency: LoaderExternal,
+    providers: Record<string, LoaderProvider>,
   ): Record<string, unknown> {
     let namespace = this.providerNamespaces.get(dependency)
     if (!namespace) {
@@ -2132,13 +2132,13 @@ export class ModuleLoader {
   }
 
   // in the order of the names in the import declaration
-  private getUsedProviders(dependency: LinkedExternal): LinkedProvider[] {
+  private getUsedProviders(dependency: LoaderExternal): LoaderProvider[] {
     const names = this.selection.providers.get(dependency)
     const providers = dependency.providers
     if (!names || !providers) {
       return []
     }
-    const used: LinkedProvider[] = []
+    const used: LoaderProvider[] = []
     for (const name in providers) {
       if (names.has(name)) {
         used.push(providers[name])
@@ -2148,7 +2148,7 @@ export class ModuleLoader {
   }
 
   private async importExternal(
-    dependency: LinkedExternal | LinkedModuleError,
+    dependency: LoaderExternal | LoaderError,
     importer?: ModuleInstance,
   ): Promise<any> {
     if ('error' in dependency) {
@@ -2174,10 +2174,7 @@ export class ModuleLoader {
     }
   }
 
-  private toImportError(
-    dependency: LinkedModuleError,
-    importer: ModuleInstance | undefined,
-  ): unknown {
+  private toImportError(dependency: LoaderError, importer: ModuleInstance | undefined): unknown {
     if (!importer) {
       return dependency.error
     }

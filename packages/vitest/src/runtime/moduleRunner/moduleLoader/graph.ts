@@ -1,4 +1,4 @@
-import type { LinkedDependency, LinkedMockPath, LinkedModule } from '../../../types/linker'
+import type { LoaderTarget, LoaderMockPath, LoaderModule } from '../../../types/moduleLoader'
 import type { LoaderEvaluator, ModuleRecord, ModuleLoaderOptions } from './types'
 import { randomUUID } from 'node:crypto'
 import { isBuiltin, toBuiltin } from '../../../utils/modules'
@@ -18,7 +18,7 @@ export interface ExportConflict {
   name: string
 }
 
-function groupReexports(module: LinkedModule): ModuleRecord['reexports'] {
+function groupReexports(module: LoaderModule): ModuleRecord['reexports'] {
   const from = module.exports?.from
   if (!from) {
     return undefined
@@ -39,13 +39,13 @@ function groupReexports(module: LinkedModule): ModuleRecord['reexports'] {
  * The modules that the server sent to the loaders of one Vite environment.
  * The server keeps a session for them, so it sends every module once.
  */
-export class ModuleRecords {
+export class ModuleGraph {
   readonly records: Map<string, ModuleRecord> = new Map()
   readonly files: Map<string, ModuleRecord> = new Map()
-  readonly links: Map<string, LinkedDependency> = new Map()
+  readonly links: Map<string, LoaderTarget> = new Map()
   // the modules that import a dependency, by the id and the url that a mock can have
   readonly importersOf: Map<string, ModuleRecord[]> = new Map()
-  private pendingFetches = new Map<string, Promise<LinkedDependency>>()
+  private pendingFetches = new Map<string, Promise<LoaderTarget>>()
   // the externals with top-level `await` in their graph, `require` finds them
   private asyncExternals = new Set<string>()
   private session = randomUUID()
@@ -64,7 +64,7 @@ export class ModuleRecords {
     key: string,
     original: boolean,
     options: Pick<ModuleLoaderOptions, 'fetchModuleGraph' | 'evaluator'>,
-  ): Promise<LinkedDependency> {
+  ): Promise<LoaderTarget> {
     const pendingKey = original ? `${key}\0original` : key
     let pending = this.pendingFetches.get(pendingKey)
     if (!pending) {
@@ -82,7 +82,7 @@ export class ModuleRecords {
     key: string,
     original: boolean,
     options: Pick<ModuleLoaderOptions, 'fetchModuleGraph' | 'evaluator'>,
-  ): Promise<LinkedDependency> {
+  ): Promise<LoaderTarget> {
     try {
       const graph = await options.fetchModuleGraph(url, importer, {
         session: this.session,
@@ -123,13 +123,13 @@ export class ModuleRecords {
 
   // the imports of known modules are known, so the flags of new modules
   // only depend on new modules and on the final flags of known modules
-  private insert(modules: LinkedModule[], canRequire: (id: string) => boolean): void {
+  private insert(modules: LoaderModule[], canRequire: (id: string) => boolean): void {
     const added: ModuleRecord[] = []
     for (const module of modules) {
       if (this.records.has(module.id)) {
         continue
       }
-      const dependencies = new Map<string, LinkedDependency>()
+      const dependencies = new Map<string, LoaderTarget>()
       for (const [specifier, dependency] of module.imports) {
         dependencies.set(specifier, dependency)
       }
@@ -205,10 +205,7 @@ export class ModuleRecords {
   }
 
   // the id and the url of the dependency in the mock registry
-  getMockKeys(
-    dependency: LinkedDependency,
-    specifier: string,
-  ): [id: string, url: string | undefined] {
+  getMockKeys(dependency: LoaderTarget, specifier: string): [id: string, url: string | undefined] {
     if (typeof dependency === 'string') {
       return [dependency, this.records.get(dependency)?.module.url]
     }
@@ -219,7 +216,7 @@ export class ModuleRecords {
     return [normalizeModuleId(id), isBuiltin(id) ? toBuiltin(id) : id]
   }
 
-  getResolvedMock(importer: string, rawId: string): LinkedMockPath | null | undefined {
+  getResolvedMock(importer: string, rawId: string): LoaderMockPath | null | undefined {
     const mocks = (this.records.get(importer) ?? this.files.get(importer))?.module.mocks
     return mocks && Object.hasOwn(mocks, rawId) ? mocks[rawId] : undefined
   }
@@ -228,7 +225,7 @@ export class ModuleRecords {
     importer: string,
     rawId: string,
     method: 'requireActual' | 'requireMock',
-  ): LinkedDependency | undefined {
+  ): LoaderTarget | undefined {
     const required = (this.records.get(importer) ?? this.files.get(importer))?.module[method]
     return required && Object.hasOwn(required, rawId) ? required[rawId] : undefined
   }
@@ -525,7 +522,7 @@ export class ModuleRecords {
   }
 }
 
-function importsExternal(dependency: LinkedDependency, externalize: string): boolean {
+function importsExternal(dependency: LoaderTarget, externalize: string): boolean {
   if (typeof dependency !== 'object' || !('externalize' in dependency)) {
     return false
   }

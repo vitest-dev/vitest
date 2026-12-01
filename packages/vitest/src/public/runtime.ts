@@ -1,7 +1,7 @@
 // #region internal
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
-import * as linked from '../runtime/moduleRunner/linkedModuleRunner'
 import { VitestModuleEvaluator } from '../runtime/moduleRunner/moduleEvaluator'
+import * as linked from '../runtime/moduleRunner/moduleLoader/runner'
 import { createNodeImportMeta, VitestModuleRunner } from '../runtime/moduleRunner/moduleRunner'
 import {
   startVitestModuleRunner,

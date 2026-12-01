@@ -1,17 +1,17 @@
 import type { ManualMockedModule, MockedModule, MockerRegistry } from '@vitest/mocker'
-import type { LinkedMockPath } from '../../types/linker'
-import type { MockFactory, MockOptions } from '../../types/mocker'
-import type { ModuleLoader } from './moduleLoader/loader'
-import type { PendingFactory } from './moduleMocker'
+import type { MockFactory, MockOptions } from '../../../types/mocker'
+import type { LoaderMockPath } from '../../../types/moduleLoader'
+import type { PendingFactory } from '../moduleMocker'
+import type { ModuleLoader } from './loader'
 import { isAbsolute } from 'node:path'
-import { normalizeModuleId } from './bareModuleMocker'
-import { SyncRequestError } from './moduleLoader/utils'
-import { VitestMocker } from './moduleMocker'
+import { normalizeModuleId } from '../bareModuleMocker'
+import { VitestMocker } from '../moduleMocker'
+import { SyncRequestError } from './utils'
 
 /**
- * The mocker of the linked module runner. A factory that returns an object runs synchronously.
+ * The mocker of the module loader. A factory that returns an object runs synchronously.
  */
-export class VitestLinkedMocker extends VitestMocker {
+export class LoaderMocker extends VitestMocker {
   // the runners that share this mocker share the modules
   public loader?: ModuleLoader
 
@@ -81,7 +81,7 @@ export class VitestLinkedMocker extends VitestMocker {
   // like `resolveId` with the result of the server
   private toMockPath(
     rawId: string,
-    resolved: LinkedMockPath | null | undefined,
+    resolved: LoaderMockPath | null | undefined,
   ): { id: string; url: string; external: string | null } {
     if (!resolved) {
       const id = normalizeModuleId(rawId)

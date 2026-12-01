@@ -18,7 +18,7 @@ import type {
   UserConsoleLog,
   VitestFetchResult,
 } from './general'
-import type { FetchModuleGraphOptions, LinkedModuleGraph } from './linker'
+import type { FetchModuleGraphOptions, LoaderGraph } from './moduleLoader'
 
 export interface RuntimeRPC {
   fetch: (
@@ -58,7 +58,7 @@ export interface RuntimeRPC {
     importer: string | undefined,
     environment: string,
     options: FetchModuleGraphOptions,
-  ) => Promise<LinkedModuleGraph>
+  ) => Promise<LoaderGraph>
   /**
    * Removes the modules that the server keeps for the session of a module loader.
    */

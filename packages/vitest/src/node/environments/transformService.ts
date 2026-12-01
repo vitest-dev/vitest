@@ -20,9 +20,9 @@ import type {
   CachedModuleImports,
   FileSystemModuleCache,
 } from '../cache/fsModuleCache'
+import type { ModuleLoaderTransformOptions } from '../moduleLoader/transform'
 import type { VitestResolver } from '../resolver'
 import type { ResolvedConfig } from '../types/config'
-import type { LinkTransformOptions } from './linkTransform'
 import { hash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -31,11 +31,11 @@ import { join } from 'pathe'
 import c from 'tinyrainbow'
 import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
+import { getModuleLoaderTransformOptions } from '../moduleLoader/sideEffects'
+import { moduleLoaderTransform } from '../moduleLoader/transform'
 import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
-import { linkTransform } from './linkTransform'
-import { getLinkTransformOptions } from './moduleSideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 
@@ -413,7 +413,7 @@ export class ModuleTransformService {
       __vitestModuleType: moduleType,
       __vitestStaticMocks: cachedModule.staticMocks,
       __vitestSourceMap: cachedModule.sourceMap ?? null,
-      __vitestLinkAnalysis: cachedModule.link,
+      __vitestModuleAnalysis: cachedModule.analysis,
       __vitestTestCalls: cachedModule.tests,
     }
 
@@ -494,9 +494,9 @@ export class ModuleTransformService {
 
     if ('code' in moduleRunnerModule && isLinkedDevEnvironment(environment)) {
       try {
-        linkModule(moduleGraphModule, moduleRunnerModule, {
+        applyModuleLoaderTransform(moduleGraphModule, moduleRunnerModule, {
           root: environment.config.root,
-          ...getLinkTransformOptions(this.config),
+          ...getModuleLoaderTransformOptions(this.config),
         })
       } catch (error) {
         handleRollupError(error)
@@ -639,34 +639,36 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
 
 // Vite does not apply its module runner transform in these environments,
 // the transformed code of a module is updated in place only once
-function linkModule(
+function applyModuleLoaderTransform(
   node: EnvironmentModuleNode,
   fetchResult: { code: string },
-  options: LinkTransformOptions,
+  options: ModuleLoaderTransformOptions,
 ): void {
   const transformResult = node.transformResult
   if (!transformResult) {
-    fetchResult.code = linkTransform(fetchResult.code, null, node.url, {
+    fetchResult.code = moduleLoaderTransform(fetchResult.code, null, node.url, {
       ...options,
       file: node.file,
     }).code
     return
   }
-  if (transformResult.__vitestLinkAnalysis) {
+  if (transformResult.__vitestModuleAnalysis) {
     return
   }
-  const linked = linkTransform(transformResult.code, transformResult.map, node.url, {
+  const transformed = moduleLoaderTransform(transformResult.code, transformResult.map, node.url, {
     ...options,
     file: node.file,
   })
-  transformResult.code = linked.code
-  transformResult.map = linked.map
-  transformResult.deps = linked.deps
-  transformResult.dynamicDeps = linked.dynamicDeps
+  transformResult.code = transformed.code
+  transformResult.map = transformed.map
+  transformResult.deps = transformed.deps
+  transformResult.dynamicDeps = transformed.dynamicDeps
   transformResult.ssr = true
-  transformResult.__vitestLinkAnalysis = linked.analysis
-  transformResult.__vitestTestCalls = linked.tests.length ? linked.tests : undefined
-  transformResult.__vitestStaticMocks = linked.staticMocks.length ? linked.staticMocks : null
+  transformResult.__vitestModuleAnalysis = transformed.analysis
+  transformResult.__vitestTestCalls = transformed.tests.length ? transformed.tests : undefined
+  transformResult.__vitestStaticMocks = transformed.staticMocks.length
+    ? transformed.staticMocks
+    : null
 }
 
 export function getTransformResultSource(result: TransformResult): {

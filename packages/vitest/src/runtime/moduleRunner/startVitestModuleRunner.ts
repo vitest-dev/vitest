@@ -1,7 +1,7 @@
 import type vm from 'node:vm'
 import type { EvaluatedModules, FetchResult } from 'vite/module-runner'
 import type { FetchCachedFileSystemResult, ResolveFunctionResult } from '../../types/general'
-import type { LinkRequest } from '../../types/linker'
+import type { ModuleGraphRequest } from '../../types/moduleLoader'
 import type { WorkerGlobalState } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
@@ -37,7 +37,7 @@ export interface ContextModuleRunnerOptions {
   // the variables of a web worker in the scope of each module, for the module loader
   moduleScope?: Record<string, unknown>
   // the module loader of `experimental.lazyImports`, the worker loads it only with the flag
-  linked?: typeof import('./linkedModuleRunner')
+  linked?: typeof import('./moduleLoader/runner')
 }
 
 const cwd = process.cwd()
@@ -178,7 +178,11 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     ? {
         evaluator: loaderEvaluator,
         createImportMeta: options.createImportMeta ?? createNodeImportMeta,
-        fetchModuleGraph: (url: string, importer: string | undefined, options: LinkRequest) =>
+        fetchModuleGraph: (
+          url: string,
+          importer: string | undefined,
+          options: ModuleGraphRequest,
+        ) =>
           trackFetchTime(
             rpc().fetchModuleGraph(url, importer, environment(), {
               ...options,
@@ -318,7 +322,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
   }
   moduleRunner =
     linked && linkedOptions
-      ? new linked.VitestLinkedModuleRunner({ ...runnerOptions, ...linkedOptions })
+      ? new linked.ModuleLoaderRunner({ ...runnerOptions, ...linkedOptions })
       : new VitestModuleRunner(runnerOptions)
 
   return moduleRunner

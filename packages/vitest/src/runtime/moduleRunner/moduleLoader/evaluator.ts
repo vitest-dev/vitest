@@ -44,7 +44,7 @@ export interface LoaderEvaluatorOptions {
  * The functions that the code of a module calls, see `names.ts`.
  */
 export interface LoaderContext {
-  // the index of the declaration, see `LinkedModule.declarations`
+  // the index of the declaration, see `LoaderModule.declarations`
   import: (index: number, wait?: boolean) => unknown
   dynamicImport: (specifier: unknown) => Promise<unknown>
   // pairs of a name and its getter
@@ -88,7 +88,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
   /**
    * Evaluates a module, synchronously if it has no top-level `await`.
    */
-  runLinkedModule(
+  runModule(
     context: LoaderContext,
     code: string,
     module: Readonly<EvaluatedModuleNode>,
@@ -129,7 +129,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
    * Creates the scope of a module and runs only its export definitions,
    * the code must have `yield;` after them. The returned function runs the rest of the module.
    */
-  instantiateLinkedModule(
+  instantiateModule(
     context: LoaderContext,
     code: string,
     module: Readonly<EvaluatedModuleNode>,
@@ -173,7 +173,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
 
   async runExternalModule(
     id: string,
-    linked?: { commonjs: boolean; nodeMode: boolean },
+    interop?: { commonjs: boolean; nodeMode: boolean },
   ): Promise<any> {
     if (id in this.stubs) {
       return this.stubs[id]
@@ -201,7 +201,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
       return interopExternalModule(file, namespace, this.vmOptions?.context)
     }
     // the default export of a CommonJS namespace in Node is `module.exports`
-    return linked?.commonjs ? toCommonJsNamespace(namespace.default, linked.nodeMode) : namespace
+    return interop?.commonjs ? toCommonJsNamespace(namespace.default, interop.nodeMode) : namespace
   }
 
   /**

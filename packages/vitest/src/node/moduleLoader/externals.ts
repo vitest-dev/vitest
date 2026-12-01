@@ -6,7 +6,7 @@ import { lookupPackageScopeType } from '@vitest/utils/resolver'
 import * as esModuleLexer from 'es-module-lexer'
 import { dirname, extname, isAbsolute } from 'pathe'
 import { isBuiltin } from '../../utils/modules'
-import { declaresNoSideEffects, isEsmFile } from './moduleSideEffects'
+import { declaresNoSideEffects, isEsmFile } from './sideEffects'
 
 type Resolve = (id: string, importer: string) => Promise<string | undefined>
 

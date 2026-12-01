@@ -1,7 +1,7 @@
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
 import { transformWithOxc } from 'vite'
 import { describe, expect, test } from 'vitest'
-import { linkTransform } from '../../../packages/vitest/src/node/environments/linkTransform'
+import { moduleLoaderTransform } from '../../../packages/vitest/src/node/moduleLoader/transform'
 
 const cases: Record<string, string> = {
   'named imports': `import { a, b as c } from './x'\nconsole.log(a, c)`,
@@ -31,7 +31,7 @@ test('the code that the loader runs', () => {
   const output = Object.fromEntries(
     Object.entries(cases).map(([name, code]) => [
       name,
-      linkTransform(code, null, '/src/m.ts').code,
+      moduleLoaderTransform(code, null, '/src/m.ts').code,
     ]),
   )
   expect(output).toMatchInlineSnapshot(`
@@ -137,7 +137,7 @@ test('the code that the loader runs', () => {
 })
 
 function analyze(code: string) {
-  return linkTransform(code, null, '/src/m.ts').analysis
+  return moduleLoaderTransform(code, null, '/src/m.ts').analysis
 }
 
 test('the analysis lists imports and exports', () => {
@@ -251,7 +251,7 @@ function hasSideEffects(
   code: string,
   options?: { propertyReadSideEffects?: boolean; unknownGlobalSideEffects?: boolean },
 ) {
-  return linkTransform(code, null, '/src/m.ts', options).analysis.sideEffects
+  return moduleLoaderTransform(code, null, '/src/m.ts', options).analysis.sideEffects
 }
 
 test('a call of a global has no side effects only with safe arguments', () => {
@@ -335,7 +335,7 @@ test('CommonJS variables make the export names unknown', () => {
 test('a parse error has the location and the code frame', () => {
   let error: any
   try {
-    linkTransform(`const a = 1\nconst b = ;\nconst c = 3\n`, null, '/src/m.ts')
+    moduleLoaderTransform(`const a = 1\nconst b = ;\nconst c = 3\n`, null, '/src/m.ts')
   } catch (thrown) {
     error = thrown
   }
@@ -378,15 +378,18 @@ test('the source map maps the code to the original source', async () => {
   ].join('\n')
   const plugin = await transformWithOxc(source, '/src/m.test.ts')
   const inMap = JSON.parse(JSON.stringify(plugin.map))
-  const linked = linkTransform(plugin.code, inMap, '/src/m.test.ts')
-  const linkedMap = new DecodedMap(JSON.parse(JSON.stringify(linked.map)), '/src/m.test.ts')
-  const helperCall = linked.code.split('\n').findIndex((line) => line.includes('helper)('))
+  const transformed = moduleLoaderTransform(plugin.code, inMap, '/src/m.test.ts')
+  const transformedMap = new DecodedMap(
+    JSON.parse(JSON.stringify(transformed.map)),
+    '/src/m.test.ts',
+  )
+  const helperCall = transformed.code.split('\n').findIndex((line) => line.includes('helper)('))
   const position = {
     line: helperCall + 1,
-    column: linked.code.split('\n')[helperCall].indexOf('(0,'),
+    column: transformed.code.split('\n')[helperCall].indexOf('(0,'),
   }
-  expect(getOriginalPosition(linkedMap, position)).toMatchObject({ line: 9, column: 4 })
-  expect(linked.tests.map((test) => [test.name, test.location])).toEqual([
+  expect(getOriginalPosition(transformedMap, position)).toMatchObject({ line: 9, column: 4 })
+  expect(transformed.tests.map((test) => [test.name, test.location])).toEqual([
     ['suite', { line: 7, column: 1 }],
     ['uses helper', { line: 8, column: 3 }],
   ])
@@ -419,7 +422,7 @@ test('the analysis of exports', () => {
 
 describe('vi.mock', () => {
   function transform(code: string) {
-    const result = linkTransform(code, null, '/src/m.test.ts', { root: '/' })
+    const result = moduleLoaderTransform(code, null, '/src/m.test.ts', { root: '/' })
     return {
       code: result.code,
       staticMocks: result.staticMocks,

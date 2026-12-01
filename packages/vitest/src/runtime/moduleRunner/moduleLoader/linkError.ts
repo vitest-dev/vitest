@@ -42,7 +42,7 @@ export function findImportLocation(
     return undefined
   }
   const map = new DecodedMap(JSON.parse(module.sourceMap), module.file)
-  // the transform keeps one call for each line of the import, see `linkTransform`
+  // the transform keeps one call for each line of the import, see `moduleLoaderTransform`
   const call = new RegExp(`${name === null ? EXPORT_ALL : IMPORT}\\(${importIndex}[,)]`, 'g')
   let fallback: string | undefined
   for (const match of module.code.matchAll(call)) {

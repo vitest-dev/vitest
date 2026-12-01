@@ -9,9 +9,13 @@ import { ModuleRunner } from 'vite/module-runner'
 import { VitestModuleEvaluator } from '#module-evaluator'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
 import { splitSourceMap, withInlineSourceMap } from '../../utils/moduleSourceMap'
+import {
+  acknowledgeResponses,
+  createLinkSession,
+  fetchLinkedModuleGraph,
+} from '../moduleLoader/session'
+import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
 import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
-import { acknowledgeResponses, createLinkSession, fetchLinkedModuleGraph } from './linkedGraph'
-import { getModuleSideEffectsResolver } from './moduleSideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 
 export class ServerModuleRunner extends ModuleRunner {
@@ -72,9 +76,9 @@ export class ServerModuleRunner extends ModuleRunner {
   }
 
   private async createLoader(): Promise<ModuleLoader> {
-    const [{ ModuleLoader, ModuleRecords, LoaderEvaluator }, { createNodeImportMeta }] =
+    const [{ ModuleLoader, ModuleGraph, LoaderEvaluator }, { createNodeImportMeta }] =
       await Promise.all([
-        import('../../runtime/moduleRunner/linkedModuleRunner'),
+        import('../../runtime/moduleRunner/moduleLoader/runner'),
         import('../../runtime/moduleRunner/moduleRunner'),
       ])
     const environment = this.environment
@@ -83,7 +87,7 @@ export class ServerModuleRunner extends ModuleRunner {
     const fetch = (url: string, importer: string | undefined) =>
       this.transformService.fetch(url, importer, environment, false)
     return new ModuleLoader({
-      records: new ModuleRecords(),
+      records: new ModuleGraph(),
       evaluator: new LoaderEvaluator(),
       evaluatedModules: this.evaluatedModules,
       createImportMeta: createNodeImportMeta,

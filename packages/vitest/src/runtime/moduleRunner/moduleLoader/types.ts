@@ -1,23 +1,23 @@
 import type { EvaluatedModuleNode, EvaluatedModules } from 'vite/module-runner'
 import type { ResolveFunctionResult } from '../../../types/general'
 import type {
-  LinkedDependency,
-  LinkedExternal,
-  LinkedModule,
-  LinkedModuleGraph,
-  LinkRequest,
-} from '../../../types/linker'
+  LoaderTarget,
+  LoaderExternal,
+  LoaderModule,
+  LoaderGraph,
+  ModuleGraphRequest,
+} from '../../../types/moduleLoader'
 import type { GetterTracker } from '../../getter-tracker'
-import type { VitestLinkedMocker } from '../linkedMocker'
 import type { CreateImportMeta } from '../moduleRunner'
 import type { LoaderEvaluator } from './evaluator'
-import type { ModuleRecords } from './records'
+import type { ModuleGraph } from './graph'
+import type { LoaderMocker } from './mocker'
 
 export type { LoaderEvaluator }
 
 export interface ModuleRecord {
-  module: LinkedModule
-  dependencies: Map<string, LinkedDependency>
+  module: LoaderModule
+  dependencies: Map<string, LoaderTarget>
   // the static graph has a module with top-level `await` or an external that loads with `import()`
   async: boolean
   // like a deferred import, a module without top-level `await` can stay lazy
@@ -25,7 +25,7 @@ export interface ModuleRecord {
   lazy: boolean
   // a lazy module that imports modules with side effects
   walk: boolean
-  dynamicImports?: Map<string, LinkedDependency>
+  dynamicImports?: Map<string, LoaderTarget>
   knownNames?: boolean
   names?: string[]
   ambiguousNames?: Set<string>
@@ -69,11 +69,11 @@ export interface ModuleInstance {
 export type FetchModuleGraph = (
   url: string,
   importer: string | undefined,
-  options: LinkRequest,
-) => Promise<LinkedModuleGraph>
+  options: ModuleGraphRequest,
+) => Promise<LoaderGraph>
 
 export type LoaderMocks = Pick<
-  VitestLinkedMocker,
+  LoaderMocker,
   | 'addFactoryWaiter'
   | 'findMock'
   | 'findMockRedirect'
@@ -94,7 +94,7 @@ export type LoaderMocks = Pick<
 
 export interface ModuleLoaderOptions {
   // the modules that the server sent, other loaders of the worker can share them
-  records: ModuleRecords
+  records: ModuleGraph
   // runs the modules of runners that give no evaluator, and loads the externals
   evaluator: LoaderEvaluator
   // `resets` counts the `vi.resetModules` calls
@@ -103,7 +103,7 @@ export interface ModuleLoaderOptions {
   fetchModuleGraph: FetchModuleGraph
   inlineSourceMap?: () => boolean
   mocks?: LoaderMocks
-  getVitestExternal?: (id: string) => LinkedExternal | null
+  getVitestExternal?: (id: string) => LoaderExternal | null
   // the modules that are loading, and the modules that the current test file uses
   tracking?: {
     resolvingModules: () => Set<string>

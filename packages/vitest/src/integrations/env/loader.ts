@@ -57,7 +57,9 @@ async function createEnvironmentModuleRunner(
     )
     // the module loader of `experimental.lazyImports` loads only with the flag
     const moduleRunner = lazyImports
-      ? new (await import('./linkedLoader')).LinkedEnvironmentModuleRunner(root, rpc, transport)
+      ? new (
+          await import('../../runtime/moduleRunner/moduleLoader/environmentRunner')
+        ).EnvironmentLoaderRunner(root, rpc, transport)
       : new ModuleRunner({ hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport })
     _loaders.set(root, moduleRunner)
   }

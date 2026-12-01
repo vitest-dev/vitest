@@ -1,18 +1,18 @@
-import type { LoaderEvaluator } from './moduleLoader/evaluator'
-import type { FetchModuleGraph } from './moduleLoader/types'
-import type { VitestMocker, VitestMockerOptions } from './moduleMocker'
-import type { CreateImportMeta, VitestModuleRunnerOptions } from './moduleRunner'
-import { getCachedVitestImport } from './cachedResolver'
-import { VitestLinkedMocker } from './linkedMocker'
-import { ModuleLoader } from './moduleLoader/loader'
-import { ModuleRecords } from './moduleLoader/records'
-import { VitestModuleRunner } from './moduleRunner'
+import type { VitestMocker, VitestMockerOptions } from '../moduleMocker'
+import type { CreateImportMeta, VitestModuleRunnerOptions } from '../moduleRunner'
+import type { LoaderEvaluator } from './evaluator'
+import type { FetchModuleGraph } from './types'
+import { getCachedVitestImport } from '../cachedResolver'
+import { VitestModuleRunner } from '../moduleRunner'
+import { ModuleGraph } from './graph'
+import { ModuleLoader } from './loader'
+import { LoaderMocker } from './mocker'
 
-// every runner of a linked environment imports the module loader from here, so it loads as one file
-export { LoaderEvaluator } from './moduleLoader/evaluator'
-export { ModuleLoader, ModuleRecords }
+// every runner imports the module loader from here, so it loads as one file
+export { LoaderEvaluator } from './evaluator'
+export { ModuleLoader, ModuleGraph }
 
-export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptions {
+export interface ModuleLoaderRunnerOptions extends VitestModuleRunnerOptions {
   evaluator: LoaderEvaluator
   createImportMeta: CreateImportMeta
   fetchModuleGraph: FetchModuleGraph
@@ -22,21 +22,21 @@ export interface VitestLinkedModuleRunnerOptions extends VitestModuleRunnerOptio
 
 // the runners of a worker (one for each vm context) share the modules that
 // the server sent, the server keeps them until the worker stops
-const workerRecords = new Map<string, ModuleRecords>()
+const workerRecords = new Map<string, ModuleGraph>()
 
 /**
  * Loads the static import graph of a module in one request and evaluates it
  * synchronously, a module without side effects runs only if the code uses its exports.
  */
-export class VitestLinkedModuleRunner extends VitestModuleRunner {
+export class ModuleLoaderRunner extends VitestModuleRunner {
   private loader: ModuleLoader
   private loaderEvaluator: LoaderEvaluator
 
-  constructor(options: VitestLinkedModuleRunnerOptions) {
+  constructor(options: ModuleLoaderRunnerOptions) {
     super(options)
     this.loaderEvaluator = options.evaluator
     const mocker = this.mocker
-    if (!isLinkedMocker(mocker)) {
+    if (!isLoaderMocker(mocker)) {
       throw new TypeError('[vitest] "experimental.lazyImports" does not support a custom mocker.')
     }
     // a web worker gets the mocker of the test, so it shares the modules of the test
@@ -44,7 +44,7 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
       const state = options.getWorkerState
       let records = workerRecords.get(options.environment)
       if (!records) {
-        records = new ModuleRecords()
+        records = new ModuleGraph()
         workerRecords.set(options.environment, records)
       }
       mocker.loader = new ModuleLoader({
@@ -68,8 +68,8 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
     this.loader = mocker.loader
   }
 
-  protected override createMocker(options: VitestMockerOptions): VitestLinkedMocker {
-    return new VitestLinkedMocker(this, options)
+  protected override createMocker(options: VitestMockerOptions): LoaderMocker {
+    return new LoaderMocker(this, options)
   }
 
   public override async import(rawId: string, options?: { invalidate?: boolean }): Promise<any> {
@@ -86,6 +86,6 @@ export class VitestLinkedModuleRunner extends VitestModuleRunner {
 }
 
 // in vm pools, the web worker runs another copy of Vitest
-function isLinkedMocker(mocker: VitestMocker): mocker is VitestLinkedMocker {
+function isLoaderMocker(mocker: VitestMocker): mocker is LoaderMocker {
   return 'resolvePendingMocks' in mocker
 }

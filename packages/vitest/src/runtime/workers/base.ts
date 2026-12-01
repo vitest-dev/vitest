@@ -69,7 +69,7 @@ async function startModuleRunner(options: ContextModuleRunnerOptions): Promise<T
   _moduleRunner = startVitestModuleRunner({
     ...options,
     linked: options.state.config.experimental.lazyImports
-      ? await import('../moduleRunner/linkedModuleRunner')
+      ? await import('../moduleRunner/moduleLoader/runner')
       : undefined,
   })
   return _moduleRunner

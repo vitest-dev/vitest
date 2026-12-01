@@ -2,16 +2,16 @@ import type { StaticMockCall } from '@vitest/mocker/node'
 import type { DevEnvironment, FetchResult, TransformResult } from 'vite'
 import type { FetchCachedFileSystemResult } from '../../types/general'
 import type {
-  LinkedDependency,
-  LinkedExternal,
-  LinkedMockPath,
-  LinkedModule,
-  LinkedModuleGraph,
-  LinkedModuleUses,
-  LinkedProvider,
-} from '../../types/linker'
-import type { ModuleSideEffectsResolver } from './moduleSideEffects'
-import type { ReplacedModules } from './staticMocks'
+  LoaderTarget,
+  LoaderExternal,
+  LoaderMockPath,
+  LoaderModule,
+  LoaderGraph,
+  LoaderUses,
+  LoaderProvider,
+} from '../../types/moduleLoader'
+import type { ReplacedModules } from '../environments/staticMocks'
+import type { ModuleSideEffectsResolver } from './sideEffects'
 import { readFileSync } from 'node:fs'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { lookupPackageScopeType } from '@vitest/utils/resolver'
@@ -19,10 +19,10 @@ import { dirname, extname, normalize } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
-import { findExternalProviders, getExternalModuleType } from './externalAnalysis'
-import { normalizeResolvedIdToUrl } from './normalizeUrl'
-import { getStaticMocks } from './staticMocks'
-import { getTransformResultSource } from './transformService'
+import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
+import { getStaticMocks } from '../environments/staticMocks'
+import { getTransformResultSource } from '../environments/transformService'
+import { findExternalProviders, getExternalModuleType } from './externals'
 
 type Fetch = (
   url: string,
@@ -77,7 +77,7 @@ export async function fetchLinkedModuleGraph(
   resolveSideEffects: ModuleSideEffectsResolver,
   getReplaced: (() => Promise<ReplacedModules | undefined>) | undefined,
   original = false,
-): Promise<LinkedModuleGraph> {
+): Promise<LoaderGraph> {
   // the static mocks of the test file are known after the server transforms it
   let replaced: ReplacedModules | undefined
   let loadingReplaced: Promise<void> | undefined
@@ -87,7 +87,7 @@ export async function fetchLinkedModuleGraph(
           replaced = result
         })
       : Promise.resolve())
-  const modules: LinkedModule[] = []
+  const modules: LoaderModule[] = []
   const added = new Set<string>()
   const urls: [string, string][] = []
   const pending: Promise<void>[] = []
@@ -111,7 +111,7 @@ export async function fetchLinkedModuleGraph(
     importer: string | undefined,
     names?: string[] | null,
     loadsOriginal = false,
-  ): Promise<LinkedDependency> {
+  ): Promise<LoaderTarget> {
     const external = getWorkerExternal(specifier)
     if (external) {
       return external
@@ -130,17 +130,17 @@ export async function fetchLinkedModuleGraph(
       // the server reports every external as an ES module, the module loader needs the type of Node
       const type =
         result.type === 'module' ? await getExternalModuleType(result.externalize) : result.type
-      const external: LinkedExternal = { externalize: result.externalize, type }
+      const external: LoaderExternal = { externalize: result.externalize, type }
       const providers =
         names?.length && type === 'module'
           ? await findExternalProviders(environment, result.externalize, names)
           : undefined
       if (providers) {
-        const linkedProviders: Record<string, LinkedProvider> = {}
+        const loaderProviders: Record<string, LoaderProvider> = {}
         for (const [name, provider] of Object.entries(providers)) {
-          linkedProviders[name] = { externalize: provider.file, name: provider.name }
+          loaderProviders[name] = { externalize: provider.file, name: provider.name }
         }
-        external.providers = linkedProviders
+        external.providers = loaderProviders
       }
       return external
     }
@@ -164,15 +164,15 @@ export async function fetchLinkedModuleGraph(
     await loadReplaced()
     const transformResult = environment.moduleGraph.getModuleById(result.id)?.transformResult
     const { code, sourceMap } = readSource(transformResult, result)
-    const analysis = transformResult?.__vitestLinkAnalysis
+    const analysis = transformResult?.__vitestModuleAnalysis
     if (!analysis) {
-      throw new Error(`[vitest] "${result.id}" was not transformed for the linker.`)
+      throw new Error(`[vitest] "${result.id}" was not transformed for the module loader.`)
     }
     const importer = result.file || result.id
     const imports = await Promise.all(
-      analysis.imports.map(async (specifier): Promise<LinkedModule['imports'][number]> => {
+      analysis.imports.map(async (specifier): Promise<LoaderModule['imports'][number]> => {
         const names = analysis.importedNames?.[specifier]
-        let dependency: LinkedDependency
+        let dependency: LoaderTarget
         try {
           dependency = await resolve(specifier, importer, Array.isArray(names) ? names : null)
         } catch (error) {
@@ -219,12 +219,12 @@ export async function fetchLinkedModuleGraph(
     specifiers: Set<string>,
     importer: string,
     loadsOriginal: boolean,
-  ): Promise<Record<string, LinkedDependency> | undefined> {
+  ): Promise<Record<string, LoaderTarget> | undefined> {
     const paths = await resolveMockPaths(environment, specifiers, importer)
     if (!paths) {
       return undefined
     }
-    const required: Record<string, LinkedDependency> = {}
+    const required: Record<string, LoaderTarget> = {}
     await Promise.all(
       Object.entries(paths).map(async ([specifier, path]) => {
         // the fetch of a path that does not resolve has the error of a missing import
@@ -250,9 +250,9 @@ export async function fetchLinkedModuleGraph(
 
 // the module loader selects only the modules that it has and the files of a package without side effects
 function getSelectionUses(
-  uses: LinkedModuleUses | undefined,
-  imports: LinkedModule['imports'],
-): LinkedModuleUses | undefined {
+  uses: LoaderUses | undefined,
+  imports: LoaderModule['imports'],
+): LoaderUses | undefined {
   const isSelected = (use: string) => {
     const dependency = imports[Number.parseInt(use)]?.[1]
     return (
@@ -291,11 +291,11 @@ async function resolveMockPaths(
   environment: DevEnvironment,
   specifiers: Set<string>,
   importer: string,
-): Promise<Record<string, LinkedMockPath | null> | undefined> {
+): Promise<Record<string, LoaderMockPath | null> | undefined> {
   if (!specifiers.size) {
     return undefined
   }
-  const mocks: Record<string, LinkedMockPath | null> = {}
+  const mocks: Record<string, LoaderMockPath | null> = {}
   await Promise.all(
     Array.from(specifiers, async (specifier) => {
       const resolved = await environment.pluginContainer
@@ -335,7 +335,7 @@ function isNodeMode(file: string | null): boolean {
 }
 
 // the worker loads these without asking the server
-function getWorkerExternal(specifier: string): LinkedExternal | undefined {
+function getWorkerExternal(specifier: string): LoaderExternal | undefined {
   if (isBuiltin(specifier)) {
     return { externalize: specifier, type: 'builtin' }
   }

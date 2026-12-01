@@ -1,4 +1,4 @@
-// the variables in the code that the module loader runs, `linkTransform` creates the code
+// the variables in the code that the module loader runs, `moduleLoaderTransform` creates the code
 
 export const IMPORT = '__module_runner_import__'
 export const DYNAMIC_IMPORT = '__module_runner_dynamic_import__'

@@ -1,11 +1,11 @@
 import type { VitestFetchResult } from '../../../types/general'
 import type {
-  LinkedDependency,
-  LinkedExternal,
-  LinkedMockedModule,
-  LinkedModule,
-  LinkedProvider,
-} from '../../../types/linker'
+  LoaderTarget,
+  LoaderExternal,
+  LoaderReplaced,
+  LoaderModule,
+  LoaderProvider,
+} from '../../../types/moduleLoader'
 import type { ModuleInstance } from './types'
 import { extname } from 'pathe'
 
@@ -32,7 +32,7 @@ export function isRequireAsyncError(error: unknown): boolean {
 
 // `require` cannot load these externals, the importer waits for `import()`
 export function isAsyncExternal(
-  external: LinkedExternal | LinkedProvider,
+  external: LoaderExternal | LoaderProvider,
   canRequire: (id: string) => boolean,
 ): boolean {
   if (
@@ -46,7 +46,7 @@ export function isAsyncExternal(
 }
 
 export function hasAsyncExternal(
-  dependency: LinkedDependency,
+  dependency: LoaderTarget,
   canRequire: (id: string) => boolean,
 ): boolean {
   if (typeof dependency !== 'object' || !('externalize' in dependency)) {
@@ -69,9 +69,7 @@ export function isAncestor(
   return false
 }
 
-export function isMockedDependency(
-  dependency: LinkedDependency | undefined,
-): dependency is LinkedMockedModule {
+export function isReplaced(dependency: LoaderTarget | undefined): dependency is LoaderReplaced {
   return typeof dependency === 'object' && 'mocked' in dependency
 }
 
@@ -81,7 +79,7 @@ export function removeExtension(path: string): string {
 }
 
 export function toFetchResult(
-  module: LinkedModule,
+  module: LoaderModule,
   source: { code: string; sourceMap: string | undefined },
 ): Extract<VitestFetchResult, { code: string }> {
   return {

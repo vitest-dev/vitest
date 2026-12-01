@@ -326,7 +326,7 @@ async function parseTransformResult(
 ) {
   const code = transformResult.code
   // the module loader of `experimental.lazyImports` imports a module by its index in the analysis
-  const analysis = transformResult.__vitestLinkAnalysis
+  const analysis = transformResult.__vitestModuleAnalysis
   const regexp =
     /__(?:vite_ssr_(?:dynamic_)?import|module_runner_(?:dynamic_import|import|export_all))__\((?:"([^"]+)"|(\d+))/g
   const lineColumnMap = createIndexLocationsMap(code)

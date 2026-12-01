@@ -1,22 +1,18 @@
-import type { VitestTransport } from '../../runtime/moduleRunner/moduleTransport'
-import type { WorkerRPC } from '../../types/worker'
+import type { WorkerRPC } from '../../../types/worker'
+import type { VitestTransport } from '../moduleTransport'
 import { ModuleRunner } from 'vite/module-runner'
-import { getCachedVitestImport } from '../../runtime/moduleRunner/cachedResolver'
-import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
-import {
-  LoaderEvaluator,
-  ModuleLoader,
-  ModuleRecords,
-} from '../../runtime/moduleRunner/linkedModuleRunner'
-import { createNodeImportMeta } from '../../runtime/moduleRunner/moduleRunner'
-import { closeModuleGraph } from '../../runtime/moduleRunner/utils'
+import { getCachedVitestImport } from '../cachedResolver'
+import { VitestEvaluatedModules } from '../evaluatedModules'
+import { createNodeImportMeta } from '../moduleRunner'
+import { closeModuleGraph } from '../utils'
+import { LoaderEvaluator, ModuleLoader, ModuleGraph } from './runner'
 
 /**
- * With `experimental.lazyImports`, the modules of the `__vitest__` environment are linked.
+ * With `experimental.lazyImports`, the module loader runs the modules of the `__vitest__` environment.
  */
-export class LinkedEnvironmentModuleRunner extends ModuleRunner {
+export class EnvironmentLoaderRunner extends ModuleRunner {
   private loader: ModuleLoader
-  private records: ModuleRecords
+  private records: ModuleGraph
 
   constructor(root: string, rpc: WorkerRPC, transport: VitestTransport) {
     const evaluatedModules = new VitestEvaluatedModules()
@@ -25,7 +21,7 @@ export class LinkedEnvironmentModuleRunner extends ModuleRunner {
       { hmr: false, sourcemapInterceptor: 'prepareStackTrace', transport, evaluatedModules },
       evaluator,
     )
-    this.records = new ModuleRecords((session) => closeModuleGraph(rpc, session))
+    this.records = new ModuleGraph((session) => closeModuleGraph(rpc, session))
     this.loader = new ModuleLoader({
       records: this.records,
       evaluator,

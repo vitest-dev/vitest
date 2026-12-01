@@ -1,13 +1,13 @@
 import type { StaticMockCall } from '@vitest/mocker/node'
 import type { ESTree, TransformResult } from 'vite'
-import type { LinkedModuleExports, LinkedModuleUses } from '../../types/linker'
-import type { TestCall, TestCallBindings } from '../testCalls'
+import type { LoaderExports, LoaderUses } from '../../../types/moduleLoader'
+import type { TestCall, TestCallBindings } from '../../testCalls'
 import remapping from '@jridgewell/remapping'
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping'
 import MagicString from 'magic-string'
 import { basename, normalize, relative } from 'pathe'
 import { parseSync } from 'vite'
-import { distDir } from '../../paths'
+import { distDir } from '../../../paths'
 import {
   DYNAMIC_IMPORT,
   EXPORT_ALL,
@@ -16,8 +16,8 @@ import {
   IMPORT,
   IMPORT_META,
   IMPORT_VARIABLE_PREFIX,
-} from '../../runtime/moduleRunner/moduleLoader/names'
-import { getTestCall } from '../testCalls'
+} from '../../../runtime/moduleRunner/moduleLoader/names'
+import { getTestCall } from '../../testCalls'
 import {
   isErrorConstructor,
   isKnownGlobal,
@@ -26,14 +26,14 @@ import {
   isPureGlobalMethod,
 } from './knownGlobals'
 
-export interface LinkAnalysis {
+export interface ModuleAnalysis {
   topLevelAwait: boolean
   imports: string[]
   // the names that the module reads from each import, null if it can read any name
   importedNames: Record<string, string[] | null>
   // the names that each import must export, like the link step of ES modules checks them
   requiredNames?: Record<string, string[]>
-  exports: LinkedModuleExports | null
+  exports: LoaderExports | null
   sideEffects: boolean
   // `vi.mock` or `vi.hoisted` run first, then the module waits for each of its imports
   hoisted: boolean
@@ -43,10 +43,10 @@ export interface LinkAnalysis {
   commonjs?: boolean
   // the module has only import and export-from declarations, the module loader does not compile it
   reexportOnly?: boolean
-  uses?: LinkedModuleUses
+  uses?: LoaderUses
 }
 
-export interface LinkTransformOptions {
+export interface ModuleLoaderTransformOptions {
   file?: string | null
   root?: string
   // a read of a property is a side effect, it can call a getter or throw
@@ -55,12 +55,12 @@ export interface LinkTransformOptions {
   unknownGlobalSideEffects?: boolean
 }
 
-interface LinkTransformResult {
+interface ModuleLoaderTransformResult {
   code: string
   map: TransformResult['map']
   deps: string[]
   dynamicDeps: string[]
-  analysis: LinkAnalysis
+  analysis: ModuleAnalysis
   // the calls that look like tests, `preParse` reads them instead of parsing the code again
   tests: TestCall[]
   staticMocks: StaticMockCall[]
@@ -114,12 +114,12 @@ function MOCK_API_NOT_FOUND_CHECK(names: string[]): string {
  * Transforms an ES module into the format of the module runner, like Vite's
  * `ssrTransform`, and analyzes it for the module loader with the same parse.
  */
-export function linkTransform(
+export function moduleLoaderTransform(
   code: string,
   inMap: TransformResult['map'],
   url: string,
-  options: LinkTransformOptions = {},
-): LinkTransformResult {
+  options: ModuleLoaderTransformOptions = {},
+): ModuleLoaderTransformResult {
   const parsed = parseSync(url, code, { lang: 'js', sourceType: 'module', preserveParens: false })
   const errors = parsed.errors.filter((error) => error.severity === 'Error')
   if (errors.length) {
@@ -623,15 +623,15 @@ export function linkTransform(
         (node.type === 'ExportNamedDeclaration' && !node.declaration),
     )
 
-  let linkedExports: LinkedModuleExports | null = null
+  let moduleExports: LoaderExports | null = null
   if (knownExports) {
     // like the keys of a module namespace
-    linkedExports = { names: names.sort(), star }
+    moduleExports = { names: names.sort(), star }
     if (Object.keys(from).length) {
-      linkedExports.from = { ...from }
+      moduleExports.from = { ...from }
     }
     if (anonymousDefault) {
-      linkedExports.anonymousDefault = true
+      moduleExports.anonymousDefault = true
     }
   }
 
@@ -679,7 +679,7 @@ export function linkTransform(
       imports: [...deps],
       importedNames: namesBySpecifier,
       ...(Object.keys(requiredNames).length ? { requiredNames } : {}),
-      exports: linkedExports,
+      exports: moduleExports,
       sideEffects,
       hoisted: !!mockCalls?.hoisted.length,
       ...(exportsEnd !== undefined ? { exportsEnd } : {}),
@@ -920,10 +920,7 @@ function findStatement(statements: StatementUses[], offset: number): StatementUs
 
 // a declaration without side effects reads the bindings of its functions only if
 // other code uses the declared binding, every other read happens when the module runs
-function getModuleUses(
-  statements: StatementUses[],
-  exportLocals: Map<string, string>,
-): LinkedModuleUses {
+function getModuleUses(statements: StatementUses[], exportLocals: Map<string, string>): LoaderUses {
   const always: string[] = []
   const bindings = new Map<string, Set<string>>()
   for (const statement of statements) {
@@ -970,7 +967,7 @@ function getModuleUses(
     return imports
   }
   const alwaysImports = findImports(always)
-  const uses: LinkedModuleUses = { always: [...alwaysImports] }
+  const uses: LoaderUses = { always: [...alwaysImports] }
   for (const [name, local] of exportLocals) {
     walk++
     const imports = findImports([local], alwaysImports)
@@ -1621,7 +1618,7 @@ function isValidRegExp(args: Node[]): boolean {
 
 declare module 'vite' {
   export interface TransformResult {
-    __vitestLinkAnalysis?: LinkAnalysis
+    __vitestModuleAnalysis?: ModuleAnalysis
     __vitestTestCalls?: TestCall[]
   }
 }

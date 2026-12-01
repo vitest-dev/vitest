@@ -1,5 +1,5 @@
-import type { LinkedDependency, LinkedExternal } from '../../../types/linker'
-import type { ModuleRecords } from './records'
+import type { LoaderTarget, LoaderExternal } from '../../../types/moduleLoader'
+import type { ModuleGraph } from './graph'
 import type { ModuleRecord } from './types'
 
 const RUN = 0
@@ -18,14 +18,14 @@ export class ModuleSelection {
   readonly walked: Set<ModuleRecord> = new Set()
   // the names that the code reads from an import of a package without side effects,
   // the files that declare them run before the module that imports them
-  readonly providers: Map<LinkedExternal, Set<string>> = new Map()
+  readonly providers: Map<LoaderExternal, Set<string>> = new Map()
   // changes when a module is selected, a walk before the change did not run it
   version = 0
   private exports = new Map<ModuleRecord, Set<string>>()
   private namespaces = new Set<ModuleRecord>()
   private steps: Step[] = []
 
-  constructor(private shared: ModuleRecords) {}
+  constructor(private shared: ModuleGraph) {}
 
   // the modules that are not lazy run with the graph
   enter(records: ModuleRecord[]): void {
@@ -103,7 +103,7 @@ export class ModuleSelection {
   // `null` uses every name of the import
   private useProvider(
     record: ModuleRecord,
-    dependency: LinkedDependency | undefined,
+    dependency: LoaderTarget | undefined,
     name: string | null,
   ): void {
     if (typeof dependency !== 'object' || !('externalize' in dependency) || !dependency.providers) {
