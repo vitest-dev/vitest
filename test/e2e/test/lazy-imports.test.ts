@@ -1394,6 +1394,51 @@ test('imports from a package without side effects load only the files of the nam
   `)
 })
 
+test('a package without side effects exports the names that it imports', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'node_modules/pure-lib/package.json': JSON.stringify({
+      name: 'pure-lib',
+      type: 'module',
+      sideEffects: false,
+      exports: './index.js',
+    }),
+    'node_modules/pure-lib/index.js': [
+      `import d from './d.js'`,
+      `import { e as renamed } from './e.js'`,
+      `import * as ns from './ns.js'`,
+      `(globalThis.loaded ??= []).push('index')`,
+      `export { d, renamed, ns }`,
+      `export { default as wrapped } from './wrapped.js'`,
+    ].join('\n'),
+    'node_modules/pure-lib/d.js': `(globalThis.loaded ??= []).push('d')\nexport default 'd'`,
+    'node_modules/pure-lib/e.js': `(globalThis.loaded ??= []).push('e')\nexport const e = 'e'`,
+    'node_modules/pure-lib/ns.js': `(globalThis.loaded ??= []).push('ns')\nexport const n = 'n'`,
+    'node_modules/pure-lib/wrapped.js': [
+      `import d from './d.js'`,
+      `(globalThis.loaded ??= []).push('wrapped')`,
+      `export default d`,
+    ].join('\n'),
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { d, renamed, ns, wrapped } from 'pure-lib'
+
+      test('names', () => {
+        expect([d, renamed, ns.n, wrapped]).toEqual(['d', 'e', 'n', 'd'])
+        expect(globalThis.loaded).toEqual(['d', 'e', 'ns', 'wrapped'])
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "names": "passed",
+      },
+    }
+  `)
+})
+
 test('a namespace import of a package without side effects loads the package entry', async () => {
   const { stderr, testTree } = await runInlineTests({
     ...rewritePackages,

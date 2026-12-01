@@ -5,7 +5,6 @@ import { cleanUrl } from '@vitest/utils/helpers'
 import { lookupPackageScopeType } from '@vitest/utils/resolver'
 import * as esModuleLexer from 'es-module-lexer'
 import { dirname, extname, isAbsolute } from 'pathe'
-import { parseSync } from 'vite'
 import { isBuiltin } from '../../utils/modules'
 import { declaresNoSideEffects, isEsmFile } from './moduleSideEffects'
 
@@ -63,7 +62,7 @@ async function detectModuleType(file: string): Promise<'module' | 'commonjs'> {
     return scope === 'esm' ? 'module' : 'commonjs'
   }
   try {
-    await esModuleLexer.init
+    await esModuleLexer.init()
     const [, , , hasModuleSyntax] = esModuleLexer.parse(await readFile(file, 'utf8'))
     return hasModuleSyntax ? 'module' : 'commonjs'
   } catch {
@@ -187,54 +186,35 @@ async function resolveFile(
 function readExports(file: string): Promise<FileExports | undefined> {
   let exports = fileExports.get(file)
   if (!exports) {
-    exports = readFile(file, 'utf-8').then(
-      (code) => parseExports(file, code),
-      () => undefined,
-    )
+    exports = Promise.all([readFile(file, 'utf-8'), esModuleLexer.init()])
+      .then(([code]) => parseExports(code))
+      .catch(() => undefined)
     fileExports.set(file, exports)
   }
   return exports
 }
 
-function parseExports(file: string, code: string): FileExports {
-  const module = parseSync(file, code, { lang: 'js', sourceType: 'module' }).module
-  // `import { a } from './a'; export { a }` re-exports the binding of './a'
-  const imports = new Map<string, { specifier: string; name: string }>()
-  for (const statement of module.staticImports) {
-    for (const entry of statement.entries) {
-      imports.set(entry.localName.value, {
-        specifier: statement.moduleRequest.value,
-        name:
-          entry.importName.kind === 'NamespaceObject'
-            ? '*'
-            : entry.importName.kind === 'Default'
-              ? 'default'
-              : (entry.importName.name ?? ''),
-      })
-    }
-  }
+// `import { a } from './a'; export { a }` is a re-export of the binding of './a'
+function parseExports(code: string): FileExports {
+  const [imports, exported] = esModuleLexer.parse(code)
   const exports: FileExports = { local: new Set(), reexports: new Map(), star: [] }
-  for (const statement of module.staticExports) {
-    for (const entry of statement.entries) {
-      const exportName = entry.exportName.kind === 'Default' ? 'default' : entry.exportName.name
-      if (entry.moduleRequest) {
-        if (entry.importName.kind === 'AllButDefault') {
-          exports.star.push(entry.moduleRequest.value)
-        } else if (exportName) {
-          exports.reexports.set(exportName, {
-            specifier: entry.moduleRequest.value,
-            name: entry.importName.kind === 'All' ? '*' : (entry.importName.name ?? ''),
-          })
-        }
-      } else if (exportName) {
-        const imported = entry.localName.name ? imports.get(entry.localName.name) : undefined
-        if (imported) {
-          exports.reexports.set(exportName, imported)
-        } else {
-          exports.local.add(exportName)
-        }
-      }
+  for (const entry of exported) {
+    if (entry.type === 'reexport-all') {
+      exports.star.push(entry.from)
+      continue
     }
+    if (entry.type === 'direct') {
+      exports.local.add(entry.name)
+      continue
+    }
+    const source = imports[entry.importIndex]
+    // the value of `import source` or `import defer` is not a binding of that module, this file gives it
+    if (source.type !== 'static' || source.phase) {
+      exports.local.add(entry.name)
+      continue
+    }
+    // an import without a name is the namespace
+    exports.reexports.set(entry.name, { specifier: entry.from, name: entry.importName ?? '*' })
   }
   return exports
 }
