@@ -64,6 +64,28 @@ describe('base sequencer', () => {
     const sum = slices.reduce((total, current) => total + current, 0)
     expect(sum).toBe(files)
   })
+
+  test('shards run every spec once when machines glob the projects in a different order', async () => {
+    const web = buildWorkspace('web')
+    const node = buildWorkspace('node')
+    const webFirst = [...workspaced(['a', 'b', 'c'], web), ...workspaced(['a', 'b', 'c'], node)]
+    const nodeFirst = [...workspaced(['a', 'b', 'c'], node), ...workspaced(['a', 'b', 'c'], web)]
+
+    const shard = (index: number, files: TestSpecification[]) => {
+      const ctx = buildCtx({ root: '/example/root', shard: { index, count: 2 } })
+      return new BaseSequencer(ctx).shard(files)
+    }
+    const assigned = [...(await shard(1, webFirst)), ...(await shard(2, nodeFirst))]
+
+    expect(assigned.map((spec) => `${spec.project.name}/${spec.moduleId}`).sort()).toEqual([
+      'node/a',
+      'node/b',
+      'node/c',
+      'web/a',
+      'web/b',
+      'web/c',
+    ])
+  })
 })
 
 describe('random sequencer', () => {

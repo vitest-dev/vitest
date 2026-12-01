@@ -18,6 +18,7 @@ export class BaseSequencer implements TestSequencer {
     const { config } = this.ctx
     const { index, count } = config.shard!
     const [shardStart, shardEnd] = this.calculateShardRange(files.length, index, count)
+    // a file in several projects has one hash, and the glob order can differ between machines
     return Array.from(files, (spec) => {
       const fullPath = resolve(slash(config.root), slash(spec.moduleId))
       const specPath = fullPath?.slice(config.root.length)
@@ -26,7 +27,7 @@ export class BaseSequencer implements TestSequencer {
         hash: hash('sha1', specPath, 'hex'),
       }
     })
-      .sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0))
+      .sort((a, b) => compareStrings(a.hash, b.hash) || compareSpecifications(a.spec, b.spec))
       .slice(shardStart, shardEnd)
       .map(({ spec }) => spec)
   }
@@ -123,4 +124,17 @@ async function getFileSizes(files: TestSpecification[]): Promise<Map<string, num
     }),
   )
   return sizes
+}
+
+export function compareSpecifications(a: TestSpecification, b: TestSpecification): number {
+  return (
+    compareStrings(a.project.name, b.project.name) ||
+    compareStrings(a.moduleId, b.moduleId) ||
+    compareStrings(a.pool, b.pool)
+  )
+}
+
+// `localeCompare` depends on the locale, so two machines could disagree on the order
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
 }
