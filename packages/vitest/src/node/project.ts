@@ -1,6 +1,6 @@
 import type { RandomSource } from '@vitest/utils/random-source'
 import type { DevEnvironment, ResolvedConfig as ResolvedViteConfig, ViteDevServer } from 'vite'
-import type { ModuleRunner } from 'vite/module-runner'
+import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import type { Typechecker } from '../typecheck/typechecker'
 import type { ProvidedContext } from '../types/general'
 import type { OnTestsRerunHandler, Vitest } from './core'
@@ -76,7 +76,7 @@ export class TestProject {
   /** @internal */ testFilesList: string[] | null = null
   /** @internal */ _browserReadySessions = new Set<string>()
 
-  private runner!: ModuleRunner
+  private runner!: TestModuleRunner
 
   private closingPromise: Promise<void> | undefined
 
