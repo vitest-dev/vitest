@@ -8,8 +8,8 @@ const NODE_BUILTIN_NAMESPACE = 'node:'
 const NPM_BUILTIN_NAMESPACE = 'npm:'
 // Supported by Bun
 const BUN_BUILTIN_NAMESPACE = 'bun:'
-// Some runtimes like Bun injects namespaced modules here, which is not a node builtin
-const nodeBuiltins = builtinModules.filter((id) => !id.includes(':'))
+// Some runtimes like Bun inject their own modules here (`bun`, `bun:*`), which are not node builtins
+const nodeBuiltins = builtinModules.filter((id) => !id.includes(':') && id !== 'bun')
 
 const { bun: isBun, deno: isDeno } = process.versions
 
@@ -18,7 +18,7 @@ export function isBuiltin(id: string): boolean {
   if (isDeno && id.startsWith(NPM_BUILTIN_NAMESPACE)) {
     return true
   }
-  if (isBun && id.startsWith(BUN_BUILTIN_NAMESPACE)) {
+  if (isBun && (id.startsWith(BUN_BUILTIN_NAMESPACE) || id === 'bun')) {
     return true
   }
   return isNodeBuiltin(id)
