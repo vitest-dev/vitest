@@ -85,7 +85,8 @@ export interface WorkerGlobalState {
   currentContext?: CurrentContextStore
   /**
    * @internal
-   * vm pools load the runner modules twice, so the console reads the attempt through the worker state
+   * vm pools load the runner modules twice, so the console reads the attempt through the worker state,
+   * which both copies share, to see the same attempts as the runner
    */
   getCurrentAttempt?: (test: Test) => { retryIndex: number; repeatIndex: number } | undefined
   /**
