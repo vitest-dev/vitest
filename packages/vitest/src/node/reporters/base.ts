@@ -734,6 +734,24 @@ export abstract class BaseReporter implements Reporter {
     })
   }
 
+  private printModuleCacheSummary(): void {
+    const { read, transformed, createdCachePath } = this.ctx.cache._modules.getRunStats()
+    const counts: string[] = []
+    if (read) {
+      counts.push(c.green(`${read} from disk`))
+    }
+    if (transformed) {
+      counts.push(c.yellow(`${transformed} transformed`))
+    }
+    if (!counts.length) {
+      return
+    }
+    const saved = createdCachePath
+      ? c.dim(` · saved to ${relative(this.ctx.config.root, createdCachePath)}`)
+      : ''
+    this.log(padSummaryTitle('Cache'), counts.join(c.dim(', ')) + saved)
+  }
+
   reportTestSummary(files: File[], errors: unknown[], leakCount: number): void {
     this.log()
 
@@ -780,6 +798,7 @@ export abstract class BaseReporter implements Reporter {
     }
 
     this.printSeedSummary()
+    this.printModuleCacheSummary()
     this.log(padSummaryTitle('Start at'), this._timeStart)
 
     const collectTime = sum(files, (file) => file.collectDuration)
