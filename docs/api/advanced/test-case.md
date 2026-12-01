@@ -424,5 +424,3 @@ interface UserConsoleLog {
   repeatIndex?: number
 }
 ```
-
-Each log printed during an attempt has the `retryIndex` and `repeatIndex` of that attempt, so it can be matched with an entry of [`attempts()`](#attempts).
