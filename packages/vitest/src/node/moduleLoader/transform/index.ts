@@ -628,15 +628,21 @@ export function moduleLoaderTransform(
     addOriginalLocations(tests, code, inMap)
   }
   // in-source `vi.mock` and `vi.hoisted` run only when their file is the test file
+  let mockUtils: string | undefined
   for (const { node, condition } of hoistedMocks) {
     if (!condition) {
       continue
     }
+    // the in-source block declares `vi`, but the hoisted code is not in that block
+    mockUtils ??= Array.from(mockCalls?.usedUtils ?? [], (name) => {
+      const binding = idToImportMap.get(name)
+      return binding ? `const ${name} = ${binding}; ` : ''
+    }).join('')
     // `var` keeps the declared names visible outside of the `if` block
     if (node.type === 'VariableDeclaration') {
       s.update(node.start, node.start + node.kind.length, 'var')
     }
-    s.prependRight(node.start, `if (${s.slice(condition.start, condition.end)}) { `)
+    s.prependRight(node.start, `if (${s.slice(condition.start, condition.end)}) { ${mockUtils}`)
     s.appendLeft(node.end, ' }')
   }
 

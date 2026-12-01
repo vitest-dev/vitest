@@ -519,6 +519,52 @@ test('in-source tests', async () => {
   expect(lazy).toEqual(classic)
 })
 
+test('in-source vi.mock and vi.hoisted', async () => {
+  const { classic, lazy } = await runInBothModes(
+    {
+      'src/name.js': `export const getName = () => 'original'`,
+      'src/b.js': /* js */ `
+        import { getName } from './name.js'
+        export const greet = () => 'hello, ' + getName()
+
+        if (import.meta.vitest) {
+          const { test, expect, vi } = import.meta.vitest
+          const mocks = vi.hoisted(() => ({ getName: vi.fn(() => 'b') }))
+          vi.mock('./name.js', () => mocks)
+          test('b mocks name.js', () => {
+            expect(greet()).toBe('hello, b')
+            expect(mocks.getName).toHaveBeenCalledOnce()
+          })
+        }
+      `,
+      'src/a.js': /* js */ `
+        import { greet } from './b.js'
+
+        if (import.meta.vitest) {
+          const { test, expect, vi } = import.meta.vitest
+          vi.mock('./name.js', () => ({ getName: () => 'a' }))
+          test('imported b does not mock name.js', () => {
+            expect(greet()).toBe('hello, a')
+          })
+        }
+      `,
+    },
+    { includeSource: ['src/*.js'] },
+  )
+  expect(classic.stderr).toBe('')
+  expect(classic.tests).toMatchInlineSnapshot(`
+    {
+      "src/a.js": {
+        "imported b does not mock name.js": "passed",
+      },
+      "src/b.js": {
+        "b mocks name.js": "passed",
+      },
+    }
+  `)
+  expect(lazy).toEqual(classic)
+})
+
 test('preParse applies .only across files', async () => {
   const { classic, lazy } = await runInBothModes(
     {
