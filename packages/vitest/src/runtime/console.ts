@@ -4,7 +4,6 @@ import { relative } from 'node:path'
 import { Writable } from 'node:stream'
 import { getSafeTimers } from '@vitest/utils/timers'
 import c from 'tinyrainbow'
-import { getCurrentAttempt } from './runner/run'
 import { getCurrentTask } from './runner/test-state'
 import { EnvironmentTeardownError, getWorkerState } from './utils'
 
@@ -69,7 +68,7 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
     const s = state()
     const task = getCurrentTask() ?? s.current
     const taskId = task?.id || getTaskIdByStack(s.config.root)
-    const attempt = task?.type === 'test' ? getCurrentAttempt(task) : undefined
+    const attempt = task?.type === 'test' ? s.getCurrentAttempt?.(task) : undefined
     const key = attempt ? `${taskId}:${attempt.repeatIndex}:${attempt.retryIndex}` : taskId
     return { key, taskId, attempt }
   }

@@ -1,4 +1,4 @@
-import { format, getCurrentAttempt } from 'vitest/internal/browser'
+import { format } from 'vitest/internal/browser'
 import { getConfig } from '../utils'
 import { rpc } from './rpc'
 import { getBrowserRunner } from './runner'
@@ -122,7 +122,8 @@ function sendLog(type: 'stdout' | 'stderr', content: string, disableStack?: bool
   }
   const unknownTestId = '__vitest__unknown_test__'
   // @ts-expect-error untyped global
-  const task = globalThis.__vitest_worker__?.current
+  const state = globalThis.__vitest_worker__
+  const task = state?.current
   const taskId = task?.id ?? unknownTestId
   const origin =
     getConfig().printConsoleTrace && !disableStack
@@ -137,6 +138,6 @@ function sendLog(type: 'stdout' | 'stderr', content: string, disableStack?: bool
     taskId,
     type,
     size: content.length,
-    ...(task?.type === 'test' && getCurrentAttempt(task)),
+    ...(task?.type === 'test' && state.getCurrentAttempt?.(task)),
   })
 }

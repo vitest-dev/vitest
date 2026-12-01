@@ -3,7 +3,7 @@ import type { EvaluatedModules } from 'vite/module-runner'
 import type { SerializedConfig } from '../runtime/config'
 import type { GetterTracker } from '../runtime/getter-tracker'
 import type { CurrentContextStore } from '../runtime/runner/test-state'
-import type { CancelReason, FileSpecification, Task } from '../runtime/runner/types'
+import type { CancelReason, FileSpecification, Task, Test } from '../runtime/runner/types'
 import type { Traces } from '../utils/traces'
 import type { Environment } from './environment'
 import type { RunnerRPC, RuntimeRPC } from './rpc'
@@ -83,6 +83,10 @@ export interface WorkerGlobalState {
   resolvingModules: Set<string>
   moduleExecutionInfo: Map<string, any>
   currentContext?: CurrentContextStore
+  /**
+   * @internal
+   */
+  getCurrentAttempt?: (test: Test) => { retryIndex: number; repeatIndex: number } | undefined
   /**
    * Module ids and file paths loaded by the current test file. Only set when
    * `experimental.recordDependencies` is enabled.

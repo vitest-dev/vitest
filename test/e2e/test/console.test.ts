@@ -195,11 +195,13 @@ test('console log sent while the worker closes is not reported as an error', asy
   `)
 })
 
-test('console logs have the attempt that printed them', async () => {
-  const logs: string[] = []
-  const { stderr, testTree } = await runInlineTests(
-    {
-      'basic.test.ts': ts`
+test.for(['threads', 'vmThreads'])(
+  'console logs have the attempt that printed them in %s',
+  async (pool) => {
+    const logs: string[] = []
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'basic.test.ts': ts`
       import { aroundEach, beforeAll, beforeEach, afterEach, expect, test as base } from 'vitest'
 
       const test = base.extend('fixture', async ({}, { onCleanup }) => {
@@ -235,20 +237,21 @@ test('console logs have the attempt that printed them', async () => {
         expect(++repeats % 2).toBe(0)
       })
     `,
-    },
-    {
-      reporters: [
-        {
-          onUserConsoleLog(log) {
-            logs.push(`${log.repeatIndex}/${log.retryIndex} ${log.type} ${log.content.trim()}`)
+      },
+      {
+        pool,
+        reporters: [
+          {
+            onUserConsoleLog(log) {
+              logs.push(`${log.repeatIndex}/${log.retryIndex} ${log.type} ${log.content.trim()}`)
+            },
           },
-        },
-      ],
-    },
-  )
+        ],
+      },
+    )
 
-  expect(stderr).toBe('')
-  expect(testTree()).toMatchInlineSnapshot(`
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
     {
       "basic.test.ts": {
         "repeats": "passed",
@@ -256,7 +259,7 @@ test('console logs have the attempt that printed them', async () => {
       },
     }
   `)
-  expect(logs).toMatchInlineSnapshot(`
+    expect(logs).toMatchInlineSnapshot(`
     [
       "undefined/undefined stdout beforeAll",
       "0/0 stdout aroundEach",
@@ -296,4 +299,5 @@ test('console logs have the attempt that printed them', async () => {
       "1/1 stdout fixture teardown",
     ]
   `)
-})
+  },
+)
