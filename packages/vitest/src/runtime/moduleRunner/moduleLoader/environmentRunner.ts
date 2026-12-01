@@ -23,7 +23,7 @@ export class EnvironmentLoaderRunner extends ModuleRunner {
     )
     this.records = new ModuleGraph((session) => closeModuleGraph(rpc, session))
     this.loader = new ModuleLoader({
-      records: this.records,
+      graph: this.records,
       evaluator,
       evaluatedModules,
       createImportMeta: createNodeImportMeta,

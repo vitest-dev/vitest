@@ -1,7 +1,7 @@
 import type { VitestMocker, VitestMockerOptions } from '../moduleMocker'
 import type { CreateImportMeta, VitestModuleRunnerOptions } from '../moduleRunner'
 import type { LoaderEvaluator } from './evaluator'
-import type { FetchModuleGraph } from './types'
+import type { FetchModuleGraph } from './graph'
 import { getCachedVitestImport } from '../cachedResolver'
 import { VitestModuleRunner } from '../moduleRunner'
 import { ModuleGraph } from './graph'
@@ -48,7 +48,7 @@ export class ModuleLoaderRunner extends VitestModuleRunner {
         workerRecords.set(options.environment, records)
       }
       mocker.loader = new ModuleLoader({
-        records,
+        graph: records,
         evaluator: options.evaluator,
         evaluatedModules: options.evaluatedModules,
         createImportMeta: options.createImportMeta,

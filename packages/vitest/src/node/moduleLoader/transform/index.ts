@@ -26,24 +26,30 @@ import {
   isPureGlobalMethod,
 } from './knownGlobals'
 
+interface ImportAnalysis {
+  specifier: string
+  // the names that the import must export, like the link step of ES modules checks them
+  names?: string[]
+  // the module also needs the import as a whole: a namespace import, `export *`
+  // or an import without names
+  namespace?: true
+}
+
 export interface ModuleAnalysis {
-  topLevelAwait: boolean
-  imports: string[]
-  // the names that the module reads from each import, null if it can read any name
-  importedNames: Record<string, string[] | null>
-  // the names that each import must export, like the link step of ES modules checks them
-  requiredNames?: Record<string, string[]>
+  // the static imports, `__module_runner_import__(index)` imports one of them
+  imports: ImportAnalysis[]
   exports: LoaderExports | null
+  uses?: LoaderUses
   sideEffects: boolean
+  topLevelAwait?: true
   // `vi.mock` or `vi.hoisted` run first, then the module waits for each of its imports
-  hoisted: boolean
+  hoistedMocks?: true
+  // the module has no ES module syntax and reads a CommonJS variable
+  commonjs?: true
+  // the module has only import and export-from declarations, the module loader does not compile it
+  reexportOnly?: true
   // the offset of the spaces after the export definitions, see `YIELD_SLOT`
   exportsEnd?: number
-  // the module has no ES module syntax and reads a CommonJS variable
-  commonjs?: boolean
-  // the module has only import and export-from declarations, the module loader does not compile it
-  reexportOnly?: boolean
-  uses?: LoaderUses
 }
 
 export interface ModuleLoaderTransformOptions {
@@ -626,9 +632,13 @@ export function moduleLoaderTransform(
   let moduleExports: LoaderExports | null = null
   if (knownExports) {
     // like the keys of a module namespace
-    moduleExports = { names: names.sort(), star }
-    if (Object.keys(from).length) {
-      moduleExports.from = { ...from }
+    moduleExports = {
+      names: names.sort(),
+      star: star.map((specifier) => specifierIndexes.get(specifier)!),
+    }
+    for (const name in from) {
+      const [specifier, imported] = from[name]
+      ;(moduleExports.from ??= {})[name] = [specifierIndexes.get(specifier)!, imported]
     }
     if (anonymousDefault) {
       moduleExports.anonymousDefault = true
@@ -667,6 +677,43 @@ export function moduleLoaderTransform(
     }
   }
 
+  const analysis: ModuleAnalysis = {
+    imports: Array.from(specifierIndexes.keys(), (specifier) => {
+      const analysis: ImportAnalysis = { specifier }
+      if (requiredNames[specifier]) {
+        analysis.names = requiredNames[specifier]
+      }
+      if (namesBySpecifier[specifier] === null) {
+        analysis.namespace = true
+      }
+      return analysis
+    }),
+    exports: moduleExports,
+    uses: getModuleUses(statementUses, exportLocals),
+    sideEffects,
+  }
+  if (topLevelAwait) {
+    analysis.topLevelAwait = true
+  }
+  if (mockCalls?.hoisted.length) {
+    analysis.hoistedMocks = true
+  }
+  if (
+    readsCommonJsVariables &&
+    !imports.length &&
+    !exports.length &&
+    !usesImportMeta &&
+    !topLevelAwait
+  ) {
+    analysis.commonjs = true
+  }
+  if (reexportOnly) {
+    analysis.reexportOnly = true
+  }
+  if (exportsEnd !== undefined) {
+    analysis.exportsEnd = exportsEnd
+  }
+
   return {
     code: transformed,
     map,
@@ -674,25 +721,7 @@ export function moduleLoaderTransform(
     dynamicDeps: [...dynamicDeps],
     tests,
     staticMocks: mockCalls?.staticMocks ?? [],
-    analysis: {
-      topLevelAwait,
-      imports: [...deps],
-      importedNames: namesBySpecifier,
-      ...(Object.keys(requiredNames).length ? { requiredNames } : {}),
-      exports: moduleExports,
-      sideEffects,
-      hoisted: !!mockCalls?.hoisted.length,
-      ...(exportsEnd !== undefined ? { exportsEnd } : {}),
-      ...(reexportOnly ? { reexportOnly } : {}),
-      uses: getModuleUses(statementUses, exportLocals),
-      ...(readsCommonJsVariables &&
-      !imports.length &&
-      !exports.length &&
-      !usesImportMeta &&
-      !topLevelAwait
-        ? { commonjs: true }
-        : {}),
-    },
+    analysis,
   }
 }
 

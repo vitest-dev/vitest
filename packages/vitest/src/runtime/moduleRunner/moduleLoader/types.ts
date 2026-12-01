@@ -1,38 +1,14 @@
 import type { EvaluatedModuleNode, EvaluatedModules } from 'vite/module-runner'
 import type { ResolveFunctionResult } from '../../../types/general'
-import type {
-  LoaderTarget,
-  LoaderExternal,
-  LoaderModule,
-  LoaderGraph,
-  ModuleGraphRequest,
-} from '../../../types/moduleLoader'
+import type { LoaderExternal } from '../../../types/moduleLoader'
 import type { GetterTracker } from '../../getter-tracker'
 import type { CreateImportMeta } from '../moduleRunner'
 import type { LoaderEvaluator } from './evaluator'
-import type { ModuleGraph } from './graph'
+import type { FetchModuleGraph, ModuleGraph } from './graph'
 import type { LoaderMocker } from './mocker'
+import type { ModuleRecord } from './record'
 
 export type { LoaderEvaluator }
-
-export interface ModuleRecord {
-  module: LoaderModule
-  dependencies: Map<string, LoaderTarget>
-  // the static graph has a module with top-level `await` or an external that loads with `import()`
-  async: boolean
-  // like a deferred import, a module without top-level `await` can stay lazy
-  // after the async modules of its graph run
-  lazy: boolean
-  // a lazy module that imports modules with side effects
-  walk: boolean
-  dynamicImports?: Map<string, LoaderTarget>
-  knownNames?: boolean
-  names?: string[]
-  ambiguousNames?: Set<string>
-  // the re-exported names of each import and the names in the import, `null` for its namespace
-  reexports?: Map<string, [name: string, imported: string | null][]>
-  source?: { code: string; sourceMap: string | undefined }
-}
 
 export interface ModuleInstance {
   record: ModuleRecord
@@ -41,7 +17,7 @@ export interface ModuleInstance {
   evaluator: LoaderEvaluator
   exports: Record<string, any>
   // the instances of the modules that this module imports, `vi.resetModules` starts a new map
-  scope: Map<string, ModuleInstance>
+  scope: Map<ModuleRecord, ModuleInstance>
   status: 'linked' | 'evaluating' | 'evaluated' | 'failed'
   error?: unknown
   promise?: Promise<Record<string, any>>
@@ -61,16 +37,11 @@ export interface ModuleInstance {
   resume?: () => void
   // the `export *` source of each name, if the names of the module are not known before it runs
   starSources?: Map<string, any>
-  // the namespace of each `export *` after its line ran, the names of a lazy module link to it when they are read
-  starNamespaces?: Map<string, Record<string, any>>
+  // the namespace of each `export *` by the index of its import, after its line ran.
+  // The names of a lazy module link to it when they are read
+  starNamespaces?: Map<number, Record<string, any>>
   ambiguousNames?: Set<string>
 }
-
-export type FetchModuleGraph = (
-  url: string,
-  importer: string | undefined,
-  options: ModuleGraphRequest,
-) => Promise<LoaderGraph>
 
 export type LoaderMocks = Pick<
   LoaderMocker,
@@ -94,7 +65,7 @@ export type LoaderMocks = Pick<
 
 export interface ModuleLoaderOptions {
   // the modules that the server sent, other loaders of the worker can share them
-  records: ModuleGraph
+  graph: ModuleGraph
   // runs the modules of runners that give no evaluator, and loads the externals
   evaluator: LoaderEvaluator
   // `resets` counts the `vi.resetModules` calls

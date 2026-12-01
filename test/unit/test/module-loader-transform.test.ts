@@ -147,7 +147,7 @@ test('the analysis lists imports and exports', () => {
       "exports": {
         "from": {
           "c": [
-            "./c",
+            2,
             "c",
           ],
         },
@@ -156,35 +156,29 @@ test('the analysis lists imports and exports', () => {
           "d",
         ],
         "star": [
-          "./b",
+          1,
         ],
       },
       "exportsEnd": 46,
-      "hoisted": false,
-      "importedNames": {
-        "./a": [
-          "a",
-        ],
-        "./b": null,
-        "./c": [
-          "c",
-        ],
-      },
       "imports": [
-        "./a",
-        "./b",
-        "./c",
+        {
+          "names": [
+            "a",
+          ],
+          "specifier": "./a",
+        },
+        {
+          "namespace": true,
+          "specifier": "./b",
+        },
+        {
+          "names": [
+            "c",
+          ],
+          "specifier": "./c",
+        },
       ],
-      "requiredNames": {
-        "./a": [
-          "a",
-        ],
-        "./c": [
-          "c",
-        ],
-      },
       "sideEffects": false,
-      "topLevelAwait": false,
       "uses": {
         "always": [
           "0:a",
@@ -230,8 +224,10 @@ test('a module with only import and export-from declarations is not compiled', (
 test('top-level await is found outside of functions only', () => {
   expect(analyze(`await a()`).topLevelAwait).toBe(true)
   expect(analyze(`for await (const x of y) {}`).topLevelAwait).toBe(true)
-  expect(analyze(`async function f() { await a() }`).topLevelAwait).toBe(false)
-  expect(analyze(`const f = async () => { for await (const x of y) {} }`).topLevelAwait).toBe(false)
+  expect(analyze(`async function f() { await a() }`).topLevelAwait).toBeUndefined()
+  expect(
+    analyze(`const f = async () => { for await (const x of y) {} }`).topLevelAwait,
+  ).toBeUndefined()
 })
 
 test('side effects', () => {
@@ -403,7 +399,7 @@ test('the analysis of exports', () => {
   ).toEqual({
     names: ['c', 'default', 'ns'],
     star: [],
-    from: { ns: ['./a', null], default: ['./b', 'default'], c: ['./c', 'default'] },
+    from: { ns: [0, null], default: [1, 'default'], c: [2, 'default'] },
   })
   expect(
     analyze(
@@ -412,7 +408,7 @@ test('the analysis of exports', () => {
   ).toEqual({
     names: ['b', 'c', 'x'],
     star: [],
-    from: { x: ['./a', 'a'], b: ['./b', null] },
+    from: { x: [0, 'a'], b: [1, null] },
   })
   expect(analyze(`export default function named() {}\nexport class C {}`).exports).toEqual({
     names: ['C', 'default'],
@@ -426,7 +422,7 @@ describe('vi.mock', () => {
     return {
       code: result.code,
       staticMocks: result.staticMocks,
-      hoisted: result.analysis.hoisted,
+      hoistedMocks: result.analysis.hoistedMocks,
       topLevelAwait: result.analysis.topLevelAwait,
     }
   }
@@ -453,7 +449,7 @@ describe('vi.mock', () => {
 
 
       const b = __module_runner_import_1__.a",
-        "hoisted": true,
+        "hoistedMocks": true,
         "staticMocks": [
           {
             "automock": false,

@@ -83,7 +83,7 @@ export class ServerModuleRunner extends ModuleRunner {
       hasSideEffects: getModuleSideEffectsResolver(this.config),
     })
     return new ModuleLoader({
-      records: new ModuleGraph(),
+      graph: new ModuleGraph(),
       evaluator: new LoaderEvaluator(),
       evaluatedModules: this.evaluatedModules,
       createImportMeta: createNodeImportMeta,

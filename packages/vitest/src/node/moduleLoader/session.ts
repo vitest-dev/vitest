@@ -5,6 +5,7 @@ import type {
   FetchModuleGraphOptions,
   LoaderExternal,
   LoaderGraph,
+  LoaderImport,
   LoaderMockPath,
   LoaderModule,
   LoaderProvider,
@@ -16,7 +17,7 @@ import type { ModuleSideEffectsResolver } from './sideEffects'
 import { readFileSync } from 'node:fs'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { lookupPackageScopeType } from '@vitest/utils/resolver'
-import { dirname, extname, normalize } from 'pathe'
+import { basename, dirname, extname, normalize } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
@@ -53,9 +54,13 @@ export class ModuleGraphSession {
     urls: new Map<string, string>(),
   }
 
+  // the number of each module that a response had, the imports of other modules use it
+  private ordinals = new Map<string, number>()
   // the modules of each response, until the module loader adds them to its graph
   private responses = new Map<number, { ids: string[]; urls: [url: string, id: string][] }>()
   private lastResponse = 0
+  // the first directory of code files, the modules in it send only the name of their file
+  private tmp: { dir?: string } = {}
 
   constructor(
     private environment: DevEnvironment,
@@ -90,7 +95,7 @@ export class ModuleGraphSession {
     { acks, testFile, original = false }: Omit<FetchModuleGraphOptions, 'session'>,
   ): Promise<LoaderGraph> {
     this.acknowledge(acks)
-    const { environment, known } = this
+    const { environment, known, ordinals, tmp } = this
     const { fetch, hasSideEffects, getReplacedModules } = this.options
     // the static mocks of the test file are known after the server transforms it
     let replaced: ReplacedModules | undefined
@@ -108,6 +113,15 @@ export class ModuleGraphSession {
     const pending: Promise<void>[] = []
     // a url resolves to the same module for every importer
     const fetched = new Map<string, ReturnType<Fetch>>()
+
+    function getOrdinal(id: string): number {
+      let ordinal = ordinals.get(id)
+      if (ordinal === undefined) {
+        ordinal = ordinals.size
+        ordinals.set(id, ordinal)
+      }
+      return ordinal
+    }
 
     function fetchUrl(specifier: string, importer: string | undefined): ReturnType<Fetch> {
       if (specifier[0] !== '/') {
@@ -138,7 +152,7 @@ export class ModuleGraphSession {
       }
       const knownId = specifier[0] === '/' ? known.urls.get(specifier) : undefined
       if (knownId !== undefined && !replacing?.ids.has(knownId)) {
-        return knownId
+        return getOrdinal(knownId)
       }
       const result = await fetchUrl(specifier, importer)
       if ('externalize' in result) {
@@ -172,7 +186,7 @@ export class ModuleGraphSession {
         added.add(result.id)
         pending.push(add(result))
       }
-      return result.id
+      return getOrdinal(result.id)
     }
 
     async function add(result: FetchedModule): Promise<void> {
@@ -185,16 +199,15 @@ export class ModuleGraphSession {
       }
       const importer = result.file || result.id
       const imports = await Promise.all(
-        analysis.imports.map(async (specifier): Promise<LoaderModule['imports'][number]> => {
-          const names = analysis.importedNames?.[specifier]
-          let dependency: LoaderTarget
+        analysis.imports.map(async ({ specifier, names, namespace }): Promise<LoaderImport> => {
+          let target: LoaderTarget
           try {
-            dependency = await resolve(specifier, importer, Array.isArray(names) ? names : null)
+            // only the files of the imported names of a package run, if the import has only names
+            target = await resolve(specifier, importer, namespace ? null : names)
           } catch (error) {
-            dependency = { error }
+            target = { error }
           }
-          const requiredNames = analysis.requiredNames?.[specifier]
-          return requiredNames ? [specifier, dependency, requiredNames] : [specifier, dependency]
+          return names ? [specifier, target, names] : [specifier, target]
         }),
       )
       const calls = getStaticMocks(environment, result.id, transformResult)
@@ -203,30 +216,64 @@ export class ModuleGraphSession {
         resolveRequired(getSpecifiers(calls, 'requireActual'), importer, true),
         resolveRequired(getSpecifiers(calls, 'requireMock'), importer, false),
       ])
-      // like `fetchWarmModules`, the worker reads the code from disk if it is there
-      const tmp = transformResult?.__vitestTmp
-      const source = typeof tmp === 'string' ? { tmp } : { code, sourceMap }
-      modules.push({
+      const module: LoaderModule = {
+        n: getOrdinal(result.id),
         id: result.id,
         url: result.url,
-        file: result.file,
-        ...source,
-        // the transformed code tells it, the source of a plugin (like JSON) can look like CommonJS
-        // an ES module has no type, so the message has no string for each module
-        moduleType: analysis.commonjs ? 'cjs' : undefined,
-        topLevelAwait: analysis.topLevelAwait,
         imports,
-        reexportOnly: analysis.reexportOnly,
-        nodeMode: isNodeMode(result.file) || undefined,
-        exportsEnd: analysis.exportsEnd,
         exports: analysis.exports,
-        eager: hasSideEffects(environment, result.id, result.file, analysis.sideEffects),
-        mocks,
-        requireActual,
-        requireMock,
-        hoisted: analysis.hoisted || undefined,
-        uses: getSelectionUses(analysis.uses, imports),
-      })
+      }
+      if (result.file !== result.id) {
+        module.file = result.file
+      }
+      // like `fetchWarmModules`, the worker reads the code from disk if it is there
+      const file = transformResult?.__vitestTmp
+      if (typeof file === 'string') {
+        const directory = dirname(file)
+        tmp.dir ??= directory
+        module.tmp = directory === tmp.dir ? basename(file) : file
+      } else {
+        module.code = code
+        if (sourceMap !== undefined) {
+          module.sourceMap = sourceMap
+        }
+      }
+      if (hasSideEffects(environment, result.id, result.file, analysis.sideEffects)) {
+        module.sideEffects = true
+      }
+      if (analysis.topLevelAwait) {
+        module.topLevelAwait = true
+      }
+      // the transformed code tells it, the source of a plugin (like JSON) can look like CommonJS
+      if (analysis.commonjs) {
+        module.commonjs = true
+      }
+      if (isNodeMode(result.file)) {
+        module.nodeMode = true
+      }
+      if (analysis.reexportOnly) {
+        module.reexportOnly = true
+      }
+      if (analysis.hoistedMocks) {
+        module.hoistedMocks = true
+      }
+      if (analysis.exportsEnd !== undefined) {
+        module.exportsEnd = analysis.exportsEnd
+      }
+      if (mocks) {
+        module.mocks = mocks
+      }
+      if (requireActual) {
+        module.requireActual = requireActual
+      }
+      if (requireMock) {
+        module.requireMock = requireMock
+      }
+      const uses = getSelectionUses(analysis.uses, imports)
+      if (uses) {
+        module.uses = uses
+      }
+      modules.push(module)
     }
 
     // like `vi.importActual` and `vi.importMock`, but before the module runs
@@ -260,7 +307,9 @@ export class ModuleGraphSession {
     }
     const response = ++this.lastResponse
     this.responses.set(response, { ids: modules.map((module) => module.id), urls })
-    return { root, modules, response }
+    return tmp.dir === undefined
+      ? { root, modules, response }
+      : { root, modules, response, tmpDir: tmp.dir }
   }
 }
 
@@ -270,10 +319,10 @@ function getSelectionUses(
   imports: LoaderModule['imports'],
 ): LoaderUses | undefined {
   const isSelected = (use: string) => {
-    const dependency = imports[Number.parseInt(use)]?.[1]
+    const target = imports[Number.parseInt(use)]?.[1]
     return (
-      typeof dependency === 'string' ||
-      (typeof dependency === 'object' && 'externalize' in dependency && !!dependency.providers)
+      typeof target === 'number' ||
+      (typeof target === 'object' && 'externalize' in target && !!target.providers)
     )
   }
   // the reads are not known, so the module can read every import

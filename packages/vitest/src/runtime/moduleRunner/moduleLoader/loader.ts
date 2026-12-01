@@ -1,51 +1,51 @@
 import type { ManualMockedModule, MockedModule } from '@vitest/mocker'
 import type {
-  LoaderTarget,
-  LoaderExternal,
-  LoaderReplaced,
-  LoaderMockPath,
   LoaderError,
-  LoaderModule,
+  LoaderExternal,
+  LoaderMockPath,
   LoaderProvider,
+  LoaderReplaced,
 } from '../../../types/moduleLoader'
 import type { LoaderContext } from './evaluator'
-import type { ModuleGraph } from './graph'
-import type {
-  ModuleRecord,
-  ModuleInstance,
-  LoaderEvaluator,
-  LoaderMocks,
-  ModuleLoaderOptions,
-} from './types'
-import fs from 'node:fs'
+import type { ModuleGraph, ModuleGraphClient } from './graph'
+import type { ImportTarget } from './record'
+import type { LoaderEvaluator, LoaderMocks, ModuleInstance, ModuleLoaderOptions } from './types'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
 import { cleanUrl, noop } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../../utils/modules'
-import { splitSourceMap, withInlineSourceMap } from '../../../utils/moduleSourceMap'
+import { withInlineSourceMap } from '../../../utils/moduleSourceMap'
 import { normalizeModuleId } from '../bareModuleMocker'
 import { isPrimitive } from '../moduleEvaluator'
 import { toModuleNotFoundError } from '../utils'
 import { toCommonJsNamespace } from './evaluator'
+import {
+  exportsName,
+  findConflict,
+  findExportProblem,
+  findStarSource,
+  getAmbiguousNames,
+  getNames,
+  hasKnownNames,
+} from './exports'
 import { createLinkError, findImportLocation } from './linkError'
 import {
   createModuleNamespace,
   isNativeModuleNamespace,
   patchModuleNamespaceCheck,
 } from './namespace'
+import { isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
   AsyncExternalError,
-  isAsyncExternal,
   isAncestor,
-  isReplaced,
+  isAsyncExternal,
   isRequireAsyncError,
   removeExtension,
   SyncRequestError,
   toFetchResult,
 } from './utils'
 
-const { readFileSync } = fs
 const placeholders = new WeakSet<() => unknown>()
 // the transform leaves spaces of the same length after the export definitions
 const YIELD = 'yield;'
@@ -62,8 +62,9 @@ type RequestMode = 'static' | 'walk' | 'dynamic' | 'root'
  * uses its exports. A read of another module without side effects runs it at the read.
  */
 export class ModuleLoader {
-  private shared: ModuleGraph
-  private instances = new Map<string, ModuleInstance>()
+  private graph: ModuleGraph
+  private client: ModuleGraphClient
+  private instances = new Map<ModuleRecord, ModuleInstance>()
   private resets = 0
   private externals = new Map<string, any>()
   // `require` throws for a file that Node loads for one of these
@@ -77,11 +78,11 @@ export class ModuleLoader {
   // a module that a mock replaces is in the static graph, the imports run in order before the module
   private mocked = new Set<ModuleRecord>()
   // the `__mocks__` files that redirect mocks load
-  private redirects = new Map<string, LoaderTarget>()
+  private redirects = new Map<string, ImportTarget>()
   // modules that a static mock replaced, with the original once it is needed
-  private replaced = new Map<string, { dependency: LoaderReplaced; importer: string }>()
-  private originals = new Map<string, LoaderTarget>()
-  private loadingOriginals = new Map<string, Promise<LoaderTarget>>()
+  private replaced = new Map<string, { target: LoaderReplaced; importer: string }>()
+  private originals = new Map<string, ImportTarget>()
+  private loadingOriginals = new Map<string, Promise<ImportTarget>>()
   private staticMockTargets = new Set<string>()
   // a factory that runs before a module reads it throws at the read
   private factoryErrors = new WeakMap<MockedModule, unknown>()
@@ -89,8 +90,12 @@ export class ModuleLoader {
   private selection: ModuleSelection
 
   constructor(private options: ModuleLoaderOptions) {
-    this.shared = options.records
-    this.selection = new ModuleSelection(this.shared)
+    this.graph = options.graph
+    this.client = {
+      fetchModuleGraph: options.fetchModuleGraph,
+      canRequire: (id) => options.evaluator.canRequireExternalModule(id),
+    }
+    this.selection = new ModuleSelection(this.graph)
     patchModuleNamespaceCheck()
   }
 
@@ -115,10 +120,9 @@ export class ModuleLoader {
   }
 
   // other code gets the namespace of the module, so it can read every export
-  private selectRoot(dependency: LoaderTarget): void {
-    const record = typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
-    if (record) {
-      this.selection.root(record)
+  private selectRoot(target: ImportTarget): void {
+    if (target instanceof ModuleRecord) {
+      this.selection.root(target)
     }
   }
 
@@ -137,7 +141,7 @@ export class ModuleLoader {
     url: string,
     importer: string | undefined,
     original = false,
-  ): Promise<LoaderTarget> {
+  ): Promise<ImportTarget> {
     const vitest = this.options.getVitestExternal?.(url)
     if (vitest) {
       return vitest
@@ -150,19 +154,19 @@ export class ModuleLoader {
     }
     // bare specifiers resolve differently for each importer
     const key = url[0] === '/' ? url : `${importer}\0${url}`
-    let resolved = this.shared.links.get(key)
+    let resolved = this.graph.getTarget(key)
     if (resolved === undefined || (original && isReplaced(resolved))) {
       // like the module runner, a module that a factory or a `__mocks__` file replaces is not fetched
       const mock = original ? undefined : this.options.mocks?.findMock(normalizeModuleId(url), url)
       if (mock?.type === 'manual' || mock?.type === 'redirect') {
-        const dependency: LoaderReplaced = { mocked: mock.id, url }
-        this.addReplaced(dependency, importer ?? url)
-        return dependency
+        const target: LoaderReplaced = { mocked: mock.id, url }
+        this.addReplaced(target, importer ?? url)
+        return target
       }
       const resolvingModules = this.options.tracking?.resolvingModules()
       resolvingModules?.add(url)
       try {
-        resolved = await this.shared.fetch(url, importer, key, original, this.options)
+        resolved = await this.graph.load(url, importer, key, original, this.client)
       } finally {
         resolvingModules?.delete(url)
       }
@@ -172,27 +176,25 @@ export class ModuleLoader {
     return resolved
   }
 
-  // adds the records that the dependency imports, the modules of other loaders
+  // adds the records that the target imports, the modules of other loaders
   // and their mocks do not change how the modules of this loader run
-  private enter(dependency: LoaderTarget, importer: string): void {
+  private enter(target: ImportTarget, importer: string): void {
     const stack: ModuleRecord[] = []
-    const add = (dependency: LoaderTarget, importer: string) => {
-      if (isReplaced(dependency)) {
-        const original = this.originals.get(dependency.mocked)
+    const add = (target: ImportTarget, importer: string) => {
+      if (isReplaced(target)) {
+        const original = this.originals.get(target.mocked)
         if (original === undefined) {
-          this.addReplaced(dependency, importer)
+          this.addReplaced(target, importer)
           return
         }
-        dependency = original
+        target = original
       }
-      const record =
-        typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
-      if (record && !this.entered.has(record)) {
-        this.entered.add(record)
-        stack.push(record)
+      if (target instanceof ModuleRecord && !this.entered.has(target)) {
+        this.entered.add(target)
+        stack.push(target)
       }
     }
-    add(dependency, importer)
+    add(target, importer)
     if (!stack.length) {
       return
     }
@@ -200,13 +202,13 @@ export class ModuleLoader {
     while (stack.length) {
       const record = stack.pop()!
       added.push(record)
-      const name = record.module.file || record.module.id
-      for (const next of record.dependencies.values()) {
+      const name = record.path
+      for (const next of record.targets) {
         add(next, name)
       }
     }
     // a mock can replace a module that cannot load, so these modules check their graph later
-    if (!added.some((record) => record.module.hoisted)) {
+    if (!added.some((record) => record.hoistedMocks)) {
       try {
         this.checkLinks(added[0], new Set(added))
       } catch (error) {
@@ -233,54 +235,46 @@ export class ModuleLoader {
       }
       visited.add(record)
       order.push(record)
-      for (const dependency of record.dependencies.values()) {
-        const next =
-          typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
-        if (next) {
-          visit(next)
+      for (const target of record.targets) {
+        if (target instanceof ModuleRecord) {
+          visit(target)
         }
       }
       linkOrder.push(record)
     }
     visit(root)
     for (const record of order) {
-      for (const [specifier, dependency] of record.module.imports) {
-        if (
-          typeof dependency === 'object' &&
-          'error' in dependency &&
-          !this.findMock(dependency, specifier)
-        ) {
-          throw toModuleNotFoundError(
-            dependency.error,
-            specifier,
-            record.module.file || record.module.id,
-          )
+      for (let index = 0; index < record.targets.length; index++) {
+        const target = record.targets[index]
+        const specifier = record.imports[index][0]
+        if (isError(target) && !this.findMock(target, specifier)) {
+          throw toModuleNotFoundError(target.error, specifier, record.path)
         }
       }
     }
     for (const record of linkOrder) {
-      const imports = record.module.imports
+      const imports = record.imports
       for (let index = 0; index < imports.length; index++) {
-        const [specifier, dependency, names] = imports[index]
-        if (!names || typeof dependency !== 'string') {
+        const names = imports[index][2]
+        const source = record.targets[index]
+        if (!names || !(source instanceof ModuleRecord)) {
           continue
         }
-        const source = this.shared.records.get(dependency)
-        if (!source || !this.shared.hasKnownNames(source) || this.findMock(dependency, specifier)) {
+        const specifier = imports[index][0]
+        if (!hasKnownNames(source) || this.findMock(source, specifier)) {
           continue
         }
         for (const name of names) {
-          const problem = this.shared.findExportProblem(source, name)
+          const problem = findExportProblem(source, name)
           if (!problem) {
             continue
           }
-          const conflict =
-            problem === 'ambiguous' ? this.shared.findConflict(source, name) : undefined
+          const conflict = problem === 'ambiguous' ? findConflict(source, name) : undefined
           throw conflict
             ? this.createLinkError(
                 conflict.record,
-                findImport(conflict.record, conflict.specifier),
-                conflict.specifier,
+                conflict.index,
+                conflict.record.imports[conflict.index][0],
                 conflict.name,
                 problem,
                 conflict.imported,
@@ -305,7 +299,7 @@ export class ModuleLoader {
     if (importIndex !== undefined) {
       try {
         location = findImportLocation(
-          { ...this.getSource(record), file: cleanUrl(record.module.file || record.module.id) },
+          { ...record.getSource(), file: cleanUrl(record.path) },
           importIndex,
           imported,
         )
@@ -319,7 +313,7 @@ export class ModuleLoader {
   // the modules that a static `vi.mock` of the graph replaces: their importers can wait for a factory
   private markStaticMockImporters(added: ModuleRecord[]): void {
     for (const record of added) {
-      for (const [specifier, resolved] of Object.entries(record.module.mocks ?? {})) {
+      for (const [specifier, resolved] of Object.entries(record.mocks ?? {})) {
         this.staticMockTargets.add(normalizeModuleId(resolved?.id ?? specifier))
         this.staticMockTargets.add(resolved?.url ?? specifier)
       }
@@ -329,7 +323,7 @@ export class ModuleLoader {
     }
     const queue: ModuleRecord[] = []
     const mark = (key: string) => {
-      for (const record of this.shared.importersOf.get(key) ?? []) {
+      for (const record of this.graph.importersOf(key)) {
         if (this.entered.has(record) && !this.mocked.has(record)) {
           this.mocked.add(record)
           queue.push(record)
@@ -340,9 +334,7 @@ export class ModuleLoader {
       mark(key)
     }
     while (queue.length) {
-      const record = queue.pop()!
-      mark(record.module.id)
-      mark(record.module.url)
+      mark(queue.pop()!.id)
     }
   }
 
@@ -351,22 +343,21 @@ export class ModuleLoader {
    * `undefined` if the server did not resolve it.
    */
   getResolvedMock(importer: string, rawId: string): LoaderMockPath | null | undefined {
-    return this.shared.getResolvedMock(importer, rawId)
+    return this.graph.getResolvedMock(importer, rawId)
   }
 
   private getInstance(
     record: ModuleRecord,
     evaluator: LoaderEvaluator,
-    scope: Map<string, ModuleInstance>,
+    scope: Map<ModuleRecord, ModuleInstance>,
   ): ModuleInstance {
-    const id = record.module.id
-    const current = scope.get(id)
+    const current = scope.get(record)
     const isCurrentScope = scope === this.instances
     // `vi.resetModules` and the module invalidation remove the exports of the node
     if (current && (!isCurrentScope || current.node.exports === current.exports)) {
       return current
     }
-    const node = this.options.evaluatedModules.ensureModule(id, record.module.url)
+    const node = this.options.evaluatedModules.ensureModule(record.id, record.url)
     const exports = createModuleNamespace()
     if (isCurrentScope) {
       node.exports = exports
@@ -388,7 +379,7 @@ export class ModuleLoader {
       Object.preventExtensions(exports)
     } else if (record.reexports) {
       // until the line of the import runs, a re-export reads the binding of the module that declares it
-      for (const [specifier, names] of record.reexports) {
+      for (const [index, names] of record.reexports) {
         for (const [name, imported] of names) {
           Object.defineProperty(exports, name, {
             enumerable: true,
@@ -396,8 +387,8 @@ export class ModuleLoader {
             get: this.trackExport(
               instance,
               name,
-              () => this.readImportBinding(instance, specifier, imported),
-              specifier,
+              () => this.readImportBinding(instance, index, imported),
+              index,
               imported,
             ),
           })
@@ -405,7 +396,7 @@ export class ModuleLoader {
       }
     }
     this.namespaceInstances.set(exports, instance)
-    scope.set(id, instance)
+    scope.set(record, instance)
     return instance
   }
 
@@ -414,15 +405,15 @@ export class ModuleLoader {
   private getScope(
     importer: ModuleInstance | undefined,
     mode: RequestMode,
-  ): Map<string, ModuleInstance> {
+  ): Map<ModuleRecord, ModuleInstance> {
     const resets = this.options.evaluatedModules.resets ?? 0
     if (resets !== this.resets) {
       this.resets = resets
-      const instances = new Map<string, ModuleInstance>()
+      const instances = new Map<ModuleRecord, ModuleInstance>()
       // the modules that the reset keeps
-      for (const [id, instance] of this.instances) {
+      for (const [record, instance] of this.instances) {
         if (instance.node.exports === instance.exports) {
-          instances.set(id, instance)
+          instances.set(record, instance)
         }
       }
       this.instances = instances
@@ -432,7 +423,7 @@ export class ModuleLoader {
 
   // the evaluation replaces every placeholder with the getter of the binding
   private definePlaceholders(instance: ModuleInstance): void {
-    const names = this.shared.getNames(instance.record)
+    const names = getNames(instance.record)
     for (let index = 0; index < names.length; index++) {
       const name = names[index]
       const get = this.createPlaceholder(instance, name)
@@ -467,7 +458,7 @@ export class ModuleLoader {
   // like ES modules, the scope of a module exists before it runs: a function declaration has its
   // value, a `let` binding throws, and a re-export reads the binding of the module that declares it
   private readBeforeRun(instance: ModuleInstance, name: string): unknown {
-    const exports = instance.record.module.exports
+    const exports = instance.record.exports
     if (!exports) {
       return undefined
     }
@@ -482,12 +473,12 @@ export class ModuleLoader {
       }
       return instance.getters ? instance.getters.get(name)?.() : Reflect.get(instance.exports, name)
     }
-    for (const specifier of exports.star) {
-      const source = this.peekImport(instance, specifier)
+    for (const index of exports.star) {
+      const source = this.peekImport(instance, index)
       if (source && 'instance' in source) {
         const record = source.instance.record
-        const exported = this.shared.hasKnownNames(record)
-          ? this.shared.getNames(record).includes(name)
+        const exported = hasKnownNames(record)
+          ? exportsName(record, name)
           : name in source.instance.exports
         if (exported) {
           return this.readBinding(source.instance, name)
@@ -501,12 +492,8 @@ export class ModuleLoader {
 
   // like the link of ES modules, a re-export reads the binding in the module that declares it,
   // also before the line of the import runs. `null` reads the namespace
-  private readImportBinding(
-    instance: ModuleInstance,
-    specifier: string,
-    name: string | null,
-  ): unknown {
-    const source = this.peekImport(instance, specifier)
+  private readImportBinding(instance: ModuleInstance, index: number, name: string | null): unknown {
+    const source = this.peekImport(instance, index)
     if (!source) {
       return undefined
     }
@@ -526,16 +513,15 @@ export class ModuleLoader {
   // the instance of an inlined import or the namespace of an external that is loaded, without running them
   private peekImport(
     instance: ModuleInstance,
-    specifier: string,
+    index: number,
   ): { instance: ModuleInstance } | { namespace: Record<string, any> } | undefined {
-    const dependency = instance.record.dependencies.get(specifier)
-    if (typeof dependency === 'string') {
-      const record = this.shared.records.get(dependency)
-      return record && { instance: this.getInstance(record, instance.evaluator, instance.scope) }
+    const target = instance.record.targets[index]
+    if (target instanceof ModuleRecord) {
+      return { instance: this.getInstance(target, instance.evaluator, instance.scope) }
     }
-    if (typeof dependency === 'object' && 'externalize' in dependency) {
+    if (isExternal(target)) {
       const namespace = this.externals.get(
-        this.externalKey(dependency.externalize, dependency.type, instance),
+        this.externalKey(target.externalize, target.type, instance),
       )
       return namespace && { namespace }
     }
@@ -544,7 +530,7 @@ export class ModuleLoader {
   // a generator creates the scope of the module and runs its export definitions,
   // the rest of the module runs when the module is evaluated
   private instantiate(instance: ModuleInstance): void {
-    const offset = instance.record.module.exportsEnd
+    const offset = instance.record.exportsEnd
     const code = this.getCode(instance)
     if (offset === undefined || code.slice(offset, offset + YIELD.length) !== YIELD_SLOT) {
       return
@@ -564,12 +550,12 @@ export class ModuleLoader {
   // of its import ran
   private linkStarName(instance: ModuleInstance, name: string): boolean {
     const namespaces = instance.starNamespaces
-    const exports = instance.record.module.exports
+    const exports = instance.record.exports
     if (!namespaces || !exports || exports.names.includes(name)) {
       return false
     }
-    const specifier = this.shared.findStarSource(instance.record, name)
-    const namespace = specifier === undefined ? undefined : namespaces.get(specifier)
+    const index = findStarSource(instance.record, name)
+    const namespace = index === undefined ? undefined : namespaces.get(index)
     if (!namespace) {
       return false
     }
@@ -584,39 +570,35 @@ export class ModuleLoader {
   // the names that the module did not define, the names of linked `export *` stay
   private removePlaceholders(instance: ModuleInstance): void {
     const record = instance.record
-    const exports = record.module.exports
+    const exports = record.exports
     const namespaces = instance.starNamespaces
     const names =
       namespaces && exports && namespaces.size === exports.star.length
         ? exports.names
-        : this.shared.getNames(record)
+        : getNames(record)
     for (let index = 0; index < names.length; index++) {
       const name = names[index]
       const getter = Reflect.getOwnPropertyDescriptor(instance.exports, name)?.get
       if (!getter || !placeholders.has(getter)) {
         continue
       }
-      const specifier =
+      const source =
         namespaces && exports && !exports.names.includes(name)
-          ? this.shared.findStarSource(record, name)
+          ? findStarSource(record, name)
           : undefined
-      if (specifier === undefined || !namespaces?.has(specifier)) {
+      if (source === undefined || !namespaces?.has(source)) {
         Reflect.deleteProperty(instance.exports, name)
       }
     }
   }
 
   private request(
-    id: string,
+    record: ModuleRecord,
     importer: ModuleInstance | undefined,
     mode: RequestMode,
     eager: boolean,
     evaluator: LoaderEvaluator | undefined,
   ): any {
-    const record = this.shared.records.get(id)
-    if (!record) {
-      throw new Error(`[vitest] Module "${id}" is not in the graph of the module loader.`)
-    }
     const canWait = mode !== 'static'
     const instance = this.getInstance(
       record,
@@ -651,7 +633,7 @@ export class ModuleLoader {
       }
       // a lazy module runs synchronously after the async modules of its walk
       if (!record.lazy || !instance.walked || instance.walkPromise) {
-        throw new SyncRequestError(createTopLevelAwaitMessage(id))
+        throw new SyncRequestError(createTopLevelAwaitMessage(record.id))
       }
       return this.evaluate(instance, importer)
     }
@@ -670,6 +652,11 @@ export class ModuleLoader {
     return instance.exports
   }
 
+  private requestImport(instance: ModuleInstance, index: number, mode: RequestMode): any {
+    const record = instance.record
+    return this.requestDependency(instance, record.imports[index][0], record.targets[index], mode)
+  }
+
   // a lazy module does not run with its importer, but the selected modules and the modules with
   // side effects or top-level `await` in its graph run now, in the same order as without lazy modules
   private walk(
@@ -681,13 +668,14 @@ export class ModuleLoader {
     instance.walking = true
     instance.walkVersion = this.selection.version
     instance.parent = importer
-    const imports = instance.record.module.imports.filter(([, dependency]) => {
-      if (typeof dependency !== 'string') {
-        return true
+    const record = instance.record
+    const indexes: number[] = []
+    for (let index = 0; index < record.targets.length; index++) {
+      const target = record.targets[index]
+      if (!(target instanceof ModuleRecord) || !this.isLazy(target) || this.needsWalk(target)) {
+        indexes.push(index)
       }
-      const record = this.shared.records.get(dependency)
-      return !!record && (!this.isLazy(record) || this.needsWalk(record))
-    })
+    }
     const done = () => {
       instance.walking = false
       instance.parent = undefined
@@ -695,11 +683,11 @@ export class ModuleLoader {
     }
     let pending: Promise<unknown> | undefined
     try {
-      if (canWait && instance.record.async) {
-        pending = this.requestAll(instance, imports, 'walk')
+      if (canWait && record.async) {
+        pending = this.requestAll(instance, indexes, 'walk')
       } else {
-        for (const [specifier, dependency] of imports) {
-          this.requestDependency(instance, specifier, dependency, 'static')
+        for (const index of indexes) {
+          this.requestImport(instance, index, 'static')
         }
       }
     } catch (error) {
@@ -729,21 +717,22 @@ export class ModuleLoader {
 
   // like ES modules, an import starts before the async imports before it finish,
   // but unlike ES modules, no other module runs until an external in `import()` finishes,
-  // because `import()` does not tell when the external reaches its first `await`
+  // because `import()` does not tell when the external reaches its first `await`.
+  // Without `indexes`, every import of the module is requested
   private requestAll(
     instance: ModuleInstance,
-    imports: LoaderModule['imports'],
+    indexes: number[] | undefined,
     mode: RequestMode,
     start = 0,
     pending: Promise<unknown>[] = [],
   ): Promise<unknown> | undefined {
-    for (let index = start; index < imports.length; index++) {
+    const count = indexes ? indexes.length : instance.record.imports.length
+    for (let position = start; position < count; position++) {
       const waiting = this.waitForExternals()
       if (waiting) {
-        return waiting.then(() => this.requestAll(instance, imports, mode, index, pending))
+        return waiting.then(() => this.requestAll(instance, indexes, mode, position, pending))
       }
-      const [specifier, dependency] = imports[index]
-      const value = this.requestDependency(instance, specifier, dependency, mode)
+      const value = this.requestImport(instance, indexes ? indexes[position] : position, mode)
       if (value instanceof Promise) {
         pending.push(value)
       }
@@ -788,9 +777,7 @@ export class ModuleLoader {
       instance.walked = true
       instance.walking = true
     }
-    const include = run
-      ? undefined
-      : (specifier: string, dependency: LoaderTarget) => this.isWalked(specifier, dependency)
+    const include = run ? undefined : (index: number) => this.isWalked(instance.record, index)
     const endWalk = () => {
       instance.walking = false
       instance.parent = undefined
@@ -838,37 +825,36 @@ export class ModuleLoader {
     return promise
   }
 
-  private isWalked(specifier: string, dependency: LoaderTarget): boolean {
-    if (typeof dependency !== 'string') {
+  // the import of a walk runs now: it is not a lazy module, or its graph has modules that run
+  private isWalked(record: ModuleRecord, index: number): boolean {
+    const target = record.targets[index]
+    if (!(target instanceof ModuleRecord)) {
       return true
     }
-    const record = this.shared.records.get(dependency)
     return (
-      !!record &&
-      (!this.isLazy(record) ||
-        this.needsWalk(record) ||
-        this.mocked.has(record) ||
-        !!this.findMock(dependency, specifier))
+      !this.isLazy(target) ||
+      this.needsWalk(target) ||
+      this.mocked.has(target) ||
+      !!this.findMock(target, record.imports[index][0])
     )
   }
 
   private requestInOrder(
     instance: ModuleInstance,
-    include: ((specifier: string, dependency: LoaderTarget) => boolean) | undefined,
+    include: ((index: number) => boolean) | undefined,
     mode: RequestMode,
     start = 0,
   ): Promise<void> | void {
-    const imports = instance.record.module.imports
-    for (let index = start; index < imports.length; index++) {
-      const [specifier, dependency] = imports[index]
-      if (include && !include(specifier, dependency)) {
+    const count = instance.record.imports.length
+    for (let index = start; index < count; index++) {
+      if (include && !include(index)) {
         continue
       }
       const waiting = mode === 'static' ? undefined : this.waitForExternals()
       if (waiting) {
         return waiting.then(() => this.requestInOrder(instance, include, mode, index))
       }
-      const value = this.requestDependency(instance, specifier, dependency, mode)
+      const value = this.requestImport(instance, index, mode)
       const next = () => this.requestInOrder(instance, include, mode, index + 1)
       if (value instanceof Promise) {
         return value.then(() => this.applyPendingMocks(mode)).then(next)
@@ -962,15 +948,15 @@ export class ModuleLoader {
     instance.parent = parent
     let evaluation: Promise<unknown>
     try {
-      const pending = instance.record.module.hoisted
+      const pending = instance.record.hoistedMocks
         ? undefined
         : this.mocked.has(instance.record)
           ? this.requestInOrder(instance, undefined, 'walk')
-          : this.requestAll(instance, instance.record.module.imports, 'walk')
+          : this.requestAll(instance, undefined, 'walk')
       const run = () =>
         this.afterExternals(() => {
           // a module with hoisted mocks reads each import when it waits for it
-          const waiting = instance.record.module.hoisted ? undefined : this.runFactoriesOf(instance)
+          const waiting = instance.record.hoistedMocks ? undefined : this.runFactoriesOf(instance)
           return waiting
             ? waiting.then(() => this.runAsyncModule(instance))
             : this.runAsyncModule(instance)
@@ -1005,13 +991,13 @@ export class ModuleLoader {
       this.createContext(instance),
       this.getCode(instance),
       instance.node,
-      instance.record.module.topLevelAwait,
+      instance.record.topLevelAwait,
     )
   }
 
   private getCode(instance: ModuleInstance): string {
-    const source = this.getSource(instance.record)
-    instance.node.meta ??= toFetchResult(instance.record.module, source)
+    const source = instance.record.getSource()
+    instance.node.meta ??= toFetchResult(instance.record, source)
     // a debugger reads the source map from the code
     return this.options.inlineSourceMap?.() ? withInlineSourceMap(source).code : source.code
   }
@@ -1019,34 +1005,19 @@ export class ModuleLoader {
   // a module with only import and export-from declarations is not compiled,
   // with coverage it runs as code, so coverage reports it
   private hasNoCode(instance: ModuleInstance): boolean {
-    return !!instance.record.module.reexportOnly && !this.options.compileReexports?.()
+    return !!instance.record.reexportOnly && !this.options.compileReexports?.()
   }
 
   // what the code of a module with only import and export-from declarations does
   private runDeclarations(instance: ModuleInstance): void {
-    const { imports, exports } = instance.record.module
-    for (const [specifier, dependency] of imports) {
-      if (exports?.star.includes(specifier)) {
-        this.exportAllFrom(instance, specifier, dependency)
+    const { imports, exports } = instance.record
+    for (let index = 0; index < imports.length; index++) {
+      if (exports?.star.includes(index)) {
+        this.exportAllFrom(instance, index)
       } else {
-        this.importStatic(instance, specifier, dependency)
+        this.importStatic(instance, index)
       }
     }
-  }
-
-  // a lazy module that never runs is never read
-  private getSource(record: ModuleRecord): { code: string; sourceMap: string | undefined } {
-    if (!record.source) {
-      const { code, sourceMap, tmp } = record.module
-      if (code != null) {
-        record.source = { code, sourceMap }
-      } else if (tmp != null) {
-        record.source = splitSourceMap(readFileSync(tmp, 'utf-8'))
-      } else {
-        throw new Error(`[vitest] The code of "${record.module.id}" was not sent to the worker.`)
-      }
-    }
-    return record.source
   }
 
   private finish(instance: ModuleInstance): void {
@@ -1064,8 +1035,8 @@ export class ModuleLoader {
     if (instance.record.lazy) {
       this.removePlaceholders(instance)
     } else if (
-      !instance.record.module.exports ||
-      instance.record.module.exports.star.length ||
+      !instance.record.exports ||
+      instance.record.exports.star.length ||
       instance.record.reexports
     ) {
       sortKeys(instance.exports)
@@ -1091,8 +1062,8 @@ export class ModuleLoader {
   }
 
   private createContext(instance: ModuleInstance): LoaderContext {
-    const module = instance.record.module
-    const meta = this.options.createImportMeta(cleanUrl(module.file || module.id))
+    const record = instance.record
+    const meta = this.options.createImportMeta(cleanUrl(record.path))
     if (meta instanceof Promise) {
       throw new TypeError(
         '[vitest] "createImportMeta" must be synchronous with "experimental.lazyImports".',
@@ -1100,16 +1071,10 @@ export class ModuleLoader {
     }
     const exports = instance.exports
     return {
-      import: (index, wait) => {
-        const [specifier, dependency] = module.imports[index]
-        return this.importStatic(instance, specifier, dependency, wait)
-      },
+      import: (index, wait) => this.importStatic(instance, index, wait),
       dynamicImport: (specifier) => this.importDynamic(instance, specifier),
       exports,
-      exportAll: (index, wait) => {
-        const [specifier, dependency] = module.imports[index]
-        return this.exportAllFrom(instance, specifier, dependency, wait)
-      },
+      exportAll: (index, wait) => this.exportAllFrom(instance, index, wait),
       defineExports: (...definitions) => {
         for (let index = 0; index < definitions.length; index += 2) {
           const name = definitions[index]
@@ -1117,7 +1082,7 @@ export class ModuleLoader {
           if (typeof name !== 'string' || typeof getter !== 'function') {
             continue
           }
-          if (name === 'default' && module.exports?.anonymousDefault) {
+          if (name === 'default' && record.exports?.anonymousDefault) {
             // the function declaration is hoisted, so it exists before the module runs
             Object.defineProperty(getter(), 'name', { value: 'default', configurable: true })
           }
@@ -1134,12 +1099,12 @@ export class ModuleLoader {
   }
 
   // in benchmark mode, every export getter counts its reads, a re-export reports
-  // the module and the name that it reads
+  // the module and the name that it reads. `from` is the index of an import or a namespace
   private trackExport(
     instance: ModuleInstance,
     name: string,
     getter: () => unknown,
-    from?: string | object,
+    from?: number | object,
     imported: string | null = name,
   ): () => unknown {
     const tracker = this.options.getterTracker?.()
@@ -1147,19 +1112,19 @@ export class ModuleLoader {
       return getter
     }
     let moduleId: string | undefined
-    if (typeof from === 'string') {
-      const dependency = instance.record.dependencies.get(from)
+    if (typeof from === 'number') {
+      const target = instance.record.targets[from]
       moduleId =
-        typeof dependency === 'string'
-          ? dependency
-          : dependency && 'externalize' in dependency
-            ? dependency.externalize
-            : from
+        target instanceof ModuleRecord
+          ? target.id
+          : isExternal(target)
+            ? target.externalize
+            : instance.record.imports[from][0]
     } else if (from) {
-      moduleId = this.namespaceInstances.get(from)?.record.module.id
+      moduleId = this.namespaceInstances.get(from)?.record.id
     }
     return tracker.track(
-      instance.record.module.id,
+      instance.record.id,
       name,
       getter,
       moduleId === undefined ? undefined : { moduleId, exportName: imported },
@@ -1169,14 +1134,11 @@ export class ModuleLoader {
   // like rolldown, an importer outside of node mode gets `module.exports.default` as the
   // default export of an inlined CommonJS module with `__esModule`
   private interopCommonJs(
-    dependency: LoaderTarget,
+    target: ImportTarget,
     importer: ModuleInstance | undefined,
     value: any,
   ): any {
-    if (typeof dependency !== 'string' || importer?.record.module.nodeMode) {
-      return value
-    }
-    if (this.shared.records.get(dependency)?.module.moduleType !== 'cjs') {
+    if (!(target instanceof ModuleRecord) || !target.commonjs || importer?.record.nodeMode) {
       return value
     }
     const interop = (exports: Record<string, any>) => {
@@ -1196,8 +1158,8 @@ export class ModuleLoader {
 
   // like the link of ES modules, a re-export reads the binding of the import, without a getter
   // of this module in between. The import is the mock if a mock replaces the module
-  private linkReexports(instance: ModuleInstance, specifier: string, namespace: any): void {
-    const names = instance.record.reexports?.get(specifier)
+  private linkReexports(instance: ModuleInstance, index: number, namespace: any): void {
+    const names = instance.record.reexports?.get(index)
     if (!names || namespace instanceof Promise) {
       return
     }
@@ -1209,7 +1171,7 @@ export class ModuleLoader {
           instance,
           name,
           imported === null ? () => namespace : () => namespace[imported],
-          specifier,
+          index,
           imported,
         ),
       })
@@ -1218,12 +1180,7 @@ export class ModuleLoader {
 
   // the names of a lazy module link to the source when they are read, see `linkStarName`,
   // otherwise the names of the source are copied after the line runs
-  private exportAllFrom(
-    instance: ModuleInstance,
-    specifier: string,
-    dependency: LoaderTarget,
-    wait = false,
-  ): unknown {
+  private exportAllFrom(instance: ModuleInstance, index: number, wait = false): unknown {
     const link = (namespace: unknown) => {
       const source =
         typeof namespace === 'object' && namespace !== null
@@ -1232,15 +1189,15 @@ export class ModuleLoader {
       if (
         source &&
         instance.record.lazy &&
-        source.record.module.id === dependency &&
+        source.record === instance.record.targets[index] &&
         this.hasAllNames(source)
       ) {
-        ;(instance.starNamespaces ??= new Map()).set(specifier, source.exports)
+        ;(instance.starNamespaces ??= new Map()).set(index, source.exports)
       } else {
         this.exportAll(instance, namespace)
       }
     }
-    const value = this.importStatic(instance, specifier, dependency, wait)
+    const value = this.importStatic(instance, index, wait)
     if (value instanceof Promise) {
       return value.then(link)
     }
@@ -1254,8 +1211,8 @@ export class ModuleLoader {
       return true
     }
     return (
-      this.shared.hasKnownNames(instance.record) &&
-      Object.keys(instance.exports).length === this.shared.getNames(instance.record).length
+      hasKnownNames(instance.record) &&
+      Object.keys(instance.exports).length === getNames(instance.record).length
     )
   }
 
@@ -1271,11 +1228,9 @@ export class ModuleLoader {
       return
     }
     const record = instance.record
-    const known = this.shared.hasKnownNames(record)
+    const known = hasKnownNames(record)
     // without known names, two sources give the same binding if they give the same value
-    const ambiguous = known
-      ? this.shared.getAmbiguousNames(record)
-      : (instance.ambiguousNames ??= new Set())
+    const ambiguous = known ? getAmbiguousNames(record) : (instance.ambiguousNames ??= new Set())
     for (const key in source) {
       if (key === 'default' || key === '__esModule' || ambiguous.has(key)) {
         continue
@@ -1303,15 +1258,10 @@ export class ModuleLoader {
   }
 
   // an import after `vi.mock` can wait, the module awaits it
-  private importStatic(
-    instance: ModuleInstance,
-    specifier: string,
-    dependency: LoaderTarget,
-    wait = false,
-  ): any {
+  private importStatic(instance: ModuleInstance, index: number, wait = false): any {
     if (!wait) {
-      const value = this.requestDependency(instance, specifier, dependency, 'static')
-      this.linkReexports(instance, specifier, value)
+      const value = this.requestImport(instance, index, 'static')
+      this.linkReexports(instance, index, value)
       return value
     }
     // like a dynamic import, a `vi.doMock` call before it applies
@@ -1320,21 +1270,18 @@ export class ModuleLoader {
         instance.linkChecked = true
         this.checkLinks(instance.record, undefined)
       }
-      return this.afterExternals(() =>
-        this.requestDependency(instance, specifier, dependency, 'walk'),
-      )
+      return this.afterExternals(() => this.requestImport(instance, index, 'walk'))
     }
     const registering = this.applyPendingMocks('walk')
     const requested = registering ? registering.then(request) : request()
-    const value = instance.record.reexports?.has(specifier)
+    const value = instance.record.reexports?.has(index)
       ? Promise.resolve(requested).then((namespace) => {
-          this.linkReexports(instance, specifier, namespace)
+          this.linkReexports(instance, index, namespace)
           return namespace
         })
       : requested
-    const imports = instance.record.module.imports
     // the code of the module that a step imports runs after its last import
-    if (instance.parent || imports[imports.length - 1]?.[0] !== specifier) {
+    if (instance.parent || index !== instance.record.imports.length - 1) {
       return value
     }
     return Promise.resolve(value).then((exports) => {
@@ -1346,15 +1293,17 @@ export class ModuleLoader {
   private async importDynamic(instance: ModuleInstance, rawSpecifier: unknown): Promise<any> {
     await this.resolveMocks()
     const specifier = String(rawSpecifier)
-    const module = instance.record.module
-    let dependency = instance.record.dependencies.get(specifier)
-    if (dependency === undefined) {
-      const url = specifier[0] === '.' ? resolve(dirname(module.url), specifier) : specifier
-      dependency = await this.load(url, module.file || module.id)
-      ;(instance.record.dynamicImports ??= new Map()).set(specifier, dependency)
+    const record = instance.record
+    // a static import of the module has the same specifier
+    const index = findImport(record, specifier)
+    let target = index === undefined ? undefined : record.targets[index]
+    if (target === undefined) {
+      const url = specifier[0] === '.' ? resolve(dirname(record.url), specifier) : specifier
+      target = await this.load(url, record.path)
+      ;(record.dynamicImports ??= new Map()).set(specifier, target)
     }
     await this.prepareMocks()
-    const loaded = dependency
+    const loaded = target
     return this.afterPendingFactories(
       this.afterExternals(() => this.requestDependency(instance, specifier, loaded, 'dynamic')),
       instance,
@@ -1364,25 +1313,24 @@ export class ModuleLoader {
   private requestDependency(
     importer: ModuleInstance | undefined,
     specifier: string,
-    dependency: LoaderTarget,
+    target: ImportTarget,
     mode: RequestMode,
     evaluator?: LoaderEvaluator,
   ): any {
-    const mock = this.findMock(dependency, specifier)
+    const mock = this.findMock(target, specifier)
     if (mock && !this.usesOriginal(mock, this.getScope(importer, mode))) {
-      return this.requestMock(mock, dependency, importer, mode)
+      return this.requestMock(mock, target, importer, mode)
     }
     const value = this.interopCommonJs(
-      dependency,
+      target,
       importer,
-      this.requestOriginal(importer, dependency, mode, mode === 'root', evaluator),
+      this.requestOriginal(importer, target, mode, mode === 'root', evaluator),
     )
     if (
       !importer ||
       (mode !== 'static' && mode !== 'walk') ||
-      typeof dependency !== 'object' ||
-      !('externalize' in dependency) ||
-      dependency.type !== 'module'
+      !isExternal(target) ||
+      target.type !== 'module'
     ) {
       return value
     }
@@ -1392,9 +1340,8 @@ export class ModuleLoader {
         return namespace
       }
       const index = findImport(importer.record, specifier)
-      for (const name of (index === undefined
-        ? undefined
-        : importer.record.module.imports[index][2]) ?? []) {
+      for (const name of (index === undefined ? undefined : importer.record.imports[index][2]) ??
+        []) {
         if (!(name in namespace)) {
           throw this.createLinkError(importer.record, index, specifier, name, 'missing')
         }
@@ -1406,68 +1353,68 @@ export class ModuleLoader {
 
   private requestOriginal(
     importer: ModuleInstance | undefined,
-    dependency: LoaderTarget,
+    target: ImportTarget,
     mode: RequestMode,
     eager = mode === 'root',
     evaluator?: LoaderEvaluator,
   ): any {
     try {
-      return this.loadOriginalModule(importer, dependency, mode, eager, evaluator)
+      return this.loadOriginalModule(importer, target, mode, eager, evaluator)
     } catch (error) {
       if (mode === 'static' || !(error instanceof AsyncExternalError)) {
         throw error
       }
       // this import can wait, and the modules between it and the external did not run their
       // own code: they are requested again and wait for `import()` at the import of the external
-      return this.requestOriginal(importer, dependency, mode, eager, evaluator)
+      return this.requestOriginal(importer, target, mode, eager, evaluator)
     }
   }
 
   private loadOriginalModule(
     importer: ModuleInstance | undefined,
-    dependency: LoaderTarget,
+    target: ImportTarget,
     mode: RequestMode,
     eager: boolean,
     evaluator: LoaderEvaluator | undefined,
   ): any {
-    if (typeof dependency === 'string') {
-      return this.request(dependency, importer, mode, eager, evaluator)
+    if (target instanceof ModuleRecord) {
+      return this.request(target, importer, mode, eager, evaluator)
     }
-    if ('mocked' in dependency) {
-      const original = this.originals.get(dependency.mocked)
+    if (isReplaced(target)) {
+      const original = this.originals.get(target.mocked)
       if (original !== undefined) {
         return this.requestOriginal(importer, original, mode, eager, evaluator)
       }
       if (mode === 'static') {
-        throw this.createReplacedError(dependency.url, importer)
+        throw this.createReplacedError(target.url, importer)
       }
-      const replaced = this.replaced.get(dependency.mocked)
-      return this.loadOriginal(dependency, replaced?.importer)
+      const replaced = this.replaced.get(target.mocked)
+      return this.loadOriginal(target, replaced?.importer)
         .then(() => this.loadOriginals())
-        .then(() => this.requestOriginal(importer, dependency, mode, eager, evaluator))
+        .then(() => this.requestOriginal(importer, target, mode, eager, evaluator))
     }
     if (mode === 'dynamic' || mode === 'root') {
-      return this.importExternal(dependency, importer)
+      return this.importExternal(target, importer)
     }
-    if (mode === 'walk' && 'externalize' in dependency) {
-      const pending = this.importAsyncExternal(dependency, importer)
+    if (mode === 'walk' && isExternal(target)) {
+      const pending = this.importAsyncExternal(target, importer)
       if (pending) {
         return pending
       }
     }
-    return this.loadDependency(dependency, importer)
+    return this.loadDependency(target, importer)
   }
 
   // `require` cannot load these externals, so the async importer waits for `import()`
   private importAsyncExternal(
-    dependency: LoaderExternal,
+    target: LoaderExternal,
     importer: ModuleInstance | undefined,
   ): Promise<any> | undefined {
-    const externals = dependency.providers ? this.getUsedProviders(dependency) : [dependency]
+    const externals = target.providers ? this.getUsedProviders(target) : [target]
     const pending = externals
       .filter(
         (external) =>
-          isAsyncExternal(external, (id) => this.shared.canRequire(id, this.options.evaluator)) &&
+          isAsyncExternal(external, (id) => this.graph.canRequire(id, this.client)) &&
           !this.externals.has(
             this.externalKey(
               external.externalize,
@@ -1488,7 +1435,7 @@ export class ModuleLoader {
     if (!pending.length) {
       return undefined
     }
-    return Promise.all(pending).then(() => this.loadDependency(dependency, importer))
+    return Promise.all(pending).then(() => this.loadDependency(target, importer))
   }
 
   private resolveMocks(): Promise<void> | undefined {
@@ -1503,17 +1450,17 @@ export class ModuleLoader {
     return this.options.mocks
   }
 
-  private findMock(dependency: LoaderTarget, specifier: string): MockedModule | undefined {
+  private findMock(target: ImportTarget, specifier: string): MockedModule | undefined {
     const mocks = this.options.mocks
     if (!mocks?.hasRegisteredMocks()) {
       return undefined
     }
-    return mocks.findMock(...this.shared.getMockKeys(dependency, specifier))
+    return mocks.findMock(...this.graph.getMockKeys(target, specifier))
   }
 
   // a factory imports the module that it mocks, or the original
   // module (or its `__mocks__` file) imports itself in a cycle
-  private usesOriginal(mock: MockedModule, scope: Map<string, ModuleInstance>): boolean {
+  private usesOriginal(mock: MockedModule, scope: Map<ModuleRecord, ModuleInstance>): boolean {
     if (mock.type === 'automock' || mock.type === 'autospy') {
       return false
     }
@@ -1521,19 +1468,20 @@ export class ModuleLoader {
     if (mocker.isResolvingMock(mocker.getMockPath(mock.id))) {
       return true
     }
-    if (scope.get(mock.id)?.status === 'evaluating') {
+    const original = this.graph.get(mock.id)
+    if (original && scope.get(original)?.status === 'evaluating') {
       return true
     }
     if (mock.type === 'redirect') {
       const redirect = this.redirects.get(mock.redirect)
-      return typeof redirect === 'string' && scope.get(redirect)?.status === 'evaluating'
+      return redirect instanceof ModuleRecord && scope.get(redirect)?.status === 'evaluating'
     }
     return false
   }
 
   private requestMock(
     mock: MockedModule,
-    dependency: LoaderTarget,
+    target: ImportTarget,
     importer: ModuleInstance | undefined,
     mode: RequestMode,
   ): any {
@@ -1566,14 +1514,14 @@ export class ModuleLoader {
         this.loadOriginals().then(() => this.requestOriginal(importer, loaded, mode)),
       )
     }
-    return this.requestAutomock(mock, dependency, importer, mode)
+    return this.requestAutomock(mock, target, importer, mode)
   }
 
   // the original module runs when the test reads an export of the mock,
   // unless its imports wait for a factory
   private requestAutomock(
     mock: MockedModule,
-    dependency: LoaderTarget,
+    target: ImportTarget,
     importer: ModuleInstance | undefined,
     mode: RequestMode,
   ): any {
@@ -1595,24 +1543,23 @@ export class ModuleLoader {
       mocker.mockObject(original, exports, type)
       return exports
     }
-    const original =
-      typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
+    const original = target instanceof ModuleRecord ? target : undefined
     if (
       original &&
       this.isLazy(original) &&
       !original.async &&
       !this.mocked.has(original) &&
-      this.shared.hasKnownNames(original)
+      hasKnownNames(original)
     ) {
       let filled = false
-      for (const name of this.shared.getNames(original)) {
+      for (const name of getNames(original)) {
         Object.defineProperty(exports, name, {
           enumerable: true,
           configurable: true,
           get: () => {
             if (!filled) {
               const value = this.withoutRestart(() =>
-                this.requestOriginal(importer, dependency, 'static', true),
+                this.requestOriginal(importer, target, 'static', true),
               )
               filled = true
               fill(value)
@@ -1628,7 +1575,7 @@ export class ModuleLoader {
       throw error
     }
     try {
-      const value = this.requestOriginal(importer, dependency, mode, true)
+      const value = this.requestOriginal(importer, target, mode, true)
       return value instanceof Promise ? value.then(fill, reset) : fill(value)
     } catch (error) {
       return reset(error)
@@ -1659,15 +1606,15 @@ export class ModuleLoader {
     const redirected = new Map<string, MockedModule[]>()
     for (const mock of mocks) {
       const target = mock.type === 'redirect' ? this.redirects.get(mock.redirect) : undefined
-      if (typeof target === 'string') {
-        redirected.set(target, [...(redirected.get(target) ?? []), mock])
+      if (target instanceof ModuleRecord) {
+        redirected.set(target.id, [...(redirected.get(target.id) ?? []), mock])
       }
     }
     const marked = new Set<ModuleRecord>()
     const queue: ModuleRecord[] = []
     const markImporters = (id: string, url: string) => {
       for (const key of [id, url]) {
-        for (const record of this.shared.importersOf.get(key) ?? []) {
+        for (const record of this.graph.importersOf(key)) {
           if (this.entered.has(record) && !marked.has(record)) {
             marked.add(record)
             queue.push(record)
@@ -1681,8 +1628,8 @@ export class ModuleLoader {
     while (queue.length) {
       const record = queue.pop()!
       this.mocked.add(record)
-      markImporters(record.module.id, record.module.url)
-      for (const mock of redirected.get(record.module.id) ?? []) {
+      markImporters(record.id, record.url)
+      for (const mock of redirected.get(record.id) ?? []) {
         markImporters(mock.id, mock.url)
       }
     }
@@ -1714,8 +1661,9 @@ export class ModuleLoader {
       return undefined
     }
     const factories = new Set<ManualMockedModule>()
-    for (const [specifier, dependency] of instance.record.module.imports) {
-      const mock = this.findMock(dependency, specifier)
+    const { imports, targets } = instance.record
+    for (let index = 0; index < imports.length; index++) {
+      const mock = this.findMock(targets[index], imports[index][0])
       if (mock?.type === 'manual') {
         factories.add(mock)
       }
@@ -1740,11 +1688,11 @@ export class ModuleLoader {
 
   private hasImporterToRun(mock: MockedModule): boolean {
     for (const key of [mock.id, mock.url]) {
-      for (const record of this.shared.importersOf.get(key) ?? []) {
+      for (const record of this.graph.importersOf(key)) {
         if (!this.entered.has(record)) {
           continue
         }
-        const instance = this.instances.get(record.module.id)
+        const instance = this.instances.get(record)
         if (
           !instance ||
           instance.node.exports !== instance.exports ||
@@ -1794,7 +1742,7 @@ export class ModuleLoader {
     return pending.length ? Promise.all(pending).then(noop) : undefined
   }
 
-  private loadRedirect(redirect: string): Promise<LoaderTarget> {
+  private loadRedirect(redirect: string): Promise<ImportTarget> {
     return this.load(redirect, undefined).then(
       (loaded) => {
         this.redirects.set(redirect, loaded)
@@ -1808,9 +1756,9 @@ export class ModuleLoader {
     )
   }
 
-  private addReplaced(dependency: LoaderReplaced, importer: string): void {
-    if (!this.originals.has(dependency.mocked) && !this.loadingOriginals.has(dependency.mocked)) {
-      this.replaced.set(dependency.mocked, { dependency, importer })
+  private addReplaced(target: LoaderReplaced, importer: string): void {
+    if (!this.originals.has(target.mocked) && !this.loadingOriginals.has(target.mocked)) {
+      this.replaced.set(target.mocked, { target, importer })
     }
   }
 
@@ -1819,18 +1767,15 @@ export class ModuleLoader {
   private async loadOriginals(): Promise<void> {
     for (;;) {
       const pending = Array.from(this.loadingOriginals.values())
-      for (const { dependency, importer } of this.replaced.values()) {
+      for (const { target, importer } of this.replaced.values()) {
         // a static `vi.mock` of the graph registers it when its module runs,
         // the walk loads the original if a `vi.unmock` removes the mock
-        if (
-          this.staticMockTargets.has(dependency.mocked) ||
-          this.staticMockTargets.has(dependency.url)
-        ) {
+        if (this.staticMockTargets.has(target.mocked) || this.staticMockTargets.has(target.url)) {
           continue
         }
-        const mock = this.findMock(dependency, dependency.url)
+        const mock = this.findMock(target, target.url)
         if (mock?.type !== 'manual' && mock?.type !== 'redirect') {
-          pending.push(this.loadOriginal(dependency, importer))
+          pending.push(this.loadOriginal(target, importer))
         }
       }
       if (!pending.length) {
@@ -1841,52 +1786,52 @@ export class ModuleLoader {
   }
 
   private loadOriginal(
-    dependency: LoaderReplaced,
+    target: LoaderReplaced,
     importer: string | undefined,
-  ): Promise<LoaderTarget> {
-    const linking = this.loadingOriginals.get(dependency.mocked)
+  ): Promise<ImportTarget> {
+    const linking = this.loadingOriginals.get(target.mocked)
     if (linking) {
       return linking
     }
-    this.replaced.delete(dependency.mocked)
-    const save = (original: LoaderTarget) => {
-      this.loadingOriginals.delete(dependency.mocked)
-      this.originals.set(dependency.mocked, original)
+    this.replaced.delete(target.mocked)
+    const save = (original: ImportTarget) => {
+      this.loadingOriginals.delete(target.mocked)
+      this.originals.set(target.mocked, original)
       return original
     }
-    const promise = this.load(dependency.url, importer, true).then(save, (error) => save({ error }))
-    this.loadingOriginals.set(dependency.mocked, promise)
+    const promise = this.load(target.url, importer, true).then(save, (error) => save({ error }))
+    this.loadingOriginals.set(target.mocked, promise)
     return promise
   }
 
   async importActual(rawId: string, importer: string): Promise<any> {
-    const dependency = await this.loadMocked(rawId, importer)
+    const target = await this.loadMocked(rawId, importer)
     return this.afterPendingFactories(
-      this.afterExternals(() => this.requestOriginal(undefined, dependency, 'dynamic')),
+      this.afterExternals(() => this.requestOriginal(undefined, target, 'dynamic')),
       undefined,
     )
   }
 
   async importMock(rawId: string, importer: string): Promise<any> {
-    const dependency = await this.loadMocked(rawId, importer)
+    const target = await this.loadMocked(rawId, importer)
     return this.afterPendingFactories(
-      this.afterExternals(() => this.loadMock(rawId, dependency, 'dynamic')),
+      this.afterExternals(() => this.loadMock(rawId, target, 'dynamic')),
       undefined,
     )
   }
 
   requireActual(rawId: string, importer: string): any {
-    const dependency =
+    const target =
       this.enterRequired(importer, rawId, 'requireActual') ??
       this.resolveInGraph(rawId, importer, 'vi.requireActual', 'vi.importActual')
-    return this.withoutRestart(() => this.requestOriginal(undefined, dependency, 'static'))
+    return this.withoutRestart(() => this.requestOriginal(undefined, target, 'static'))
   }
 
   requireMock(rawId: string, importer: string): any {
-    const dependency =
+    const target =
       this.enterRequired(importer, rawId, 'requireMock') ??
       this.resolveInGraph(rawId, importer, 'vi.requireMock', 'vi.importMock')
-    return this.withoutRestart(() => this.loadMock(rawId, dependency, 'static'))
+    return this.withoutRestart(() => this.loadMock(rawId, target, 'static'))
   }
 
   // the server adds the module of a static path to the graph of the file, it is linked when the call needs it
@@ -1894,16 +1839,16 @@ export class ModuleLoader {
     importer: string,
     rawId: string,
     method: 'requireActual' | 'requireMock',
-  ): LoaderTarget | undefined {
-    const dependency = this.shared.getRequired(importer, rawId, method)
-    if (dependency !== undefined) {
-      this.enter(dependency, importer)
-      this.selectRoot(dependency)
+  ): ImportTarget | undefined {
+    const target = this.graph.getRequired(importer, rawId, method)
+    if (target !== undefined) {
+      this.enter(target, importer)
+      this.selectRoot(target)
     }
-    return dependency
+    return target
   }
 
-  private async loadMocked(rawId: string, importer: string): Promise<LoaderTarget> {
+  private async loadMocked(rawId: string, importer: string): Promise<ImportTarget> {
     await this.resolveMocks()
     // a factory usually loads the path of its own `vi.mock` call
     const resolved = this.getResolvedMock(importer, rawId)
@@ -1911,38 +1856,32 @@ export class ModuleLoader {
       resolved === undefined
         ? (await this.mocks.resolveId(rawId, importer)).url
         : (resolved?.url ?? rawId)
-    const dependency = await this.load(url, importer, true)
+    const target = await this.load(url, importer, true)
     await this.prepareMocks()
-    return dependency
+    return target
   }
 
   // like `vi.importMock`, a module without a registered mock gets its `__mocks__` file or a new automock
-  private loadMock(rawId: string, dependency: LoaderTarget, mode: RequestMode): any {
+  private loadMock(rawId: string, target: ImportTarget, mode: RequestMode): any {
     const mocker = this.mocks
-    let mock = this.findMock(dependency, rawId)
+    let mock = this.findMock(target, rawId)
     if (!mock) {
-      const record =
-        typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
+      const record = target instanceof ModuleRecord ? target : undefined
       const id = normalizeModuleId(
-        record
-          ? record.module.id
-          : typeof dependency === 'object' && 'externalize' in dependency
-            ? dependency.externalize
-            : rawId,
+        record ? record.id : isExternal(target) ? target.externalize : rawId,
       )
-      const external =
-        record && !mocker.isExternalPath(record.module.file || record.module.id) ? null : rawId
+      const external = record && !mocker.isExternalPath(record.path) ? null : rawId
       const redirect = mocker.findMockRedirect(id, external, rawId)
       mock = redirect
         ? new RedirectedModule(rawId, id, rawId, redirect)
         : new AutomockedModule(rawId, id, rawId)
     }
     if (mock.type !== 'automock' && mock.type !== 'autospy') {
-      return this.requestMock(mock, dependency, undefined, mode)
+      return this.requestMock(mock, target, undefined, mode)
     }
     const type = mock.type
     const create = (original: Record<string, any>) => mocker.mockObject(original, type)
-    const original = this.requestOriginal(undefined, dependency, mode, true)
+    const original = this.requestOriginal(undefined, target, mode, true)
     return original instanceof Promise ? original.then(create) : create(original)
   }
 
@@ -1952,7 +1891,7 @@ export class ModuleLoader {
     importer: string,
     api: string,
     asyncApi: string,
-  ): LoaderTarget {
+  ): ImportTarget {
     const vitest = this.options.getVitestExternal?.(rawId)
     if (vitest) {
       return vitest
@@ -1965,10 +1904,10 @@ export class ModuleLoader {
     if (resolved) {
       const id = normalizeModuleId(resolved.id)
       const loaded =
-        this.loadedHere(resolved.id) ??
-        this.loadedHere(this.shared.links.get(resolved.url)) ??
+        this.loadedHere(this.graph.get(resolved.id)) ??
+        this.loadedHere(this.graph.getTarget(resolved.url)) ??
         this.originals.get(resolved.id) ??
-        this.replaced.get(resolved.id)?.dependency ??
+        this.replaced.get(resolved.id)?.target ??
         (this.externals.has(id) || this.externals.has(`${id}\0node`)
           ? { externalize: id, type: 'module' as const }
           : undefined)
@@ -1976,7 +1915,7 @@ export class ModuleLoader {
         return loaded
       }
     }
-    const record = this.shared.files.get(importer)
+    const record = this.graph.getImporter(importer)
     const loaded = record && this.findImport(record, rawId)
     if (loaded !== undefined) {
       return loaded
@@ -1987,48 +1926,49 @@ export class ModuleLoader {
     )
   }
 
-  private findImport(record: ModuleRecord, rawId: string): LoaderTarget | undefined {
-    const importer = record.module.file || record.module.id
+  private findImport(record: ModuleRecord, rawId: string): ImportTarget | undefined {
+    const importer = record.path
     if (rawId[0] !== '.' && rawId[0] !== '/') {
-      return (
-        record.dependencies.get(rawId) ??
-        this.loadedHere(this.shared.links.get(`${importer}\0${rawId}`))
-      )
+      const index = findImport(record, rawId)
+      return index === undefined
+        ? this.loadedHere(this.graph.getTarget(`${importer}\0${rawId}`))
+        : record.targets[index]
     }
-    const url = rawId[0] === '.' ? resolve(dirname(record.module.url), rawId) : rawId
-    const loaded = this.loadedHere(this.shared.links.get(url))
+    const url = rawId[0] === '.' ? resolve(dirname(record.url), rawId) : rawId
+    const loaded = this.loadedHere(this.graph.getTarget(url))
     if (loaded !== undefined) {
       return loaded
     }
-    for (const imports of [record.dependencies, record.dynamicImports]) {
-      for (const [specifier, dependency] of imports ?? []) {
-        const path = cleanUrl(specifier)
-        const base = path[0] === '.' ? resolve(dirname(record.module.url), path) : path
-        if (
-          base === url ||
-          removeExtension(base) === url ||
-          removeExtension(base) === `${url}/index`
-        ) {
-          const found = this.loadedHere(dependency)
-          if (found !== undefined) {
-            return found
-          }
-        }
+    const isSamePath = (specifier: string) => {
+      const path = cleanUrl(specifier)
+      const base = path[0] === '.' ? resolve(dirname(record.url), path) : path
+      return (
+        base === url || removeExtension(base) === url || removeExtension(base) === `${url}/index`
+      )
+    }
+    for (let index = 0; index < record.imports.length; index++) {
+      const found = isSamePath(record.imports[index][0])
+        ? this.loadedHere(record.targets[index])
+        : undefined
+      if (found !== undefined) {
+        return found
+      }
+    }
+    for (const [specifier, target] of record.dynamicImports ?? []) {
+      const found = isSamePath(specifier) ? this.loadedHere(target) : undefined
+      if (found !== undefined) {
+        return found
       }
     }
   }
 
   // the modules that only other loaders loaded are not loaded here
-  private loadedHere(dependency: LoaderTarget | undefined): LoaderTarget | undefined {
-    if (typeof dependency !== 'string') {
-      return dependency
-    }
-    const record = this.shared.records.get(dependency)
-    return record && this.entered.has(record) ? dependency : undefined
+  private loadedHere(target: ImportTarget | undefined): ImportTarget | undefined {
+    return !(target instanceof ModuleRecord) || this.entered.has(target) ? target : undefined
   }
 
   private createAsyncFactoryError(mock: MockedModule, importer: ModuleInstance | undefined): Error {
-    const module = importer ? importer.record.module.file || importer.record.module.id : undefined
+    const module = importer ? importer.record.path : undefined
     return new Error(
       `[vitest] The factory of "${mock.raw}" returns a promise that did not resolve before ` +
         `${module ? `"${module}"` : 'the module'} read it. Import the module again after the mock is added, ` +
@@ -2037,7 +1977,7 @@ export class ModuleLoader {
   }
 
   private createReplacedError(url: string, importer: ModuleInstance | undefined): Error {
-    const module = importer ? importer.record.module.file || importer.record.module.id : undefined
+    const module = importer ? importer.record.path : undefined
     return new SyncRequestError(
       `[vitest] "${url}" is not in the module graph of the test file, because a mock replaced it when ` +
         `${module ? `"${module}"` : 'the module'} was imported. Import the module again after the mock changes.`,
@@ -2045,16 +1985,16 @@ export class ModuleLoader {
   }
 
   private loadDependency(
-    dependency: LoaderExternal | LoaderError,
+    target: LoaderExternal | LoaderError,
     importer: ModuleInstance | undefined,
   ): any {
-    if ('error' in dependency) {
-      throw this.toImportError(dependency, importer)
+    if ('error' in target) {
+      throw this.toImportError(target, importer)
     }
-    if (dependency.providers) {
-      return this.getProviderNamespace(dependency, dependency.providers)
+    if (target.providers) {
+      return this.getProviderNamespace(target, target.providers)
     }
-    return this.requireExternal(dependency.externalize, dependency.type, importer)
+    return this.requireExternal(target.externalize, target.type, importer)
   }
 
   private requireExternal(
@@ -2072,14 +2012,14 @@ export class ModuleLoader {
     try {
       namespace = this.options.evaluator.requireExternalModule(
         vitest?.externalize ?? externalize,
-        !!importer?.record.module.nodeMode,
+        !!importer?.record.nodeMode,
       )
     } catch (error) {
       // `require` checks the graph of an ES module before a module of the graph runs
       if (type === 'module' && isRequireAsyncError(error)) {
         const message = createTopLevelAwaitMessage(externalize)
         // the importers of a known external wait for `import()`, so only a new one starts requests again
-        throw this.shared.markAsyncExternal(externalize)
+        throw this.graph.markAsyncExternal(externalize)
           ? new AsyncExternalError(message)
           : new SyncRequestError(message)
       }
@@ -2095,18 +2035,16 @@ export class ModuleLoader {
     type: LoaderExternal['type'],
     importer: ModuleInstance | undefined,
   ): string {
-    return type === 'commonjs' && importer?.record.module.nodeMode
-      ? `${externalize}\0node`
-      : externalize
+    return type === 'commonjs' && importer?.record.nodeMode ? `${externalize}\0node` : externalize
   }
 
   // a package without side effects runs only the files of the names that the code reads:
   // the files of the selected names run with the importer, a read runs the file of another name
   private getProviderNamespace(
-    dependency: LoaderExternal,
+    target: LoaderExternal,
     providers: Record<string, LoaderProvider>,
   ): Record<string, unknown> {
-    let namespace = this.providerNamespaces.get(dependency)
+    let namespace = this.providerNamespaces.get(target)
     if (!namespace) {
       namespace = createModuleNamespace()
       for (const name of Object.keys(providers).sort()) {
@@ -2123,18 +2061,18 @@ export class ModuleLoader {
         })
       }
       Object.preventExtensions(namespace)
-      this.providerNamespaces.set(dependency, namespace)
+      this.providerNamespaces.set(target, namespace)
     }
-    for (const provider of this.getUsedProviders(dependency)) {
+    for (const provider of this.getUsedProviders(target)) {
       this.requireExternal(provider.externalize, 'module', undefined)
     }
     return namespace
   }
 
   // in the order of the names in the import declaration
-  private getUsedProviders(dependency: LoaderExternal): LoaderProvider[] {
-    const names = this.selection.providers.get(dependency)
-    const providers = dependency.providers
+  private getUsedProviders(target: LoaderExternal): LoaderProvider[] {
+    const names = this.selection.providers.get(target)
+    const providers = target.providers
     if (!names || !providers) {
       return []
     }
@@ -2148,21 +2086,21 @@ export class ModuleLoader {
   }
 
   private async importExternal(
-    dependency: LoaderExternal | LoaderError,
+    target: LoaderExternal | LoaderError,
     importer?: ModuleInstance,
   ): Promise<any> {
-    if ('error' in dependency) {
-      throw this.toImportError(dependency, importer)
+    if ('error' in target) {
+      throw this.toImportError(target, importer)
     }
-    const key = this.externalKey(dependency.externalize, dependency.type, importer)
+    const key = this.externalKey(target.externalize, target.type, importer)
     const cached = this.externals.get(key)
     if (cached !== undefined) {
       return cached
     }
-    const vitest = this.options.getVitestExternal?.(dependency.externalize)
+    const vitest = this.options.getVitestExternal?.(target.externalize)
     const loading = this.options.evaluator.runExternalModule(
-      vitest?.externalize ?? dependency.externalize,
-      { commonjs: dependency.type === 'commonjs', nodeMode: !!importer?.record.module.nodeMode },
+      vitest?.externalize ?? target.externalize,
+      { commonjs: target.type === 'commonjs', nodeMode: !!importer?.record.nodeMode },
     )
     this.externalImports.add(loading)
     try {
@@ -2174,17 +2112,15 @@ export class ModuleLoader {
     }
   }
 
-  private toImportError(dependency: LoaderError, importer: ModuleInstance | undefined): unknown {
+  private toImportError(target: LoaderError, importer: ModuleInstance | undefined): unknown {
     if (!importer) {
-      return dependency.error
+      return target.error
     }
-    const module = importer.record.module
-    for (const [specifier, value] of module.imports) {
-      if (value === dependency) {
-        return toModuleNotFoundError(dependency.error, specifier, module.file || module.id)
-      }
-    }
-    return dependency.error
+    const record = importer.record
+    const index = record.targets.indexOf(target)
+    return index === -1
+      ? target.error
+      : toModuleNotFoundError(target.error, record.imports[index][0], record.path)
   }
 }
 
@@ -2196,7 +2132,7 @@ function createTopLevelAwaitMessage(id: string): string {
 }
 
 function findImport(record: ModuleRecord, specifier: string): number | undefined {
-  const index = record.module.imports.findIndex(([value]) => value === specifier)
+  const index = record.imports.findIndex(([value]) => value === specifier)
   return index === -1 ? undefined : index
 }
 

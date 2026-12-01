@@ -23,7 +23,7 @@ const debugMemory = createDebugger('vitest:cache:memory')
 
 const METADATA_FILE = '_metadata.json'
 // changes when the stored analysis of the module loader changes
-const MODULE_ANALYSIS_VERSION = 24
+const MODULE_ANALYSIS_VERSION = 25
 
 interface CacheManifest extends ManifestContent {
   name: string

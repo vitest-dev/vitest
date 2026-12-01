@@ -1,5 +1,3 @@
-import type { ModuleType } from './general'
-
 export interface LoaderExternal {
   externalize: string
   type: 'builtin' | 'module' | 'commonjs' | 'network'
@@ -24,9 +22,9 @@ export interface LoaderReplaced {
 }
 
 /**
- * The id of an inlined module, or how to load a module that is not inlined.
+ * The number of an inlined module in the session, or how to load a module that is not inlined.
  */
-export type LoaderTarget = string | LoaderExternal | LoaderError | LoaderReplaced
+export type LoaderTarget = number | LoaderExternal | LoaderError | LoaderReplaced
 
 export interface FetchModuleGraphOptions {
   // the module loader that asks, the server keeps the modules that it has
@@ -44,10 +42,11 @@ export type ModuleGraphRequest = Omit<FetchModuleGraphOptions, 'testFile'>
 export interface LoaderExports {
   // names of local and re-exported bindings in sorted order, `export *` names are not included
   names: string[]
-  // specifiers of `export *` sources
-  star: string[]
-  // the import of each re-exported name and the name in it, `null` for the namespace of the import
-  from?: Record<string, [specifier: string, name: string | null]>
+  // the index of the import of each `export *`
+  star: number[]
+  // the index of the import of each re-exported name and the name in it,
+  // `null` for the namespace of the import
+  from?: Record<string, [importIndex: number, name: string | null]>
   // `export default function () {}`, like in ES modules the name of the function is "default"
   anonymousDefault?: true
 }
@@ -63,37 +62,46 @@ export interface LoaderUses {
   exports?: Record<string, string[]>
 }
 
+// `names` are the names that the import must export
+export type LoaderImport = [specifier: string, target: LoaderTarget, names?: string[]]
+
+/**
+ * A module of the response. A key that has no value or the value `false` is not sent.
+ */
 export interface LoaderModule {
+  // the number of the module in the session
+  n: number
   id: string
   url: string
-  file: string | null
-  // the code, or the file that has the code with the source map
+  // not sent if it is equal to `id`
+  file?: string | null
+  // the code, or the file that has the code with the source map:
+  // a name in `LoaderGraph.tmpDir` or an absolute path
   code?: string
   sourceMap?: string
   tmp?: string
-  moduleType?: ModuleType
-  topLevelAwait: boolean
-  // static imports in source order, `__module_runner_import__(index)` imports one,
-  // with the names that the import must export
-  imports: [specifier: string, dependency: LoaderTarget, requiredNames?: string[]][]
-  // the module has only import and export-from declarations, it is not compiled
-  reexportOnly?: boolean
-  // like rolldown, a CommonJS import gets `module.exports` as the default export in an ES module package
-  nodeMode?: boolean
-  // the offset of the spaces after the export definitions, the module loader can put `yield;` there
-  exportsEnd?: number
+  // static imports in source order, `__module_runner_import__(index)` imports one
+  imports: LoaderImport[]
   // null if the export names cannot be known without evaluating the module
   exports: LoaderExports | null
   // the module has side effects or reads global variables
-  eager: boolean
+  sideEffects?: true
+  topLevelAwait?: true
+  commonjs?: true
+  // like rolldown, a CommonJS import gets `module.exports` as the default export in an ES module package
+  nodeMode?: true
+  // the module has only import and export-from declarations, it is not compiled
+  reexportOnly?: true
+  // `vi.mock` or `vi.hoisted` run before the imports, so the module requests its imports itself
+  hoistedMocks?: true
+  // the offset of the spaces after the export definitions, the module loader can put `yield;` there
+  exportsEnd?: number
   // the paths of the static `vi.mock` and `vi.unmock` calls, resolved like the imports of the module
   mocks?: Record<string, LoaderMockPath | null>
   // the modules of the `vi.requireActual` and `vi.requireMock` calls with a static path,
   // they are in the graph, but they run only when the call needs them
   requireActual?: Record<string, LoaderTarget>
   requireMock?: Record<string, LoaderTarget>
-  // `vi.mock` or `vi.hoisted` run before the imports, so the module requests its imports itself
-  hoisted?: boolean
   // only the imports of modules that the server sent and of packages with `providers`,
   // a module without them has no table
   uses?: LoaderUses
@@ -110,4 +118,6 @@ export interface LoaderGraph {
   modules: LoaderModule[]
   // the module loader sends this number back after it adds the modules
   response: number
+  // the directory of the `tmp` files that are not absolute paths
+  tmpDir?: string
 }

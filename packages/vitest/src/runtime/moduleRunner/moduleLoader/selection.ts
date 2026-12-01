@@ -1,6 +1,8 @@
-import type { LoaderTarget, LoaderExternal } from '../../../types/moduleLoader'
+import type { LoaderExternal } from '../../../types/moduleLoader'
 import type { ModuleGraph } from './graph'
-import type { ModuleRecord } from './types'
+import type { ImportTarget } from './record'
+import { exportsName, getNames, hasKnownNames } from './exports'
+import { isExternal, ModuleRecord } from './record'
 
 const RUN = 0
 const EXPORT = 1
@@ -25,7 +27,7 @@ export class ModuleSelection {
   private namespaces = new Set<ModuleRecord>()
   private steps: Step[] = []
 
-  constructor(private shared: ModuleGraph) {}
+  constructor(private graph: ModuleGraph) {}
 
   // the modules that are not lazy run with the graph
   enter(records: ModuleRecord[]): void {
@@ -63,18 +65,26 @@ export class ModuleSelection {
     this.selected.add(record)
     this.version++
     this.walkImporters(record)
-    this.useImports(record, record.module.uses?.always)
+    this.useImports(record, record.uses?.always)
   }
 
   private walkImporters(record: ModuleRecord): void {
     const stack = [record]
     while (stack.length) {
-      const importers = this.shared.importersOf.get(stack.pop()!.module.id)
-      for (const importer of importers ?? []) {
-        if (!this.walked.has(importer)) {
-          this.walked.add(importer)
-          stack.push(importer)
-        }
+      const current = stack.pop()!
+      this.walk(current.importers, stack)
+      this.walk(this.graph.getReplacedImporters(current), stack)
+    }
+  }
+
+  private walk(importers: ModuleRecord[] | undefined, stack: ModuleRecord[]): void {
+    if (!importers) {
+      return
+    }
+    for (const importer of importers) {
+      if (!this.walked.has(importer)) {
+        this.walked.add(importer)
+        stack.push(importer)
       }
     }
   }
@@ -86,37 +96,38 @@ export class ModuleSelection {
     }
     for (const use of uses) {
       const index = Number.parseInt(use)
-      const dependency = record.module.imports[index]?.[1]
       const end = String(index).length
-      const namespace = use[end] === '*'
-      const name = namespace ? '' : use.slice(end + 1)
-      const source =
-        typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
-      if (source) {
-        this.steps.push([source, namespace ? NAMESPACE : EXPORT, name])
-      } else {
-        this.useProvider(record, dependency, namespace ? null : name)
-      }
+      this.useImport(record, index, use[end] === '*' ? null : use.slice(end + 1))
+    }
+  }
+
+  // `null` uses the namespace of the import
+  private useImport(record: ModuleRecord, index: number, name: string | null): void {
+    const target = record.targets[index]
+    if (target instanceof ModuleRecord) {
+      this.steps.push([target, name === null ? NAMESPACE : EXPORT, name ?? ''])
+    } else {
+      this.useProvider(record, target, name)
     }
   }
 
   // `null` uses every name of the import
   private useProvider(
     record: ModuleRecord,
-    dependency: LoaderTarget | undefined,
+    target: ImportTarget | undefined,
     name: string | null,
   ): void {
-    if (typeof dependency !== 'object' || !('externalize' in dependency) || !dependency.providers) {
+    if (!isExternal(target) || !target.providers) {
       return
     }
-    let used = this.providers.get(dependency)
+    let used = this.providers.get(target)
     if (!used) {
       used = new Set()
-      this.providers.set(dependency, used)
+      this.providers.set(target, used)
     }
     const size = used.size
-    for (const provided of name === null ? Object.keys(dependency.providers) : [name]) {
-      if (Object.hasOwn(dependency.providers, provided)) {
+    for (const provided of name === null ? Object.keys(target.providers) : [name]) {
+      if (Object.hasOwn(target.providers, provided)) {
         used.add(provided)
       }
     }
@@ -130,7 +141,7 @@ export class ModuleSelection {
 
   // like the link of ES modules, a re-export uses the binding of the module that declares it
   private useExport(record: ModuleRecord, name: string): void {
-    const exports = record.module.exports
+    const exports = record.exports
     if (!exports) {
       this.steps.push([record, RUN, ''])
       return
@@ -149,16 +160,11 @@ export class ModuleSelection {
     const origin =
       exports.from && Object.hasOwn(exports.from, name) ? exports.from[name] : undefined
     if (origin) {
-      const source = this.getSource(record, origin[0])
-      if (source) {
-        this.steps.push([source, origin[1] === null ? NAMESPACE : EXPORT, origin[1] ?? ''])
-      } else {
-        this.useProvider(record, record.dependencies.get(origin[0]), origin[1])
-      }
+      this.useImport(record, origin[0], origin[1])
       return
     }
     if (exports.names.includes(name)) {
-      const uses = record.module.uses?.exports
+      const uses = record.uses?.exports
       if (uses && Object.hasOwn(uses, name)) {
         this.useImports(record, uses[name])
       }
@@ -167,14 +173,14 @@ export class ModuleSelection {
     if (name === 'default') {
       return
     }
-    for (const specifier of exports.star) {
-      const source = this.getSource(record, specifier)
-      if (!source) {
+    for (const index of exports.star) {
+      const source = record.targets[index]
+      if (!(source instanceof ModuleRecord)) {
         continue
       }
-      if (!this.shared.hasKnownNames(source)) {
+      if (!hasKnownNames(source)) {
         this.steps.push([source, RUN, ''])
-      } else if (this.shared.getNames(source).includes(name)) {
+      } else if (exportsName(source, name)) {
         this.steps.push([source, EXPORT, name])
       }
     }
@@ -186,16 +192,11 @@ export class ModuleSelection {
     }
     this.namespaces.add(record)
     this.steps.push([record, RUN, ''])
-    if (!this.shared.hasKnownNames(record)) {
+    if (!hasKnownNames(record)) {
       return
     }
-    for (const name of this.shared.getNames(record)) {
+    for (const name of getNames(record)) {
       this.steps.push([record, EXPORT, name])
     }
-  }
-
-  private getSource(record: ModuleRecord, specifier: string): ModuleRecord | undefined {
-    const dependency = record.dependencies.get(specifier)
-    return typeof dependency === 'string' ? this.shared.records.get(dependency) : undefined
   }
 }

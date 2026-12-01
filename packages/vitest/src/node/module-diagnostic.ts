@@ -338,7 +338,7 @@ async function parseTransformResult(
   let match: RegExpMatchArray | null
   // oxlint-disable-next-line no-cond-assign
   while ((match = regexp.exec(code))) {
-    const raw = match[2] === undefined ? match[1] : analysis?.imports[Number(match[2])]
+    const raw = match[2] === undefined ? match[1] : analysis?.imports[Number(match[2])]?.specifier
     if (raw === undefined) {
       continue
     }

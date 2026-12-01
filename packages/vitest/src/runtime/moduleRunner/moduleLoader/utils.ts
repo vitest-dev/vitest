@@ -1,11 +1,6 @@
 import type { VitestFetchResult } from '../../../types/general'
-import type {
-  LoaderTarget,
-  LoaderExternal,
-  LoaderReplaced,
-  LoaderModule,
-  LoaderProvider,
-} from '../../../types/moduleLoader'
+import type { LoaderExternal, LoaderProvider } from '../../../types/moduleLoader'
+import type { ModuleRecord, ModuleSource } from './record'
 import type { ModuleInstance } from './types'
 import { extname } from 'pathe'
 
@@ -46,15 +41,12 @@ export function isAsyncExternal(
 }
 
 export function hasAsyncExternal(
-  dependency: LoaderTarget,
+  external: LoaderExternal,
   canRequire: (id: string) => boolean,
 ): boolean {
-  if (typeof dependency !== 'object' || !('externalize' in dependency)) {
-    return false
-  }
-  return dependency.providers
-    ? Object.values(dependency.providers).some((provider) => isAsyncExternal(provider, canRequire))
-    : isAsyncExternal(dependency, canRequire)
+  return external.providers
+    ? Object.values(external.providers).some((provider) => isAsyncExternal(provider, canRequire))
+    : isAsyncExternal(external, canRequire)
 }
 
 export function isAncestor(
@@ -69,26 +61,22 @@ export function isAncestor(
   return false
 }
 
-export function isReplaced(dependency: LoaderTarget | undefined): dependency is LoaderReplaced {
-  return typeof dependency === 'object' && 'mocked' in dependency
-}
-
 export function removeExtension(path: string): string {
   const extension = extname(path)
   return extension ? path.slice(0, -extension.length) : path
 }
 
 export function toFetchResult(
-  module: LoaderModule,
-  source: { code: string; sourceMap: string | undefined },
+  record: ModuleRecord,
+  source: ModuleSource,
 ): Extract<VitestFetchResult, { code: string }> {
   return {
     code: source.code,
-    file: module.file,
-    id: module.id,
-    url: module.url,
+    file: record.file,
+    id: record.id,
+    url: record.url,
     invalidate: false,
     sourceMap: source.sourceMap,
-    moduleType: module.moduleType,
+    moduleType: record.commonjs ? 'cjs' : undefined,
   }
 }
