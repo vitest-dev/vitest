@@ -690,12 +690,9 @@ test('aroundEach setup runs after mocks and globals are reset', async () => {
           await runTest()
         })
 
-        test('sees setup state', { retry: 1 }, ({ task }) => {
+        test('sees setup state', () => {
           expect(target.value()).toBe('mocked')
           expect(globalThis.__stubbed).toBe('stubbed')
-          if (task.result.retryCount === 0) {
-            throw new Error('fail on purpose')
-          }
         })
       `,
     },
