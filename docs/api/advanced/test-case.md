@@ -390,4 +390,39 @@ function logs(): ReadonlyArray<UserConsoleLog>
 
 Console logs recorded during the test execution.
 
-Each log printed during an attempt has the `retryIndex` and `repeatIndex` of that attempt, so it can be matched with an entry of [`attempts()`](#attempts).
+```ts
+interface UserConsoleLog {
+  /**
+   * The printed text.
+   */
+  content: string
+  /**
+   * The stack trace of the console call, when `printConsoleTrace` is enabled.
+   */
+  origin?: string
+  /**
+   * Whether the log was printed in browser mode.
+   */
+  browser?: boolean
+  type: 'stdout' | 'stderr'
+  /**
+   * The id of the task that printed the log.
+   */
+  taskId?: string
+  /**
+   * Time in milliseconds when the log was printed.
+   */
+  time: number
+  size: number
+  /**
+   * The zero-based retry index of the attempt that printed the log.
+   */
+  retryIndex?: number
+  /**
+   * The zero-based repeat index of the attempt that printed the log.
+   */
+  repeatIndex?: number
+}
+```
+
+`retryIndex` and `repeatIndex` match an entry of [`attempts()`](#attempts). Logs printed outside a test attempt have neither.
