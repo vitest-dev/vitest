@@ -1,7 +1,7 @@
-import type { ImportSpecifier } from 'es-module-lexer'
+import type { Import } from 'es-module-lexer'
 import type { SourceMap } from 'magic-string'
 import type { Environment, Plugin } from 'vite'
-import { initSync, parse } from 'es-module-lexer'
+import { parse } from 'es-module-lexer'
 import MagicString from 'magic-string'
 
 const regexDynamicImport = /import\s*\(/
@@ -48,8 +48,7 @@ export function injectDynamicImport(
     return
   }
 
-  initSync()
-  let imports: readonly ImportSpecifier[]
+  let imports: readonly Import[]
   try {
     imports = parse(code, id)[0]
   } catch (err) {
@@ -62,28 +61,28 @@ export function injectDynamicImport(
   const s = new MagicString(code)
   // the last import goes first, so the options of a computed import
   // are copied after the imports in them are wrapped
-  for (const { d, ss, se, s: start, e: end, n } of imports.toReversed()) {
-    // -1 is a static import, -2 is `import.meta`
-    if (d < 0) {
+  for (const entry of imports.toReversed()) {
+    if (entry.type !== 'dynamic') {
       continue
     }
+    const { importStart, importEnd, start, end } = entry
     // a string or a template literal without expressions
-    if (n !== undefined) {
-      s.appendLeft(ss, `${wrapper}(async () => `)
+    if (entry.specifier !== undefined && !entry.glob) {
+      s.appendLeft(importStart, `${wrapper}(async () => `)
       // the `)` stays with this import if the options of an outer import follow it
-      s.appendLeft(se, ')')
+      s.appendLeft(importEnd, ')')
       continue
     }
     // the mocker resolves a computed specifier before the import,
     // because Vite cannot rewrite it to the URL that a mock is registered with
-    const head = code.slice(ss, start)
-    const importOptions = s.slice(end, se - 1)
+    const head = code.slice(importStart, start)
+    const importOptions = s.slice(end, importEnd - 1)
     s.update(
-      ss,
+      importStart,
       start,
       `${wrapper}(async (__vi_specifier__) => ${head}__vi_specifier__${importOptions}), `,
     )
-    s.overwrite(end, se, `, ${JSON.stringify(id)})`)
+    s.overwrite(end, importEnd, `, ${JSON.stringify(id)})`)
   }
 
   if (!s.hasChanged()) {
