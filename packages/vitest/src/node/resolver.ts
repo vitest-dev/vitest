@@ -160,7 +160,7 @@ async function isValidNodeImport(id: string) {
   }
 
   try {
-    await esModuleLexer.init
+    await esModuleLexer.init()
     const code = await fsp.readFile(id, 'utf8')
     const [, , , hasModuleSyntax] = esModuleLexer.parse(code)
     return !hasModuleSyntax
@@ -219,7 +219,7 @@ export async function detectModuleType(
   const source = loadSource ? await loadSource() : null
   if (source != null) {
     try {
-      await esModuleLexer.init
+      await esModuleLexer.init()
       const [, , , hasModuleSyntax] = esModuleLexer.parse(source)
       if (!hasModuleSyntax) {
         return 'cjs'

@@ -174,7 +174,7 @@
     "@types/chai": "catalog:",
     "@vitest/mocker": "workspace:*",
     "chai": "catalog:",
-    "es-module-lexer": "^2.3.2",
+    "es-module-lexer": "^3.0.5",
     "expect-type": "^1.4.0",
     "magic-string": "catalog:",
     "obug": "catalog:",
