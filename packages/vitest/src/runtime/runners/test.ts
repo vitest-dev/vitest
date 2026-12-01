@@ -60,7 +60,6 @@ export class TestRunner implements VitestTestRunner {
     const environment = this.workerState.environment
     this.viteEnvironment = environment.viteEnvironment || environment.name
     this.viteModuleRunner = config.experimental.viteModuleRunner
-    // the console of vm pools runs in another copy of the runner modules
     this.workerState.getCurrentAttempt = getCurrentAttempt
     // vm pools downgrade worker-scoped fixtures to file scope, so the hook has
     // nothing to tear down there; registering it anyway would keep the
