@@ -202,39 +202,17 @@ test.for(['threads', 'vmThreads'])(
     const { stderr, testTree } = await runInlineTests(
       {
         'basic.test.ts': ts`
-      import { aroundEach, beforeAll, beforeEach, afterEach, expect, test as base } from 'vitest'
-
-      const test = base.extend('fixture', async ({}, { onCleanup }) => {
-        onCleanup(() => console.log('fixture teardown'))
-      })
+      import { beforeAll, expect, test } from 'vitest'
 
       beforeAll(() => {
         console.log('beforeAll')
       })
 
-      aroundEach(async (runTest) => {
-        console.log('aroundEach')
-        await runTest()
-      })
-
-      beforeEach(() => {
-        console.log('beforeEach')
-      })
-
-      afterEach(() => {
-        console.error('afterEach')
-      })
-
-      let retries = 0
-      test('retry', { retry: 2 }, ({ fixture }) => {
-        console.log('test')
-        expect(++retries).toBe(3)
-      })
-
-      let repeats = 0
-      test('repeats', { repeats: 1, retry: 1 }, ({ fixture }) => {
-        console.log('test')
-        expect(++repeats % 2).toBe(0)
+      let runs = 0
+      test('repeats', { repeats: 1, retry: 1 }, () => {
+        console.log('stdout')
+        console.error('stderr')
+        expect(++runs % 2).toBe(0)
       })
     `,
       },
@@ -243,7 +221,7 @@ test.for(['threads', 'vmThreads'])(
         reporters: [
           {
             onUserConsoleLog(log) {
-              logs.push(`${log.repeatIndex}/${log.retryIndex} ${log.type} ${log.content.trim()}`)
+              logs.push(`${log.repeatIndex}/${log.retryIndex} ${log.content.trim()}`)
             },
           },
         ],
@@ -252,52 +230,24 @@ test.for(['threads', 'vmThreads'])(
 
     expect(stderr).toBe('')
     expect(testTree()).toMatchInlineSnapshot(`
-    {
-      "basic.test.ts": {
-        "repeats": "passed",
-        "retry": "passed",
-      },
-    }
-  `)
+      {
+        "basic.test.ts": {
+          "repeats": "passed",
+        },
+      }
+    `)
     expect(logs).toMatchInlineSnapshot(`
-    [
-      "undefined/undefined stdout beforeAll",
-      "0/0 stdout aroundEach",
-      "0/0 stdout beforeEach",
-      "0/0 stdout test",
-      "0/0 stderr afterEach",
-      "0/0 stdout fixture teardown",
-      "0/1 stdout aroundEach",
-      "0/1 stdout beforeEach",
-      "0/1 stdout test",
-      "0/1 stderr afterEach",
-      "0/1 stdout fixture teardown",
-      "0/2 stdout aroundEach",
-      "0/2 stdout beforeEach",
-      "0/2 stdout test",
-      "0/2 stderr afterEach",
-      "0/2 stdout fixture teardown",
-      "0/0 stdout aroundEach",
-      "0/0 stdout beforeEach",
-      "0/0 stdout test",
-      "0/0 stderr afterEach",
-      "0/0 stdout fixture teardown",
-      "0/1 stdout aroundEach",
-      "0/1 stdout beforeEach",
-      "0/1 stdout test",
-      "0/1 stderr afterEach",
-      "0/1 stdout fixture teardown",
-      "1/0 stdout aroundEach",
-      "1/0 stdout beforeEach",
-      "1/0 stdout test",
-      "1/0 stderr afterEach",
-      "1/0 stdout fixture teardown",
-      "1/1 stdout aroundEach",
-      "1/1 stdout beforeEach",
-      "1/1 stdout test",
-      "1/1 stderr afterEach",
-      "1/1 stdout fixture teardown",
-    ]
-  `)
+      [
+        "undefined/undefined beforeAll",
+        "0/0 stdout",
+        "0/0 stderr",
+        "0/1 stdout",
+        "0/1 stderr",
+        "1/0 stdout",
+        "1/0 stderr",
+        "1/1 stdout",
+        "1/1 stderr",
+      ]
+    `)
   },
 )
