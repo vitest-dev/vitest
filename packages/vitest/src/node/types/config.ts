@@ -1056,34 +1056,9 @@ export interface InlineConfig {
      * and only CommonJS modules get `require`, `module`, `exports`, `__filename` and `__dirname`.
      * The imports of CommonJS packages follow the interop of rolldown, see `deps.interopDefault`.
      *
-     * The option has no effect in the `vmThreads` and `vmForks` pools.
      * @default false
      */
-    lazyImports?:
-      | boolean
-      | {
-          /**
-           * Which modules have side effects if no plugin and no `package.json` tells it.
-           * An array lists the only modules with side effects, as globs relative to the `root`.
-           * With `true`, Vitest checks the top-level statements of the module.
-           */
-          moduleSideEffects?:
-            | boolean
-            | string[]
-            | ((id: string) => boolean | 'no-treeshake' | undefined | null)
-          /**
-           * A read of a property at the top level of a module is a side effect,
-           * because it can call a getter or throw. Like `treeshake.propertyReadSideEffects` of Rolldown.
-           * @default 'always'
-           */
-          propertyReadSideEffects?: false | 'always'
-          /**
-           * A read of a global variable that Vitest does not know is a side effect,
-           * because it throws if the variable does not exist. Like `treeshake.unknownGlobalSideEffects` of Rolldown.
-           * @default true
-           */
-          unknownGlobalSideEffects?: boolean
-        }
+    lazyImports?: boolean | LazyImportsOptions
     /**
      * If module runner is disabled, Vitest uses a module loader to transform files to support
      * `import.meta.vitest` and `vi.mock`.
@@ -1447,7 +1422,11 @@ export interface ResolvedConfig extends Omit<
   tagsFilter?: string[]
   mergeReportsLabel?: string
 
-  experimental: Omit<Required<UserConfig>['experimental'], 'importDurations' | 'diagnostics'> & {
+  experimental: Omit<
+    Required<UserConfig>['experimental'],
+    'importDurations' | 'diagnostics' | 'lazyImports'
+  > & {
+    lazyImports: ResolvedLazyImportsOptions | false
     importDurations: {
       print: boolean | 'on-warn'
       limit: number
@@ -1704,3 +1683,32 @@ export type TestProjectConfiguration =
   | TestProjectInlineConfiguration
   | Promise<UserWorkspaceConfig>
   | UserProjectConfigFn
+
+export interface LazyImportsOptions {
+  /**
+   * Which modules have side effects if no plugin and no `package.json` tells it.
+   * An array lists the only modules with side effects, as globs relative to the `root`.
+   * With `true`, Vitest checks the top-level statements of the module.
+   */
+  moduleSideEffects?:
+    | boolean
+    | string[]
+    | ((id: string) => boolean | 'no-treeshake' | undefined | null)
+  /**
+   * A read of a property at the top level of a module is a side effect,
+   * because it can call a getter or throw. Like `treeshake.propertyReadSideEffects` of Rolldown.
+   * @default 'always'
+   */
+  propertyReadSideEffects?: false | 'always'
+  /**
+   * A read of a global variable that Vitest does not know is a side effect,
+   * because it throws if the variable does not exist. Like `treeshake.unknownGlobalSideEffects` of Rolldown.
+   * @default true
+   */
+  unknownGlobalSideEffects?: boolean
+}
+
+export interface ResolvedLazyImportsOptions extends LazyImportsOptions {
+  propertyReadSideEffects: false | 'always'
+  unknownGlobalSideEffects: boolean
+}

@@ -2,13 +2,14 @@ import type { StaticMockCall } from '@vitest/mocker/node'
 import type { DevEnvironment, FetchResult, TransformResult } from 'vite'
 import type { FetchCachedFileSystemResult } from '../../types/general'
 import type {
-  LoaderTarget,
+  FetchModuleGraphOptions,
   LoaderExternal,
+  LoaderGraph,
   LoaderMockPath,
   LoaderModule,
-  LoaderGraph,
-  LoaderUses,
   LoaderProvider,
+  LoaderTarget,
+  LoaderUses,
 } from '../../types/moduleLoader'
 import type { ReplacedModules } from '../environments/staticMocks'
 import type { ModuleSideEffectsResolver } from './sideEffects'
@@ -34,218 +35,233 @@ type FetchedModule = Extract<FetchResult, { code: string }> | FetchCachedFileSys
 const VITEST_SPECIFIER_RE = /^@?vitest(?:\/|$)/
 const normalizedDistDir = normalize(distDir)
 
+export interface ModuleGraphSessionOptions {
+  fetch: Fetch
+  hasSideEffects: ModuleSideEffectsResolver
+  // the modules that the static mocks of the setup files and of the test file replace
+  getReplacedModules?: (testFile: string) => Promise<ReplacedModules | undefined>
+}
+
 /**
- * The modules that a module loader has, they are not sent or fetched again.
+ * The module graph of one module loader. The server sends each module once
+ * and does not fetch the modules that the module loader has.
  */
-export interface LinkSession {
-  known: Set<string>
-  // the id of each import url that resolves to a known module
-  urls: Map<string, string>
+export class ModuleGraphSession {
+  private known = {
+    ids: new Set<string>(),
+    // the id of each import url that resolves to a known module
+    urls: new Map<string, string>(),
+  }
+
   // the modules of each response, until the module loader adds them to its graph
-  responses: Map<number, { ids: string[]; urls: [url: string, id: string][] }>
-  lastResponse: number
-}
+  private responses = new Map<number, { ids: string[]; urls: [url: string, id: string][] }>()
+  private lastResponse = 0
 
-export function createLinkSession(): LinkSession {
-  return { known: new Set(), urls: new Map(), responses: new Map(), lastResponse: 0 }
-}
+  constructor(
+    private environment: DevEnvironment,
+    private options: ModuleGraphSessionOptions,
+  ) {}
 
-export function acknowledgeResponses(session: LinkSession, acks: number[]): void {
-  for (const ack of acks) {
-    const response = session.responses.get(ack)
-    if (!response) {
-      continue
-    }
-    session.responses.delete(ack)
-    for (const id of response.ids) {
-      session.known.add(id)
-    }
-    for (const [url, id] of response.urls) {
-      if (session.known.has(id)) {
-        session.urls.set(url, id)
+  private acknowledge(acks: number[]): void {
+    for (const ack of acks) {
+      const response = this.responses.get(ack)
+      if (!response) {
+        continue
+      }
+      this.responses.delete(ack)
+      for (const id of response.ids) {
+        this.known.ids.add(id)
+      }
+      for (const [url, id] of response.urls) {
+        if (this.known.ids.has(id)) {
+          this.known.urls.set(url, id)
+        }
       }
     }
   }
-}
 
-export async function fetchLinkedModuleGraph(
-  environment: DevEnvironment,
-  url: string,
-  importer: string | undefined,
-  session: LinkSession,
-  fetch: Fetch,
-  resolveSideEffects: ModuleSideEffectsResolver,
-  getReplaced: (() => Promise<ReplacedModules | undefined>) | undefined,
-  original = false,
-): Promise<LoaderGraph> {
-  // the static mocks of the test file are known after the server transforms it
-  let replaced: ReplacedModules | undefined
-  let loadingReplaced: Promise<void> | undefined
-  const loadReplaced = () =>
-    (loadingReplaced ??= getReplaced
-      ? getReplaced().then((result) => {
-          replaced = result
-        })
-      : Promise.resolve())
-  const modules: LoaderModule[] = []
-  const added = new Set<string>()
-  const urls: [string, string][] = []
-  const pending: Promise<void>[] = []
-  // a url resolves to the same module for every importer
-  const fetched = new Map<string, ReturnType<Fetch>>()
-
-  function fetchUrl(specifier: string, importer: string | undefined): ReturnType<Fetch> {
-    if (specifier[0] !== '/') {
-      return fetch(specifier, importer)
-    }
-    let result = fetched.get(specifier)
-    if (!result) {
-      result = fetch(specifier, importer)
-      fetched.set(specifier, result)
-    }
-    return result
-  }
-
-  async function resolve(
-    specifier: string,
+  /**
+   * Returns the static import graph of the module with the code of every
+   * module in it, except the modules that the module loader has.
+   */
+  async fetch(
+    url: string,
     importer: string | undefined,
-    names?: string[] | null,
-    loadsOriginal = false,
-  ): Promise<LoaderTarget> {
-    const external = getWorkerExternal(specifier)
-    if (external) {
-      return external
-    }
-    const replacing = loadsOriginal ? undefined : replaced
-    const mockedId = replacing?.urls.get(specifier)
-    if (mockedId) {
-      return { mocked: mockedId, url: specifier }
-    }
-    const knownId = specifier[0] === '/' ? session.urls.get(specifier) : undefined
-    if (knownId !== undefined && !replacing?.ids.has(knownId)) {
-      return knownId
-    }
-    const result = await fetchUrl(specifier, importer)
-    if ('externalize' in result) {
-      // the server reports every external as an ES module, the module loader needs the type of Node
-      const type =
-        result.type === 'module' ? await getExternalModuleType(result.externalize) : result.type
-      const external: LoaderExternal = { externalize: result.externalize, type }
-      const providers =
-        names?.length && type === 'module'
-          ? await findExternalProviders(environment, result.externalize, names)
-          : undefined
-      if (providers) {
-        const loaderProviders: Record<string, LoaderProvider> = {}
-        for (const [name, provider] of Object.entries(providers)) {
-          loaderProviders[name] = { externalize: provider.file, name: provider.name }
-        }
-        external.providers = loaderProviders
+    { acks, testFile, original = false }: Omit<FetchModuleGraphOptions, 'session'>,
+  ): Promise<LoaderGraph> {
+    this.acknowledge(acks)
+    const { environment, known } = this
+    const { fetch, hasSideEffects, getReplacedModules } = this.options
+    // the static mocks of the test file are known after the server transforms it
+    let replaced: ReplacedModules | undefined
+    let loadingReplaced: Promise<void> | undefined
+    const loadReplaced = () =>
+      (loadingReplaced ??=
+        testFile && getReplacedModules
+          ? getReplacedModules(testFile).then((result) => {
+              replaced = result
+            })
+          : Promise.resolve())
+    const modules: LoaderModule[] = []
+    const added = new Set<string>()
+    const urls: [string, string][] = []
+    const pending: Promise<void>[] = []
+    // a url resolves to the same module for every importer
+    const fetched = new Map<string, ReturnType<Fetch>>()
+
+    function fetchUrl(specifier: string, importer: string | undefined): ReturnType<Fetch> {
+      if (specifier[0] !== '/') {
+        return fetch(specifier, importer)
       }
-      return external
+      let result = fetched.get(specifier)
+      if (!result) {
+        result = fetch(specifier, importer)
+        fetched.set(specifier, result)
+      }
+      return result
     }
-    if (!('id' in result)) {
-      throw new Error(`[vitest] "${specifier}" was not fetched from the server.`)
-    }
-    if (replacing?.ids.has(result.id)) {
-      return { mocked: result.id, url: result.url }
-    }
-    if (specifier[0] === '/') {
-      urls.push([specifier, result.id])
-    }
-    if (!session.known.has(result.id) && !added.has(result.id)) {
-      added.add(result.id)
-      pending.push(add(result))
-    }
-    return result.id
-  }
 
-  async function add(result: FetchedModule): Promise<void> {
-    await loadReplaced()
-    const transformResult = environment.moduleGraph.getModuleById(result.id)?.transformResult
-    const { code, sourceMap } = readSource(transformResult, result)
-    const analysis = transformResult?.__vitestModuleAnalysis
-    if (!analysis) {
-      throw new Error(`[vitest] "${result.id}" was not transformed for the module loader.`)
-    }
-    const importer = result.file || result.id
-    const imports = await Promise.all(
-      analysis.imports.map(async (specifier): Promise<LoaderModule['imports'][number]> => {
-        const names = analysis.importedNames?.[specifier]
-        let dependency: LoaderTarget
-        try {
-          dependency = await resolve(specifier, importer, Array.isArray(names) ? names : null)
-        } catch (error) {
-          dependency = { error }
+    async function resolve(
+      specifier: string,
+      importer: string | undefined,
+      names?: string[] | null,
+      loadsOriginal = false,
+    ): Promise<LoaderTarget> {
+      const external = getWorkerExternal(specifier)
+      if (external) {
+        return external
+      }
+      const replacing = loadsOriginal ? undefined : replaced
+      const mockedId = replacing?.urls.get(specifier)
+      if (mockedId) {
+        return { mocked: mockedId, url: specifier }
+      }
+      const knownId = specifier[0] === '/' ? known.urls.get(specifier) : undefined
+      if (knownId !== undefined && !replacing?.ids.has(knownId)) {
+        return knownId
+      }
+      const result = await fetchUrl(specifier, importer)
+      if ('externalize' in result) {
+        // the server reports every external as an ES module, the module loader needs the type of Node
+        const type =
+          result.type === 'module' ? await getExternalModuleType(result.externalize) : result.type
+        const external: LoaderExternal = { externalize: result.externalize, type }
+        const providers =
+          names?.length && type === 'module'
+            ? await findExternalProviders(environment, result.externalize, names)
+            : undefined
+        if (providers) {
+          const loaderProviders: Record<string, LoaderProvider> = {}
+          for (const [name, provider] of Object.entries(providers)) {
+            loaderProviders[name] = { externalize: provider.file, name: provider.name }
+          }
+          external.providers = loaderProviders
         }
-        const requiredNames = analysis.requiredNames?.[specifier]
-        return requiredNames ? [specifier, dependency, requiredNames] : [specifier, dependency]
-      }),
-    )
-    const calls = getStaticMocks(environment, result.id, transformResult)
-    const [mocks, requireActual, requireMock] = await Promise.all([
-      resolveMockPaths(environment, getSpecifiers(calls, 'mock', 'unmock'), importer),
-      resolveRequired(getSpecifiers(calls, 'requireActual'), importer, true),
-      resolveRequired(getSpecifiers(calls, 'requireMock'), importer, false),
-    ])
-    // like `fetchWarmModules`, the worker reads the code from disk if it is there
-    const tmp = transformResult?.__vitestTmp
-    const source = typeof tmp === 'string' ? { tmp } : { code, sourceMap }
-    modules.push({
-      id: result.id,
-      url: result.url,
-      file: result.file,
-      ...source,
-      // the transformed code tells it, the source of a plugin (like JSON) can look like CommonJS
-      // an ES module has no type, so the message has no string for each module
-      moduleType: analysis.commonjs ? 'cjs' : undefined,
-      topLevelAwait: analysis.topLevelAwait,
-      imports,
-      reexportOnly: analysis.reexportOnly,
-      nodeMode: isNodeMode(result.file) || undefined,
-      exportsEnd: analysis.exportsEnd,
-      exports: analysis.exports,
-      eager: resolveSideEffects(environment, result.id, result.file, analysis.sideEffects),
-      mocks,
-      requireActual,
-      requireMock,
-      hoisted: analysis.hoisted || undefined,
-      uses: getSelectionUses(analysis.uses, imports),
-    })
-  }
-
-  // like `vi.importActual` and `vi.importMock`, but before the module runs
-  async function resolveRequired(
-    specifiers: Set<string>,
-    importer: string,
-    loadsOriginal: boolean,
-  ): Promise<Record<string, LoaderTarget> | undefined> {
-    const paths = await resolveMockPaths(environment, specifiers, importer)
-    if (!paths) {
-      return undefined
+        return external
+      }
+      if (!('id' in result)) {
+        throw new Error(`[vitest] "${specifier}" was not fetched from the server.`)
+      }
+      if (replacing?.ids.has(result.id)) {
+        return { mocked: result.id, url: result.url }
+      }
+      if (specifier[0] === '/') {
+        urls.push([specifier, result.id])
+      }
+      if (!known.ids.has(result.id) && !added.has(result.id)) {
+        added.add(result.id)
+        pending.push(add(result))
+      }
+      return result.id
     }
-    const required: Record<string, LoaderTarget> = {}
-    await Promise.all(
-      Object.entries(paths).map(async ([specifier, path]) => {
-        // the fetch of a path that does not resolve has the error of a missing import
-        required[specifier] = await resolve(
-          path ? path.url : specifier,
-          importer,
-          null,
-          loadsOriginal,
-        ).catch((error) => ({ error }))
-      }),
-    )
-    return required
-  }
 
-  const root = await resolve(url, importer, null, original)
-  while (pending.length) {
-    await Promise.all(pending.splice(0))
+    async function add(result: FetchedModule): Promise<void> {
+      await loadReplaced()
+      const transformResult = environment.moduleGraph.getModuleById(result.id)?.transformResult
+      const { code, sourceMap } = readSource(transformResult, result)
+      const analysis = transformResult?.__vitestModuleAnalysis
+      if (!analysis) {
+        throw new Error(`[vitest] "${result.id}" was not transformed for the module loader.`)
+      }
+      const importer = result.file || result.id
+      const imports = await Promise.all(
+        analysis.imports.map(async (specifier): Promise<LoaderModule['imports'][number]> => {
+          const names = analysis.importedNames?.[specifier]
+          let dependency: LoaderTarget
+          try {
+            dependency = await resolve(specifier, importer, Array.isArray(names) ? names : null)
+          } catch (error) {
+            dependency = { error }
+          }
+          const requiredNames = analysis.requiredNames?.[specifier]
+          return requiredNames ? [specifier, dependency, requiredNames] : [specifier, dependency]
+        }),
+      )
+      const calls = getStaticMocks(environment, result.id, transformResult)
+      const [mocks, requireActual, requireMock] = await Promise.all([
+        resolveMockPaths(environment, getSpecifiers(calls, 'mock', 'unmock'), importer),
+        resolveRequired(getSpecifiers(calls, 'requireActual'), importer, true),
+        resolveRequired(getSpecifiers(calls, 'requireMock'), importer, false),
+      ])
+      // like `fetchWarmModules`, the worker reads the code from disk if it is there
+      const tmp = transformResult?.__vitestTmp
+      const source = typeof tmp === 'string' ? { tmp } : { code, sourceMap }
+      modules.push({
+        id: result.id,
+        url: result.url,
+        file: result.file,
+        ...source,
+        // the transformed code tells it, the source of a plugin (like JSON) can look like CommonJS
+        // an ES module has no type, so the message has no string for each module
+        moduleType: analysis.commonjs ? 'cjs' : undefined,
+        topLevelAwait: analysis.topLevelAwait,
+        imports,
+        reexportOnly: analysis.reexportOnly,
+        nodeMode: isNodeMode(result.file) || undefined,
+        exportsEnd: analysis.exportsEnd,
+        exports: analysis.exports,
+        eager: hasSideEffects(environment, result.id, result.file, analysis.sideEffects),
+        mocks,
+        requireActual,
+        requireMock,
+        hoisted: analysis.hoisted || undefined,
+        uses: getSelectionUses(analysis.uses, imports),
+      })
+    }
+
+    // like `vi.importActual` and `vi.importMock`, but before the module runs
+    async function resolveRequired(
+      specifiers: Set<string>,
+      importer: string,
+      loadsOriginal: boolean,
+    ): Promise<Record<string, LoaderTarget> | undefined> {
+      const paths = await resolveMockPaths(environment, specifiers, importer)
+      if (!paths) {
+        return undefined
+      }
+      const required: Record<string, LoaderTarget> = {}
+      await Promise.all(
+        Object.entries(paths).map(async ([specifier, path]) => {
+          // the fetch of a path that does not resolve has the error of a missing import
+          required[specifier] = await resolve(
+            path ? path.url : specifier,
+            importer,
+            null,
+            loadsOriginal,
+          ).catch((error) => ({ error }))
+        }),
+      )
+      return required
+    }
+
+    const root = await resolve(url, importer, null, original)
+    while (pending.length) {
+      await Promise.all(pending.splice(0))
+    }
+    const response = ++this.lastResponse
+    this.responses.set(response, { ids: modules.map((module) => module.id), urls })
+    return { root, modules, response }
   }
-  const response = ++session.lastResponse
-  session.responses.set(response, { ids: modules.map((module) => module.id), urls })
-  return { root, modules, response }
 }
 
 // the module loader selects only the modules that it has and the files of a package without side effects

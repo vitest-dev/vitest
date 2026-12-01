@@ -1,26 +1,7 @@
-import type { DevEnvironment, UserConfig, Plugin as VitePlugin } from 'vite'
+import type { UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
+import { isModuleLoaderEnvironment } from '../moduleLoader/environment'
 import { resolveOptimizerConfig } from './utils'
-
-// Vitest transforms the modules of these environments itself, so the module loader
-// gets the analysis from the same parse
-export function isLinkedEnvironment(
-  name: string,
-  lazyImports: unknown,
-  browserEnabled: boolean,
-): boolean {
-  return !!lazyImports && name !== '__vitest_vm__' && !(name === 'client' && browserEnabled)
-}
-
-// the test config of the server decides it, a project server can use the transform service of the root
-export function isLinkedDevEnvironment(environment: DevEnvironment): boolean {
-  const test = environment.config.test
-  return isLinkedEnvironment(
-    environment.name,
-    test?.experimental?.lazyImports,
-    !!test?.browser?.enabled,
-  )
-}
 
 export function ModuleRunnerTransform(): VitePlugin {
   let testConfig: NonNullable<UserConfig['test']>
@@ -67,9 +48,10 @@ export function ModuleRunnerTransform(): VitePlugin {
           } else if (name === 'client' && browserEnabled) {
             environment.dev.moduleRunnerTransform = false
           } else {
-            environment.dev.moduleRunnerTransform = !isLinkedEnvironment(
+            // Vitest transforms the modules for the module loader itself
+            environment.dev.moduleRunnerTransform = !isModuleLoaderEnvironment(
               name,
-              testConfig.experimental?.lazyImports,
+              !!testConfig.experimental?.lazyImports,
               browserEnabled,
             )
           }

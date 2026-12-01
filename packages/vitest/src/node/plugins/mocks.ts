@@ -2,8 +2,8 @@ import type { Plugin } from 'vite'
 import { automockPlugin, hoistMocksPlugin } from '@vitest/mocker/node'
 import { normalize } from 'pathe'
 import { distDir } from '../../paths'
+import { usesModuleLoader } from '../moduleLoader/environment'
 import { generateCodeFrame } from '../printError'
-import { isLinkedEnvironment } from './runnerTransform'
 
 export interface MocksPluginOptions {
   filter?: (id: string) => boolean
@@ -25,22 +25,7 @@ export function MocksPlugins(options: MocksPluginOptions = {}): Plugin[] {
       return generateCodeFrame(code, 4, node.start + 1)
     },
   })
-  const transform = hoistMocks.transform
-  if (typeof transform === 'function') {
-    // `moduleLoaderTransform` hoists the mocks itself and keeps the imports static
-    hoistMocks.transform = function (code, id, transformOptions) {
-      const environment = this.environment
-      if (
-        isLinkedEnvironment(
-          environment.name,
-          environment.config.test?.experimental?.lazyImports,
-          !!environment.config.test?.browser?.enabled,
-        )
-      ) {
-        return
-      }
-      return transform.call(this, code, id, transformOptions)
-    }
-  }
+  // `moduleLoaderTransform` hoists the mocks itself and keeps the imports static
+  hoistMocks.applyToEnvironment = (environment) => !usesModuleLoader(environment)
   return [hoistMocks, automockPlugin()]
 }

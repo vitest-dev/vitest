@@ -31,9 +31,8 @@ import { join } from 'pathe'
 import c from 'tinyrainbow'
 import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
-import { getModuleLoaderTransformOptions } from '../moduleLoader/sideEffects'
+import { getModuleLoaderOptions } from '../moduleLoader/environment'
 import { moduleLoaderTransform } from '../moduleLoader/transform'
-import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
@@ -492,11 +491,13 @@ export class ModuleTransformService {
       inlineSourceMap: false,
     }).catch(handleRollupError)
 
-    if ('code' in moduleRunnerModule && isLinkedDevEnvironment(environment)) {
+    const moduleLoader = getModuleLoaderOptions(environment)
+    if ('code' in moduleRunnerModule && moduleLoader) {
       try {
         applyModuleLoaderTransform(moduleGraphModule, moduleRunnerModule, {
           root: environment.config.root,
-          ...getModuleLoaderTransformOptions(this.config),
+          propertyReadSideEffects: moduleLoader.propertyReadSideEffects !== false,
+          unknownGlobalSideEffects: moduleLoader.unknownGlobalSideEffects,
         })
       } catch (error) {
         handleRollupError(error)

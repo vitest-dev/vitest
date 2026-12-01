@@ -29,6 +29,7 @@ import { isInspectorOpen } from '../../runtime/inspector'
 import { wildcardPatternToRegExp } from '../../utils/base'
 import { isAgent, isCI, stdProvider } from '../../utils/env'
 import { getDefaultMaxWorkers, resolveMaxWorkers } from '../../utils/workers'
+import { resolveLazyImports } from '../moduleLoader/environment'
 import { BrowserLoaderPlugin } from '../plugins/browserLoader'
 import { ViteConfigPlugin } from '../plugins/config'
 import { VitestCorePlugin } from '../plugins/index'
@@ -605,8 +606,10 @@ export function resolveTestConfig(
 
   resolved.deps ??= {}
   resolved.deps.moduleDirectories ??= []
+  resolved.experimental ??= {} as any
+  resolved.experimental.lazyImports = resolveLazyImports(resolved.experimental.lazyImports)
   // the module loader follows the CommonJS interop of rolldown, unless the config asks for the interop of Vitest
-  if (resolved.experimental?.lazyImports) {
+  if (resolved.experimental.lazyImports) {
     resolved.deps.interopDefault ??= false
   }
 

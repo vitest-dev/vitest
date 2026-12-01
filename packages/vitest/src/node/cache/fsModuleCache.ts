@@ -14,8 +14,7 @@ import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
 import { appendCacheMeta, appendSourceMap, splitCachedModule } from '../../utils/moduleSourceMap'
-import { getModuleLoaderTransformOptions } from '../moduleLoader/sideEffects'
-import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
+import { getModuleLoaderOptions } from '../moduleLoader/environment'
 import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 
@@ -404,6 +403,7 @@ export class FileSystemModuleCache {
 
     let environmentHash = this.fsEnvironmentHashMap.get(environment)
     if (!environmentHash) {
+      const moduleLoader = getModuleLoaderOptions(environment)
       const cacheConfig = JSON.stringify(
         {
           root: config.root,
@@ -414,9 +414,11 @@ export class FileSystemModuleCache {
           resolve: config.resolve,
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
           // Vitest transforms these modules itself for the module loader
-          lazyImports: isLinkedDevEnvironment(environment)
-            ? [MODULE_ANALYSIS_VERSION, getModuleLoaderTransformOptions(vitestConfig)]
-            : false,
+          lazyImports: moduleLoader && [
+            MODULE_ANALYSIS_VERSION,
+            moduleLoader.propertyReadSideEffects,
+            moduleLoader.unknownGlobalSideEffects,
+          ],
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it
           plugins: config.plugins.filter((p) => !this.ignoresFsModuleCache(p)).map((p) => p.name),

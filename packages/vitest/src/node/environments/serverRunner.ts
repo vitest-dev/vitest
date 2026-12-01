@@ -9,13 +9,9 @@ import { ModuleRunner } from 'vite/module-runner'
 import { VitestModuleEvaluator } from '#module-evaluator'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
 import { splitSourceMap, withInlineSourceMap } from '../../utils/moduleSourceMap'
-import {
-  acknowledgeResponses,
-  createLinkSession,
-  fetchLinkedModuleGraph,
-} from '../moduleLoader/session'
+import { usesModuleLoader } from '../moduleLoader/environment'
+import { ModuleGraphSession } from '../moduleLoader/session'
 import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
-import { isLinkedDevEnvironment } from '../plugins/runnerTransform'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 
 export class ServerModuleRunner extends ModuleRunner {
@@ -68,7 +64,7 @@ export class ServerModuleRunner extends ModuleRunner {
     // Vite will make "@vitest/coverage-v8" into "@vitest/coverage-v8.js" url
     // instead of using an actual file path-like URL, so we resolve it here first
     const url = resolved ? normalizeResolvedIdToUrl(this.environment, resolved.id) : rawId
-    if (isLinkedDevEnvironment(this.environment)) {
+    if (usesModuleLoader(this.environment)) {
       const loader = await (this.loader ??= this.createLoader())
       return loader.import(url)
     }
@@ -82,28 +78,16 @@ export class ServerModuleRunner extends ModuleRunner {
         import('../../runtime/moduleRunner/moduleRunner'),
       ])
     const environment = this.environment
-    const session = createLinkSession()
-    const resolveSideEffects = getModuleSideEffectsResolver(this.config)
-    const fetch = (url: string, importer: string | undefined) =>
-      this.transformService.fetch(url, importer, environment, false)
+    const session = new ModuleGraphSession(environment, {
+      fetch: (url, importer) => this.transformService.fetch(url, importer, environment, false),
+      hasSideEffects: getModuleSideEffectsResolver(this.config),
+    })
     return new ModuleLoader({
       records: new ModuleGraph(),
       evaluator: new LoaderEvaluator(),
       evaluatedModules: this.evaluatedModules,
       createImportMeta: createNodeImportMeta,
-      fetchModuleGraph: (url, importer, request) => {
-        acknowledgeResponses(session, request.acks)
-        return fetchLinkedModuleGraph(
-          environment,
-          url,
-          importer,
-          session,
-          fetch,
-          resolveSideEffects,
-          undefined,
-          request.original,
-        )
-      },
+      fetchModuleGraph: (url, importer, request) => session.fetch(url, importer, request),
       inlineSourceMap: () => this.config.inspector.openInMainProcess === true,
     })
   }

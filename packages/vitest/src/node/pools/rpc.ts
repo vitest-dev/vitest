@@ -4,7 +4,6 @@ import type { FetchCachedFileSystemResult } from '../../types/general'
 import type { RuntimeRPC } from '../../types/rpc'
 import type { OTELCarrier } from '../../utils/traces'
 import type { StaticMockedModules } from '../environments/staticMocks'
-import type { LinkSession } from '../moduleLoader/session'
 import type { TestProject } from '../project'
 import type { ResolveSnapshotPathHandlerContext } from '../types/config'
 import { fileURLToPath } from 'node:url'
@@ -13,11 +12,7 @@ import { isBuiltin, toBuiltin } from '../../utils/modules'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
 import { getReplacedModules, getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
 import { handleRollupError } from '../environments/transformService'
-import {
-  acknowledgeResponses,
-  createLinkSession,
-  fetchLinkedModuleGraph,
-} from '../moduleLoader/session'
+import { ModuleGraphSession } from '../moduleLoader/session'
 import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
 
 interface MethodsOptions {
@@ -50,7 +45,7 @@ export function createMethodsRPC(
   }
 
   // the module graphs of the module loaders in this worker
-  const graphSessions = new Map<string, LinkSession>()
+  const graphSessions = new Map<string, ModuleGraphSession>()
 
   function getEnvironment(environmentName: string): DevEnvironment {
     const environment = project.vite.environments[environmentName]
@@ -171,29 +166,20 @@ export function createMethodsRPC(
     async fetchModuleGraph(url, importer, environmentName, options) {
       let session = graphSessions.get(options.session)
       if (!session) {
-        session = createLinkSession()
-        graphSessions.set(options.session, session)
-      }
-      acknowledgeResponses(session, options.acks)
-      const environment = getEnvironment(environmentName)
-      const testFile = options.testFile
-      const getReplaced = testFile
-        ? () =>
+        const environment = getEnvironment(environmentName)
+        session = new ModuleGraphSession(environment, {
+          fetch: (url, importer) =>
+            fetchModule(url, importer, environment, undefined, undefined, false),
+          hasSideEffects: getModuleSideEffectsResolver(project.config),
+          getReplacedModules: (testFile) =>
             getReplacedModules(environment, project.config, [
               ...project.config.setupFiles,
               testFile,
-            ])
-        : undefined
-      return fetchLinkedModuleGraph(
-        environment,
-        url,
-        importer,
-        session,
-        (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
-        getModuleSideEffectsResolver(project.config),
-        getReplaced,
-        options.original,
-      )
+            ]),
+        })
+        graphSessions.set(options.session, session)
+      }
+      return session.fetch(url, importer, options)
     },
     async closeModuleGraph(session) {
       graphSessions.delete(session)
