@@ -18,7 +18,6 @@ export class BaseSequencer implements TestSequencer {
     const { config } = this.ctx
     const { index, count } = config.shard!
     const [shardStart, shardEnd] = this.calculateShardRange(files.length, index, count)
-    // a file in several projects has one hash, and the glob order can differ between machines
     return Array.from(files, (spec) => {
       const fullPath = resolve(slash(config.root), slash(spec.moduleId))
       const specPath = fullPath?.slice(config.root.length)
