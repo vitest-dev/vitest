@@ -4,18 +4,25 @@ import type {
   ModuleEvaluator,
   ModuleRunnerImportMeta,
 } from 'vite/module-runner'
+import type { InteropPrimitives, VitestVmOptions } from '../evaluatorUtils'
 import type { ModuleExecutionInfo } from '../moduleDebug'
-import type { VitestVmOptions } from '../moduleRunner'
 import { createRequire, isBuiltin } from 'node:module'
 import { isAbsolute } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import {
+  applyImportMetaDefines,
+  createImportMetaEnvProxy,
+  createInteropProxy,
+  createModuleRequire,
+  enhanceMissingCjsGlobalsError,
+  getDefaultRequestStubs,
+  toImportUrl,
+} from '../evaluatorUtils'
 import { ModuleDebug } from '../moduleDebug'
-import { createImportMetaEnvProxy, getDefaultRequestStubs, isPrimitive } from '../moduleEvaluator'
 import { DYNAMIC_IMPORT, EXPORT_ALL, EXPORTS, IMPORT, IMPORT_META } from './names'
 import { createModuleNamespace, isNativeModuleNamespace } from './namespace'
 
-const isWindows = process.platform === 'win32'
 const nodeRequire = createRequire(import.meta.url)
 const GET_BUILTIN_MODULE = process.getBuiltinModule.bind(process)
 // Node.js 23 added the "module.exports" export to CommonJS namespaces
@@ -74,6 +81,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
   private debug = new ModuleDebug()
   private scopeNames: string[]
   private scopeValues: unknown[]
+  private primitives: InteropPrimitives
 
   constructor(
     private options: LoaderEvaluatorOptions = {},
@@ -83,6 +91,9 @@ export class LoaderEvaluator implements ModuleEvaluator {
     this.stubs = getDefaultRequestStubs(vmOptions?.context)
     this.scopeNames = Object.keys(options.scope ?? {})
     this.scopeValues = Object.values(options.scope ?? {})
+    this.primitives = vmOptions
+      ? vm.runInContext('({ Proxy, Reflect })', vmOptions.context)
+      : { Proxy, Reflect }
   }
 
   /**
@@ -198,7 +209,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
       this.options.moduleExecutionInfo?.set(filename, finish())
     }
     if (this.options.interopDefault !== false) {
-      return interopExternalModule(file, namespace, this.vmOptions?.context)
+      return this.interop(file, namespace)
     }
     // the default export of a CommonJS namespace in Node is `module.exports`
     return interop?.commonjs ? toCommonJsNamespace(namespace.default, interop.nodeMode) : namespace
@@ -225,7 +236,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
       const namespace = isNativeModuleNamespace(required)
         ? required
         : createCommonJsNamespace(required, isBuiltin(id))
-      return interopExternalModule(toImportUrl(id), namespace, this.vmOptions?.context)
+      return this.interop(toImportUrl(id), namespace)
     }
     if (isNativeModuleNamespace(required)) {
       return required
@@ -251,19 +262,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
   private createScope(context: LoaderContext, module: Readonly<EvaluatedModuleNode>): ModuleScope {
     const meta = context.meta
     const globalObject: Record<string, any> = this.vmOptions?.context ?? globalThis
-    // `import.meta` defines evaluated by the runtime defines script;
-    // `import.meta.env.*` entries are applied through `process.env` instead
-    const metaDefines = globalObject.__vitest_worker__?.metaDefines
-    if (metaDefines) {
-      for (const key in metaDefines) {
-        const segments = key.split('.')
-        let target: any = meta
-        for (let i = 0; i < segments.length - 1; i++) {
-          target = target[segments[i]] || (target[segments[i]] = {})
-        }
-        target[segments[segments.length - 1]] = metaDefines[key]
-      }
-    }
+    applyImportMetaDefines(meta, globalObject)
     if (this.options.getCurrentTestFilepath?.() === module.file) {
       Object.defineProperty(meta, 'vitest', { get: () => globalObject.__vitest_index__ })
     }
@@ -288,7 +287,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
       meta.dirname,
       commonjsModule,
       commonjsModule.exports,
-      this.createRequire(meta.url),
+      createModuleRequire(meta.url, this.vmOptions),
     )
     return {
       names,
@@ -355,19 +354,11 @@ export class LoaderEvaluator implements ModuleEvaluator {
     return script
   }
 
-  private createRequire(url: string): NodeJS.Require | ((id: string) => never) {
-    if (url.startsWith('data:')) {
-      const require = (id: string): never => {
-        throw new SyntaxError(
-          `require() is not supported in virtual modules. Trying to call require("${id}") in ${url}`,
-        )
-      }
-      require.resolve = require
-      return require
-    }
-    return this.vmOptions
-      ? this.vmOptions.externalModulesExecutor.createRequire(url)
-      : createRequire(url)
+  // ES modules have no interop
+  private interop(file: string, namespace: any): any {
+    return file.endsWith('.mjs') || !('default' in namespace)
+      ? namespace
+      : createInteropProxy(namespace, this.primitives)
   }
 }
 
@@ -391,16 +382,6 @@ function toRequirePath(id: string): string {
   }
   // bare specifiers resolve like the `import()` of external modules
   return fileURLToPath(import.meta.resolve(id))
-}
-
-function toImportUrl(id: string): string {
-  if (!isWindows || isBuiltin(id) || /^(?:node:|data:|http:|https:|file:)/.test(id)) {
-    return id
-  }
-  const [filepath, query] = id.split('?')
-  return query
-    ? `${pathToFileURL(filepath).toString()}?${query}`
-    : pathToFileURL(filepath).toString()
 }
 
 // like `__toESM` of rolldown: the default export is `module.exports`, unless the importer is
@@ -441,7 +422,7 @@ function defineCommonJsExports(
 }
 
 // https://nodejs.org/api/esm.html#commonjs-namespaces
-// the proxy of `interopExternalModule` reports names that the namespace does not have,
+// the proxy of `createInteropProxy` reports names that the namespace does not have,
 // so the namespace stays extensible
 function createCommonJsNamespace(value: unknown, builtin: boolean): Record<string, unknown> {
   const namespace = createModuleNamespace()
@@ -463,79 +444,7 @@ function createCommonJsNamespace(value: unknown, builtin: boolean): Record<strin
   return namespace
 }
 
-// the interop of Vitest with `deps.interopDefault: true`: the default export of a CommonJS
-// module with `__esModule` is `module.exports.default`, and a named import can read it too
-function interopExternalModule(file: string, namespace: any, context: vm.Context | undefined): any {
-  if (file.endsWith('.mjs') || !('default' in namespace)) {
-    return namespace
-  }
-  let mod = namespace
-  let defaultExport = 'default' in mod ? mod.default : mod
-  if (!isPrimitive(defaultExport) && defaultExport.__esModule) {
-    mod = defaultExport
-    if ('default' in defaultExport) {
-      defaultExport = defaultExport.default
-    }
-  }
-  const { Proxy, Reflect } = context
-    ? vm.runInContext('({ Proxy, Reflect })', context)
-    : { Proxy: globalThis.Proxy, Reflect: globalThis.Reflect }
-  return new Proxy(mod, {
-    get(mod: any, prop: string | symbol) {
-      if (prop === 'default') {
-        return defaultExport
-      }
-      return mod[prop] ?? defaultExport?.[prop]
-    },
-    has(mod: any, prop: string | symbol) {
-      if (prop === 'default') {
-        return defaultExport !== undefined
-      }
-      return prop in mod || (defaultExport && prop in defaultExport)
-    },
-    getOwnPropertyDescriptor(mod: any, prop: string | symbol) {
-      const descriptor = Reflect.getOwnPropertyDescriptor(mod, prop)
-      if (descriptor) {
-        return descriptor
-      }
-      if (prop === 'default' && defaultExport !== undefined) {
-        return { value: defaultExport, enumerable: true, configurable: true }
-      }
-    },
-  })
-}
-
-const COMMONJS_REFERENCE_ERROR_RE = /^(__dirname|__filename|require|module|exports) is not defined$/
-const ESM_HINTS: Record<string, string> = {
-  __dirname: 'use "import.meta.dirname" instead of "__dirname"',
-  __filename: 'use "import.meta.filename" instead of "__filename"',
-  require: 'use "import" declarations or "createRequire(import.meta.url)" instead of "require"',
-  module: 'use "export" declarations instead of "module.exports"',
-  exports: 'use "export" declarations instead of "exports"',
-}
-
 // an ES module that reads a CommonJS variable gets a hint
 function enhanceError(error: unknown, scope: ModuleScope): unknown {
-  if (scope.commonjs || typeof error !== 'object' || error === null) {
-    return error
-  }
-  if (!('name' in error) || error.name !== 'ReferenceError' || !('message' in error)) {
-    return error
-  }
-  const message = error.message
-  const name =
-    typeof message === 'string' ? COMMONJS_REFERENCE_ERROR_RE.exec(message)?.[1] : undefined
-  if (!name || typeof message !== 'string') {
-    return error
-  }
-  const enhanced =
-    `${message}\n\n` +
-    `"${name}" is a CommonJS variable that is not available in ES modules. ` +
-    `If this module is meant to be an ES module, ${ESM_HINTS[name]}. ` +
-    `If it is meant to be a CommonJS module, use the ".cjs" file extension, set "type": "commonjs" in the nearest package.json, or externalize it with "server.deps.external".`
-  if ('stack' in error && typeof error.stack === 'string') {
-    error.stack = error.stack.replace(message, enhanced)
-  }
-  error.message = enhanced
-  return error
+  return scope.commonjs ? error : enhanceMissingCjsGlobalsError(error)
 }

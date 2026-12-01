@@ -12,7 +12,7 @@ import { createCustomConsole } from '../console'
 import { ExternalModulesExecutor } from '../external-executor'
 import { emitModuleRunner } from '../listeners'
 import { listenForErrors } from '../moduleRunner/errorCatcher'
-import { getDefaultRequestStubs } from '../moduleRunner/moduleEvaluator'
+import { getDefaultRequestStubs } from '../moduleRunner/evaluatorUtils'
 import { createNodeImportMeta } from '../moduleRunner/moduleRunner'
 import {
   startVitestModuleRunner,
