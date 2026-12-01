@@ -65,26 +65,41 @@ describe('base sequencer', () => {
     expect(sum).toBe(files)
   })
 
-  test('shards run every spec once when machines glob the projects in a different order', async () => {
+  test('shards do not depend on the order in which the projects are globbed', async () => {
     const web = buildWorkspace('web')
     const node = buildWorkspace('node')
-    const webFirst = [...workspaced(['a', 'b', 'c'], web), ...workspaced(['a', 'b', 'c'], node)]
-    const nodeFirst = [...workspaced(['a', 'b', 'c'], node), ...workspaced(['a', 'b', 'c'], web)]
+    const specs = [
+      ...workspaced(['a', 'b', 'c'], web),
+      ...workspaced(['a', 'b', 'c'], node),
+      new TestSpecification(node, 'c', 'typescript'),
+    ]
+    const labels = (list: TestSpecification[]) =>
+      list.map((spec) => `${spec.project.name}/${spec.moduleId} (${spec.pool})`)
 
-    const shard = (index: number, files: TestSpecification[]) => {
+    const shards = []
+    for (const index of [1, 2]) {
       const ctx = buildCtx({ root: '/example/root', shard: { index, count: 2 } })
-      return new BaseSequencer(ctx).shard(files)
+      const sequencer = new BaseSequencer(ctx)
+      const shard = labels(await sequencer.shard(specs))
+      expect(labels(await sequencer.shard([...specs].reverse()))).toEqual(shard)
+      shards.push(shard)
     }
-    const assigned = [...(await shard(1, webFirst)), ...(await shard(2, nodeFirst))]
 
-    expect(assigned.map((spec) => `${spec.project.name}/${spec.moduleId}`).sort()).toEqual([
-      'node/a',
-      'node/b',
-      'node/c',
-      'web/a',
-      'web/b',
-      'web/c',
-    ])
+    expect(shards).toMatchInlineSnapshot(`
+      [
+        [
+          "node/c (forks)",
+          "node/c (typescript)",
+          "web/c (forks)",
+          "node/a (forks)",
+        ],
+        [
+          "web/a (forks)",
+          "node/b (forks)",
+          "web/b (forks)",
+        ],
+      ]
+    `)
   })
 })
 
