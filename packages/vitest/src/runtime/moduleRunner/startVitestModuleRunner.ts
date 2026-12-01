@@ -15,7 +15,7 @@ import { getCachedVitestImport } from './cachedResolver'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { VitestModuleRunner } from './moduleRunner'
-import { removeQuery } from './utils'
+import { injectQuery, removeQuery } from './utils'
 
 const { readFileSync } = fs
 
@@ -193,11 +193,13 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
               return {
                 code: '',
                 file: null,
-                id: resolvedMock.id,
+                // each fetch replaces the meta of its node, so the placeholder needs its own id,
+                // the query keeps the file of the original module for the recorded dependencies
+                id: injectQuery(resolvedMock.id, '_vitest_mocked'),
                 url: resolvedMock.url,
                 invalidate: false,
                 // the module node outlives the test file, so it must not keep the mock factory alive
-                mockedModule: true,
+                mockedModule: resolvedMock.id,
               }
             }
           }

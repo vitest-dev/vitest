@@ -162,6 +162,44 @@ test('import scheduled by the factory gets the mock', async () => {
   `)
 })
 
+test('importOriginal() gets the original while the mocked module is imported again', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    './basic.test.js': `
+import { expect, test, vi } from 'vitest'
+
+test('the mock keeps the original exports', async () => {
+  const roundsWithoutOriginal = []
+  // node:os resolves in the worker, so each round starts the second import one microtask later
+  for (let round = 0; round < 60; round++) {
+    vi.resetModules()
+    vi.doMock('node:os', async (importOriginal) => ({
+      ...(await importOriginal()),
+      hostname: () => 'mocked',
+    }))
+    const first = import('node:os')
+    for (let tick = 0; tick < round; tick++) {
+      await null
+    }
+    const [os] = await Promise.all([first, import('node:os')])
+    if (!('platform' in os) || os.hostname() !== 'mocked') {
+      roundsWithoutOriginal.push(round)
+    }
+  }
+  expect(roundsWithoutOriginal).toEqual([])
+})
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "the mock keeps the original exports": "passed",
+      },
+    }
+  `)
+})
+
 test('factory gets partial exports of a module that waits for the mock', async () => {
   const { stderr, errorTree } = await runInlineTests({
     './dep.js': `export const value = 'original'`,
