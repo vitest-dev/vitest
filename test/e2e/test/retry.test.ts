@@ -498,3 +498,28 @@ test('local expect counts assertions per retry and repeat', async () => {
     }
   `)
 })
+
+test('a retry does not wait for an async assertion left pending by a timed out attempt', async () => {
+  const { stderr, errorTree } = await runInlineTests({
+    'pending.test.js': `
+      import { expect, it } from 'vitest'
+
+      let attempt = 0
+
+      it('passes on retry', { retry: 1, timeout: 100 }, async () => {
+        attempt++
+        const value = attempt === 1 ? new Promise(() => {}) : Promise.resolve(1)
+        await expect(value).resolves.toBe(1)
+      })
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "pending.test.js": {
+        "passes on retry": "passed",
+      },
+    }
+  `)
+})

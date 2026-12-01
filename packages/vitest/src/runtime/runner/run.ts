@@ -652,6 +652,7 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
     for (let retryCount = 0; retryCount <= retry; retryCount++) {
       if (retryCount > 0 || repeatCount > 0) {
         resetContextSignal(test.context)
+        test.promises = undefined
       }
       startSeedAttempt(test, seed)
       currentAttempts.set(test, { retryIndex: retryCount, repeatIndex: repeatCount })
