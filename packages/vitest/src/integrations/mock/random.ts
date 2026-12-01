@@ -129,7 +129,7 @@ function replaceWebCrypto(
   replaceProperty(
     crypto,
     'getRandomValues',
-    function (this: Crypto, array: ArrayBufferView) {
+    function (this: Crypto, array: ArrayBufferView<ArrayBuffer>) {
       const source = realCalls ? undefined : getSource()
       if (!source) {
         return getRandomValues.call(this, array)
