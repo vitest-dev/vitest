@@ -89,6 +89,10 @@ export class FileSystemModuleCache {
   private manifests = new Map<string, ManifestState>()
   private manifestEntries = new WeakMap<DevEnvironment, ManifestEntries>()
 
+  private createdCachePath: string | undefined
+  private readModules = new Set<string>()
+  private transformedModules = new Set<string>()
+
   constructor(private vitest: Vitest) {
     this.rootCache =
       vitest.config.fsModuleCachePath ||
@@ -261,6 +265,10 @@ export class FileSystemModuleCache {
   // Vite watches the files outside of the root when it loads them, a cached module skips that
   watchFile(file: string): void {
     const server = this.vitest.vite
+    // plugins can import modules in `configureServer` before the root server is attached
+    if (!server) {
+      return
+    }
     if (!file.startsWith(`${server.config.root}/`) && existsSync(file)) {
       server.watcher.add(file)
     }
@@ -284,6 +292,31 @@ export class FileSystemModuleCache {
   invalidateAllCachePaths(environment: DevEnvironment): void {
     debugFs?.(`the ${environment.name} environment cache is invalidated`)
     this.fsCacheKeys.get(environment)?.clear()
+  }
+
+  recordRead(cachePath: string): void {
+    if (!this.transformedModules.has(cachePath)) {
+      this.readModules.add(cachePath)
+    }
+  }
+
+  recordTransform(cachePath: string): void {
+    this.readModules.delete(cachePath)
+    this.transformedModules.add(cachePath)
+  }
+
+  getRunStats(): { read: number; transformed: number; createdCachePath: string | undefined } {
+    return {
+      read: this.readModules.size,
+      transformed: this.transformedModules.size,
+      createdCachePath: this.createdCachePath,
+    }
+  }
+
+  resetRunStats(): void {
+    this.createdCachePath = undefined
+    this.readModules.clear()
+    this.transformedModules.clear()
   }
 
   getMemoryCachePath(environment: DevEnvironment, id: string): string | null | undefined {
@@ -591,6 +624,7 @@ export class FileSystemModuleCache {
     if (!metadata) {
       debugFs?.(`fs metadata file was created with hash ${currentLockfileHash}`)
       await this.writeMetadata(currentLockfileHash)
+      this.createdCachePath = this.rootCache
       return
     }
 

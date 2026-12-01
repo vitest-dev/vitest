@@ -194,3 +194,60 @@ test('console log sent while the worker closes is not reported as an error', asy
     }
   `)
 })
+
+test.for(['threads', 'vmThreads'])(
+  'console logs have the attempt that printed them in %s',
+  async (pool) => {
+    const logs: string[] = []
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'basic.test.ts': ts`
+      import { beforeAll, expect, test } from 'vitest'
+
+      beforeAll(() => {
+        console.log('beforeAll')
+      })
+
+      let runs = 0
+      test('repeats', { repeats: 1, retry: 1 }, () => {
+        console.log('stdout')
+        console.error('stderr')
+        expect(++runs % 2).toBe(0)
+      })
+    `,
+      },
+      {
+        pool,
+        reporters: [
+          {
+            onUserConsoleLog(log) {
+              logs.push(`${log.repeatIndex}/${log.retryIndex} ${log.content.trim()}`)
+            },
+          },
+        ],
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "repeats": "passed",
+        },
+      }
+    `)
+    expect(logs).toMatchInlineSnapshot(`
+      [
+        "undefined/undefined beforeAll",
+        "0/0 stdout",
+        "0/0 stderr",
+        "0/1 stdout",
+        "0/1 stderr",
+        "1/0 stdout",
+        "1/0 stderr",
+        "1/1 stdout",
+        "1/1 stderr",
+      ]
+    `)
+  },
+)

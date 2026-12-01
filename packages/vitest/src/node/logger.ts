@@ -232,9 +232,8 @@ export class Logger {
 
     this.log(withLabel(color, mode, `v${this.ctx.version} `) + c.gray(this.ctx.config.root))
 
-    const seed = this.ctx.getSeed()
-    if (seed != null) {
-      this.log(PAD + c.gray(`Running tests with seed "${seed}"`))
+    if (this.ctx.config.replaySeed) {
+      this.log(PAD + c.gray(`Replaying seed "${this.ctx.config.replaySeed}"`))
     }
 
     const resolvedUrls = this.ctx.vite.resolvedUrls

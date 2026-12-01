@@ -8,6 +8,8 @@ import { groupTraceAttempts } from '@vitest/utils/trace'
 import { useLocalStorage } from '@vueuse/core'
 import { computed, ref, shallowRef, watch, watchEffect } from 'vue'
 import { getProjectConfigByName } from '~/utils/task'
+import { getRepeatSeed } from '../../../vitest/src/utils/random.ts'
+import { formatAttemptLabel } from '../../../vitest/src/utils/tasks.ts'
 import { browserState, client, config } from './client'
 import { detailsPosition } from './navigation'
 import { selectedTest, selectedTraceAttempt, selectedTraceStep } from './params'
@@ -110,13 +112,15 @@ export function getTraceEntryClass(entry: BrowserTraceEntry) {
 }
 
 export function openTrace(test: RunnerTestCase) {
-  detailsPosition.value = 'bottom'
   if (activeTraceView.value?.test !== test) {
     setActiveTrace({ test, selectedStepIndex: 0 })
   }
 }
 
 function setActiveTrace(selection: TraceSelection) {
+  if (!activeTraceView.value) {
+    detailsPosition.value = 'bottom'
+  }
   activeTraceView.value = selection
   selectedTraceAttempt.value = selection.attemptKey ?? null
   selectedTraceStep.value = selection.selectedStepIndex
@@ -203,15 +207,32 @@ function hasTraceView(test: RunnerTestCase): boolean {
   return traceView?.mode === 'on'
 }
 
-export function getTraceAttemptLabel(trace: BrowserTraceData) {
-  const parts: string[] = []
-  if (trace.retry) {
-    parts.push(`Retry ${trace.retry}`)
+// the seed of `context.random` and `vi.useFakeRandom()` in the attempt of the trace
+export function getTraceAttemptSeed(
+  test: RunnerTestCase,
+  trace: BrowserTraceData,
+): string | undefined {
+  const attempt = test.result?.attempts?.find(
+    ({ retryIndex, repeatIndex }) => retryIndex === trace.retry && repeatIndex === trace.repeats,
+  )
+  if (attempt) {
+    return attempt.seed
   }
-  if (trace.repeats) {
-    parts.push(`Repeat ${trace.repeats}`)
+  // a repeat that passed on its first run has no attempt in the result
+  const repeats = test.result?.repeats
+  if (repeats && !trace.retry && repeats.seeded[trace.repeats]) {
+    return getRepeatSeed(repeats, trace.repeats)
   }
-  return parts.join(' / ')
+  return undefined
+}
+
+// the labels of the terminal, for example `1st retry` or `replay of 6th repeat`
+export function getTraceAttemptLabel(test: RunnerTestCase, trace: BrowserTraceData) {
+  if (!trace.retry && !trace.repeats) {
+    return ''
+  }
+  const label = formatAttemptLabel(test, trace.retry, trace.repeats)
+  return label.charAt(0).toUpperCase() + label.slice(1)
 }
 
 // Restore trace URL state once its selected test becomes available.
@@ -235,7 +256,6 @@ export function initializeTraceView() {
       ? attempts.get(selectedAttemptKey)
       : [...attempts.values()][0]
     const selectedStepIndex = parseTraceStep(step, selectedTrace?.entries.length ?? 0)
-    detailsPosition.value = 'bottom'
     setActiveTrace({
       test,
       attemptKey: selectedAttemptKey,

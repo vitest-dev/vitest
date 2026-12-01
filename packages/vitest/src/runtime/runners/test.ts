@@ -16,17 +16,19 @@ import type {
   VitestRunnerImportSource,
   VitestRunner as VitestTestRunner,
 } from '../runner/types'
-import { getState, GLOBAL_EXPECT, setState } from '@vitest/expect'
+import { getOwnState, GLOBAL_EXPECT, setOwnState, setState } from '@vitest/expect'
 import { processError } from '@vitest/utils/error'
 import { normalize } from 'pathe'
 import { createExpect } from '../../integrations/chai/index'
 import { inject } from '../../integrations/inject'
 import { getSnapshotClient } from '../../integrations/snapshot/chai'
-import { vi } from '../../integrations/vi'
+import { setTaskFakeRandom, vi } from '../../integrations/vi'
 import { createFileTask, getNames, getTestName, getTests } from '../../utils/tasks'
 import { createBench, kFinalize } from '../benchmark'
 import { rpc } from '../rpc'
+import { getTestFakes, hasOwnRandomFakes, setTestFakesRestore } from '../runner/fakes'
 import { getFn, getHooks } from '../runner/map'
+import { getCurrentAttempt } from '../runner/run'
 import { createTaskCollector, getCurrentSuite } from '../runner/suite'
 import { getCurrentTest } from '../runner/test-state'
 import { createChainable } from '../runner/utils/chain'
@@ -42,6 +44,9 @@ export class TestRunner implements VitestTestRunner {
 
   private assertionsErrors = new WeakMap<Readonly<Task>, Error>()
   private benchInstances = new WeakMap<Readonly<Task>, Bench>()
+  // tests with `fakeRandom: false` can run at the same time, so the fake comes back after the last
+  private realRandomTests = 0
+  private restoresFakeRandom = false
 
   public pool: string = this.workerState.ctx.pool
   /**
@@ -55,6 +60,7 @@ export class TestRunner implements VitestTestRunner {
     const environment = this.workerState.environment
     this.viteEnvironment = environment.viteEnvironment || environment.name
     this.viteModuleRunner = config.experimental.viteModuleRunner
+    this.workerState.getCurrentAttempt = getCurrentAttempt
     // vm pools downgrade worker-scoped fixtures to file scope, so the hook has
     // nothing to tear down there; registering it anyway would keep the
     // listener, an in-context closure, alive for the lifetime of the worker
@@ -83,6 +89,11 @@ export class TestRunner implements VitestTestRunner {
 
   onCollectStart(file: File): void {
     this.workerState.current = file
+    if (this.config.fakeRandom.enableGlobally) {
+      // before the setup files and the test file, so that modules that keep a reference
+      // to `Math.random` or `crypto` when they load keep the fake
+      vi.useFakeRandom()
+    }
   }
 
   onCleanupWorkerContext?: (listener: () => unknown) => void
@@ -120,6 +131,10 @@ export class TestRunner implements VitestTestRunner {
         suite.result!.state = 'fail'
       }
       await rpc().snapshotSaved(result)
+    }
+
+    if (hasOwnRandomFakes(suite)) {
+      setTaskFakeRandom(suite, undefined)
     }
 
     this.workerState.current = suite.suite || suite.file
@@ -172,7 +187,12 @@ export class TestRunner implements VitestTestRunner {
     if (this.config.experimental.traceTimeline && test.type === 'test') {
       startTraceAttempt(test, options)
     }
-    clearModuleMocks(this.config)
+    clearModuleMocks(
+      this.config,
+      this.realRandomTests > 0,
+      test.type === 'test' && getTestFakes(test)?.random === true,
+      test.type === 'test' && hasOwnRandomFakes(test),
+    )
     this.snapshotClient.clearTest(test.file.filepath, test.id)
     const assertionState = {
       assertionCalls: 0,
@@ -181,7 +201,7 @@ export class TestRunner implements VitestTestRunner {
       expectedAssertionsNumber: null,
       expectedAssertionsNumberErrorGen: null,
     }
-    setState(
+    setOwnState(
       {
         ...assertionState,
         currentTestName: getTestName(test),
@@ -191,6 +211,38 @@ export class TestRunner implements VitestTestRunner {
     )
     if (test.type === 'test' && test.context._local) {
       setState(assertionState, test.context.expect)
+    }
+  }
+
+  /**
+   * @internal
+   */
+  _useTestFakes(test: Test): void {
+    const fakes = getTestFakes(test)
+    const ownRandom = hasOwnRandomFakes(test)
+    if (!fakes && !ownRandom) {
+      return
+    }
+    const restores: (() => void)[] = []
+    setTestFakesRestore(test, () => restores.forEach((restore) => restore()))
+    if (ownRandom) {
+      setTaskFakeRandom(test, getStartFakeRandom(this.config, fakes?.random))
+      restores.push(() => setTaskFakeRandom(test, undefined))
+    } else if (fakes?.random === false) {
+      this.realRandomTests++
+      if (vi.isFakeRandom()) {
+        vi.useRealRandom()
+        this.restoresFakeRandom = true
+      }
+      restores.push(() => {
+        if (--this.realRandomTests === 0 && this.restoresFakeRandom) {
+          this.restoresFakeRandom = false
+          vi.useFakeRandom()
+        }
+      })
+    } else if (fakes?.random && !vi.isFakeRandom()) {
+      vi.useFakeRandom()
+      restores.push(() => vi.useRealRandom())
     }
   }
 
@@ -210,7 +262,7 @@ export class TestRunner implements VitestTestRunner {
       isExpectingAssertionsError,
     } = test.context._local
       ? test.context.expect.getState()
-      : getState((globalThis as any)[GLOBAL_EXPECT])
+      : getOwnState((globalThis as any)[GLOBAL_EXPECT])
     if (expectedAssertionsNumber !== null && assertionCalls !== expectedAssertionsNumber) {
       throw expectedAssertionsNumberErrorGen!()
     }
@@ -310,8 +362,21 @@ export class TestRunner implements VitestTestRunner {
   static createFileTask: typeof createFileTask = createFileTask
 }
 
-function clearModuleMocks(config: SerializedConfig) {
-  const { clearMocks, mockReset, restoreMocks, unstubEnvs, unstubGlobals } = config
+function clearModuleMocks(
+  config: SerializedConfig,
+  keepRealRandom: boolean,
+  keepFakeRandom: boolean,
+  ownRandom: boolean,
+) {
+  const {
+    clearMocks,
+    mockReset,
+    restoreMocks,
+    unstubEnvs,
+    unstubGlobals,
+    restoreRandom,
+    fakeRandom,
+  } = config
 
   if (restoreMocks) {
     vi.restoreAllMocks()
@@ -329,4 +394,29 @@ function clearModuleMocks(config: SerializedConfig) {
   if (unstubGlobals) {
     vi.unstubAllGlobals()
   }
+  // a concurrent test gets these fakes in `_useTestFakes`, without the other tests
+  if (ownRandom) {
+    return
+  }
+  if (restoreRandom && !keepFakeRandom) {
+    vi.useRealRandom()
+  }
+  if (fakeRandom.enableGlobally && !keepRealRandom && !vi.isFakeRandom()) {
+    vi.useFakeRandom()
+  }
+}
+
+// each attempt of a concurrent test starts with the fakes that `restoreRandom` and
+// `fakeRandom.enableGlobally` give a test, unless the test has the `fakeRandom` option
+function getStartFakeRandom(
+  config: SerializedConfig,
+  option: boolean | undefined,
+): boolean | undefined {
+  if (option !== undefined) {
+    return option
+  }
+  if (config.restoreRandom) {
+    return false
+  }
+  return config.fakeRandom.enableGlobally || undefined
 }

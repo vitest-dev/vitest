@@ -4,6 +4,7 @@ import type { Logger } from '../logger'
 import type { StateManager } from '../state'
 import type { PoolOptions, PoolTask, WorkerResponse } from './types'
 import { PoolRunner } from './poolRunner'
+import { stopWatchdog } from './watchdog'
 import { ForksPoolWorker } from './workers/forksWorker'
 import { ThreadsPoolWorker } from './workers/threadsWorker'
 import { TypecheckPoolWorker } from './workers/typecheckWorker'
@@ -164,7 +165,7 @@ export class Pool {
 
       if (
         !task.isolate &&
-        !runner.isTerminated &&
+        runner.isStarted &&
         !isMemoryLimitReached &&
         this.queue[0]?.task.isolate === false &&
         isEqualRunner(runner, this.queue[0].task)
@@ -187,7 +188,7 @@ export class Pool {
         this.exitPromises.push(
           runner
             .stop({ force: resolver.isRejected })
-            .then(() => clearTimeout(id))
+            .finally(() => clearTimeout(id))
             .catch((error) =>
               this.logger.error(
                 `[vitest-pool]: Failed to terminate ${task.worker} worker for test files ${formatFiles(task)}.`,
@@ -240,6 +241,7 @@ export class Pool {
 
   async close(): Promise<void> {
     await this.cancel()
+    stopWatchdog()
   }
 
   private getPoolRunner(task: PoolTask, method: 'run' | 'collect'): PoolRunner {

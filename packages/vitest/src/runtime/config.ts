@@ -23,13 +23,14 @@ export interface SerializedConfig {
   sequence: {
     shuffle?: boolean
     concurrent?: boolean
-    seed: number
     hooks: SequenceHooks
     setupFiles: SequenceSetupFiles
   }
   maxConcurrency: number
   testTimeout: number
   hookTimeout: number
+  seed: string
+  replaySeed: string | undefined
   retry: SerializableRetry
   repeats?: number
   includeTaskLocation: boolean | undefined
@@ -55,6 +56,8 @@ export interface SerializedConfig {
   mockReset: boolean
   restoreMocks: boolean
   unstubGlobals: boolean
+  restoreRandom: boolean
+  fakeRandom: { enableGlobally: boolean }
   unstubEnvs: boolean
   // TODO: make optional
   fakeTimers: FakeTimersConfig

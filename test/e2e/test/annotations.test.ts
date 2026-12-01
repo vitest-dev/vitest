@@ -143,6 +143,8 @@ describe('API', () => {
               "line": 20,
             },
             "message": "5",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -155,6 +157,8 @@ describe('API', () => {
               "line": 21,
             },
             "message": "6",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
         ],
@@ -166,6 +170,8 @@ describe('API', () => {
               "line": 6,
             },
             "message": "1",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -175,6 +181,8 @@ describe('API', () => {
               "line": 7,
             },
             "message": "2",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "warning",
           },
           {
@@ -188,6 +196,8 @@ describe('API', () => {
               "line": 8,
             },
             "message": "3",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -201,6 +211,8 @@ describe('API', () => {
               "line": 9,
             },
             "message": "4",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "warning",
           },
           {
@@ -210,6 +222,8 @@ describe('API', () => {
               "line": 10,
             },
             "message": "external",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -223,6 +237,8 @@ describe('API', () => {
               "line": 11,
             },
             "message": "with base64 body",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -236,6 +252,8 @@ describe('API', () => {
               "line": 12,
             },
             "message": "with Uint8Array body",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -250,6 +268,8 @@ describe('API', () => {
               "line": 13,
             },
             "message": "with contentType",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -264,6 +284,8 @@ describe('API', () => {
               "line": 14,
             },
             "message": "bodyEncoding utf-8",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
           {
@@ -278,6 +300,8 @@ describe('API', () => {
               "line": 15,
             },
             "message": "bodyEncoding base64",
+            "repeatIndex": 0,
+            "retryIndex": 0,
             "type": "notice",
           },
         ],
@@ -390,12 +414,17 @@ describe('reporters', () => {
     const result = readFileSync(resolve(root, '.vitest/junit/output.xml'), 'utf-8')
       .replace(/time="[\d.]+"/g, 'time="0"')
       .replace(/timestamp="[\w\-:.]+"/g, 'timestamp="0"')
+      .replace(/(name="vitest\.runSeed" value)="\d+"/g, '$1="0"')
       .replace(/hostname="[\w.-]+"/g, 'hostname="CI"')
 
     expect(result).toMatchInlineSnapshot(`
       "<?xml version="1.0" encoding="UTF-8" ?>
       <testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0">
           <testsuite name="basic.test.ts" timestamp="0" hostname="CI" tests="2" failures="0" errors="0" skipped="0" time="0">
+              <properties>
+                  <property name="vitest.runSeed" value="0">
+                  </property>
+              </properties>
               <testcase classname="basic.test.ts" name="simple" time="0">
                   <properties>
                       <property name="notice" value="1">
@@ -493,7 +522,7 @@ describe('reporters', () => {
       .replace(/\d+ms/g, '<time>')
       .split('\n')
       // remove banner and summary
-      .slice(3, -6)
+      .slice(3, -8)
       .join('\n')
 
     expect(result).toMatchInlineSnapshot(`
@@ -613,7 +642,7 @@ describe('reporters', () => {
          ❯ basic.test.ts:5:15 notice
            ↳ printed
 
-        ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+        ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
 
         "
       `)
@@ -721,4 +750,44 @@ test("world", ({ annotate }) => {
       "WORLD",
     ]
   `)
+})
+
+test('projects that attach the same file keep their own copies', async () => {
+  const result = await runInlineTests(
+    {
+      'invoice.test.js': `
+import { writeFileSync } from 'node:fs'
+import { test } from 'vitest'
+
+test('renders the invoice', async ({ annotate }) => {
+  writeFileSync(new URL('./invoice.html', import.meta.url), '<p>' + process.env.LOCALE + '</p>')
+  await annotate('invoice', { path: './invoice.html' })
+})
+`,
+    },
+    {
+      projects: [
+        { extends: true, test: { name: 'en', env: { LOCALE: 'en' }, sequence: { groupOrder: 1 } } },
+        { extends: true, test: { name: 'de', env: { LOCALE: 'de' }, sequence: { groupOrder: 2 } } },
+      ],
+    },
+  )
+  expect(result.stderr).toMatchInlineSnapshot(`
+    " Vitest  The projects "en" and "de" attach the same file "invoice.html", so they can overwrite each other's file. Save the file to a different path in each project.
+    "
+  `)
+  const copies = Object.fromEntries(
+    result.results.map((module) => {
+      const [testCase] = module.children.allTests()
+      const copy = testCase.annotations()[0]?.attachment?.path ?? ''
+      return [
+        module.project.name,
+        [path.basename(copy).replace(/[\da-f]{40}/, '<hash>'), readFileSync(copy, 'utf-8')],
+      ]
+    }),
+  )
+  expect(copies).toEqual({
+    en: ['invoice-<hash>.html', '<p>en</p>'],
+    de: ['invoice-<hash>-de.html', '<p>de</p>'],
+  })
 })

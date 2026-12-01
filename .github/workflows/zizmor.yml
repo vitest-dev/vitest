@@ -29,6 +29,6 @@ jobs:
       # test locally by
       #   zizmor .github/workflows --pedantic
       - name: Run zizmor 🌈
-        uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
+        uses: zizmorcore/zizmor-action@a818f16177a5395fc11d3c73577caabaa7119391 # v0.9.1
         with:
           persona: pedantic

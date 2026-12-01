@@ -153,7 +153,7 @@ interface SequenceOptions {
   setupFiles?: SequenceSetupFiles
   /**
    * Seed for the random number generator.
-   * @default Date.now()
+   * @deprecated Use the top-level `seed` option. If `seed` is not set, Vitest uses this value as `seed`.
    */
   seed?: number
   /**
@@ -559,6 +559,26 @@ export interface InlineConfig {
   unstubGlobals?: boolean
 
   /**
+   * Will call `vi.useRealRandom()` before each test
+   * @default false
+   * @experimental
+   */
+  restoreRandom?: boolean
+
+  /**
+   * Options for `vi.useFakeRandom()`
+   * @experimental
+   */
+  fakeRandom?: {
+    /**
+     * Will call `vi.useFakeRandom()` before Vitest imports the setup files and the test file,
+     * and again before each test if the random functions are real
+     * @default false
+     */
+    enableGlobally?: boolean
+  }
+
+  /**
    * Will restore all env stubs to their original values before each test
    * @default false
    */
@@ -745,6 +765,18 @@ export interface InlineConfig {
    * Options for configuring the order of running tests.
    */
   sequence?: SequenceOptions
+
+  /**
+   * The seed for the order of shuffled files and tests, and for `context.random`.
+   * Each test gets its own random values from this seed, the project, the file
+   * and the full name of the test.
+   *
+   * Any string is a valid seed. A number is converted to a string.
+   * `'random'` generates a new seed, which is also the default.
+   * @default a new random seed on every run
+   * @experimental
+   */
+  seed?: number | string
 
   /**
    * Overrides Vite mode
@@ -1262,6 +1294,7 @@ export interface ResolvedConfig extends Omit<
   | 'shard'
   | 'cache'
   | 'sequence'
+  | 'seed'
   | 'typecheck'
   | 'runner'
   | 'pool'
@@ -1280,6 +1313,14 @@ export interface ResolvedConfig extends Omit<
 > {
   name: ProjectName['label']
   color?: ProjectName['color']
+  /**
+   * The seed of the run: the `seed` option, or a random seed.
+   */
+  seed: string
+  /**
+   * The seed of `context.random` for every test, from the `--replay-seed` flag.
+   */
+  replaySeed?: string
   base?: string
   diff?: string | SerializedDiffOptions
   bail?: number
@@ -1344,7 +1385,10 @@ export interface ResolvedConfig extends Omit<
     setupFiles: SequenceSetupFiles
     shuffle?: boolean
     concurrent?: boolean
-    seed: number
+    /**
+     * @deprecated Vitest does not read this value. Use the top-level `seed`.
+     */
+    seed?: number
     groupOrder: number
   }
 
@@ -1510,6 +1554,7 @@ export interface ResolvedProjectEntry {
 
 type NonProjectOptions =
   | 'shard'
+  | 'seed'
   | 'watch'
   | 'run'
   | 'cache'

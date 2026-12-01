@@ -1,7 +1,7 @@
 {
   "name": "@vitest/utils",
   "type": "module",
-  "version": "5.1.0",
+  "version": "5.2.0-beta.1",
   "description": "Shared Vitest utility functions",
   "license": "MIT",
   "funding": "https://opencollective.com/vitest",
@@ -80,6 +80,11 @@
       "__vitest_source__": "./src/serialize.ts",
       "types": "./dist/serialize.d.ts",
       "default": "./dist/serialize.js"
+    },
+    "./random-source": {
+      "__vitest_source__": "./src/random-source.ts",
+      "types": "./dist/random-source.d.ts",
+      "default": "./dist/random-source.js"
     },
     "./package.json": "./package.json"
   },
