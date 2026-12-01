@@ -193,11 +193,12 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
               return {
                 code: '',
                 file: null,
-                id: resolvedMock.id,
+                // each fetch replaces the meta of its node, so the original module needs a separate node
+                id: `mocked:${resolvedMock.id}`,
                 url: resolvedMock.url,
                 invalidate: false,
                 // the module node outlives the test file, so it must not keep the mock factory alive
-                mockedModule: true,
+                mockedModule: resolvedMock.id,
               }
             }
           }
