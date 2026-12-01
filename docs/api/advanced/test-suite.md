@@ -229,7 +229,7 @@ If metadata was attached during collection (outside of the `test` function), the
 function logs(): ReadonlyArray<UserConsoleLog>
 ```
 
-Console logs recorded during test collection of this suite. For example:
+Console logs ([`UserConsoleLog`](/api/advanced/test-case#logs)) recorded during test collection of this suite. For example:
 
 ```ts
 describe('suite', () => {
