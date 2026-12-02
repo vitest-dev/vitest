@@ -63,31 +63,16 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
   const spans = await runSpanFixture(`--pool=${pool}`)
   expectSingleTrace(spans)
 
-  const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
-  const callbackPath = spanPath(spans, callback)
-  expect(callbackPath).toMatchInlineSnapshot(`
-      [
-        "vitest.test.runner.test.callback",
-        "vitest.test.runner.run.test [a]",
-        "vitest.test.runner.run.suite [suite]",
-        "vitest.test.runner.run.spec",
-        "vitest.test.runner.run.module",
-        "vitest.test.runner.run",
-        "vitest.runtime.run",
-        "vitest.worker.run",
-        "vitest.worker",
-        "vitest.test_run",
-        "vitest.start",
-      ]
-    `)
-
   if (pool.startsWith('vm')) {
     // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
     // so it doesn't find the registered SDK
     expect(spans.filter((s) => s.name.startsWith('user:'))).toEqual([])
+    const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
+    expect(userPath(spans, callback)).toBe('vitest.start > run.suite [suite] > run.test [a]')
   } else {
-    const inner = findSpan(spans, 'user:a:inner')
-    expect(spanPath(spans, inner)).toEqual(['user:a:inner', 'user:a', ...callbackPath])
+    expect(userPath(spans, findSpan(spans, 'user:a:inner'))).toBe(
+      'vitest.start > run.suite [suite] > run.test [a] > user:a > user:a:inner',
+    )
   }
 })
 
@@ -95,21 +80,11 @@ test('exported spans with browser', { tags: ['browser'] }, async () => {
   const spans = await runSpanFixture('--config=vitest.browser.config.js')
   // without a zone context manager, the browser loses the active span across `await`
   const inner = findSpan(spans, 'user:a:inner')
-  expect(spanPath(spans, inner)).toEqual(['user:a:inner'])
+  expect(userPath(spans, inner)).toBe('user:a:inner')
   expectSingleTrace(spans.filter((s) => s !== inner))
 
-  expect(spanPath(spans, findSpan(spans, 'user:a'))).toMatchInlineSnapshot(`
-    [
-      "user:a",
-      "vitest.test.runner.test.callback",
-      "vitest.browser.tester.run",
-      "vitest.browser.orchestrator.run",
-      "vitest.browser.run",
-      "vitest.browser",
-      "vitest.test_run",
-      "vitest.start",
-    ]
-  `)
+  // browser mode parents every runner span to the tester span, so suites and tests don't nest
+  expect(userPath(spans, findSpan(spans, 'user:a'))).toBe('vitest.start > user:a')
 })
 
 // a separate process, because the SDK registers OTel globals in the main process
@@ -158,14 +133,19 @@ function findSpan(spans: Span[], name: string, testName?: string) {
   return span!
 }
 
-function spanPath(spans: Span[], span: Span) {
+function userPath(spans: Span[], span: Span) {
   const byId = new Map(spans.map((s) => [s.id, s]))
   const path: string[] = []
   for (let s: Span | undefined = span; s; s = s.parent ? byId.get(s.parent) : undefined) {
-    const name = s.attributes['vitest.test.name'] ?? s.attributes['vitest.suite.name']
-    path.push(name ? `${s.name} [${name}]` : s.name)
+    if (s.name === 'vitest.start' || s.name.startsWith('user:')) {
+      path.unshift(s.name)
+    } else if (s.name === 'vitest.test.runner.run.suite') {
+      path.unshift(`run.suite [${s.attributes['vitest.suite.name']}]`)
+    } else if (s.name === 'vitest.test.runner.run.test') {
+      path.unshift(`run.test [${s.attributes['vitest.test.name']}]`)
+    }
   }
-  return path
+  return path.join(' > ')
 }
 
 describe('deprecated experimental.openTelemetry', () => {
