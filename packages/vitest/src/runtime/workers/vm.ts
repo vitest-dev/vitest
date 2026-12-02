@@ -204,7 +204,10 @@ export async function runVmTests(
   }
 }
 
-// lets `@opentelemetry/api` inside the context see the SDK registered by the worker
+// lets `@opentelemetry/api` inside the context see the SDK registered by the worker.
+// the global registry is documented, but its key is internal:
+// https://github.com/open-telemetry/opentelemetry-js/tree/api/v1.10.0/api#version-compatibility
+// https://github.com/open-telemetry/opentelemetry-js/blob/api/v1.10.0/api/src/internal/global-utils.ts#L16-L18
 function shareOpenTelemetryApi(context: Context): void {
   for (const key of Object.getOwnPropertySymbols(globalThis)) {
     if (key.description?.startsWith('opentelemetry.js.api.')) {
