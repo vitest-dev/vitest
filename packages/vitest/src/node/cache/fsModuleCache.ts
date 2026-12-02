@@ -598,7 +598,11 @@ export class FileSystemModuleCache {
 
     if (existsSync(join(this.rootCache, LEGACY_METADATA_FILE))) {
       debugFs?.(`fs cache was cleared because it was created by an older Vitest version`)
-      await this.clearCache(false)
+      await this.clearCache(false).catch((error) => {
+        this.vitest.logger.error(
+          `failed to remove fs cache created by an older Vitest version: ${error}`,
+        )
+      })
       return
     }
 

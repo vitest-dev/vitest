@@ -63,6 +63,51 @@ test.skipIf(process.platform === 'win32')(
   },
 )
 
+test.skipIf(process.platform === 'win32')(
+  'a cache of an older Vitest version that cannot be removed does not fail the run',
+  async () => {
+    // a read-only parent stops both the rename and the removal of the cache directory
+    const parent = join(import.meta.dirname, '../fixtures/.tmp-readonly-legacy-cache')
+    const cachePath = join(parent, 'cache')
+    rmSync(parent, { force: true, recursive: true })
+    mkdirSync(cachePath, { recursive: true })
+    writeFileSync(join(cachePath, '_metadata.json'), JSON.stringify({ lockfileHash: 'outdated' }))
+    chmodSync(parent, 0o555)
+    restore.push(() => {
+      chmodSync(parent, 0o755)
+      rmSync(parent, { force: true, recursive: true })
+    })
+
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'sum.js': `export const sum = (a, b) => a + b`,
+        'basic.test.js': /* js */ `
+      import { expect, test } from "vitest"
+      import { sum } from "./sum.js"
+      test("still runs", () => {
+        expect(sum(1, 2)).toBe(3)
+      })
+    `,
+      },
+      {
+        fsModuleCache: true,
+        fsModuleCachePath: cachePath,
+      },
+    )
+
+    // the error code inside the message depends on the platform, so match our text
+    expect(
+      stderr.match(/failed to remove fs cache created by an older Vitest version/g),
+    ).toHaveLength(1)
+    expect(testTree()).toMatchObject({
+      'basic.test.js': {
+        'still runs': 'passed',
+      },
+    })
+    expect(readModuleCacheFolders(cachePath)).toHaveLength(1)
+  },
+)
+
 test('a cached file removed mid-run is re-transformed instead of failing', async () => {
   const cachePath = join(import.meta.dirname, '../fixtures/.tmp-swept-module-cache')
   rmSync(cachePath, { force: true, recursive: true })
