@@ -5,14 +5,14 @@ const tracer = trace.getTracer('user')
 
 beforeEach(() => {})
 
-describe('suite', () => {
-  test('a', async () => {
-    await tracer.startActiveSpan('user:a', async (span) => {
+describe('my suite', () => {
+  test('my test', async () => {
+    await tracer.startActiveSpan('my span', async (span) => {
       await new Promise((r) => setTimeout(r, 10))
-      tracer.startSpan('user:a:inner').end()
+      tracer.startSpan('my inner span').end()
       span.end()
     })
   })
 })
 
-test('b', () => {})
+test('other test', () => {})

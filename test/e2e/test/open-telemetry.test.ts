@@ -66,12 +66,14 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
   if (pool.startsWith('vm')) {
     // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
     // so it doesn't find the registered SDK
-    expect(spans.filter((s) => s.name.startsWith('user:'))).toEqual([])
-    const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
-    expect(formatUserPath(spans, callback)).toBe('vitest.start > run.suite [suite] > run.test [a]')
+    expect(spans.filter((s) => !s.name.startsWith('vitest.'))).toEqual([])
+    const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'my test')
+    expect(formatUserPath(spans, callback)).toBe(
+      'vitest.start > run.suite [my suite] > run.test [my test]',
+    )
   } else {
-    expect(formatUserPath(spans, findSpan(spans, 'user:a:inner'))).toBe(
-      'vitest.start > run.suite [suite] > run.test [a] > user:a > user:a:inner',
+    expect(formatUserPath(spans, findSpan(spans, 'my inner span'))).toBe(
+      'vitest.start > run.suite [my suite] > run.test [my test] > my span > my inner span',
     )
   }
 })
@@ -79,12 +81,12 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
 test('exported spans with browser', { tags: ['browser'] }, async () => {
   const spans = await runSpanFixture('--config=vitest.browser.config.js')
   // browsers have no async context, so the active span is lost across `await`
-  const inner = findSpan(spans, 'user:a:inner')
-  expect(formatUserPath(spans, inner)).toBe('user:a:inner')
+  const inner = findSpan(spans, 'my inner span')
+  expect(formatUserPath(spans, inner)).toBe('my inner span')
   expectSingleTrace(spans.filter((s) => s !== inner))
 
   // browser mode parents every runner span to the tester span, so suites and tests don't nest
-  expect(formatUserPath(spans, findSpan(spans, 'user:a'))).toBe('vitest.start > user:a')
+  expect(formatUserPath(spans, findSpan(spans, 'my span'))).toBe('vitest.start > my span')
 })
 
 // a separate process, because the SDK registers OTel globals in the main process
@@ -137,7 +139,7 @@ function formatUserPath(spans: Span[], span: Span) {
   const byId = new Map(spans.map((s) => [s.id, s]))
   const path: string[] = []
   for (let s: Span | undefined = span; s; s = s.parent ? byId.get(s.parent) : undefined) {
-    if (s.name === 'vitest.start' || s.name.startsWith('user:')) {
+    if (s.name === 'vitest.start' || !s.name.startsWith('vitest.')) {
       path.unshift(s.name)
     } else if (s.name === 'vitest.test.runner.run.suite') {
       path.unshift(`run.suite [${s.attributes['vitest.suite.name']}]`)
