@@ -1,10 +1,12 @@
 import type { TestUserConfig } from 'vitest/node'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
-import { resolve } from 'pathe'
-import { describe, expect, test } from 'vitest'
+import { dirname, resolve } from 'pathe'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { parseCLI } from 'vitest/node'
-import { resolveTestConfig, runVitest } from '../../test-utils'
+import { resolveTestConfig, runVitest, runVitestCli } from '../../test-utils'
 
 describe.for(['root', 'project'])('as a %s config', (type) => {
   test.for([
@@ -56,6 +58,91 @@ describe.for(['root', 'project'])('as a %s config', (type) => {
     `)
   })
 })
+
+test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s', async (pool) => {
+  const spans = await runSpanFixture(`--pool=${pool}`)
+  expectSingleTrace(spans)
+
+  if (pool.startsWith('vm')) {
+    // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
+    // so it doesn't find the registered SDK
+    expect(spans.find((s) => s.name === 'my span')).toBeUndefined()
+    const testSpan = spans.find((s) => s.attributes['vitest.test.name'] === 'my test')!
+    expect(formatUserPath(spans, testSpan)).toBe(
+      'vitest.start > run.suite [my suite] > run.test [my test]',
+    )
+  } else {
+    const inner = spans.find((s) => s.name === 'my inner span')!
+    expect(formatUserPath(spans, inner)).toBe(
+      'vitest.start > run.suite [my suite] > run.test [my test] > my span > my inner span',
+    )
+  }
+})
+
+test('exported spans with browser', { tags: ['browser'] }, async () => {
+  const spans = await runSpanFixture('--config=vitest.browser.config.js')
+  // browsers have no async context, so the active span is lost across `await`
+  const inner = spans.find((s) => s.name === 'my inner span')!
+  expect(formatUserPath(spans, inner)).toBe('my inner span')
+  expectSingleTrace(spans.filter((s) => s !== inner))
+
+  // browser mode parents every runner span to the tester span, so suites and tests don't nest
+  const testSpan = spans.find((s) => s.attributes['vitest.test.name'] === 'my test')!
+  expect(formatUserPath(spans, testSpan)).toBe('vitest.start > run.test [my test]')
+  const span = spans.find((s) => s.name === 'my span')!
+  expect(formatUserPath(spans, span)).toBe('vitest.start > my span')
+})
+
+// a separate process, because the SDK registers OTel globals in the main process
+async function runSpanFixture(...args: string[]): Promise<Span[]> {
+  const out = resolve(mkdtempSync(resolve(tmpdir(), 'vitest-otel-')), 'spans.jsonl')
+  onTestFinished(() => rmSync(dirname(out), { recursive: true, force: true }))
+  const { stderr, exitCode } = await runVitestCli(
+    { nodeOptions: { env: { OTEL_SPANS_OUT: out } } },
+    'run',
+    '--root',
+    'fixtures/otel-spans',
+    ...args,
+  )
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+  return readFileSync(out, 'utf-8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+}
+
+interface Span {
+  name: string
+  traceId: string
+  id: string
+  parent?: string
+  attributes: Record<string, unknown>
+}
+
+// spans from workers and the browser join the trace that `vitest.start` begins in the main process
+function expectSingleTrace(spans: Span[]) {
+  const ids = new Set(spans.map((s) => s.id))
+  expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
+  expect(spans.filter((s) => !s.parent || !ids.has(s.parent)).map((s) => s.name)).toEqual([
+    'vitest.start',
+  ])
+}
+
+function formatUserPath(spans: Span[], span: Span) {
+  const byId = new Map(spans.map((s) => [s.id, s]))
+  const path: string[] = []
+  for (let s: Span | undefined = span; s; s = s.parent ? byId.get(s.parent) : undefined) {
+    if (s.name === 'vitest.start' || !s.name.startsWith('vitest.')) {
+      path.unshift(s.name)
+    } else if (s.name === 'vitest.test.runner.run.suite') {
+      path.unshift(`run.suite [${s.attributes['vitest.suite.name']}]`)
+    } else if (s.name === 'vitest.test.runner.run.test') {
+      path.unshift(`run.test [${s.attributes['vitest.test.name']}]`)
+    }
+  }
+  return path.join(' > ')
+}
 
 describe('deprecated experimental.openTelemetry', () => {
   const sdkPath = pathToFileURL(resolve('./otel.sdk.js')).href
