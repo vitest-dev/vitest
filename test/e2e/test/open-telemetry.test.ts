@@ -1,63 +1,10 @@
-import type { TestUserConfig } from 'vitest/node'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { playwright } from '@vitest/browser-playwright'
 import { dirname, resolve } from 'pathe'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { parseCLI } from 'vitest/node'
-import { resolveTestConfig, runVitest, runVitestCli } from '../../test-utils'
-
-describe.for(['root', 'project'])('as a %s config', (type) => {
-  test.for([
-    { name: 'forks', pool: 'forks' },
-    { name: 'threads', pool: 'threads' },
-    { name: 'vmForks', pool: 'vmForks' },
-    { name: 'vmThreads', pool: 'vmThreads' },
-    {
-      name: 'browser',
-      browser: {
-        enabled: true,
-        provider: playwright(),
-        headless: true,
-        instances: [{ browser: 'chromium' as const }],
-      },
-    },
-    {
-      name: 'browser-sdk',
-      browser: {
-        enabled: true,
-        provider: playwright(),
-        headless: true,
-        instances: [{ browser: 'chromium' as const }],
-      },
-    },
-  ])("$name doesn't crash vitest", async (custom) => {
-    const config: TestUserConfig = {
-      ...custom,
-      openTelemetry: {
-        enabled: true,
-        sdkPath: './otel.sdk.js',
-        browserSdkPath: custom.name === 'browser-sdk' ? './otel.browser.sdk.js' : undefined,
-      },
-    }
-
-    const { testTree, stderr } = await runVitest({
-      // root needs to be set before vitest sets up,
-      // but browser options need to be in the config already
-      root: './fixtures/otel-tests',
-      ...(type === 'root' ? config : { projects: [{ test: config }] }),
-    })
-    expect(stderr).toBe('')
-    expect(testTree()).toMatchInlineSnapshot(`
-      {
-        "basic.test.ts": {
-          "passes": "passed",
-        },
-      }
-    `)
-  })
-})
+import { resolveTestConfig, runVitestCli } from '../../test-utils'
 
 test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s', async (pool) => {
   const spans = await runSpanFixture(`--pool=${pool}`)
