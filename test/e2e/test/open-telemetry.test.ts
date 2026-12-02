@@ -87,6 +87,8 @@ test('exported spans with browser', { tags: ['browser'] }, async () => {
   expectSingleTrace(spans.filter((s) => s !== inner))
 
   // browser mode parents every runner span to the tester span, so suites and tests don't nest
+  const testSpan = spans.find((s) => s.attributes['vitest.test.name'] === 'my test')!
+  expect(formatUserPath(spans, testSpan)).toBe('vitest.start > run.test [my test]')
   const span = spans.find((s) => s.name === 'my span')!
   expect(formatUserPath(spans, span)).toBe('vitest.start > my span')
 })
