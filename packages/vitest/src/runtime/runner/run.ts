@@ -1146,8 +1146,6 @@ async function runFiles(files: File[], runner: VitestRunner): Promise<void> {
   }
 }
 
-const workerRunners = new WeakSet<VitestRunner>()
-
 function defaultTrace<T>(_: string, attributes: any, cb?: () => T): T {
   if (typeof attributes === 'function') {
     return attributes() as T
@@ -1171,15 +1169,6 @@ export async function startTests(
       markPendingTasksAsSkipped(test.file, runner, error.message)
     })
     return cancel?.(reason)
-  }
-
-  if (!workerRunners.has(runner)) {
-    runner.onCleanupWorkerContext?.(async () => {
-      await callFixtureCleanups(Array.from(TestFixtures.getWorkerContexts())).finally(() => {
-        TestFixtures.clearDefinitions()
-      })
-    })
-    workerRunners.add(runner)
   }
 
   try {
