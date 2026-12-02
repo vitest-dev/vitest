@@ -1,11 +1,12 @@
 import type { TestUserConfig } from 'vitest/node'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
-import { resolve } from 'pathe'
+import { dirname, resolve } from 'pathe'
 import { describe, expect, test } from 'vitest'
 import { parseCLI } from 'vitest/node'
-import { resolveTestConfig, runVitest, runVitestCli, useTmpFS } from '../../test-utils'
+import { resolveTestConfig, runVitest, runVitestCli } from '../../test-utils'
 
 describe.for(['root', 'project'])('as a %s config', (type) => {
   test.for([
@@ -58,70 +59,27 @@ describe.for(['root', 'project'])('as a %s config', (type) => {
   })
 })
 
-describe('exported spans', () => {
-  const sdk = /* js */ `
-import { appendFileSync } from 'node:fs'
-import { NodeSDK } from '@opentelemetry/sdk-node'
+test.for(['forks', 'threads'])('exported spans with %s', async (pool, { onTestFinished }) => {
+  const out = resolve(mkdtempSync(resolve(tmpdir(), 'vitest-otel-')), 'spans.jsonl')
+  onTestFinished(() => rmSync(dirname(out), { recursive: true, force: true }))
 
-const out = new URL('./spans.jsonl', import.meta.url)
-const sdk = new NodeSDK({
-  spanProcessors: [{
-    onStart() {},
-    onEnd(span) {
-      appendFileSync(out, JSON.stringify({
-        name: span.name,
-        traceId: span.spanContext().traceId,
-        id: span.spanContext().spanId,
-        parent: span.parentSpanContext?.spanId,
-        attributes: span.attributes,
-      }) + '\\n')
-    },
-    forceFlush: async () => {},
-    shutdown: async () => {},
-  }],
-})
-sdk.start()
-export default sdk
-`
+  // a separate process, because the SDK registers OTel globals in the main process
+  const { stderr, exitCode } = await runVitestCli(
+    { nodeOptions: { env: { OTEL_SPANS_OUT: out } } },
+    'run',
+    '--root',
+    'fixtures/otel-spans',
+    `--pool=${pool}`,
+  )
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
 
-  const testFile = /* js */ `
-import { trace } from '@opentelemetry/api'
-import { beforeEach, describe, test } from 'vitest'
-
-const tracer = trace.getTracer('user')
-
-beforeEach(() => {})
-
-describe('suite', () => {
-  test('a', async () => {
-    await tracer.startActiveSpan('user:a', async (span) => {
-      await new Promise(r => setTimeout(r, 10))
-      tracer.startSpan('user:a:inner').end()
-      span.end()
-    })
-  })
-})
-
-test('b', () => {})
-`
-
-  test.for(['forks', 'threads'])('%s', async (pool) => {
-    const { root } = useTmpFS({
-      'otel.sdk.js': sdk,
-      'basic.test.js': testFile,
-      'vitest.config.js': { test: { openTelemetry: { enabled: true, sdkPath: './otel.sdk.js' } } },
-    })
-    // a separate process, because the SDK registers OTel globals in the main process
-    const { stderr, exitCode } = await runVitestCli('run', '--root', root, `--pool=${pool}`)
-    expect(stderr).toBe('')
-    expect(exitCode).toBe(0)
-
-    const spans: Span[] = readFileSync(resolve(root, 'spans.jsonl'), 'utf-8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-    expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
-    expect(printSpanTree(spans).replaceAll(`.${pool}.`, '.<pool>.')).toMatchInlineSnapshot(`
+  const spans: Span[] = readFileSync(out, 'utf-8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
+  expect(printSpanTree(spans).replaceAll(`.${pool}.`, '.<pool>.')).toMatchInlineSnapshot(`
       "vitest.start
         vitest.config.resolve_include_glob
           vitest.config.resolve_include_project
@@ -166,7 +124,6 @@ test('b', () => {})
               vitest.runtime.teardown
                 vitest.runtime.environment.teardown"
     `)
-  })
 })
 
 interface Span {
