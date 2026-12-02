@@ -118,6 +118,10 @@ export async function runVmTests(
 
   provideWorkerState(context, state)
 
+  if (traces.isEnabled()) {
+    shareOpenTelemetryApi(context)
+  }
+
   // install the store in this copy of test-state too, for the console and the error listeners
   if (state.currentContext) {
     setCurrentContextStore(state.currentContext)
@@ -197,6 +201,19 @@ export async function runVmTests(
     await moduleRunner.close()
     stripDisposedContext(context, initialContextKeys)
     setActiveVmExecutor(undefined)
+  }
+}
+
+// lets `@opentelemetry/api` inside the context see the SDK registered by the worker
+function shareOpenTelemetryApi(context: Context): void {
+  for (const key of Object.getOwnPropertySymbols(globalThis)) {
+    if (key.description?.startsWith('opentelemetry.js.api.')) {
+      Object.defineProperty(context, key, {
+        value: Reflect.get(globalThis, key),
+        configurable: true,
+        writable: true,
+      })
+    }
   }
 }
 

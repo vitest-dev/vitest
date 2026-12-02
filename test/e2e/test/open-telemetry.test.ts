@@ -62,21 +62,10 @@ describe.for(['root', 'project'])('as a %s config', (type) => {
 test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s', async (pool) => {
   const spans = await runSpanFixture(`--pool=${pool}`)
   expectSingleTrace(spans)
-
-  if (pool.startsWith('vm')) {
-    // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
-    // so it doesn't find the registered SDK
-    expect(spans.find((s) => s.name === 'my span')).toBeUndefined()
-    const testSpan = spans.find((s) => s.attributes['vitest.test.name'] === 'my test')!
-    expect(formatUserPath(spans, testSpan)).toBe(
-      'vitest.start > run.suite [my suite] > run.test [my test]',
-    )
-  } else {
-    const inner = spans.find((s) => s.name === 'my inner span')!
-    expect(formatUserPath(spans, inner)).toBe(
-      'vitest.start > run.suite [my suite] > run.test [my test] > my span > my inner span',
-    )
-  }
+  const inner = spans.find((s) => s.name === 'my inner span')!
+  expect(formatUserPath(spans, inner)).toBe(
+    'vitest.start > run.suite [my suite] > run.test [my test] > my span > my inner span',
+  )
 })
 
 test('exported spans with browser', { tags: ['browser'] }, async () => {
