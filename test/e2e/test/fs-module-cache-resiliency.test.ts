@@ -1,7 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'pathe'
 import { afterEach, expect, test } from 'vitest'
-import { runInlineTests, runVitest, runVitestCli, useTmpFS } from '#test-utils'
+import {
+  readModuleCacheFolders,
+  runInlineTests,
+  runVitest,
+  runVitestCli,
+  useTmpFS,
+} from '#test-utils'
 
 // The on-disk module cache is an optimisation. It lives in a directory nobody
 // owns exclusively — CI images sweep it mid-run, disks fill up, mounts are
@@ -45,7 +51,8 @@ test.skipIf(process.platform === 'win32')(
       },
     )
 
-    expect(stderr).toBe('')
+    // the error code inside the message depends on the platform, so match our text
+    expect(stderr.match(/could not be created/g)).toHaveLength(1)
     expect(testTree()).toMatchObject({
       'basic.test.js': {
         'still runs without a writable cache': 'passed',
@@ -231,7 +238,7 @@ test('cached modules are invalidated after every lockfile change', async () => {
   `)
 })
 
-test('parallel runs clearing an outdated cache do not fail', async () => {
+test('parallel runs clearing a cache of an older Vitest version do not fail', async () => {
   const { root } = useTmpFS({
     'vitest.config.js': /* js */ `
       export default {
@@ -250,8 +257,8 @@ test('parallel runs clearing an outdated cache do not fail', async () => {
     `,
   })
 
-  // a cache from an older lockfile, large enough to still be removed
-  // by one process when another one has already recreated it
+  // a cache in the layout of an older Vitest version, large enough to still
+  // be removed by one process when another one has already recreated it
   const cachePath = join(root, 'node_modules/.vitest-fs-cache')
   mkdirSync(cachePath, { recursive: true })
   writeFileSync(join(cachePath, '_metadata.json'), JSON.stringify({ lockfileHash: 'outdated' }))
@@ -269,4 +276,97 @@ test('parallel runs clearing an outdated cache do not fail', async () => {
   expect(
     readdirSync(join(root, 'node_modules')).filter((file) => file.startsWith('.vitest-fs-cache')),
   ).toEqual(['.vitest-fs-cache'])
+  expect(existsSync(join(cachePath, '_metadata.json'))).toBe(false)
+})
+
+test('parallel runs removing the cache of the previous lockfile do not fail', async () => {
+  const { root, editFile } = useTmpFS({
+    'vitest.config.js': /* js */ `
+      export default {
+        test: {
+          fsModuleCache: true,
+          fsModuleCachePath: './node_modules/.vitest-fs-cache',
+        },
+      }
+    `,
+    'node_modules/.pnpm/lock.yaml': 'lockfile generation 1',
+    'basic.test.js': /* js */ `
+      import { expect, test } from "vitest"
+      test("runs", () => {
+        expect(1).toBe(1)
+      })
+    `,
+  })
+
+  const cachePath = join(root, 'node_modules/.vitest-fs-cache')
+  const first = await runVitest({ root })
+  expect(first.stderr).toBe('')
+  await first.ctx?.close()
+
+  // large enough to still be removed by one process when another one starts
+  const [outdated] = readModuleCacheFolders(cachePath)
+  for (let i = 0; i < 1000; i++) {
+    writeFileSync(join(outdated, `outdated-${i}`), '')
+  }
+
+  editFile('node_modules/.pnpm/lock.yaml', () => 'lockfile generation 2')
+  const runs = await Promise.all(
+    Array.from({ length: 4 }, () => runVitestCli('run', '--root', root)),
+  )
+
+  expect(runs.map((run) => run.stderr)).toEqual(['', '', '', ''])
+  expect(runs.map((run) => run.exitCode)).toEqual([0, 0, 0, 0])
+  expect(existsSync(outdated)).toBe(false)
+  expect(readModuleCacheFolders(cachePath)).toHaveLength(1)
+})
+
+test('packages with different lockfiles do not remove the cache of each other', async () => {
+  const config = /* js */ `
+    export default {
+      test: {
+        fsModuleCache: true,
+        fsModuleCachePath: '../../node_modules/.vitest-fs-cache',
+      },
+    }
+  `
+  const sum = `export const sum = (a, b) => a + b`
+  const sumTest = /* js */ `
+    import { expect, test } from "vitest"
+    import { sum } from "./sum.js"
+    test("adds", () => {
+      expect(sum(1, 2)).toBe(3)
+    })
+  `
+  const { root, editFile } = useTmpFS({
+    'node_modules/.pnpm/lock.yaml': 'workspace lockfile generation 1',
+    'packages/app/vitest.config.js': config,
+    'packages/app/sum.js': sum,
+    'packages/app/sum.test.js': sumTest,
+    'packages/tool/node_modules/.pnpm/lock.yaml': 'tool lockfile',
+    'packages/tool/vitest.config.js': config,
+    'packages/tool/sum.js': sum,
+    'packages/tool/sum.test.js': sumTest,
+  })
+
+  async function run(name: string) {
+    const { stdout, stderr, ctx } = await runVitest({ root: join(root, 'packages', name) })
+    await ctx?.close()
+    const cacheRow = stdout.split('\n').find((line) => line.trimStart().startsWith('Cache '))
+    return `${name}: ${stderr || cacheRow?.trim()}`
+  }
+
+  const runs = [await run('app'), await run('tool'), await run('app')]
+  editFile('node_modules/.pnpm/lock.yaml', () => 'workspace lockfile generation 2')
+  runs.push(await run('tool'), await run('app'))
+
+  expect(runs).toMatchInlineSnapshot(`
+    [
+      "app: Cache  2 transformed · saved to ../../node_modules/.vitest-fs-cache",
+      "tool: Cache  2 transformed",
+      "app: Cache  2 from disk",
+      "tool: Cache  2 from disk",
+      "app: Cache  2 transformed",
+    ]
+  `)
+  expect(readModuleCacheFolders(join(root, 'node_modules/.vitest-fs-cache'))).toHaveLength(2)
 })

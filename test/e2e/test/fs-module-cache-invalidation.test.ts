@@ -1,10 +1,12 @@
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'pathe'
 import { expect, test } from 'vitest'
-import { runInlineTests, runVitest, useTmpFS } from '#test-utils'
+import { readModuleCacheFolders, runInlineTests, runVitest, useTmpFS } from '#test-utils'
 
 function cacheTimestamps(cachePath: string) {
-  return readdirSync(cachePath).map((file) => [file, statSync(join(cachePath, file)).mtimeMs])
+  const folders = readModuleCacheFolders(cachePath)
+  expect(folders).toHaveLength(1)
+  return readdirSync(folders[0]).map((file) => [file, statSync(join(folders[0], file)).mtimeMs])
 }
 
 // The import check must not report a false miss, or the cache is rewritten on
