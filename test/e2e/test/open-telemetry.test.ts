@@ -68,9 +68,9 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
     // so it doesn't find the registered SDK
     expect(spans.filter((s) => s.name.startsWith('user:'))).toEqual([])
     const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
-    expect(userPath(spans, callback)).toBe('vitest.start > run.suite [suite] > run.test [a]')
+    expect(formatUserPath(spans, callback)).toBe('vitest.start > run.suite [suite] > run.test [a]')
   } else {
-    expect(userPath(spans, findSpan(spans, 'user:a:inner'))).toBe(
+    expect(formatUserPath(spans, findSpan(spans, 'user:a:inner'))).toBe(
       'vitest.start > run.suite [suite] > run.test [a] > user:a > user:a:inner',
     )
   }
@@ -80,11 +80,11 @@ test('exported spans with browser', { tags: ['browser'] }, async () => {
   const spans = await runSpanFixture('--config=vitest.browser.config.js')
   // browsers have no async context, so the active span is lost across `await`
   const inner = findSpan(spans, 'user:a:inner')
-  expect(userPath(spans, inner)).toBe('user:a:inner')
+  expect(formatUserPath(spans, inner)).toBe('user:a:inner')
   expectSingleTrace(spans.filter((s) => s !== inner))
 
   // browser mode parents every runner span to the tester span, so suites and tests don't nest
-  expect(userPath(spans, findSpan(spans, 'user:a'))).toBe('vitest.start > user:a')
+  expect(formatUserPath(spans, findSpan(spans, 'user:a'))).toBe('vitest.start > user:a')
 })
 
 // a separate process, because the SDK registers OTel globals in the main process
@@ -133,7 +133,7 @@ function findSpan(spans: Span[], name: string, testName?: string) {
   return span!
 }
 
-function userPath(spans: Span[], span: Span) {
+function formatUserPath(spans: Span[], span: Span) {
   const byId = new Map(spans.map((s) => [s.id, s]))
   const path: string[] = []
   for (let s: Span | undefined = span; s; s = s.parent ? byId.get(s.parent) : undefined) {
