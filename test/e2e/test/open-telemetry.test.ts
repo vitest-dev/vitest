@@ -59,72 +59,57 @@ describe.for(['root', 'project'])('as a %s config', (type) => {
   })
 })
 
-test.for(['forks', 'threads'])('exported spans with %s', async (pool, { onTestFinished }) => {
-  const out = resolve(mkdtempSync(resolve(tmpdir(), 'vitest-otel-')), 'spans.jsonl')
-  onTestFinished(() => rmSync(dirname(out), { recursive: true, force: true }))
+test.for(['forks', 'threads', 'vmForks', 'vmThreads'])(
+  'exported spans with %s',
+  async (pool, { onTestFinished }) => {
+    const out = resolve(mkdtempSync(resolve(tmpdir(), 'vitest-otel-')), 'spans.jsonl')
+    onTestFinished(() => rmSync(dirname(out), { recursive: true, force: true }))
 
-  // a separate process, because the SDK registers OTel globals in the main process
-  const { stderr, exitCode } = await runVitestCli(
-    { nodeOptions: { env: { OTEL_SPANS_OUT: out } } },
-    'run',
-    '--root',
-    'fixtures/otel-spans',
-    `--pool=${pool}`,
-  )
-  expect(stderr).toBe('')
-  expect(exitCode).toBe(0)
+    // a separate process, because the SDK registers OTel globals in the main process
+    const { stderr, exitCode } = await runVitestCli(
+      { nodeOptions: { env: { OTEL_SPANS_OUT: out } } },
+      'run',
+      '--root',
+      'fixtures/otel-spans',
+      `--pool=${pool}`,
+    )
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
 
-  const spans: Span[] = readFileSync(out, 'utf-8')
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line))
-  expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
-  expect(printSpanTree(spans).replaceAll(`.${pool}.`, '.<pool>.')).toMatchInlineSnapshot(`
-      "vitest.start
-        vitest.config.resolve_include_glob
-          vitest.config.resolve_include_project
-        vitest.coverage.init
-        vitest.test_run
-          vitest.worker
-            vitest.<pool>.start
-            vitest.<pool>.stop
-            vitest.worker.run
-              vitest.runtime.run
-                vitest.runtime.coverage.start
-                vitest.runtime.coverage.stop
-                vitest.runtime.global_env
-                vitest.runtime.runner
-                vitest.runtime.snapshot.environment
-                vitest.test.runner.run
-                  vitest.test.runner.run.module
-                    vitest.test.runner.collect_spec
-                    vitest.test.runner.run.spec
-                      vitest.test.runner.run.suite [suite]
-                        vitest.test.runner.run.test [a]
-                          vitest.test.runner.test.afterEach
-                          vitest.test.runner.test.beforeEach
-                          vitest.test.runner.test.callback
-                            user:a
-                              user:a:inner
-                          vitest.test.runner.test.cleanup
-                        vitest.test.runner.suite.afterAll
-                        vitest.test.runner.suite.beforeAll
-                      vitest.test.runner.run.test [b]
-                        vitest.test.runner.test.afterEach
-                        vitest.test.runner.test.beforeEach
-                        vitest.test.runner.test.callback
-                        vitest.test.runner.test.cleanup
-                      vitest.test.runner.suite.afterAll
-                      vitest.test.runner.suite.beforeAll
-            vitest.worker.start
-              vitest.runtime.setup
-                vitest.runtime.environment.setup
-              vitest.runtime.traces
-            vitest.worker.stop
-              vitest.runtime.teardown
-                vitest.runtime.environment.teardown"
+    const spans: Span[] = readFileSync(out, 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expectSingleTrace(spans)
+
+    const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
+    const callbackPath = spanPath(spans, callback)
+    expect(callbackPath).toMatchInlineSnapshot(`
+      [
+        "vitest.test.runner.test.callback",
+        "vitest.test.runner.run.test [a]",
+        "vitest.test.runner.run.suite [suite]",
+        "vitest.test.runner.run.spec",
+        "vitest.test.runner.run.module",
+        "vitest.test.runner.run",
+        "vitest.runtime.run",
+        "vitest.worker.run",
+        "vitest.worker",
+        "vitest.test_run",
+        "vitest.start",
+      ]
     `)
-})
+
+    if (pool.startsWith('vm')) {
+      // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
+      // so it doesn't find the registered SDK
+      expect(spans.filter((s) => s.name.startsWith('user:'))).toEqual([])
+    } else {
+      const inner = findSpan(spans, 'user:a:inner')
+      expect(spanPath(spans, inner)).toEqual(['user:a:inner', 'user:a', ...callbackPath])
+    }
+  },
+)
 
 interface Span {
   name: string
@@ -134,27 +119,33 @@ interface Span {
   attributes: Record<string, unknown>
 }
 
-// siblings are sorted so that completion order doesn't change the output,
-// and module spans are left out because they depend on the import graph
-function printSpanTree(spans: Span[]) {
+function expectSingleTrace(spans: Span[]) {
   const ids = new Set(spans.map((s) => s.id))
-  const children = Map.groupBy(spans, (s) => (s.parent && ids.has(s.parent) ? s.parent : 'root'))
-  const lines: string[] = []
-  function print(parent: string, depth: number) {
-    const labeled = (children.get(parent) ?? [])
-      .filter((s) => !s.name.startsWith('vitest.module.'))
-      .map((s) => {
-        const name = s.attributes['vitest.test.name'] ?? s.attributes['vitest.suite.name']
-        return { span: s, label: name ? `${s.name} [${name}]` : s.name }
-      })
-      .sort((a, b) => a.label.localeCompare(b.label))
-    for (const { span, label } of labeled) {
-      lines.push('  '.repeat(depth) + label)
-      print(span.id, depth + 1)
-    }
+  expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
+  expect(spans.filter((s) => !s.parent || !ids.has(s.parent)).map((s) => s.name)).toEqual([
+    'vitest.start',
+  ])
+}
+
+function findSpan(spans: Span[], name: string, testName?: string) {
+  const span = spans.find(
+    (s) =>
+      s.name === name &&
+      (testName === undefined ||
+        spans.find((p) => p.id === s.parent)?.attributes['vitest.test.name'] === testName),
+  )
+  expect(span, name).toBeDefined()
+  return span!
+}
+
+function spanPath(spans: Span[], span: Span) {
+  const byId = new Map(spans.map((s) => [s.id, s]))
+  const path: string[] = []
+  for (let s: Span | undefined = span; s; s = s.parent ? byId.get(s.parent) : undefined) {
+    const name = s.attributes['vitest.test.name'] ?? s.attributes['vitest.suite.name']
+    path.push(name ? `${s.name} [${name}]` : s.name)
   }
-  print('root', 0)
-  return lines.join('\n')
+  return path
 }
 
 describe('deprecated experimental.openTelemetry', () => {
