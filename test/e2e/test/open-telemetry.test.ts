@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
 import { dirname, resolve } from 'pathe'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 import { parseCLI } from 'vitest/node'
 import { resolveTestConfig, runVitest, runVitestCli } from '../../test-utils'
 
@@ -59,32 +59,13 @@ describe.for(['root', 'project'])('as a %s config', (type) => {
   })
 })
 
-test.for(['forks', 'threads', 'vmForks', 'vmThreads'])(
-  'exported spans with %s',
-  async (pool, { onTestFinished }) => {
-    const out = resolve(mkdtempSync(resolve(tmpdir(), 'vitest-otel-')), 'spans.jsonl')
-    onTestFinished(() => rmSync(dirname(out), { recursive: true, force: true }))
+test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s', async (pool) => {
+  const spans = await runSpanFixture(`--pool=${pool}`)
+  expectSingleTrace(spans)
 
-    // a separate process, because the SDK registers OTel globals in the main process
-    const { stderr, exitCode } = await runVitestCli(
-      { nodeOptions: { env: { OTEL_SPANS_OUT: out } } },
-      'run',
-      '--root',
-      'fixtures/otel-spans',
-      `--pool=${pool}`,
-    )
-    expect(stderr).toBe('')
-    expect(exitCode).toBe(0)
-
-    const spans: Span[] = readFileSync(out, 'utf-8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line))
-    expectSingleTrace(spans)
-
-    const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
-    const callbackPath = spanPath(spans, callback)
-    expect(callbackPath).toMatchInlineSnapshot(`
+  const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'a')
+  const callbackPath = spanPath(spans, callback)
+  expect(callbackPath).toMatchInlineSnapshot(`
       [
         "vitest.test.runner.test.callback",
         "vitest.test.runner.run.test [a]",
@@ -100,16 +81,55 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])(
       ]
     `)
 
-    if (pool.startsWith('vm')) {
-      // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
-      // so it doesn't find the registered SDK
-      expect(spans.filter((s) => s.name.startsWith('user:'))).toEqual([])
-    } else {
-      const inner = findSpan(spans, 'user:a:inner')
-      expect(spanPath(spans, inner)).toEqual(['user:a:inner', 'user:a', ...callbackPath])
-    }
-  },
-)
+  if (pool.startsWith('vm')) {
+    // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
+    // so it doesn't find the registered SDK
+    expect(spans.filter((s) => s.name.startsWith('user:'))).toEqual([])
+  } else {
+    const inner = findSpan(spans, 'user:a:inner')
+    expect(spanPath(spans, inner)).toEqual(['user:a:inner', 'user:a', ...callbackPath])
+  }
+})
+
+test('exported spans with browser', { tags: ['browser'] }, async () => {
+  const spans = await runSpanFixture('--config=vitest.browser.config.js')
+  // without a zone context manager, the browser loses the active span across `await`
+  const inner = findSpan(spans, 'user:a:inner')
+  expect(spanPath(spans, inner)).toEqual(['user:a:inner'])
+  expectSingleTrace(spans.filter((s) => s !== inner))
+
+  expect(spanPath(spans, findSpan(spans, 'user:a'))).toMatchInlineSnapshot(`
+    [
+      "user:a",
+      "vitest.test.runner.test.callback",
+      "vitest.browser.tester.run",
+      "vitest.browser.orchestrator.run",
+      "vitest.browser.run",
+      "vitest.browser",
+      "vitest.test_run",
+      "vitest.start",
+    ]
+  `)
+})
+
+// a separate process, because the SDK registers OTel globals in the main process
+async function runSpanFixture(...args: string[]): Promise<Span[]> {
+  const out = resolve(mkdtempSync(resolve(tmpdir(), 'vitest-otel-')), 'spans.jsonl')
+  onTestFinished(() => rmSync(dirname(out), { recursive: true, force: true }))
+  const { stderr, exitCode } = await runVitestCli(
+    { nodeOptions: { env: { OTEL_SPANS_OUT: out } } },
+    'run',
+    '--root',
+    'fixtures/otel-spans',
+    ...args,
+  )
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+  return readFileSync(out, 'utf-8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+}
 
 interface Span {
   name: string
