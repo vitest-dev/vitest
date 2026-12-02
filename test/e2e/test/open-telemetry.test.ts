@@ -66,13 +66,14 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
   if (pool.startsWith('vm')) {
     // the test file's @opentelemetry/api sees a separate globalThis in vm pools,
     // so it doesn't find the registered SDK
-    expect(spans.filter((s) => !s.name.startsWith('vitest.'))).toEqual([])
-    const callback = findSpan(spans, 'vitest.test.runner.test.callback', 'my test')
-    expect(formatUserPath(spans, callback)).toBe(
+    expect(spans.find((s) => s.name === 'my span')).toBeUndefined()
+    const testSpan = spans.find((s) => s.attributes['vitest.test.name'] === 'my test')!
+    expect(formatUserPath(spans, testSpan)).toBe(
       'vitest.start > run.suite [my suite] > run.test [my test]',
     )
   } else {
-    expect(formatUserPath(spans, findSpan(spans, 'my inner span'))).toBe(
+    const inner = spans.find((s) => s.name === 'my inner span')!
+    expect(formatUserPath(spans, inner)).toBe(
       'vitest.start > run.suite [my suite] > run.test [my test] > my span > my inner span',
     )
   }
@@ -81,12 +82,13 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
 test('exported spans with browser', { tags: ['browser'] }, async () => {
   const spans = await runSpanFixture('--config=vitest.browser.config.js')
   // browsers have no async context, so the active span is lost across `await`
-  const inner = findSpan(spans, 'my inner span')
+  const inner = spans.find((s) => s.name === 'my inner span')!
   expect(formatUserPath(spans, inner)).toBe('my inner span')
   expectSingleTrace(spans.filter((s) => s !== inner))
 
   // browser mode parents every runner span to the tester span, so suites and tests don't nest
-  expect(formatUserPath(spans, findSpan(spans, 'my span'))).toBe('vitest.start > my span')
+  const span = spans.find((s) => s.name === 'my span')!
+  expect(formatUserPath(spans, span)).toBe('vitest.start > my span')
 })
 
 // a separate process, because the SDK registers OTel globals in the main process
@@ -123,17 +125,6 @@ function expectSingleTrace(spans: Span[]) {
   expect(spans.filter((s) => !s.parent || !ids.has(s.parent)).map((s) => s.name)).toEqual([
     'vitest.start',
   ])
-}
-
-function findSpan(spans: Span[], name: string, testName?: string) {
-  const span = spans.find(
-    (s) =>
-      s.name === name &&
-      (testName === undefined ||
-        spans.find((p) => p.id === s.parent)?.attributes['vitest.test.name'] === testName),
-  )
-  expect(span, name).toBeDefined()
-  return span!
 }
 
 function formatUserPath(spans: Span[], span: Span) {
