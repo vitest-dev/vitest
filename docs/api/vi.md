@@ -22,7 +22,7 @@ interface MockOptions {
 }
 
 interface MockFactory<T> {
-  (importOriginal: () => T): unknown
+  (importOriginal: () => Promise<T>): unknown
 }
 
 function mock(
