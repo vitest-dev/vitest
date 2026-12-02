@@ -81,10 +81,6 @@ test('db connects properly', async () => {
 })
 ```
 
-::: warning VM POOLS
-Custom traces are not recorded in the [`vmThreads`](/config/pool#vmthreads) and [`vmForks`](/config/pool#vmforks) pools. The test file runs in a separate VM context, so its `@opentelemetry/api` cannot find the SDK that Vitest registered. Vitest's own spans are still exported.
-:::
-
 ## Browser Mode
 
 When running tests in [browser mode](/guide/browser/), Vitest propagates trace context between Node.js and the browser. Node.js side traces (test orchestration, browser driver communication) are available without additional configuration.
