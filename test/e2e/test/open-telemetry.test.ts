@@ -116,6 +116,7 @@ interface Span {
   attributes: Record<string, unknown>
 }
 
+// spans from workers and the browser join the trace that `vitest.start` begins in the main process
 function expectSingleTrace(spans: Span[]) {
   const ids = new Set(spans.map((s) => s.id))
   expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
