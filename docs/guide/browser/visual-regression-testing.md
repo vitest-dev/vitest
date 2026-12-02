@@ -479,7 +479,7 @@ Running the visual regression suite in a shared environment solves this problem.
 
 1. **Self-hosted runners** (e.g., Docker images), complex to set up and maintain
 1. **Generate references in CI**, which requires some setup
-1. **Cloud services**, like [Azure App Testing](https://azure.microsoft.com/en-us/products/app-testing/) or [Chromatic](https://www.chromatic.com/vitest), built to solve this exact problem, but usually restricted to specific providers and browsers
+1. **Cloud services**, like [Azure App Testing](https://azure.microsoft.com/en-us/products/app-testing/), [Chromatic](https://www.chromatic.com/vitest), or [Happo](https://happo.io/vitest), built to solve this exact problem, but usually restricted to specific providers and browsers
 
 Options 2 and 3 are the quickest to get running, so those are covered below.
 
@@ -911,6 +911,174 @@ jobs:
 If you're not using GitHub Actions, Chromatic has [guides for popular CI providers like GitLab, Bitbucket, and CircleCI](https://www.chromatic.com/docs/ci/).
 
 Once you have Chromatic set up in your CI workflow, you'll now be able to [quickly review and collaborate on visual changes directly in the Chromatic app](https://www.chromatic.com/docs/in-pull-request/).
+
+=== Happo (Cloud service)
+
+Happo offers a plugin to integrate with Vitest for visual regression testing. You run your tests as normal, and wherever a test calls `happoScreenshot`, the plugin captures a DOM snapshot of that element in its current state. Happo then renders each snapshot in the browsers you configure, compares the screenshots with those of your base branch, and presents the differences for review in the Happo web app.
+
+Because the snapshots render on Happo's cloud browsers rather than on the machine running the tests, screenshots are consistent no matter where the tests run. One browser in Vitest is enough: Happo renders every snapshot in Chrome, Firefox, Edge, Safari, or iOS Safari, as you choose.
+
+### Requirements
+
+- Vitest version 4.0.0 and above
+- Vitest project must use `@vitest/browser-playwright` or `@vitest/browser-webdriverio`
+
+### Get started
+
+First, install the `happo` package:
+
+::: code-group
+
+```bash [npm]
+npm install -D happo
+```
+
+```bash [yarn]
+yarn add -D happo
+```
+
+```bash [pnpm]
+pnpm add -D happo
+```
+
+:::
+
+Then, add the plugin to your Vitest configuration:
+
+```ts{3,6} [vitest.config.ts]
+import { defineConfig } from 'vitest/config'
+import { playwright } from '@vitest/browser-playwright'
+import { happoVitestPlugin } from 'happo/vitest'
+
+export default defineConfig({
+  plugins: [happoVitestPlugin()],
+  test: {
+    browser: {
+      provider: playwright(),
+      enabled: true,
+      // Happo renders the snapshots in every browser in happo.config.ts,
+      // so one browser here is enough
+      instances: [{ browser: 'chromium' }],
+    },
+  },
+})
+```
+
+Finally, create a `happo.config.ts` file with the targets to render the snapshots in:
+
+```ts [happo.config.ts]
+import { defineConfig } from 'happo'
+
+export default defineConfig({
+  integration: {
+    type: 'vitest',
+  },
+  targets: {
+    chrome: { type: 'chrome', viewport: '1024x768' },
+    firefox: { type: 'firefox', viewport: '1024x768' },
+    safari: { type: 'safari', viewport: '1024x768' },
+    chromeDark: {
+      type: 'chrome',
+      viewport: '1024x768',
+      prefersColorScheme: 'dark',
+    },
+    chromeSmall: { type: 'chrome', viewport: '375x667' },
+    accessibility: { type: 'accessibility', viewport: '1024x768' },
+  },
+})
+```
+
+Every snapshot renders in each target: here in three browsers, in dark mode, at a phone's width, and through [Happo's accessibility checks](https://docs.happo.io/docs/accessibility), which report violations and track ARIA snapshots. See [Happo's configuration docs](https://docs.happo.io/docs/configuration#targets) for every target and option.
+
+### Capturing screenshots
+
+Call `happoScreenshot` with an element or a locator wherever you want a screenshot. The `component` and `variant` name the screenshot, and Happo compares it with the screenshot of the same name on your base branch.
+
+```tsx{4,10-13,17-20} [accordion.test.tsx]
+import { test } from 'vitest'
+import { page } from 'vitest/browser'
+import { render } from 'vitest-browser-react'
+import { happoScreenshot } from 'happo/vitest/browser'
+import { Accordion } from '../src/components/Accordion'
+
+test('Accordion', async () => {
+  const screen = await render(<Accordion header="Example header">Example content</Accordion>)
+
+  await happoScreenshot(screen.container, {
+    component: 'Accordion',
+    variant: 'closed',
+  })
+
+  await page.getByRole('button', { name: 'Example header' }).click()
+
+  await happoScreenshot(screen.container, {
+    component: 'Accordion',
+    variant: 'open',
+  })
+})
+```
+
+### Running tests
+
+First, [create a Happo account](https://happo.io/signup). Then, wrap your Vitest command with the `happo` CLI:
+
+```bash
+npx happo -- vitest run
+```
+
+The first run on your machine asks you to sign in to Happo in your browser. Once the snapshots are rendered, it will log a link where you can review the results.
+
+Without the `happo` wrapper, `happoScreenshot` does nothing, so the same tests run as usual in watch mode and in your editor.
+
+### CI setup
+
+Happo compares each run with the run of the commit your branch started from, so run it on pushes to your default branch as well as on pull requests. In CI, Happo reads its credentials from the `HAPPO_API_KEY` and `HAPPO_API_SECRET` environment variables: find them on the [API tokens page](https://happo.io/api-tokens) and add them as secrets.
+
+```yaml [.github/workflows/happo.yml]
+name: Happo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    name: Run Vitest & Happo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+          # ⚠️ Happo needs enough history to find the commit your branch started from
+          fetch-depth: 100
+
+      - name: Fetch main branch
+        if: github.ref != 'refs/heads/main'
+        run: git fetch origin main:main
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # ⚠️ See your package manager's documentation for the correct command to install dependencies in a CI environment.
+      - name: Install dependencies
+        run: npm ci
+
+      - run: npx playwright install chromium --only-shell
+
+      - name: Run Vitest with Happo
+        run: npx happo -- vitest run
+        env:
+          # ⚠️ Make sure to configure `HAPPO_API_KEY` and `HAPPO_API_SECRET` repository secrets
+          HAPPO_API_KEY: ${{ secrets.HAPPO_API_KEY }}
+          HAPPO_API_SECRET: ${{ secrets.HAPPO_API_SECRET }}
+```
+
+With the [Happo GitHub app](https://docs.happo.io/docs/continuous-integration#posting-build-statuses) installed, Happo posts a status on each pull request that links to its visual changes, and the workflow can [sign in with GitHub's OIDC token](https://docs.happo.io/docs/continuous-integration#authenticating-with-an-oidc-token) instead of storing secrets.
+
+If you're not using GitHub Actions, Happo has [guides for CircleCI, GitLab, Bitbucket, Azure DevOps, and others](https://docs.happo.io/docs/continuous-integration). For everything else the plugin can do, see [Happo's Vitest docs](https://docs.happo.io/docs/vitest).
 
 ::::
 
