@@ -78,7 +78,7 @@ test.for(['forks', 'threads', 'vmForks', 'vmThreads'])('exported spans with %s',
 
 test('exported spans with browser', { tags: ['browser'] }, async () => {
   const spans = await runSpanFixture('--config=vitest.browser.config.js')
-  // without a zone context manager, the browser loses the active span across `await`
+  // browsers have no async context, so the active span is lost across `await`
   const inner = findSpan(spans, 'user:a:inner')
   expect(userPath(spans, inner)).toBe('user:a:inner')
   expectSingleTrace(spans.filter((s) => s !== inner))
