@@ -29,6 +29,14 @@ export class VitestWatcher {
    * Test files that have changed and need to be rerun.
    */
   public readonly changedTests: Set<string> = new Set()
+  /**
+   * Test files created during startup that may already be included in initial discovery.
+   */
+  public readonly createdTests: Set<string> = new Set()
+  /**
+   * Files added before projects are attached and ready to classify them.
+   */
+  private readonly pendingFileCreates = new Set<string>()
 
   private readonly _onRerun: ((file: string) => void)[] = []
   private trackers: EventTrackers = new Map()
@@ -102,6 +110,7 @@ export class VitestWatcher {
 
   public onFileChange = (id: string): void => {
     id = slash(id)
+    this.createdTests.delete(id)
     this.vitest.logger.clearHighlightCache(id)
     this.vitest.invalidateFile(id)
     const testFiles = this.getTestFilesFromWatcherTrigger(id)
@@ -132,6 +141,11 @@ export class VitestWatcher {
     id = slash(id)
     this.vitest.invalidateFile(id)
 
+    if (this.vitest.projects.length === 0) {
+      this.pendingFileCreates.add(id)
+      return
+    }
+
     const testFiles = this.getTestFilesFromWatcherTrigger(id)
     if (testFiles) {
       this.scheduleRerun(id)
@@ -148,6 +162,7 @@ export class VitestWatcher {
     })
 
     if (matchingProjects.length > 0) {
+      this.createdTests.add(id)
       this.changedTests.add(id)
       this.scheduleRerun(id)
     } else {
@@ -157,6 +172,17 @@ export class VitestWatcher {
         this.scheduleRerun(id)
       }
     }
+  }
+
+  public processPendingFileCreates(): void {
+    if (this.pendingFileCreates.size === 0 || this.vitest.projects.length === 0) {
+      return
+    }
+
+    const files = Array.from(this.pendingFileCreates)
+    this.pendingFileCreates.clear()
+
+    files.forEach((file) => this.onFileCreate(file))
   }
 
   private handleProjectFile(filepath: string) {

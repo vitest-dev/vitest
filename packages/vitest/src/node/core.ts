@@ -250,6 +250,7 @@ export class Vitest {
     // cancels the timer, `handleFileChanged` ignores every later change of the
     // files that are still in the sets.
     this.watcher.changedTests.clear()
+    this.watcher.createdTests.clear()
     this.watcher.invalidates.clear()
     this.restartsCount += 1
     this.pool?.close?.()
@@ -413,6 +414,7 @@ export class Vitest {
     if (resolved.cliOptions.benchmarkOnly) {
       this.projects = this.projects.filter((p) => p.config.benchmark.enabled)
     }
+    this.watcher.processPendingFileCreates()
 
     await Promise.all(
       this.projects.flatMap((project) => {
@@ -916,6 +918,17 @@ export class Vitest {
             return specifications
           },
         )
+
+        // Files created during startup that are already part of the initial run
+        // should not be scheduled for a second run.
+        const discoveredFiles = new Set(specifications.map((spec) => spec.moduleId))
+
+        for (const file of this.watcher.createdTests) {
+          if (discoveredFiles.has(file)) {
+            this.watcher.changedTests.delete(file)
+            this.watcher.createdTests.delete(file)
+          }
+        }
 
         specifications = this.config.experimental.preParse
           ? await this.preParseSpecifications(specifications)

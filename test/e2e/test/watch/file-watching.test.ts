@@ -244,6 +244,48 @@ export default {
   await vitest.waitForStdout('ok 2')
 })
 
+test('adding a test file during configureVitest runs it only once', async () => {
+  const { vitest } = await testUtils.runInlineTests(
+    {
+      'base.test.js': `
+        import { test } from 'vitest'
+        test('base test', () => {})
+      `,
+      'vitest.config.ts': `
+        import { writeFileSync } from 'node:fs'
+        import { resolve } from 'node:path'
+
+        export default {
+          plugins: [{
+            name: 'create-test-during-startup',
+            configureVitest({ project }) {
+              writeFileSync(
+                resolve(project.config.root, 'created-during-startup.test.js'),
+                \`
+                  import { test } from 'vitest'
+                  test('created during startup', () => {
+                    console.log('STARTUP_TEST_EXECUTED')
+                  })
+                \`,
+              )
+            },
+          }],
+        }
+      `,
+    },
+    { watch: true, reporters: 'verbose' },
+  )
+
+  await vitest.waitForStdout('STARTUP_TEST_EXECUTED')
+  await vitest.waitForStdout('2 passed')
+
+  // Allow the watcher debounce to finish before checking for duplicate execution.
+  await new Promise((resolve) => setTimeout(resolve, 200))
+
+  const executions = vitest.stdout.match(/STARTUP_TEST_EXECUTED/g) || []
+  expect(executions).toHaveLength(1)
+})
+
 test('adding a new test file triggers re-run', async () => {
   const { vitest, fs } = await testUtils.runInlineTests(
     {

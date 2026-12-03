@@ -74,6 +74,7 @@ export class TestProject {
   /** @internal */ _serializedDefines?: string
   /** @internal */ _sharedViteServer = false
   /** @internal */ testFilesList: string[] | null = null
+  private pendingTestFiles = new Set<string>()
   /** @internal */ _browserReadySessions = new Set<string>()
 
   private runner!: ModuleRunner
@@ -346,9 +347,10 @@ export class TestProject {
 
     const testFiles = await globProjectTestFiles(include, exclude, includeSource, cwd)
 
-    this.testFilesList = testFiles
+    this.testFilesList = [...new Set([...testFiles, ...this.pendingTestFiles])]
+    this.pendingTestFiles.clear()
 
-    return testFiles
+    return this.testFilesList
   }
 
   isBrowserEnabled(): boolean {
@@ -356,7 +358,13 @@ export class TestProject {
   }
 
   private markTestFile(testPath: string): void {
-    this.testFilesList?.push(testPath)
+    if (this.testFilesList) {
+      if (!this.testFilesList.includes(testPath)) {
+        this.testFilesList.push(testPath)
+      }
+    } else {
+      this.pendingTestFiles.add(testPath)
+    }
   }
 
   /** @internal */
