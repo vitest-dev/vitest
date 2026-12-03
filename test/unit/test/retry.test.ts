@@ -77,3 +77,14 @@ describe('extended tests keep the options', () => {
     expect(extended).toBe(true)
   })
 })
+
+let pendingAttempt = 0
+it(
+  'retry does not wait on pending expect().resolves from timed out attempt',
+  { retry: 1, timeout: 50 },
+  async () => {
+    pendingAttempt++
+    const value = pendingAttempt === 1 ? new Promise(() => {}) : Promise.resolve(1)
+    await expect(value).resolves.toBe(1)
+  },
+)
