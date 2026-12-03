@@ -286,3 +286,101 @@ test('a cached importer is re-transformed after a dependency outside the root is
     }
   `)
 })
+
+// Plugins can read extra files during transform and register them with
+// `this.addWatchFile`. The cached result must stay warm while those watched
+// files are unchanged and re-transform when one changes.
+test('a cached module is re-transformed when a file declared with addWatchFile changes', async () => {
+  const cold = await runInlineTests({
+    'vitest.config.mjs': /* js */ `
+      import { readFileSync } from 'node:fs'
+      import { resolve } from 'node:path'
+
+      const helperFile = resolve(import.meta.dirname, 'src/helper.js')
+
+      export default {
+        plugins: [
+          {
+            name: 'inline-helper-value',
+            transform(code, id) {
+              if (id.endsWith('/src/consumer.js')) {
+                this.addWatchFile(helperFile)
+                const helperValue = readFileSync(helperFile, 'utf8').match(/'(.*)'/)[1]
+                return code.replace('__HELPER_VALUE__', JSON.stringify(helperValue))
+              }
+            },
+          },
+        ],
+        test: {
+          fsModuleCache: true,
+          fsModuleCachePath: './node_modules/.vitest-fs-cache',
+        },
+      }
+    `,
+    'src/helper.js': "export const helper = 'one'",
+    'src/consumer.js': 'export const value = __HELPER_VALUE__',
+    'src/expected.txt': 'one',
+    'src/a.test.ts': /* ts */ `
+      import { readFileSync } from 'node:fs'
+      import { resolve } from 'node:path'
+      import { expect, it } from 'vitest'
+      import { value } from './consumer.js'
+      it('reads inlined value', () => {
+        const expected = readFileSync(resolve(import.meta.dirname, 'expected.txt'), 'utf8').trim()
+        expect(value).toBe(expected)
+      })
+    `,
+  })
+  expect(cold.stderr).toBe('')
+  expect(cold.errorTree()).toMatchInlineSnapshot(`
+    {
+      "src/a.test.ts": {
+        "reads inlined value": "passed",
+      },
+    }
+  `)
+  await cold.ctx?.close()
+
+  const cachePath = join(cold.root, 'node_modules/.vitest-fs-cache')
+  const timestamps = cacheTimestamps(cachePath)
+  expect(timestamps.length).toBeGreaterThan(1)
+
+  const warm = await runVitest({ root: cold.root })
+  expect(warm.stderr).toBe('')
+  expect(warm.errorTree()).toMatchInlineSnapshot(`
+    {
+      "src/a.test.ts": {
+        "reads inlined value": "passed",
+      },
+    }
+  `)
+  expect(cacheTimestamps(cachePath)).toEqual(timestamps)
+  await warm.ctx?.close()
+
+  cold.fs.editFile('src/helper.js', () => "export const helper = 'two'")
+  cold.fs.editFile('src/expected.txt', () => 'two')
+
+  const updated = await runVitest({ root: cold.root })
+  expect(updated.stderr).toBe('')
+  expect(updated.errorTree()).toMatchInlineSnapshot(`
+    {
+      "src/a.test.ts": {
+        "reads inlined value": "passed",
+      },
+    }
+  `)
+  await updated.ctx?.close()
+
+  const afterEditTimestamps = cacheTimestamps(cachePath)
+  const warmAfterEdit = await runVitest({ root: cold.root })
+  expect(warmAfterEdit.stderr).toBe('')
+  expect(warmAfterEdit.errorTree()).toMatchInlineSnapshot(`
+    {
+      "src/a.test.ts": {
+        "reads inlined value": "passed",
+      },
+    }
+  `)
+  expect(cacheTimestamps(cachePath)).toEqual(afterEditTimestamps)
+  await warmAfterEdit.ctx?.close()
+})

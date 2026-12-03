@@ -720,6 +720,8 @@ export interface CachedModuleImports {
   urls: string[]
   // resolved ids that differ from the id derived from the url
   ids: Record<string, string>
+  // content hashes keyed by url for files declared with `this.addWatchFile`
+  watchedFiles?: Record<string, string | null>
 }
 
 /**

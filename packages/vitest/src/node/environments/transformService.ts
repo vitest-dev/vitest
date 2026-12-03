@@ -42,6 +42,7 @@ const saveCachePromises = new Map<
   Promise<VitestFetchResult | FetchCachedFileSystemResult>
 >()
 const readFilePromises = new Map<string, Promise<string | null>>()
+const watchedFileHashPromises = new Map<string, Promise<string | null>>()
 
 export class ModuleTransformService {
   private tmpDirectories = new Set<string>()
@@ -230,7 +231,7 @@ export class ModuleTransformService {
     if ('code' in result) {
       this.fsCache.recordTransform(cachePath)
     }
-    const imports = this.getCachedImports(environment, moduleGraphModule)
+    const imports = await this.getCachedImports(environment, moduleGraphModule)
     const map = moduleGraphModule.transformResult?.map
     const mappings = map && !('version' in map) && map.mappings === ''
     const coverageData = this.fsCache.getCoverageData(environment, moduleGraphModule.id!)
@@ -252,12 +253,18 @@ export class ModuleTransformService {
     return cachedResult
   }
 
-  private getCachedImports(
+  private async getCachedImports(
     environment: DevEnvironment,
     node: EnvironmentModuleNode,
-  ): CachedModuleImports {
+  ): Promise<CachedModuleImports> {
     const imports: CachedModuleImports = { urls: [], ids: {} }
-    node.importedModules.forEach(({ url, id }) => {
+    // `deps` only lists imports; remaining entries come from plugin `addWatchFile`
+    const deps = new Set([
+      ...(node.transformResult?.deps || []),
+      ...(node.transformResult?.dynamicDeps || []),
+    ])
+    const watched: Array<{ url: string; file: string }> = []
+    node.importedModules.forEach(({ url, id, file }) => {
       if (id == null) {
         return
       }
@@ -265,7 +272,16 @@ export class ModuleTransformService {
       if (id !== urlToId(environment, url)) {
         imports.ids[url] = id
       }
+      if (!deps.has(url) && file && !isVirtualFile(file)) {
+        watched.push({ url, file })
+      }
     })
+    if (watched.length > 0) {
+      const hashes = await Promise.all(
+        watched.map(async ({ url, file }) => [url, await hashWatchedFile(file)] as const),
+      )
+      imports.watchedFiles = Object.fromEntries(hashes)
+    }
     return imports
   }
 
@@ -422,6 +438,13 @@ export class ModuleTransformService {
     for (const moduleNode of importedModules) {
       moduleNode.importers.add(moduleGraphModule)
       moduleGraphModule.importedModules.add(moduleNode)
+      if (
+        cachedModule.imports.watchedFiles &&
+        Object.hasOwn(cachedModule.imports.watchedFiles, moduleNode.url) &&
+        moduleNode.file
+      ) {
+        this.fsCache.watchFile(moduleNode.file)
+      }
     }
 
     this.fsCache.recordRead(cachePath)
@@ -437,14 +460,15 @@ export class ModuleTransformService {
     }
   }
 
-  // the cached code imports the urls that Vite resolved when the module was
-  // transformed, so the entry is stale once any of them points elsewhere
+  // the cached code embeds the resolved URLs of its imports and may depend on files
+  // added via `this.addWatchFile`, so the entry is stale once any resolved module
+  // moves or a watched file's content changes
   private async resolveCachedImports(
     environment: DevEnvironment,
     cachedModule: CachedInlineModuleMeta,
   ): Promise<EnvironmentModuleNode[] | undefined> {
     const safeModulePaths = getSafeModulePaths(environment)
-    const { urls, ids } = cachedModule.imports
+    const { urls, ids, watchedFiles } = cachedModule.imports
     const importedModules = await Promise.all(
       urls.map(async (url) => {
         const id = Object.hasOwn(ids, url) ? ids[url] : urlToId(environment, url)
@@ -459,6 +483,19 @@ export class ModuleTransformService {
             `${c.red('[stale]')} ${cachedModule.id} imports ${url}, which no longer resolves to ${id}`,
           )
           return null
+        }
+        if (watchedFiles && Object.hasOwn(watchedFiles, url)) {
+          const expectedHash = watchedFiles[url]
+          const currentHash =
+            moduleNode.file && !isVirtualFile(moduleNode.file)
+              ? await hashWatchedFile(moduleNode.file)
+              : undefined
+          if (currentHash !== expectedHash) {
+            debugFs?.(
+              `${c.red('[stale]')} ${cachedModule.id} watches ${url}, whose content changed`,
+            )
+            return null
+          }
         }
         // import analysis marks out-of-root imports as safe to load from
         // outside `server.fs.allow`; a cached importer never goes through it
@@ -580,6 +617,23 @@ export class ModuleTransformService {
 // \x00 is a virtual file convention
 function isVirtualFile(file: string): boolean {
   return file.startsWith('\x00') || file.startsWith('virtual:')
+}
+
+function hashWatchedFile(file: string): Promise<string | null> {
+  if (!watchedFileHashPromises.has(file)) {
+    watchedFileHashPromises.set(
+      file,
+      readFile(file)
+        .then(
+          (content) => hash('sha1', content, 'hex'),
+          () => null,
+        )
+        .finally(() => {
+          watchedFileHashPromises.delete(file)
+        }),
+    )
+  }
+  return watchedFileHashPromises.get(file)!
 }
 
 // inverts the url that import analysis writes for a resolved id
