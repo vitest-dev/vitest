@@ -152,6 +152,14 @@ export async function runBaseTests(
 ): Promise<void> {
   const { ctx } = state
   state.environment = _currentEnvironment
+  if (_currentEnvironment.prewarmModules !== false) {
+    state.rpc
+      .prewarmModuleGraph(
+        _currentEnvironment.viteEnvironment || _currentEnvironment.name,
+        ctx.files.map((file) => file.filepath),
+      )
+      .catch(() => {})
+  }
   state.durations.environment = _environmentTime
   // state has new context, but we want to reuse existing ones
   state.evaluatedModules = evaluatedModules

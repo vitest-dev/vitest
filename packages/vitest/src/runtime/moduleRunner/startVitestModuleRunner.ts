@@ -85,6 +85,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
   let warmModules:
     | Promise<Record<string, FetchResult | FetchCachedFileSystemResult> | null>
     | undefined
+  let testFileFetched = false
 
   function fetchWarmModules() {
     warmModules ??= rpc()
@@ -216,6 +217,16 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           // so cached is always true in a single worker
           if (!isImportActual && options?.cached) {
             return { cache: true }
+          }
+
+          if (
+            !testFileFetched &&
+            importer == null &&
+            state().ctx.files.some((file) => file.filepath === rawId)
+          ) {
+            testFileFetched = true
+            // Drop any snapshot captured during setupFiles before test files were transformed.
+            warmModules = undefined
           }
 
           // only dependency fetches consult the snapshot: by the time the
