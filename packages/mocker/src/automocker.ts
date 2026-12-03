@@ -139,6 +139,17 @@ export function mockObject(
         continue
       }
 
+      // In autospy mode `newContainer === container`; skip inherited `constructor`
+      // so we don't materialize a fake own property (e.g. on `process.env`,
+      // whose setter coerces values to strings and pollutes env vars).
+      if (
+        property === 'constructor' &&
+        newContainer === container &&
+        !Object.hasOwn(container, property)
+      ) {
+        continue
+      }
+
       if (options.type === 'autospy' && type === 'Module') {
         // Replace with clean object to recursively autospy exported module objects:
         //   export * as ns from "./ns"
@@ -166,12 +177,20 @@ export function mockObject(
       }
 
       if (isFunction) {
-        const mock = createMock(newContainer[property])
+        if (typeof newContainer[property] !== 'function') {
+          continue
+        }
+        const mock = createMock(value)
         newContainer[property] = mock
       }
 
-      refs.track(value, newContainer[property])
-      mockPropertiesOf(value, newContainer[property])
+      const target = newContainer[property]
+      if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
+        continue
+      }
+
+      refs.track(value, target)
+      mockPropertiesOf(value, target)
     }
   }
 

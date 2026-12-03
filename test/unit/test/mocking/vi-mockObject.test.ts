@@ -306,6 +306,32 @@ test.each(['automock', 'autospy'] as const)(
   },
 )
 
+test('autospy ignores inherited constructor and string-coercing setters', () => {
+  const proto = { constructor: function EnvCtor() {} }
+  const envLike = Object.create(proto) as Record<string, any>
+  const coerced: Record<string, string> = {}
+  const proxy = new Proxy(envLike, {
+    set(target, key, value) {
+      coerced[String(key)] = String(value)
+      return Reflect.set(target, key, String(value))
+    },
+  })
+
+  const setterTarget = new Proxy<Record<string, any>>(
+    { coercedFn: () => 1 },
+    {
+      set(target, key, value) {
+        return Reflect.set(target, key, String(value))
+      },
+    },
+  )
+
+  const mocked = vi.mockObject({ env: proxy, setterTarget }, { spy: true })
+  expect(Object.hasOwn(mocked.env, 'constructor')).toBe(false)
+  expect(Object.hasOwn(coerced, 'constructor')).toBe(false)
+  expect(typeof mocked.setterTarget.coercedFn).toBe('string')
+})
+
 function mockModule(type: 'automock' | 'autospy' = 'automock') {
   return vi.mockObject(
     {

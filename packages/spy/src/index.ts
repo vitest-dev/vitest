@@ -797,7 +797,12 @@ const ignoreProperties = new Set<string | symbol>([
 function getAllProperties(original: Procedure | Constructable) {
   const properties: (string | symbol)[] = []
   const descriptors: Record<string | symbol, PropertyDescriptor | undefined> = {}
-  while (original && original !== Object.prototype && original !== Function.prototype) {
+  while (
+    original &&
+    (typeof original === 'object' || typeof original === 'function') &&
+    original !== Object.prototype &&
+    original !== Function.prototype
+  ) {
     for (const prop of ReflectOwnKeys(original)) {
       if (descriptors[prop] || SetPrototypeHas(ignoreProperties, prop)) {
         continue
