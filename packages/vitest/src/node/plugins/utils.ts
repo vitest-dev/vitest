@@ -1,6 +1,7 @@
 import type { DepOptimizationOptions, UserConfig as ViteConfig } from 'vite'
 import type { DepsOptimizationOptions, UIOptions, UserConfig } from '../types/config'
 import { hash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { slash } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
 import { searchForWorkspaceRoot, version as viteVersion } from 'vite'
@@ -55,6 +56,71 @@ export function resolveOptimizerConfig(
       (n: string) => !exclude.includes(n),
     )
 
+    const rolldownPlugins = [
+      {
+        name: 'vitest:optimize-deps-module-field',
+        async resolveId(
+          this: any,
+          id: string,
+          importer: string | undefined,
+          options: { kind?: string },
+        ) {
+          if (
+            options?.kind === 'require-call' ||
+            !importer ||
+            !/^(?:@[^/]+\/)?[^./][^/]*$/.test(id)
+          ) {
+            return null
+          }
+          const resolved = await this.resolve(id, importer, { skipSelf: true })
+          if (!resolved || resolved.external || !resolved.id.includes('node_modules')) {
+            return null
+          }
+          let dir = dirname(resolved.id)
+          while (dir && dir !== dirname(dir)) {
+            const pkgPath = resolve(dir, 'package.json')
+            if (existsSync(pkgPath)) {
+              try {
+                const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'))
+                if (
+                  pkg.name === id &&
+                  !pkg.exports &&
+                  typeof pkg.module === 'string' &&
+                  pkg.module
+                ) {
+                  const moduleEntry = resolve(dir, pkg.module)
+                  if (existsSync(moduleEntry)) {
+                    return await this.resolve(moduleEntry, importer, { skipSelf: true })
+                  }
+                }
+              } catch {
+                // ignore malformed package.json
+              }
+              break
+            }
+            dir = dirname(dir)
+          }
+          return null
+        },
+      },
+      ...(viteOptions?.rolldownOptions?.plugins
+        ? Array.isArray(viteOptions.rolldownOptions.plugins)
+          ? viteOptions.rolldownOptions.plugins
+          : [viteOptions.rolldownOptions.plugins]
+        : []),
+      ...(testOptions.rolldownOptions?.plugins
+        ? Array.isArray(testOptions.rolldownOptions.plugins)
+          ? testOptions.rolldownOptions.plugins
+          : [testOptions.rolldownOptions.plugins]
+        : []),
+    ]
+
+    const rolldownOptions = {
+      ...viteOptions?.rolldownOptions,
+      ...testOptions.rolldownOptions,
+      plugins: rolldownPlugins,
+    }
+
     optimizeDeps = {
       ...viteOptions,
       ...testOptions,
@@ -63,6 +129,7 @@ export function resolveOptimizerConfig(
       entries: [],
       exclude,
       include,
+      rolldownOptions,
     }
   }
 
