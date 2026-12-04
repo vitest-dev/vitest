@@ -276,13 +276,13 @@ export default ({ mode }: { mode: string }) => {
           sidebar: {
             '/config': [
               {
+                text: 'Config File',
+                link: '/config/',
+              },
+              {
                 text: 'Config Reference',
                 collapsed: false,
                 items: [
-                  {
-                    text: 'Config File',
-                    link: '/config/',
-                  },
                   {
                     text: 'include',
                     link: '/config/include',
@@ -627,7 +627,7 @@ export default ({ mode }: { mode: string }) => {
                     text: 'experimental',
                     link: '/config/experimental',
                   },
-                ],
+                ].sort((a, b) => a.text.localeCompare(b.text)),
               },
               {
                 text: 'Browser Mode',
@@ -651,82 +651,84 @@ export default ({ mode }: { mode: string }) => {
                       },
                     ],
                   },
-                  {
-                    text: 'browser.enabled',
-                    link: '/config/browser/enabled',
-                  },
-                  {
-                    text: 'browser.instances',
-                    link: '/config/browser/instances',
-                  },
-                  {
-                    text: 'browser.headless',
-                    link: '/config/browser/headless',
-                  },
-                  {
-                    text: 'browser.testerHtmlPath',
-                    link: '/config/browser/testerhtmlpath',
-                  },
-                  {
-                    text: 'browser.provider',
-                    link: '/config/browser/provider',
-                  },
-                  {
-                    text: 'browser.ui',
-                    link: '/config/browser/ui',
-                  },
-                  {
-                    text: 'browser.detailsPanelPosition',
-                    link: '/config/browser/detailspanelposition',
-                  },
-                  {
-                    text: 'browser.viewport',
-                    link: '/config/browser/viewport',
-                  },
-                  {
-                    text: 'browser.locators',
-                    link: '/config/browser/locators',
-                  },
-                  {
-                    text: 'browser.screenshotDirectory',
-                    link: '/config/browser/screenshotdirectory',
-                  },
-                  {
-                    text: 'browser.screenshotFailures',
-                    link: '/config/browser/screenshotfailures',
-                  },
-                  {
-                    text: 'browser.dependencySourcemaps',
-                    link: '/config/browser/dependencysourcemaps',
-                  },
-                  {
-                    text: 'browser.orchestratorScripts',
-                    link: '/config/browser/orchestratorscripts',
-                  },
-                  {
-                    text: 'browser.commands',
-                    link: '/config/browser/commands',
-                  },
-                  {
-                    text: 'browser.connectTimeout',
-                    link: '/config/browser/connecttimeout',
-                  },
-                  {
-                    text: 'browser.trace',
-                    link: '/config/browser/trace',
-                  },
-                  {
-                    text: 'browser.trackUnhandledErrors',
-                    link: '/config/browser/trackunhandlederrors',
-                  },
-                  {
-                    text: 'browser.importMapMocks',
-                    link: '/config/browser/importmapmocks',
-                  },
-                  {
-                    text: 'browser.expect',
-                    link: '/config/browser/expect',
-                  },
+                  ...[
+                    {
+                      text: 'browser.enabled',
+                      link: '/config/browser/enabled',
+                    },
+                    {
+                      text: 'browser.instances',
+                      link: '/config/browser/instances',
+                    },
+                    {
+                      text: 'browser.headless',
+                      link: '/config/browser/headless',
+                    },
+                    {
+                      text: 'browser.testerHtmlPath',
+                      link: '/config/browser/testerhtmlpath',
+                    },
+                    {
+                      text: 'browser.provider',
+                      link: '/config/browser/provider',
+                    },
+                    {
+                      text: 'browser.ui',
+                      link: '/config/browser/ui',
+                    },
+                    {
+                      text: 'browser.detailsPanelPosition',
+                      link: '/config/browser/detailspanelposition',
+                    },
+                    {
+                      text: 'browser.viewport',
+                      link: '/config/browser/viewport',
+                    },
+                    {
+                      text: 'browser.locators',
+                      link: '/config/browser/locators',
+                    },
+                    {
+                      text: 'browser.screenshotDirectory',
+                      link: '/config/browser/screenshotdirectory',
+                    },
+                    {
+                      text: 'browser.screenshotFailures',
+                      link: '/config/browser/screenshotfailures',
+                    },
+                    {
+                      text: 'browser.dependencySourcemaps',
+                      link: '/config/browser/dependencysourcemaps',
+                    },
+                    {
+                      text: 'browser.orchestratorScripts',
+                      link: '/config/browser/orchestratorscripts',
+                    },
+                    {
+                      text: 'browser.commands',
+                      link: '/config/browser/commands',
+                    },
+                    {
+                      text: 'browser.connectTimeout',
+                      link: '/config/browser/connecttimeout',
+                    },
+                    {
+                      text: 'browser.trace',
+                      link: '/config/browser/trace',
+                    },
+                    {
+                      text: 'browser.trackUnhandledErrors',
+                      link: '/config/browser/trackunhandlederrors',
+                    },
+                    {
+                      text: 'browser.importMapMocks',
+                      link: '/config/browser/importmapmocks',
+                    },
+                    {
+                      text: 'browser.expect',
+                      link: '/config/browser/expect',
+                    },
+                  ].sort((a, b) => a.text.localeCompare(b.text)),
                 ],
               },
               // {
