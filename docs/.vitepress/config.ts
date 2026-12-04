@@ -93,6 +93,10 @@ export default ({ mode }: { mode: string }) => {
                 '.spec.js': 'vscode-icons:file-type-testjs',
                 '.test.js': 'vscode-icons:file-type-testjs',
                 next: '',
+                vlt: {
+                  dark: 'vscode-icons:file-type-vlt',
+                  light: 'vscode-icons:file-type-light-vlt',
+                },
               },
             }),
             llmstxt(),
