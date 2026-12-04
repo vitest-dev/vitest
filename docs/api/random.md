@@ -310,7 +310,7 @@ test('JSON keeps users and orders', ({ random }) => {
 })
 ```
 
-Each label can be used 1 time on a random source. A second fork with the same label would return the same values as the first fork, so Vitest throws an error:
+A label can only be used once as a random source. A second fork with the same label would return the same values as the first fork, so Vitest throws an error:
 
 ```ts
 import type { RandomSource } from 'vitest'
@@ -391,7 +391,7 @@ const length = random.int(0, 10)
 const jobs = Array.from({ length }, () => random.int(1, 1000))
 ```
 
-With `unique: true`, each item is in the array only 1 time. If `fn` returns an item that the array already has, `many` does not add it and calls `fn` again with the same index:
+With `unique: true`, each item will appear only once in the array. If `fn` returns an item that the array already has, `many` does not add it and calls `fn` again with the same index:
 
 ```ts
 const ports = random.many('ports', () => random.int(1024, 65535), { min: 3, unique: true })

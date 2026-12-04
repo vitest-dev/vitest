@@ -48,8 +48,8 @@ export interface RandomSource {
    */
   sample: <T>(items: readonly T[], count: number) => T[]
   /**
-   * Returns some items of the array in their original order. Each count of items, from none to
-   * all, has the same chance.
+   * Returns a random subset of the array, preserving the original item order.
+   * All subset sizes, from zero to the full array length, are equally likely.
    * @see {@link https://vitest.dev/api/random#subset}
    */
   subset: <T>(items: readonly T[]) => T[]
@@ -64,9 +64,10 @@ export interface RandomSource {
    */
   uuid: () => string
   /**
-   * Returns a string of characters of the alphabet, which is printable ASCII by default. A number
-   * is the length of the string. With `min`, `max` or `average`, the length is random, and the
-   * search for a smaller input can remove any character.
+   * Returns a string of characters of the alphabet, which is printable ASCII by default.
+   * 
+   * A number is the length of the string. With `min`, `max` or `average`, the length is random,
+   * and the search for a smaller input can remove any character.
    * @see {@link https://vitest.dev/api/random#string}
    */
   string: (length: number | RandomLengthOptions, alphabet?: string) => string
