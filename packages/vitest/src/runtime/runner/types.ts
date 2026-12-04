@@ -1838,8 +1838,6 @@ export interface VitestRunner {
    */
   viteEnvironment?: string
 
-  onCleanupWorkerContext?: (cleanup: () => unknown) => void
-
   // oxlint-disable-next-line typescript/method-signature-style
   trace?<T>(name: string, cb: () => T): T
   // oxlint-disable-next-line typescript/method-signature-style
