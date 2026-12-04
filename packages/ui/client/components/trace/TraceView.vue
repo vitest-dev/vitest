@@ -17,6 +17,7 @@ import {
   useTraceZoom,
 } from '~/composables/trace-view'
 import TracePlaybackControls from './TracePlaybackControls.vue'
+import TracePlaybackCursor from './TracePlaybackCursor.vue'
 
 const props = defineProps<{
   trace: NormalizedBrowserTraceData
@@ -26,10 +27,16 @@ const props = defineProps<{
 
 const entries = computed(() => props.trace.entries)
 const selectedStep = computed(() => entries.value[props.selection.selectedStepIndex])
-const { playing, toggle: togglePlayback } = useTracePlayback({
+const {
+  playing,
+  cursor,
+  toggle: togglePlayback,
+} = useTracePlayback({
   entries: () => entries.value,
   selectedIndex: () => props.selection.selectedStepIndex,
   showStep: onSelectStep,
+  getTargetPoint,
+  viewport: getViewport,
 })
 const { showAriaSnapshot } = useTraceSnapshotViewMode(() => props.trace)
 
@@ -84,9 +91,12 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
   }
 }
 
+let snapshotTargets: Element[] = []
+
 watch(
   [selectedStep, iframeEl],
   async ([step, iframe], _, onCleanup) => {
+    snapshotTargets = []
     if (!step?.snapshot || !iframe) {
       return
     }
@@ -136,6 +146,7 @@ watch(
     const elements = (selectorIds ?? [])
       .map((id) => mirror.getNode(id) as Element | null)
       .filter((el) => el != null)
+    snapshotTargets = elements
     if (elements.length > 0) {
       // Overlay highlight technique adapted from Playwright's highlight.ts:
       // https://github.com/microsoft/playwright/blob/main/packages/injected/src/highlight.ts
@@ -175,6 +186,19 @@ watch(showTraceSelectorHighlight, (show) => {
     overlay.style.display = show ? '' : 'none'
   }
 })
+
+function getViewport() {
+  return viewport.value
+}
+
+function getTargetPoint() {
+  const element = snapshotTargets[0]
+  if (!element || showAriaSnapshot.value) {
+    return
+  }
+  const rect = element.getBoundingClientRect()
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+}
 
 function getStepIcon(step: NormalizedBrowserTraceEntry) {
   if (isTraceStepInProgress(step)) {
@@ -335,7 +359,7 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
           </div>
           <div
             v-else
-            class="preview-frame m-auto flex-none overflow-hidden"
+            class="preview-frame relative m-auto flex-none overflow-hidden"
             :style="scaledViewportStyle"
           >
             <iframe
@@ -346,6 +370,7 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
               style="background: white; border: none; color-scheme: normal; transform-origin: 0 0"
               :style="{ transform: `scale(${zoomLevel})` }"
             />
+            <TracePlaybackCursor :cursor="cursor" :zoom="zoomLevel" />
           </div>
         </div>
       </div>
