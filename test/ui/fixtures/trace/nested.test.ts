@@ -6,7 +6,7 @@ test('nested', async () => {
 <main>
   <button>Outer</button>
   <button>Inner</button>
-  <button>Leaf</button>
+  <button onclick="this.remove()">Leaf</button>
   <button>Sibling</button>
 </main>
 `

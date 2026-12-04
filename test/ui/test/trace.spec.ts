@@ -617,11 +617,14 @@ async function testPlayback(page: Page) {
   await expect(traceView.getByTestId('trace-playback-speed')).toHaveText('1x')
   await expect(cursor).toBeHidden()
 
-  // the cursor moves onto the clicked button and clicks it
-  const leaf = traceView.frameLocator('iframe').getByRole('button', { name: 'Leaf' })
+  // the click step first shows the page before the click, while the cursor
+  // moves onto the button and clicks it
+  const traceFrame = traceView.frameLocator('iframe')
+  const leaf = traceFrame.getByRole('button', { name: 'Leaf' })
   await toggle.click()
   await expect(toggle).toHaveText('Pause')
   await expect(traceSteps.nth(4)).toHaveAttribute('aria-selected', 'true')
+  await expect(leaf).toBeVisible()
   await expect(cursor).toBeVisible()
   const leafBox = (await leaf.boundingBox())!
   await expect
@@ -635,12 +638,18 @@ async function testPlayback(page: Page) {
     ])
   await expect(traceView.getByTestId('trace-playback-click')).toHaveCount(1)
 
+  // then the page after the click, which removed the button
+  await expect(leaf).toBeHidden()
+  await expect(traceFrame.getByRole('button', { name: 'Sibling' })).toBeVisible()
+  await expect(traceSteps.nth(4)).toHaveAttribute('aria-selected', 'true')
+
   // pause keeps the current step
   await toggle.click()
   await expect(toggle).toHaveText('Play')
   await expect(cursor).toBeHidden()
   await expect(traceView.getByTestId('trace-playback-click')).toHaveCount(0)
   await expect(traceSteps.nth(4)).toHaveAttribute('aria-selected', 'true')
+  await expect(leaf).toBeHidden()
 
   // resume faster and play until the last step
   await speed.fill('4')

@@ -27,6 +27,7 @@ const entries = computed(() => props.trace.entries)
 const selectedStep = computed(() => entries.value[props.selection.selectedStepIndex])
 const {
   playing,
+  snapshot: playbackSnapshot,
   cursor,
   toggle: togglePlayback,
 } = useTracePlayback({
@@ -36,6 +37,7 @@ const {
   getTargetPoint,
   viewport: getViewport,
 })
+const displayedSnapshot = computed(() => playbackSnapshot.value ?? selectedStep.value?.snapshot)
 const { showAriaSnapshot } = useTraceSnapshotViewMode(() => props.trace)
 
 const iframeEl = ref<HTMLIFrameElement>()
@@ -46,7 +48,7 @@ const iframeSandbox = computed(() => {
 })
 
 const { level: zoomLevel, setFitContainer } = useTraceZoom()
-const viewport = computed(() => selectedStep.value?.snapshot?.viewport)
+const viewport = computed(() => displayedSnapshot.value?.viewport)
 const scaledViewportStyle = computed(() =>
   viewport.value
     ? {
@@ -92,10 +94,10 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
 let snapshotTargets: Element[] = []
 
 watch(
-  [selectedStep, iframeEl],
-  async ([step, iframe], _, onCleanup) => {
+  [displayedSnapshot, iframeEl],
+  async ([snapshot, iframe], _, onCleanup) => {
     snapshotTargets = []
-    if (!step?.snapshot || !iframe) {
+    if (!snapshot || !iframe) {
       return
     }
     // rrweb rebuilds the snapshot into the iframe document but leaves that
@@ -114,7 +116,7 @@ watch(
         return
       }
     }
-    const { serialized, selectorIds, viewport, scroll, pseudoClassIds } = step.snapshot
+    const { serialized, selectorIds, viewport, scroll, pseudoClassIds } = snapshot
     iframe.style.width = `${viewport.width}px`
     iframe.style.height = `${viewport.height}px`
     // Rebuild snapshot into iframe contentDocument — pattern from rrweb replayer:
@@ -313,15 +315,15 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
     <Pane :size="traceViewSplitSizes[1]" min-size="20">
       <div :ref="setFitContainer" class="h-full min-h-0 flex flex-col overflow-auto">
         <div v-if="!selectedStep" class="text-sm opacity-50 p-4">No trace step found</div>
-        <div v-else-if="!selectedStep.snapshot" class="text-sm opacity-50 p-4">
+        <div v-else-if="!displayedSnapshot" class="text-sm opacity-50 p-4">
           No snapshot captured for this trace step
         </div>
         <template v-else-if="showAriaSnapshot">
           <pre
-            v-if="selectedStep.snapshot.ariaSnapshot != null"
+            v-if="displayedSnapshot.ariaSnapshot != null"
             data-testid="trace-aria-snapshot"
             class="m-0 p-4 font-mono text-xs whitespace-pre"
-            >{{ selectedStep.snapshot.ariaSnapshot }}</pre>
+            >{{ displayedSnapshot.ariaSnapshot }}</pre>
           <div v-else class="text-sm opacity-50 p-4">No aria snapshot for this step</div>
         </template>
         <div v-else class="relative mx-auto flex-none overflow-hidden" :style="scaledViewportStyle">
