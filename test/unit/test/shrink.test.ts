@@ -22,17 +22,25 @@ function findFailingSeed<T>(generate: (random: RandomSource) => T, check: (value
 }
 
 // runs the check with the values of a tape, as a test attempt does. The initial value is the
-// first one that fails `initialCheck`.
+// first one that fails `initialCheck`, or the value that `initialValues` give.
 async function shrink<T>(
   generate: (random: RandomSource) => T,
   check: (value: T) => boolean,
   {
     initialCheck = check,
+    initialValues,
     ...options
-  }: Partial<ShrinkOptions> & { initialCheck?: (value: T) => boolean } = {},
+  }: Partial<ShrinkOptions> & {
+    initialCheck?: (value: T) => boolean
+    initialValues?: number[]
+  } = {},
 ) {
-  const seed = findFailingSeed(generate, initialCheck)
-  const recording = new RandomTape()
+  const seed = initialValues
+    ? deriveSeed(['shrink', 'values'])
+    : findFailingSeed(generate, initialCheck)
+  const recording = new RandomTape(
+    initialValues ? { streams: [{ path: [], values: initialValues }] } : {},
+  )
   const initial = generate(recording.createSource(seed))
   const result = await shrinkTape(
     recording.getRecords(),
@@ -76,6 +84,17 @@ describe('shrinkTape', () => {
         "shrunk": "0 ",
       }
     `)
+  })
+
+  test('removes and replaces whole items of an array alphabet', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.string({ max: 20 }, ['a', ' ', '\n', '\r\n']),
+      // the check fails for a Windows line break
+      (text) => !text.includes('\r\n'),
+      { initialCheck: (text) => !text.includes('a\r\n') },
+    )
+    expect(initial).toContain('a\r\n')
+    expect(shrunk).toBe('\r\n')
   })
 
   test('a string with a fixed length keeps its length', async () => {
@@ -162,7 +181,7 @@ describe('shrinkTape', () => {
 
   test('removes the items that do not cause the failure', async () => {
     const { shrunk } = await shrink(
-      (random) => random.many('jobs', () => random.int(0, 100), { average: 20 }),
+      (random) => random.many('jobs', () => random.int(0, 100)),
       // fails if a 7 comes before a value above 50
       (values) => !values.some((value, i) => value === 7 && values.slice(i).some((v) => v > 50)),
     )
@@ -172,10 +191,11 @@ describe('shrinkTape', () => {
   test('removes the next parts at the same level with few runs', async () => {
     const sizes: number[] = []
     const { initial, shrunk } = await shrink(
-      (random) => random.many('jobs', () => random.int(0, 100), { average: 500 }),
+      (random) => random.many('jobs', () => random.int(0, 100)),
       (values) => values.length < 3,
       {
-        initialCheck: (values) => values.length <= 100,
+        // 150 items: the largest raw value adds an item, and the next raw value is the item
+        initialValues: Array.from({ length: 150 }, () => [0xffffffff, 0x80000000]).flat(),
         onProgress: ({ values }) => sizes.push(values),
       },
     )
@@ -274,7 +294,7 @@ describe('shrinkTape', () => {
 
   test('stops after the maximum count of runs', async () => {
     const { result } = await shrink(
-      (random) => random.many('jobs', () => random.int(0, 1000), { average: 50 }),
+      (random) => random.many('jobs', () => random.int(0, 1000)),
       (values) => values.every((value) => value <= 500),
       { maxRuns: 5 },
     )

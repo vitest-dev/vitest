@@ -591,32 +591,23 @@ describe('createRandomSource', () => {
     expect([...lengths].sort()).toEqual([2, 3, 4, 5, 6])
   })
 
-  test('many() returns the average count of items', () => {
+  test('many() returns the larger of min + 5 and 2 * min items on average', () => {
     const random = createRandomSource(RUN_SEED)
-    let total = 0
-    for (let i = 0; i < 10_000; i++) {
-      total += random.many('items', () => 'item', { min: 1, average: 4 }).length
-    }
-    expect(total / 10_000).toBeGreaterThan(3.9)
-    expect(total / 10_000).toBeLessThan(4.1)
-  })
-
-  test('many() returns the average count of items also with max', () => {
-    const random = createRandomSource(RUN_SEED)
-    const average = (options: { min?: number; max?: number; average?: number }) => {
+    const average = (options: { min?: number; max?: number }) => {
       let total = 0
       for (let i = 0; i < 20_000; i++) {
         total += random.many('items', () => 'item', options).length
       }
       return total / 20_000
     }
-    expect(average({ max: 10, average: 8 })).toBeCloseTo(8, 1)
-    expect(average({ min: 2, max: 6, average: 3 })).toBeCloseTo(3, 1)
-    // the default average is the middle of `min` and `max`
+    expect(average({})).toBeCloseTo(5, 0)
+    expect(average({ min: 1 })).toBeCloseTo(6, 0)
+    expect(average({ min: 10 })).toBeCloseTo(20, 0)
+    expect(average({ max: 20 })).toBeCloseTo(5, 0)
+    // at most the middle of `min` and `max`
     expect(average({ max: 4 })).toBeCloseTo(2, 1)
     expect(average({ max: 1 })).toBeCloseTo(0.5, 1)
-    expect(average({ max: 10, average: 10 })).toBe(10)
-    expect(average({ max: 10, average: 0 })).toBe(0)
+    expect(average({ min: 2, max: 6 })).toBeCloseTo(4, 1)
     expect(average({ min: 3, max: 3 })).toBe(3)
   })
 
@@ -626,11 +617,6 @@ describe('createRandomSource', () => {
       random.many('items', () => 1, { min: 3, max: 2 }),
     ).toThrowErrorMatchingInlineSnapshot(
       `[RangeError: random.many("items") expects integers with 0 <= min <= max, received 3 and 2.]`,
-    )
-    expect(() =>
-      random.many('items', () => 1, { max: 2, average: 3 }),
-    ).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.many("items") expects a finite average between 0 and 2, received 3.]`,
     )
   })
 
@@ -681,7 +667,7 @@ describe('createRandomSource', () => {
         calls++
         return 7
       },
-      { unique: true, average: 1000 },
+      { unique: true },
     )
     expect(ids).toEqual([7])
     // 1 item and 4 duplicates
@@ -706,6 +692,11 @@ describe('createRandomSource', () => {
     expect(random.string(0)).toBe('')
     // a character with 2 code units stays whole
     expect(random.string(4, '😀🎉')).toMatch(/^(?:😀|🎉){4}$/u)
+    // a string alphabet is split into code points, so a skin tone is a character of its own
+    expect(new Set(random.string(200, '👍🏽'))).toEqual(new Set(['👍', '🏽']))
+    // in an array, each item is one character
+    expect(random.string(4, ['👍🏽', '🇺🇸', 'GET'])).toMatch(/^(?:👍🏽|🇺🇸|GET){4}$/u)
+    expect(random.string(3, ['👍🏽'])).toHaveLength(12)
     const counts = countValues(30_000, () => random.string(1, 'abc'))
     expect([...counts.keys()].sort()).toEqual(['a', 'b', 'c'])
     for (const count of counts.values()) {
@@ -734,6 +725,7 @@ describe('createRandomSource', () => {
     expect(replay([]).string({ min: 2 }, 'abc')).toBe('aa')
     expect(replay([]).string(3, 'abc')).toBe('aaa')
     expect(replay([]).string(3)).toBe('   ')
+    expect(replay([]).string(2, ['GET', 'POST'])).toBe('GETGET')
   })
 
   test('string() rejects invalid arguments', () => {
@@ -746,7 +738,7 @@ describe('createRandomSource', () => {
     )
     // @ts-expect-error the length is required
     expect(() => random.string()).toThrowErrorMatchingInlineSnapshot(
-      `[TypeError: random.string() expects a length or an object with "min", "max" or "average", received undefined.]`,
+      `[TypeError: random.string() expects a length or an object with "min" or "max", received undefined.]`,
     )
     expect(() => random.string({ min: 3, max: 2 })).toThrowErrorMatchingInlineSnapshot(
       `[RangeError: random.string() expects integers with 0 <= min <= max, received 3 and 2.]`,
@@ -754,9 +746,19 @@ describe('createRandomSource', () => {
     expect(() => random.string(3, '')).toThrowErrorMatchingInlineSnapshot(
       `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
     )
-    // @ts-expect-error the alphabet is a string
-    expect(() => random.string(3, ['a', 'b'])).toThrowErrorMatchingInlineSnapshot(
-      `[TypeError: random.string() expects a string alphabet, received object.]`,
+    expect(() => random.string(3, [])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, ['a', ''])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects characters of the alphabet that are not empty, received an empty string at index 1.]`,
+    )
+    // @ts-expect-error the items of the alphabet are strings
+    expect(() => random.string(3, ['a', 1])).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects strings in the alphabet, received number at index 1.]`,
+    )
+    // @ts-expect-error the alphabet is a string or an array
+    expect(() => random.string(3, 5)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a string or an array of strings as the alphabet, received number.]`,
     )
   })
 
