@@ -7,6 +7,7 @@ import { Pane, Splitpanes } from 'splitpanes'
 import { computed, ref, watch } from 'vue'
 import { openLocation } from '~/composables/location'
 import { traceViewSplitSizes } from '~/composables/navigation'
+import { useTracePlayback } from '~/composables/trace-playback'
 import {
   getTraceEntryClass,
   selectActiveTraceStep,
@@ -14,6 +15,8 @@ import {
   useTraceSnapshotViewMode,
   useTraceZoom,
 } from '~/composables/trace-view'
+import TracePlaybackControls from './TracePlaybackControls.vue'
+import TracePlaybackCursor from './TracePlaybackCursor.vue'
 
 const props = defineProps<{
   trace: NormalizedBrowserTraceData
@@ -22,6 +25,19 @@ const props = defineProps<{
 
 const entries = computed(() => props.trace.entries)
 const selectedStep = computed(() => entries.value[props.selection.selectedStepIndex])
+const {
+  playing,
+  snapshot: playbackSnapshot,
+  cursor,
+  toggle: togglePlayback,
+} = useTracePlayback({
+  entries: () => entries.value,
+  selectedIndex: () => props.selection.selectedStepIndex,
+  showStep: onSelectStep,
+  getTargetPoint,
+  viewport: getViewport,
+})
+const displayedSnapshot = computed(() => playbackSnapshot.value ?? selectedStep.value?.snapshot)
 const { showAriaSnapshot } = useTraceSnapshotViewMode(() => props.trace)
 
 const iframeEl = ref<HTMLIFrameElement>()
@@ -32,7 +48,7 @@ const iframeSandbox = computed(() => {
 })
 
 const { level: zoomLevel, setFitContainer } = useTraceZoom()
-const viewport = computed(() => selectedStep.value?.snapshot?.viewport)
+const viewport = computed(() => displayedSnapshot.value?.viewport)
 const scaledViewportStyle = computed(() =>
   viewport.value
     ? {
@@ -75,10 +91,13 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
   }
 }
 
+let snapshotTargets: Element[] = []
+
 watch(
-  [selectedStep, iframeEl],
-  async ([step, iframe], _, onCleanup) => {
-    if (!step?.snapshot || !iframe) {
+  [displayedSnapshot, iframeEl],
+  async ([snapshot, iframe], _, onCleanup) => {
+    snapshotTargets = []
+    if (!snapshot || !iframe) {
       return
     }
     // rrweb rebuilds the snapshot into the iframe document but leaves that
@@ -97,7 +116,7 @@ watch(
         return
       }
     }
-    const { serialized, selectorIds, viewport, scroll, pseudoClassIds } = step.snapshot
+    const { serialized, selectorIds, viewport, scroll, pseudoClassIds } = snapshot
     iframe.style.width = `${viewport.width}px`
     iframe.style.height = `${viewport.height}px`
     // Rebuild snapshot into iframe contentDocument — pattern from rrweb replayer:
@@ -127,6 +146,7 @@ watch(
     const elements = (selectorIds ?? [])
       .map((id) => mirror.getNode(id) as Element | null)
       .filter((el) => el != null)
+    snapshotTargets = elements
     if (elements.length > 0) {
       // Overlay highlight technique adapted from Playwright's highlight.ts:
       // https://github.com/microsoft/playwright/blob/main/packages/injected/src/highlight.ts
@@ -166,6 +186,19 @@ watch(showTraceSelectorHighlight, (show) => {
     overlay.style.display = show ? '' : 'none'
   }
 })
+
+function getViewport() {
+  return viewport.value
+}
+
+function getTargetPoint() {
+  const element = snapshotTargets[0]
+  if (!element || showAriaSnapshot.value) {
+    return
+  }
+  const rect = element.getBoundingClientRect()
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+}
 
 function getStepButtonClass(step: NormalizedBrowserTraceEntry, index: number) {
   const selected = props.selection.selectedStepIndex === index
@@ -219,9 +252,15 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 
 <template>
   <Splitpanes class="h-full min-h-0" @resized="onSplitpanesResized">
-    <Pane :size="traceViewSplitSizes[0]" min-size="20">
+    <Pane :size="traceViewSplitSizes[0]" min-size="20" class="flex flex-col">
+      <TracePlaybackControls
+        class="px-4 pt-3 pb-1"
+        :playing="playing"
+        :disabled="entries.length < 2"
+        @toggle="togglePlayback()"
+      />
       <div
-        class="h-full min-h-0 p-4 flex flex-col gap-1 overflow-auto"
+        class="flex-1 min-h-0 px-4 pb-4 pt-2 flex flex-col gap-1 overflow-auto"
         role="listbox"
         aria-label="Trace steps"
       >
@@ -276,18 +315,18 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
     <Pane :size="traceViewSplitSizes[1]" min-size="20">
       <div :ref="setFitContainer" class="h-full min-h-0 flex flex-col overflow-auto">
         <div v-if="!selectedStep" class="text-sm opacity-50 p-4">No trace step found</div>
-        <div v-else-if="!selectedStep.snapshot" class="text-sm opacity-50 p-4">
+        <div v-else-if="!displayedSnapshot" class="text-sm opacity-50 p-4">
           No snapshot captured for this trace step
         </div>
         <template v-else-if="showAriaSnapshot">
           <pre
-            v-if="selectedStep.snapshot.ariaSnapshot != null"
+            v-if="displayedSnapshot.ariaSnapshot != null"
             data-testid="trace-aria-snapshot"
             class="m-0 p-4 font-mono text-xs whitespace-pre"
-            >{{ selectedStep.snapshot.ariaSnapshot }}</pre>
+            >{{ displayedSnapshot.ariaSnapshot }}</pre>
           <div v-else class="text-sm opacity-50 p-4">No aria snapshot for this step</div>
         </template>
-        <div v-else class="mx-auto flex-none overflow-hidden" :style="scaledViewportStyle">
+        <div v-else class="relative mx-auto flex-none overflow-hidden" :style="scaledViewportStyle">
           <iframe
             ref="iframeEl"
             :key="iframeSandbox"
@@ -295,6 +334,7 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
             style="background: white; border: none; color-scheme: normal; transform-origin: 0 0"
             :style="{ transform: `scale(${zoomLevel})` }"
           />
+          <TracePlaybackCursor :cursor="cursor" :zoom="zoomLevel" />
         </div>
       </div>
     </Pane>
