@@ -1063,7 +1063,6 @@ export const utils: {
 
   /**
    * Utilities for generating and working with ARIA trees and templates.
-   * @experimental
    */
   aria: {
     /** Captures the ARIA tree for a DOM subtree. */
