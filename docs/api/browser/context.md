@@ -376,7 +376,7 @@ utils.configurePrettyDOM({
 This feature is inspired by Testing Library's [`defaultIgnore`](https://testing-library.com/docs/dom-testing-library/api-configuration/#defaultignore) configuration.
 :::
 
-### aria <Version>5.0.0</Version> {#aria}
+### aria <Version type="experimental">5.0.0</Version> {#aria}
 
 The `aria` namespace exposes low-level utilities used by Vitest's ARIA snapshot matchers.
 
