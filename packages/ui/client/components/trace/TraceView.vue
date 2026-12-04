@@ -29,6 +29,7 @@ const entries = computed(() => props.trace.entries)
 const selectedStep = computed(() => entries.value[props.selection.selectedStepIndex])
 const {
   playing,
+  snapshot: playbackSnapshot,
   cursor,
   toggle: togglePlayback,
 } = useTracePlayback({
@@ -38,6 +39,7 @@ const {
   getTargetPoint,
   viewport: getViewport,
 })
+const displayedSnapshot = computed(() => playbackSnapshot.value ?? selectedStep.value?.snapshot)
 const { showAriaSnapshot } = useTraceSnapshotViewMode(() => props.trace)
 
 const iframeEl = ref<HTMLIFrameElement>()
@@ -48,7 +50,7 @@ const iframeSandbox = computed(() => {
 })
 
 const { level: zoomLevel, setFitContainer } = useTraceZoom()
-const viewport = computed(() => selectedStep.value?.snapshot?.viewport)
+const viewport = computed(() => displayedSnapshot.value?.viewport)
 const scaledViewportStyle = computed(() =>
   viewport.value
     ? {
@@ -94,10 +96,10 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
 let snapshotTargets: Element[] = []
 
 watch(
-  [selectedStep, iframeEl],
-  async ([step, iframe], _, onCleanup) => {
+  [displayedSnapshot, iframeEl],
+  async ([snapshot, iframe], _, onCleanup) => {
     snapshotTargets = []
-    if (!step?.snapshot || !iframe) {
+    if (!snapshot || !iframe) {
       return
     }
     // rrweb rebuilds the snapshot into the iframe document but leaves that
@@ -116,7 +118,7 @@ watch(
         return
       }
     }
-    const { serialized, selectorIds, viewport, scroll, pseudoClassIds } = step.snapshot
+    const { serialized, selectorIds, viewport, scroll, pseudoClassIds } = snapshot
     iframe.style.width = `${viewport.width}px`
     iframe.style.height = `${viewport.height}px`
     // Rebuild snapshot into iframe contentDocument — pattern from rrweb replayer:
@@ -324,7 +326,7 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
     </Pane>
     <Pane :size="traceViewSplitSizes[1]" min-size="20">
       <div
-        v-if="showAriaSnapshot && selectedStep?.snapshot?.ariaSnapshot != null"
+        v-if="showAriaSnapshot && displayedSnapshot?.ariaSnapshot != null"
         class="h-full flex flex-col"
       >
         <div class="flex items-center gap-2 px-3 py-1.5 border-b border-base text-13px">
@@ -332,14 +334,14 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
           Accessibility tree
           <CopyButton
             class="ml-auto"
-            :text="selectedStep.snapshot.ariaSnapshot"
+            :text="displayedSnapshot.ariaSnapshot"
             label="Copy ARIA snapshot"
           />
         </div>
         <pre
           data-testid="trace-aria-snapshot"
           class="scrolls p-3 font-mono text-xs leading-relaxed whitespace-pre"
-          >{{ selectedStep.snapshot.ariaSnapshot }}</pre>
+          >{{ displayedSnapshot.ariaSnapshot }}</pre>
       </div>
       <div v-else class="preview-canvas h-full">
         <div
@@ -349,12 +351,12 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
           class="h-full flex flex-col scrolls"
         >
           <div
-            v-if="!selectedStep?.snapshot || showAriaSnapshot"
+            v-if="!displayedSnapshot || showAriaSnapshot"
             class="m-auto flex flex-col items-center text-center gap-2 text-13px text-muted"
           >
             <span class="i-carbon:screen-off text-2xl" />
             <span v-if="!selectedStep">No trace step found</span>
-            <span v-else-if="!selectedStep.snapshot">No snapshot captured for this trace step</span>
+            <span v-else-if="!displayedSnapshot">No snapshot captured for this trace step</span>
             <span v-else>No aria snapshot for this step</span>
           </div>
           <div

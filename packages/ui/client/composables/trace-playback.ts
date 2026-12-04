@@ -1,6 +1,6 @@
-import type { NormalizedBrowserTraceEntry } from '@vitest/utils/trace'
+import type { BrowserTraceSnapshot, NormalizedBrowserTraceEntry } from '@vitest/utils/trace'
 import { useLocalStorage } from '@vueuse/core'
-import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 
 export const TRACE_PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4]
 export const tracePlaybackSpeed = useLocalStorage('vitest-ui_trace-playback-speed', 1)
@@ -38,6 +38,8 @@ const CLICK_COUNTS: Record<string, number> = {
 
 export function useTracePlayback(options: TracePlaybackOptions) {
   const playing = ref(false)
+  // an action's snapshot from before it ran, shown while the cursor clicks
+  const snapshot = shallowRef<BrowserTraceSnapshot>()
   const cursor = reactive<TracePlaybackCursorState>({
     x: 0,
     y: 0,
@@ -62,6 +64,7 @@ export function useTracePlayback(options: TracePlaybackOptions) {
   function stop() {
     playbackId++
     playing.value = false
+    snapshot.value = undefined
     Object.assign(cursor, { visible: false, pressId: 0, clicks: [] })
   }
 
@@ -91,13 +94,16 @@ export function useTracePlayback(options: TracePlaybackOptions) {
     while (index < entries.length - 1) {
       index++
       const step = entries[index]
+      const before = step.kind === 'action' ? (step.startSnapshot ?? step.snapshot) : undefined
+      snapshot.value = before?.selectorIds?.length ? before : undefined
       showStep(index)
-      if (step.kind === 'action') {
+      if (snapshot.value) {
         await nextTick()
         const target = options.getTargetPoint()
         if (target && !(await moveCursor(target, CLICK_COUNTS[step.name] ?? 1, id))) {
           return
         }
+        snapshot.value = undefined
       }
       if (!(await wait(STEP_DELAY, id))) {
         return
@@ -158,7 +164,7 @@ export function useTracePlayback(options: TracePlaybackOptions) {
   watch(options.entries, stop)
   onBeforeUnmount(stop)
 
-  return { playing, cursor, toggle }
+  return { playing, snapshot, cursor, toggle }
 }
 
 function scaleDuration(ms: number) {
