@@ -146,6 +146,12 @@ export class TestFixtures {
     const errors: Error[] = []
 
     Object.entries(userFixtures).forEach(([name, fn]) => {
+      if (name === 'random') {
+        console.warn(
+          'The "random" fixture replaces `random` of the test context. Vitest 6 will not allow this. Rename the fixture.',
+        )
+      }
+
       let options: FixtureOptions | undefined
       let value: unknown | undefined
       let _options: FixtureOptions | undefined

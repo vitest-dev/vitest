@@ -143,7 +143,13 @@ test('formats any amount', ({ random }) => {
 })
 ```
 
-See the [Random API](/api/random) for all methods. If you define a fixture with the name `random` with [`test.extend`](#extend-test-context), your fixture replaces the built-in value and its type in tests, hooks and all fixtures that use `random`. Your fixture itself receives the built-in value.
+See the [Random API](/api/random) for all methods.
+
+::: warning
+If you define a fixture with the name `random` with [`test.extend`](#extend-test-context), your fixture replaces the built-in value and its type in tests, hooks and all fixtures that use `random`. Your fixture itself receives the built-in value.
+
+Vitest prints a warning each time you define or override this fixture. In Vitest 6, this will throw an error instead.
+:::
 
 ### `onTestFailed`
 

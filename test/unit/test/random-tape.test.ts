@@ -19,7 +19,7 @@ describe('RandomTape', () => {
     const values = (source: typeof random) => [
       source.uuid(),
       source.int(0, 9),
-      source.next(),
+      source.float(0, 1),
       source.fork('network').uint32(),
     ]
     expect(values(random)).toEqual(values(plain))
@@ -80,10 +80,55 @@ describe('RandomTape', () => {
     expect(root?.values).toEqual([7, 0, 0, seedValues[3], seedValues[4]])
   })
 
+  test('each character of a string of random length is 1 part', () => {
+    const tape = new RandomTape()
+    const random = tape.createSource(RUN_SEED)
+    random.string(3, 'ab')
+    random.string({ min: 2, max: 2 }, 'ab')
+    expect(tape.getRecords()[0].spans.map(({ label, start, end }) => `${label} ${start}-${end}`))
+      .toMatchInlineSnapshot(`
+      [
+        "string 0-3",
+        "item 3-5",
+        "item 5-7",
+        "string 3-7",
+      ]
+    `)
+  })
+
+  test('a subset is 1 part', () => {
+    const tape = new RandomTape()
+    const random = tape.createSource(RUN_SEED)
+    random.subset(['leader', 'follower', 'candidate'])
+    expect(
+      tape.getRecords()[0].spans.map(({ label, start, end }) => `${label} ${start}-${end}`),
+    ).toEqual(['subset 0-5'])
+  })
+
+  test('a duplicate item of a unique array is 1 part', () => {
+    // each item reads 1 value for the length and 1 value for `int`: 0, then 0 again, then 1
+    const tape = new RandomTape({ streams: [{ path: [], values: [0, 0, 0, 0, 0, 2 ** 31] }] })
+    const random = tape.createSource(RUN_SEED)
+    const ids = random.many('ids', () => random.int(0, 1), { min: 2, max: 2, unique: true })
+    expect(ids).toEqual([0, 1])
+    expect(tape.getRecords()[0].spans.map(({ label, start, end }) => `${label} ${start}-${end}`))
+      .toMatchInlineSnapshot(`
+      [
+        "int 1-2",
+        "item 0-2",
+        "int 3-4",
+        "item 2-4",
+        "int 5-6",
+        "item 4-6",
+        "ids 0-6",
+      ]
+    `)
+  })
+
   test('each call and each span is 1 part', () => {
     const tape = new RandomTape()
     const random = tape.createSource(RUN_SEED)
-    random.span('user', () => [random.pick(['leader', 'follower']), random.next()])
+    random.span('user', () => [random.pick(['leader', 'follower']), random.float(0, 1)])
     random.many('ids', () => random.uuid(), { min: 1, max: 1 })
     expect(tape.getRecords()[0].spans).toMatchInlineSnapshot(`
       [
@@ -96,7 +141,7 @@ describe('RandomTape', () => {
         {
           "depth": 1,
           "end": 3,
-          "label": "next",
+          "label": "float",
           "start": 1,
         },
         {
