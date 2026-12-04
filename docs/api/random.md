@@ -5,73 +5,45 @@ outline: deep
 
 # Random <Experimental /> <Version type="experimental">5.2.0</Version> {#random}
 
-A random source returns random values from a seed. Two sources with the same seed return the same values in the same order, so a run with the same [`seed`](/config/seed) option repeats the values of the previous run. There are 3 ways to get a random source:
-
-- [`context.random`](/guide/test-context#random) in a test, its hooks and fixtures of test scope. Each test has its own seed.
-- [`vi.createRandom`](/api/vi#vi-createrandom) in code without a test context, such as suite hooks, fixtures of file or worker scope, and setup files.
-- [`project.createRandom`](/api/advanced/test-project#createrandom) in a [global setup file](/config/globalsetup).
-
-For code that calls `Math.random()` or `crypto.randomUUID()`, use [`vi.useFakeRandom`](/api/vi#vi-usefakerandom). To run a test with many seeds and replay a seed that failed, see [Seeded Tests](/guide/seeded-tests).
-
-If a test fails, the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) can find simpler values that fail in the same way. The search is off by default. Turn it on with the [`shrink`](/config/shrink) option.
+A random source returns random values from a seed. Two sources with the same seed return the same values in the same order, so a run with the same [`seed`](/config/seed) option repeats the values of the previous run.
 
 ```ts
 import { expect, test } from 'vitest'
 
-test('the queue keeps the order of messages', async ({ random }) => {
-  const queue = new Queue()
-  const messages = random.sample(['create', 'update', 'delete', 'archive'], 3)
+test('JSON keeps every todo', ({ random }) => {
+  const todos = random.many('todos', () => ({
+    id: random.uuid(),
+    done: random.bool(),
+    priority: random.int(1, 5),
+  }))
 
-  for (const message of messages) {
-    await queue.push(message, { delay: random.int(0, 50) })
-  }
-
-  expect(await queue.drain()).toEqual(messages)
+  expect(JSON.parse(JSON.stringify(todos))).toEqual(todos)
 })
 ```
 
-Each call reads the next numbers of the source (see [Algorithm](#algorithm)). If you add a call, the calls after it return different values. To keep the values of one part of a test when another part changes, use [`fork`](#fork).
+There are 3 ways to get a random source:
 
-::: details Algorithm
-A random source is a [`xoshiro128**`](https://prng.di.unimi.it/) generator that makes a sequence of 32-bit numbers. Its 128-bit state comes from 2 outputs of splitmix64 on the 64-bit seed. A fork gets its seed from the seed of the parent and the label, so it reads no numbers from the parent.
+| Where                                                                                    | API                                                               |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| A test, its `beforeEach`, `afterEach` and `aroundEach` hooks, and fixtures of test scope | [`context.random`](/guide/test-context#random)                    |
+| Suite hooks, fixtures of file or worker scope, setup files                               | [`vi.createRandom`](/api/vi#vi-createrandom)                      |
+| A [global setup file](/config/globalsetup)                                               | [`project.createRandom`](/api/advanced/test-project#createrandom) |
 
-Each method reads the next numbers of the sequence and makes its result from them. `uint32()` returns 1 number as it is.
-
-| Method                     | Numbers that it reads                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------ |
-| `uint32()`                 | 1                                                                                    |
-| `bool()`                   | 1, sometimes more                                                                    |
-| `next()`, `weighted()`     | 2                                                                                    |
-| `int(min, max)`, `pick()`  | 1, sometimes more                                                                    |
-| `float(min, max)`          | 2, sometimes more. 0 if `min` equals `max`                                           |
-| `shuffle(items)`           | 1 for each item after the first, sometimes more                                      |
-| `sample(items, count)`     | `count`, sometimes more                                                              |
-| `bytes(length)`            | 1 for each 4 bytes, rounded up                                                       |
-| `uuid()`                   | 4                                                                                    |
-| `fork()`, `seed`           | 0                                                                                    |
-| `many(label, fn, options)` | 1 for each item, plus `fn`, and 1 at the end if the array has fewer than `max` items |
-| `span(label, fn)`          | the numbers of `fn`                                                                  |
-
-A method reads more numbers only in these cases:
-
-- `int`, `pick`, `shuffle` and `sample` divide all `2^32` numbers into groups of equal size, 1 group for each result. If a number is above the last full group, the method reads 1 more, so each result has the same chance. This is rare: for `int(1, 1000)`, it occurs about 1 time in 15 million calls.
-- `int` reads 2 numbers for a range with more than `2^32` integers.
-- `int` with `edgeCases: true` reads 1 more number before the others.
-- `bool` reads 1 more number while the numbers that it read do not decide the result, so each probability is exact. This occurs about 1 time in `2^32` calls.
-- `float` reads 2 more if rounding gives `max`. This occurs only if the range is very small compared to `min`, for example in about half of the calls to `float(1e16, 1e16 + 2)`.
-
-With `edgeCases: true`, `int` and `float` return an [edge case](#int) if their first number is `15 * 2^28` or more, which is 1 of 16 numbers. Without it, `float` takes 53 bits from 2 numbers, as [`next`](#next) does.
-
-A smaller number gives a result nearer to 0, so that the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) finds simple values. The number 0 gives the integer nearest to 0, and larger numbers give integers further from 0. For `int(-2, 3)`, the order is 0, 1, -1, 2, -2, 3. If the range contains 0, `float` uses bit 6 of the second number for the sign, and the higher bits for the distance from 0. If `max` is 0 or less, `float` starts at the largest float below `max`, because `max` is not a possible result.
-
-A call that throws an error reads no numbers.
-:::
-
-The type of a random source is `RandomSource`, which `vitest` exports:
+The type of a random source is `RandomSource`:
 
 ```ts
 import type { RandomSource } from 'vitest'
 ```
+
+Each call reads the next numbers of the source. If you add a call, the calls after it return different values. To keep the values of one part of a test when another part changes, use [`fork`](#fork).
+
+::: info
+A random source is a [`xoshiro128**`](https://prng.di.unimi.it/) generator that makes a sequence of 32-bit numbers. Its 128-bit state comes from 2 outputs of splitmix64 on the 64-bit seed. A fork gets its seed from the seed of the parent and the label, so it reads no numbers from the parent.
+
+Each method reads the next numbers of the sequence and makes its result from them. `uint32()` returns 1 number as it is.
+:::
+
+See [Seeded Tests](/guide/seeded-tests) for repeats, the replay of a failed seed, and the search for a smaller input.
 
 ## seed
 
@@ -81,7 +53,7 @@ const seed: string
 
 The seed of the random source as 16 lowercase hexadecimal digits. The [`seed`](/config/seed) option shows the inputs that Vitest uses to derive it.
 
-Use it as a string seed for other libraries:
+You can use it as a string seed for other libraries:
 
 ```ts
 import seedrandom from 'seedrandom'
@@ -92,36 +64,13 @@ export const test = baseTest.extend('rng', ({ random }) => {
 })
 ```
 
-## next
-
-```ts
-function next(): number
-```
-
-Returns a float in `[0, 1)` with 53 random bits, like `Math.random()`. Use it for code that accepts a function like `Math.random`:
-
-```ts [backoff.js]
-export function backoff(attempt, random = Math.random) {
-  return 2 ** attempt * 100 * (0.5 + random())
-}
-```
-
-```ts [backoff.test.js]
-import { expect, test } from 'vitest'
-import { backoff } from './backoff.js'
-
-test('the delay grows with each attempt', ({ random }) => {
-  expect(backoff(3, random.next)).toBeGreaterThan(backoff(1, random.next))
-})
-```
-
 ## uint32
 
 ```ts
 function uint32(): number
 ```
 
-Returns an integer in `[0, 2^32)`. Use it as a numeric seed for other libraries:
+Returns an integer in `[0, 2^32)`. Use it as a numeric seed for another library. Make a new instance of the library for each test, for example in a fixture:
 
 ```ts
 import { base, en, Faker } from '@faker-js/faker'
@@ -132,22 +81,7 @@ export const test = baseTest.extend('faker', ({ random }) => {
 })
 ```
 
-Create a new instance of the library for each test. Tests that run at the same time (see [`test.concurrent`](/api/test#test-concurrent)) share a global instance, so its values depend on the order of the tests.
-
-With a numeric seed, the library uses its own generator, so the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) cannot make its values smaller. faker can read its numbers from the random source with a `randomizer`:
-
-```ts
-import { base, en, Faker } from '@faker-js/faker'
-import { test as baseTest } from 'vitest'
-
-export const test = baseTest.extend('faker', ({ random }) => {
-  const source = random.fork('faker')
-  return new Faker({
-    locale: [en, base],
-    randomizer: { next: () => source.next(), seed: () => {} },
-  })
-})
-```
+Do not seed a shared instance, such as the `faker` export of the package. Tests that run at the same time (see [`test.concurrent`](/api/test#test-concurrent)) use the same instance, so its values depend on the order of the calls.
 
 ## int
 
@@ -165,6 +99,7 @@ Returns an integer in `[min, max]`. Both `min` and `max` are possible results, a
 const port = random.int(1024, 65535)
 ```
 
+::: warning
 With `edgeCases: true`, 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1, if the range contains it. Bugs often occur at these values, but in a large range, a uniform choice almost never selects them. Use it for the inputs of the code that you test:
 
 ```ts
@@ -173,26 +108,27 @@ const size = random.int(0, 1000, { edgeCases: true })
 ```
 
 Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: true }) <= 5` is true in about 8% of the calls, not in 5%. For a probability, use [`bool`](#bool). For a seed of another library, use [`uint32`](#uint32).
+:::
 
 The [search for a smaller input](/guide/seeded-tests#shrink-a-failure) makes the integer nearer to 0.
-
-`min` and `max` can be any safe integers.
 
 Throws a `RangeError` if `min` or `max` is not a safe integer, or if `min` is greater than `max`. Throws a `TypeError` if `edgeCases` is not a boolean.
 
 ## float
 
 ```ts
-function float(min: number, max: number, options?: RandomNumberOptions): number
+function float(min?: number, max?: number, options?: RandomNumberOptions): number
 ```
 
-Returns a float in `[min, max)`. If `min` equals `max`, returns `min`. For a float in `[0, 1)`, use [`next`](#next).
+Returns a float in `[min, max)`. If `min` equals `max`, returns `min`. By default, `float()` returns a float in `[0, 1)` with 53 random bits, like `Math.random()`.
 
 ```ts
 const price = random.float(0.5, 100)
 ```
 
+::: warning
 With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, 0 if the range contains it, or the largest float below `max`, for example `0.9999999999999999` for `float(0, 1)`.
+:::
 
 Throws a `RangeError` if `min` or `max` is not a finite number, if `min` is greater than `max`, or if `max - min` is greater than `Number.MAX_VALUE`. Throws a `TypeError` if `edgeCases` is not a boolean.
 
@@ -267,7 +203,25 @@ Returns `count` items from different positions of the array, in a random order. 
 const winners = random.sample(users, 3)
 ```
 
+For a random count of items in their original order, use [`subset`](#subset).
+
 Throws a `RangeError` if `count` is not an integer from `0` to the length of the array.
+
+## subset
+
+```ts
+function subset<T>(items: readonly T[]): T[]
+```
+
+Returns some items of the array, in their original order. The count of items is random, and each count from `0` to the length of the array has the same chance. The original array does not change.
+
+```ts
+const offline = random.subset(['node-1', 'node-2', 'node-3', 'node-4'])
+```
+
+The [search for a smaller input](/guide/seeded-tests#shrink-a-failure) can remove any item from the result. The simplest result is an empty array.
+
+For an exact count of items in a random order, use [`sample`](#sample).
 
 ## bytes
 
@@ -295,6 +249,44 @@ Returns a [version 4 UUID](https://www.rfc-editor.org/rfc/rfc9562#section-5.4) i
 const user = { id: random.uuid(), name: 'Alice' }
 ```
 
+## string
+
+```ts
+function string(length: number | RandomLengthOptions, alphabet?: string): string
+
+interface RandomLengthOptions {
+  min?: number // default: 0
+  max?: number // default: Infinity
+  average?: number // default: the larger of `min + 5` and `2 * min`, at most `(min + max) / 2`
+}
+```
+
+Returns a string of characters from the alphabet. Each character of the alphabet has the same chance. The default alphabet has the 95 printable ASCII characters, from the space to `~`.
+
+```ts
+const password = random.string(12)
+const code = random.string(6, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789')
+```
+
+With a number, the string has exactly this length. With `min`, `max` or `average`, the length is random, as the length of the array of [`many`](#many):
+
+```ts
+// from 1 to 20 lowercase letters
+const name = random.string({ min: 1, max: 20 }, 'abcdefghijklmnopqrstuvwxyz')
+```
+
+The [search for a smaller input](/guide/seeded-tests#shrink-a-failure) replaces characters with characters that come earlier in the alphabet. It can remove characters only from a string of random length:
+
+```ts
+// the search can remove any character
+const text = random.string({ max: 20 })
+
+// the search keeps the 20 characters
+const text = random.string(20)
+```
+
+The alphabet is split into Unicode code points. The function throws a `RangeError` if `length` is not an integer of `0` or more, if `min`, `max` or `average` is not valid for [`many`](#many), or if the alphabet is empty. Throws a `TypeError` if `length` is not a number or an object, or if `alphabet` is not a string.
+
 ## fork
 
 ```ts
@@ -304,17 +296,21 @@ function fork(label: string): RandomSource
 Returns a new random source. Its values depend only on the seed of the parent and the label, not on the values that the parent returned before. Use a fork for each part of a test, so that a new call in one part does not change the values in the other parts:
 
 ```ts
-import { test } from 'vitest'
+import { expect, test } from 'vitest'
 
-test('the cluster elects one leader', async ({ random }) => {
-  const network = new SimulatedNetwork(random.fork('network'))
-  const faults = new FaultInjector(random.fork('faults'))
-  // a new call in `faults` does not change the delays of `network`
-  await runCluster({ network, faults })
+test('JSON keeps users and orders', ({ random }) => {
+  const users = random.fork('users')
+  const orders = random.fork('orders')
+  const data = {
+    users: users.many('users', () => ({ id: users.uuid(), age: users.int(18, 99) })),
+    // a new call in `orders` does not change the values of `users`
+    orders: orders.many('orders', () => ({ items: orders.int(1, 5) })),
+  }
+  expect(JSON.parse(JSON.stringify(data))).toEqual(data)
 })
 ```
 
-Each label can be used one time on a random source. A second fork with the same label would return the same values as the first fork, so Vitest throws an error instead:
+A label can only be used once as a random source. A second fork with the same label would return the same values as the first fork, so Vitest throws an error:
 
 ```ts
 import type { RandomSource } from 'vitest'
@@ -332,9 +328,7 @@ test('creates two users', ({ random }) => {
 })
 ```
 
-Without the error, `alice` and `bob` would get the same ID and the same age. Such copies are hard to find: the test can still pass, but it checks fewer cases than you expect. In a simulation, 2 parts with the same label get the same numbers, for example the network delays and the times of the faults, so the run explores fewer states.
-
-To make many values of one kind, put a name or an index in the label. To use the same values again, keep the fork and use it again:
+To make many values of one kind, put a name or an index in the label:
 
 ```ts
 function createUser(random: RandomSource, name: string) {
@@ -343,7 +337,7 @@ function createUser(random: RandomSource, name: string) {
 }
 ```
 
-If a library forks a random source, it should put its package name in the label, so that its labels do not conflict with the labels of the test. Vitest uses labels that start with `vitest:`, for example for [`vi.useFakeRandom`](/api/vi#vi-usefakerandom). [`vi.createRandom`](/api/vi#vi-createrandom) has no parent source, so it returns equal values for equal labels on purpose.
+A library that forks a random source should put its package name in the label. Vitest uses labels that start with `vitest:`.
 
 ## many
 
@@ -351,44 +345,73 @@ If a library forks a random source, it should put its package name in the label,
 function many<T>(
   label: string,
   fn: (index: number) => T,
-  options?: RandomManyOptions,
+  options?: RandomManyOptions<T>,
 ): T[]
 
-interface RandomManyOptions {
+interface RandomManyOptions<T> {
   min?: number // default: 0
   max?: number // default: Infinity
   average?: number // default: the larger of `min + 5` and `2 * min`, at most `(min + max) / 2`
+  unique?: boolean | ((item: T) => unknown) // default: false
 }
 ```
 
-Returns an array with the results of `fn`, which gets the index of the item. Before each item, `many` reads 1 number that decides if the array gets 1 more item. The label names the array in the output of the [search](/guide/seeded-tests#shrink-a-failure), as the label of [`span`](#span) does:
+Returns an array of random length with the results of `fn`, which gets the index of the item. The label names the array in the output of the [search](/guide/seeded-tests#shrink-a-failure) and in [`examples`](/api/test#examples):
 
-```ts
+::: code-group
+
+```ts [src/queue.test.ts]
 import { expect, test } from 'vitest'
+import { enqueue } from './queue.js'
 
 test('the queue keeps every job', ({ random }) => {
-  const jobs = random.many('jobs', () => ({ size: random.int(1, 1000) }), { max: 20 })
+  const jobs = random.many('jobs', () => random.int(1, 1000), { max: 20 })
   expect(enqueue(jobs)).toEqual(jobs)
 })
 ```
 
-The array has at least `min` and at most `max` items, and `average` items on average. When the number before an item is 0, the array ends, but never before it has `min` items. Thus the simplest array has `min` items.
+```js [src/queue.js]
+export function enqueue(jobs) {
+  return jobs.filter(size => size <= 500)
+}
+```
 
-Use `many` for arrays of random length. If you pick the length first and then make the items, the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
+:::
+
+The array has at least `min` and at most `max` items, and `average` items on average. The simplest array has `min` items.
+
+If you pick the length first and then make the items, [the search](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
 
 ```ts
 // the search can remove any job
 const jobs = random.many('jobs', () => random.int(1, 1000))
 
-// the search can remove only the last jobs. If it removes the numbers of the
-// 2nd job, the length stays the same, and the next jobs move 1 place forward.
+// the search can remove only the last jobs
 const length = random.int(0, 10)
 const jobs = Array.from({ length }, () => random.int(1, 1000))
 ```
 
+With `unique: true`, each item will appear only once in the array. If `fn` returns an item that the array already has, `many` does not add it and calls `fn` again with the same index:
+
+```ts
+const ports = random.many('ports', () => random.int(1024, 65535), { min: 3, unique: true })
+```
+
+Items are compared as the keys of a `Map`, so 2 objects with the same properties are different items. For objects, pass a function that returns the value that must be different:
+
+```ts
+const users = random.many(
+  'users',
+  () => ({ id: random.uuid(), name: random.pick(['Alice', 'Bob', 'Carol']) }),
+  { unique: user => user.name },
+)
+```
+
+`many` stops when `fn` returned more than 3 duplicates and more than 2 for each item of the array. It then returns the array, or throws an error if the array has fewer than `min` items.
+
 In a test with [`examples`](/api/test#examples), `many` returns the value of the example with its label.
 
-Throws a `TypeError` if `label` is not a string. Throws a `RangeError` if `min` is not an integer of `0` or more, if `max` is not an integer or `Infinity`, if `min` is above `max`, or if `average` is not a finite number between `min` and `max`. Throws a `TypeError` if `fn` returns a promise, see [`span`](#span).
+It can throw `TypeError`, `RangeError`, or an `Error` if the arguments are invalid.
 
 ## span
 
@@ -409,7 +432,7 @@ function createUser(random: RandomSource) {
 }
 ```
 
-Without the span, the search can remove only the name and keep the age. Then all values after it move 1 place: the number for the age picks the name, and the next users get other values.
+Without the span, the search can remove only the name and keep the age. Then the number for the age picks the name, and the next users get other values.
 
 You need a span only for a value that several calls make. A single call, for example `random.int()`, is already 1 part.
 
@@ -444,8 +467,6 @@ The output of the search shows the value that `fn` returned, not the calls insid
 ```
      Values  user → { name: 'Carol', age: 51 }
 ```
-
-In a run that records no random values, for example a run that passes, `span` only calls `fn`.
 
 ::: warning
 `fn` must not be async. During an `await`, other code can read numbers from the same source, and these numbers would become a part of the span. `span` throws a `TypeError` if `fn` returns a promise.

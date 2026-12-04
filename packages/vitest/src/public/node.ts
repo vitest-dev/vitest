@@ -11,6 +11,7 @@ export { createCLI, parseCLI } from '../node/cli/cac'
 export type { CliParseOptions } from '../node/cli/cac'
 export type { CliOptions } from '../node/cli/cli-api'
 export type {
+  RandomLengthOptions,
   RandomManyOptions,
   RandomNumberOptions,
   RandomSource,
