@@ -66,11 +66,12 @@ export interface RandomSource {
   /**
    * Returns a string of characters of the alphabet, which is printable ASCII by default.
    *
-   * A number is the length of the string. With `min`, `max` or `average`, the length is random,
-   * and shrinking can remove any character.
+   * A string alphabet is split into code points. In an array, each item is one character. A number
+   * is the count of characters. With `min` or `max`, the count is random, and the search for a
+   * smaller input can remove any character.
    * @see {@link https://vitest.dev/api/random#string}
    */
-  string: (length: number | RandomLengthOptions, alphabet?: string) => string
+  string: (length: number | RandomLengthOptions, alphabet?: string | readonly string[]) => string
   /**
    * Returns an independent random source. Its values depend only on this seed and the label,
    * not on the values that this random source returned before. Each label can be used one time:
@@ -113,11 +114,6 @@ export interface RandomLengthOptions {
    * @default Infinity
    */
   max?: number
-  /**
-   * The average length.
-   * @default the larger of `min + 5` and `2 * min`, but at most the middle of `min` and `max`
-   */
-  average?: number
 }
 
 export interface RandomManyOptions<T = unknown> extends RandomLengthOptions {
@@ -516,7 +512,10 @@ export class SeededRandom implements RandomSource {
     return uuid
   }
 
-  string = (length: number | RandomLengthOptions, alphabet?: string): string => {
+  string = (
+    length: number | RandomLengthOptions,
+    alphabet?: string | readonly string[],
+  ): string => {
     const units = getUnits(alphabet)
     if (typeof length === 'number') {
       if (!Number.isSafeInteger(length) || length < 0) {
@@ -530,7 +529,7 @@ export class SeededRandom implements RandomSource {
     }
     if (typeof length !== 'object' || length === null) {
       throw new TypeError(
-        `random.string() expects a length or an object with "min", "max" or "average", received ${length === null ? 'null' : typeof length}.`,
+        `random.string() expects a length or an object with "min" or "max", received ${length === null ? 'null' : typeof length}.`,
       )
     }
     const range = getLengthRange('random.string()', length)
@@ -833,26 +832,40 @@ function getLengthRange(name: string, options: RandomLengthOptions): LengthRange
       `${name} expects integers with 0 <= min <= max, received ${min} and ${max}.`,
     )
   }
-  const average = options.average ?? Math.min(Math.max(min + 5, 2 * min), (min + max) / 2)
-  if (!Number.isFinite(average) || average < min || average > max) {
-    throw new RangeError(
-      `${name} expects a finite average between ${min} and ${max}, received ${average}.`,
-    )
-  }
+  // the mean length that Hypothesis uses for its lists
+  const average = Math.min(Math.max(min + 5, 2 * min), (min + max) / 2)
   return { min, max, probability: getMoreProbability(average - min, max - min) }
 }
 
 // the characters of `string`: the first one is the simplest result
-function getUnits(alphabet: string | undefined): string[] {
+function getUnits(alphabet: string | readonly string[] | undefined): readonly string[] {
   if (alphabet === undefined) {
     // from the space to `~`
     return (asciiUnits ??= Array.from({ length: 95 }, (_, index) =>
       String.fromCharCode(32 + index),
     ))
   }
+  if (Array.isArray(alphabet)) {
+    if (!alphabet.length) {
+      throw new RangeError('random.string() cannot make a string from an empty alphabet.')
+    }
+    alphabet.forEach((unit, index) => {
+      if (typeof unit !== 'string') {
+        throw new TypeError(
+          `random.string() expects strings in the alphabet, received ${unit === null ? 'null' : typeof unit} at index ${index}.`,
+        )
+      }
+      if (unit === '') {
+        throw new RangeError(
+          `random.string() expects characters of the alphabet that are not empty, received an empty string at index ${index}.`,
+        )
+      }
+    })
+    return alphabet
+  }
   if (typeof alphabet !== 'string') {
     throw new TypeError(
-      `random.string() expects a string alphabet, received ${alphabet === null ? 'null' : typeof alphabet}.`,
+      `random.string() expects a string or an array of strings as the alphabet, received ${alphabet === null ? 'null' : typeof alphabet}.`,
     )
   }
   if (alphabet === '') {
