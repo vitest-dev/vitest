@@ -511,6 +511,20 @@ describe('vi.when()', () => {
 
       expect(console.error({ message: message.slice(0, 14) })).toBe(undefined)
     })
+
+    test('preserves "this" on a vi.spyOn() method fall through', () => {
+      const obj = {
+        value: 'internal',
+        fn(arg: string) {
+          return `${this.value}:${arg}`
+        },
+      }
+
+      vi.when(vi.spyOn(obj, 'fn')).calledWith('a').thenReturn('mocked:a')
+
+      expect(obj.fn('a')).toBe('mocked:a')
+      expect(obj.fn('b')).toBe('internal:b')
+    })
   })
 
   describe('state snapshots', () => {

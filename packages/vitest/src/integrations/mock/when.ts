@@ -346,7 +346,7 @@ export function when<Fn extends Procedure>(
 
   spy.mockImplementation(
     // @ts-expect-error cannot resolve generic args
-    (...args: ScopedParameters) => {
+    function (this: unknown, ...args: ScopedParameters) {
       const action = findAction(args)
 
       if (action === null) {
@@ -360,7 +360,7 @@ export function when<Fn extends Procedure>(
                   )
                 }
               : originalImplementation
-        return onUnmatched?.(...args)
+        return onUnmatched && Reflect.apply(onUnmatched, this, args)
       }
 
       action.remaining -= 1
