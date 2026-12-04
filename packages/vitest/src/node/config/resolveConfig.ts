@@ -1056,16 +1056,26 @@ export function resolveTestConfig(
 
   resolved.experimental ??= {} as any
   resolved.sharedViteServer ??= true
-  if (resolved.experimental.openTelemetry?.sdkPath) {
-    const sdkPath = resolve(resolved.root, resolved.experimental.openTelemetry.sdkPath)
-    resolved.experimental.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
+
+  const legacyOpenTelemetry = resolved.experimental.openTelemetry
+  if (legacyOpenTelemetry) {
+    // projects inherit the root option, so they warn only when they set it themselves
+    if (!globalConfig?.experimental.openTelemetry) {
+      logger.deprecate(
+        '`experimental.openTelemetry` is deprecated. Use the top-level `openTelemetry` option instead.',
+      )
+    }
+    resolved.openTelemetry = { ...legacyOpenTelemetry, ...resolved.openTelemetry }
   }
-  if (resolved.experimental.openTelemetry?.browserSdkPath) {
-    const browserSdkPath = resolve(
+  if (resolved.openTelemetry?.sdkPath) {
+    const sdkPath = resolve(resolved.root, resolved.openTelemetry.sdkPath)
+    resolved.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
+  }
+  if (resolved.openTelemetry?.browserSdkPath) {
+    resolved.openTelemetry.browserSdkPath = resolve(
       resolved.root,
-      resolved.experimental.openTelemetry.browserSdkPath,
+      resolved.openTelemetry.browserSdkPath,
     )
-    resolved.experimental.openTelemetry.browserSdkPath = browserSdkPath
   }
   resolved.experimental.importDurations ??= {} as any
   resolved.experimental.importDurations.print ??= false
