@@ -10,6 +10,6 @@ import RecipesIndex from '../../.vitepress/components/RecipesIndex.vue'
 
 # Recipes
 
-A recipe solves 1 concrete problem with several features of Vitest, and has code that you can copy.
+A recipe solves one concrete problem with several features of Vitest, and has code that you can copy.
 
 <RecipesIndex />
