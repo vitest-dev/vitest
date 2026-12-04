@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ProjectBrowser } from './project'
 import type { ParentBrowserProject } from './projectParent'
-import { stringify } from 'flatted'
+import { stringify as stringifyContext } from '@ungap/structured-clone/json'
 import { replacer } from './utils'
 
 export async function resolveOrchestrator(
@@ -37,7 +37,7 @@ export async function resolveOrchestrator(
     __VITEST_TESTER_ID__: '"none"',
     __VITEST_OTEL_CARRIER__: JSON.stringify(session?.otelCarrier ?? null),
     __VITEST_PROVIDED_CONTEXT__: JSON.stringify(
-      stringify(browserProject.project.getProvidedContext()),
+      stringifyContext(browserProject.project.getProvidedContext()),
     ),
     __VITEST_API_TOKEN__: JSON.stringify(globalServer.vitest.config.api.token),
   })
