@@ -215,9 +215,10 @@ export default ({ mode }: { mode: string }) => {
           },
 
           nav: [
-            { text: 'Guides', link: '/guide/', activeMatch: '^/guide/' },
+            { text: 'Guides', link: '/guide/', activeMatch: '^/guide/(?!recipes/)' },
             { text: 'API', link: '/api/test', activeMatch: '^/api/' },
             { text: 'Config', link: '/config/', activeMatch: '^/config/' },
+            { text: 'Recipes', link: '/guide/recipes/', activeMatch: '^/guide/recipes/' },
             {
               text: 'Blog',
               link: '/blog',
@@ -763,6 +764,72 @@ export default ({ mode }: { mode: string }) => {
               //   link: '/config/vscode',
               // },
             ],
+            '/guide/recipes': [
+              // Recipes — end-to-end patterns that solve a concrete problem by
+              // combining multiple features. Each entry is titled by the problem
+              // ("Database Transaction per Test"), not the feature. Add a recipe
+              // when a single feature page would over-explain, when the value
+              // comes from composition, or when users would search by intent
+              // rather than by API name.
+              {
+                // text: 'Recipes',
+                collapsed: false,
+                items: [
+                  {
+                    text: 'Database Transaction per Test',
+                    link: '/guide/recipes/db-transaction',
+                  },
+                  {
+                    text: 'Cancelling Long-Running Operations Gracefully',
+                    link: '/guide/recipes/cancellable',
+                  },
+                  {
+                    text: 'Waiting for Async Conditions',
+                    link: '/guide/recipes/wait-for',
+                  },
+                  {
+                    text: 'Type Narrowing in Tests',
+                    link: '/guide/recipes/type-narrowing',
+                  },
+                  {
+                    text: 'Custom Assertion Helpers',
+                    link: '/guide/recipes/custom-assertions',
+                  },
+                  {
+                    text: 'Watching Non-Imported Files',
+                    link: '/guide/recipes/watch-templates',
+                  },
+                  {
+                    text: 'Extending Browser Locators',
+                    link: '/guide/recipes/browser-locators',
+                  },
+                  {
+                    text: 'Schema-Driven Assertions',
+                    link: '/guide/recipes/schema-matching',
+                  },
+                  {
+                    text: 'Auto-Cleanup with `using`',
+                    link: '/guide/recipes/explicit-resources',
+                  },
+                  {
+                    text: 'Conditional Mocking with `vi.when`',
+                    link: '/guide/recipes/conditional-mocking',
+                  },
+                  {
+                    text: 'Per-File Isolation Settings',
+                    link: '/guide/recipes/disable-isolation',
+                  },
+                  {
+                    text: 'Parallel and Sequential Test Files',
+                    link: '/guide/recipes/parallel-sequential',
+                  },
+                  {
+                    text: 'Running Only Affected Tests',
+                    link: '/guide/recipes/affected-tests',
+                  },
+                ],
+              },
+            ],
             '/guide': [
               {
                 text: 'Introduction',
@@ -1052,70 +1119,6 @@ export default ({ mode }: { mode: string }) => {
                   {
                     text: 'OpenTelemetry',
                     link: '/guide/open-telemetry',
-                  },
-                ],
-              },
-              // Recipes — end-to-end patterns that solve a concrete problem by
-              // combining multiple features. Each entry is titled by the problem
-              // ("Database Transaction per Test"), not the feature. Add a recipe
-              // when a single feature page would over-explain, when the value
-              // comes from composition, or when users would search by intent
-              // rather than by API name.
-              {
-                text: 'Recipes',
-                collapsed: false,
-                items: [
-                  {
-                    text: 'Database Transaction per Test',
-                    link: '/guide/recipes/db-transaction',
-                  },
-                  {
-                    text: 'Cancelling Long-Running Operations Gracefully',
-                    link: '/guide/recipes/cancellable',
-                  },
-                  {
-                    text: 'Waiting for Async Conditions',
-                    link: '/guide/recipes/wait-for',
-                  },
-                  {
-                    text: 'Type Narrowing in Tests',
-                    link: '/guide/recipes/type-narrowing',
-                  },
-                  {
-                    text: 'Custom Assertion Helpers',
-                    link: '/guide/recipes/custom-assertions',
-                  },
-                  {
-                    text: 'Watching Non-Imported Files',
-                    link: '/guide/recipes/watch-templates',
-                  },
-                  {
-                    text: 'Extending Browser Locators',
-                    link: '/guide/recipes/browser-locators',
-                  },
-                  {
-                    text: 'Schema-Driven Assertions',
-                    link: '/guide/recipes/schema-matching',
-                  },
-                  {
-                    text: 'Auto-Cleanup with `using`',
-                    link: '/guide/recipes/explicit-resources',
-                  },
-                  {
-                    text: 'Conditional Mocking with `vi.when`',
-                    link: '/guide/recipes/conditional-mocking',
-                  },
-                  {
-                    text: 'Per-File Isolation Settings',
-                    link: '/guide/recipes/disable-isolation',
-                  },
-                  {
-                    text: 'Parallel and Sequential Test Files',
-                    link: '/guide/recipes/parallel-sequential',
-                  },
-                  {
-                    text: 'Running Only Affected Tests',
-                    link: '/guide/recipes/affected-tests',
                   },
                 ],
               },
