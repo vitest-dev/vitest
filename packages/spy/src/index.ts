@@ -15,8 +15,10 @@ import type {
 } from './types'
 import {
   ArrayPrototypeAt,
+  ArrayPrototypeFilter,
   ArrayPrototypePush,
   ArrayPrototypeShift,
+  ArrayPrototypeUnshift,
   FinalizationRegistryPrototypeRegister,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
@@ -129,6 +131,22 @@ export function createMockInstance(
   WeakMapPrototypeSet(MOCKS_BY_STATE, state, mock)
 
   mock._isMockFunction = true
+
+  mock._setCallOverride = (override) => {
+    markDirty(DIRTY_MOCK_CONFIGS, mock)
+    ArrayPrototypeUnshift((config.callOverrides ??= []), override)
+
+    return () => {
+      if (!config.callOverrides) {
+        return
+      }
+
+      const remaining = ArrayPrototypeFilter(config.callOverrides, (entry) => entry !== override)
+
+      config.callOverrides = remaining.length ? remaining : undefined
+    }
+  }
+
   mock.getMockImplementation = () => {
     // Jest only returns `config.mockImplementation` here,
     // but we think it makes sense to return what the next function will be called
@@ -297,6 +315,7 @@ export function createMockInstance(
     config.mockImplementation = resetToMockImplementation ? mockImplementation : undefined
     config.mockName = resetToMockName ? mock.name || 'vi.fn()' : 'vi.fn()'
     config.onceMockImplementations = []
+    config.callOverrides = undefined
     unmarkDirty(DIRTY_MOCK_CONFIGS, mock)
     updateMockPrototype()
     return mock
@@ -524,6 +543,19 @@ function assert(condition: any, message: string): asserts condition {
 
 let invocationCallCounter = 1
 
+function resolveCallOverride(
+  overrides: NonNullable<MockConfig['callOverrides']>,
+  args: any[],
+): Procedure | undefined {
+  for (let i = 0; i < overrides.length; i++) {
+    const implementation = ReflectApply(overrides[i], undefined, args)
+
+    if (implementation !== undefined) {
+      return implementation
+    }
+  }
+}
+
 function createMock({
   state,
   config,
@@ -573,19 +605,22 @@ function createMock({
       )
       const [contextIndex, contextPrototypeIndex] = registerContext(context, state, prototypeState)
 
-      const implementation: Procedure | Constructable =
-        ArrayPrototypeShift(config.onceMockImplementations) ||
-        config.mockImplementation ||
-        (prototypeConfig && ArrayPrototypeShift(prototypeConfig.onceMockImplementations)) ||
-        prototypeConfig?.mockImplementation ||
-        original ||
-        noopImplementation
-
       let returnValue
       let thrownValue
       let didThrow = false
 
       try {
+        const implementation: Procedure | Constructable =
+          (config.callOverrides && resolveCallOverride(config.callOverrides, args)) ||
+          ArrayPrototypeShift(config.onceMockImplementations) ||
+          config.mockImplementation ||
+          (prototypeConfig?.callOverrides &&
+            resolveCallOverride(prototypeConfig.callOverrides, args)) ||
+          (prototypeConfig && ArrayPrototypeShift(prototypeConfig.onceMockImplementations)) ||
+          prototypeConfig?.mockImplementation ||
+          original ||
+          noopImplementation
+
         if (new.target) {
           // the prototype chain is already prepared when the implementation
           // is registered, but a consumed `mockImplementationOnce` can change
@@ -819,6 +854,7 @@ function getDefaultConfig(original?: Procedure | Constructable): MockConfig {
     mockOriginal: original,
     mockName: 'vi.fn()',
     onceMockImplementations: [],
+    callOverrides: undefined,
   }
 }
 

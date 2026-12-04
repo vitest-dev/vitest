@@ -3,7 +3,6 @@ import type { Disposable } from 'vitest/optional-runtime-types.js'
 import { equals, getCustomEqualityTesters, iterableEquality } from '@vitest/expect'
 import { isMockFunction } from '@vitest/spy'
 import { stringify } from '@vitest/utils/display'
-import { noop } from '@vitest/utils/helpers'
 
 type BehaviorType = 'return' | 'throw' | 'resolve' | 'reject'
 
@@ -168,7 +167,7 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
 /**
  * A handle returned by {@linkcode when|vi.when} that lets define per-argument behaviors on a spy and check whether all defined behaviors have been consumed.
  *
- * Implements `Symbol.dispose` so it can be used with the `using` keyword. When the block exits the spy's original implementation is automatically restored.
+ * Implements `Symbol.dispose` so it can be used with the `using` keyword. When the block exits, the conditional behaviors are removed without resetting the spy.
  *
  * @example
  * using w = vi.when(spy)
@@ -238,7 +237,7 @@ interface WhenOptions<Fn extends Procedure = Procedure> {
    * Controls what happens when the spy is called with arguments that have no matching `calledWith` behavior.
    *
    * Valid configurations are:
-   * - `'passthrough'`: delegates to the spy's original implementation (default)
+   * - `'passthrough'`: uses the spy's normal behavior, including queued implementations (default)
    * - `'throw'`: throws an error
    * - a function: called with the unmatched arguments; its return value is used
    *
@@ -261,7 +260,7 @@ interface WhenOptions<Fn extends Procedure = Procedure> {
  *
  * Behaviors are matched using deep equality, last-registered first within each argument set.
  *
- * It automatically restores the spy's original implementation when the enclosing block exits if used with the `using` keyword.
+ * If used with the `using` keyword, the conditional behaviors are removed when the enclosing block exits.
  *
  * @param spy - A Vitest mock function to attach behaviors to.
  * @param options - Optional configuration.
@@ -328,7 +327,6 @@ export function when<Fn extends Procedure>(
   type ScopedReturn = ReturnType<Fn>
 
   const behaviors: Behavior<ScopedParameters, ScopedReturn>[] = []
-  const originalImplementation = spy.getMockImplementation()
 
   function findAction(args: ScopedParameters) {
     const testers = [...getCustomEqualityTesters(), iterableEquality]
@@ -344,25 +342,30 @@ export function when<Fn extends Procedure>(
     return null
   }
 
-  spy.mockImplementation(
-    // @ts-expect-error cannot resolve generic args
-    (...args: ScopedParameters) => {
-      const action = findAction(args)
+  const dispose = spy._setCallOverride((...args: ScopedParameters) => {
+    const action = findAction(args)
 
-      if (action === null) {
-        const onUnmatched =
-          typeof options?.onUnmatched === 'function'
-            ? options.onUnmatched
-            : options?.onUnmatched === 'throw'
-              ? () => {
-                  throw new Error(
-                    `vi.when: no behavior defined when called with [${args.map((arg) => stringify(arg)).join(', ')}]`,
-                  )
-                }
-              : originalImplementation
-        return onUnmatched?.(...args)
+    if (action === null) {
+      const onUnmatched = options?.onUnmatched
+
+      if (typeof onUnmatched === 'function') {
+        return function (this: unknown) {
+          return Reflect.apply(onUnmatched, this, args)
+        }
       }
 
+      if (onUnmatched === 'throw') {
+        return () => {
+          throw new Error(
+            `vi.when: no behavior defined when called with [${args.map((arg) => stringify(arg)).join(', ')}]`,
+          )
+        }
+      }
+
+      return undefined
+    }
+
+    return () => {
       action.remaining -= 1
       action.called = true
 
@@ -383,8 +386,8 @@ export function when<Fn extends Procedure>(
           return Promise.reject(action.value)
         }
       }
-    },
-  )
+    }
+  })
 
   function getOrCreateBehavior(args: ScopedParameters) {
     const testers = [...getCustomEqualityTesters(), iterableEquality]
@@ -493,12 +496,7 @@ export function when<Fn extends Procedure>(
   } satisfies Omit<When<Fn>, symbol>)
 
   if (Symbol.dispose) {
-    output[Symbol.dispose] = () => {
-      spy.mockImplementation(
-        // @ts-expect-error without an original implementation we should fall back to an undefined-returning function as that's what the mocking functions do
-        originalImplementation ?? noop,
-      )
-    }
+    output[Symbol.dispose] = dispose
   }
 
   return output
