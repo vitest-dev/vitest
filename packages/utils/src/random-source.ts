@@ -65,7 +65,7 @@ export interface RandomSource {
   uuid: () => string
   /**
    * Returns a string of characters of the alphabet, which is printable ASCII by default.
-   * 
+   *
    * A number is the length of the string. With `min`, `max` or `average`, the length is random,
    * and the search for a smaller input can remove any character.
    * @see {@link https://vitest.dev/api/random#string}
