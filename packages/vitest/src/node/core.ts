@@ -1,8 +1,8 @@
 import type { Awaitable } from '@vitest/utils'
 import type { Writable } from 'node:stream'
 import type { ResolvedConfig as ResolvedViteConfig, ViteDevServer } from 'vite'
-import type { ModuleRunner } from 'vite/module-runner'
 import type { SerializedCoverageConfig, SerializedRootConfig } from '../runtime/config'
+import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import type { CancelReason, File, Test } from '../runtime/runner/types'
 import type {
   ArgumentsType,
@@ -187,7 +187,7 @@ export class Vitest {
   /** @internal */ _browserSessions = new BrowserSessions()
   /** @internal */ _browserCacheStale = false
   /** @internal */ reporters: Reporter[] = []
-  /** @internal */ runner!: ModuleRunner
+  /** @internal */ runner!: TestModuleRunner
   /** @internal */ _testRun: TestRun
   /** @internal */ _resolver!: VitestResolver
   /** @internal */ _transformService!: ModuleTransformService
