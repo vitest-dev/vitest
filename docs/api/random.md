@@ -252,12 +252,14 @@ const user = { id: random.uuid(), name: 'Alice' }
 ## string
 
 ```ts
-function string(length: number | RandomLengthOptions, alphabet?: string): string
+function string(
+  length: number | RandomLengthOptions,
+  alphabet?: string | readonly string[],
+): string
 
 interface RandomLengthOptions {
   min?: number // default: 0
   max?: number // default: Infinity
-  average?: number // default: the larger of `min + 5` and `2 * min`, at most `(min + max) / 2`
 }
 ```
 
@@ -268,7 +270,7 @@ const password = random.string(12)
 const code = random.string(6, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789')
 ```
 
-With a number, the string has exactly this length. With `min`, `max` or `average`, the length is random, as the length of the array of [`many`](#many):
+With a number, the string has exactly this count of characters. With `min` or `max`, the count is random, as the length of the array of [`many`](#many):
 
 ```ts
 // from 1 to 20 lowercase letters
@@ -285,7 +287,15 @@ const text = random.string({ max: 20 })
 const text = random.string(20)
 ```
 
-The alphabet is split into Unicode code points. The function throws a `RangeError` if `length` is not an integer of `0` or more, if `min`, `max` or `average` is not valid for [`many`](#many), or if the alphabet is empty. Throws a `TypeError` if `length` is not a number or an object, or if `alphabet` is not a string.
+A string alphabet is split into code points, as `[...alphabet]` does. A character that is made of several code points becomes several characters of the alphabet, and the result can contain its parts alone: a skin tone without its emoji, half of a flag, or an accent without its letter. In an array, each item is one character:
+
+```ts
+const reaction = random.string(3, ['👍🏽', '🇺🇸', '👨‍👩‍👧'])
+// '\r\n' is one line break, so the text never has a lone '\r'
+const text = random.string({ max: 50 }, ['a', ' ', '\n', '\r\n'])
+```
+
+The count is in characters of the alphabet, not in the UTF-16 code units of `.length`: `random.string(3, ['👍🏽'])` has a `.length` of 12.
 
 ## fork
 
@@ -351,7 +361,6 @@ function many<T>(
 interface RandomManyOptions<T> {
   min?: number // default: 0
   max?: number // default: Infinity
-  average?: number // default: the larger of `min + 5` and `2 * min`, at most `(min + max) / 2`
   unique?: boolean | ((item: T) => unknown) // default: false
 }
 ```
@@ -378,7 +387,7 @@ export function enqueue(jobs) {
 
 :::
 
-The array has at least `min` and at most `max` items, and `average` items on average. The simplest array has `min` items.
+The array has at least `min` and at most `max` items, and short arrays are more frequent than long ones. The simplest array has `min` items.
 
 If you pick the length first and then make the items, [the search](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
 
