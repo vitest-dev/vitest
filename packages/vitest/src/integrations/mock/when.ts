@@ -328,7 +328,7 @@ export function when<Fn extends Procedure>(
   type ScopedReturn = ReturnType<Fn>
 
   const behaviors: Behavior<ScopedParameters, ScopedReturn>[] = []
-  const originalImplementation = spy.getMockImplementation()
+  const originalImplementation = spy.getBaseImplementation()
 
   function findAction(args: ScopedParameters) {
     const testers = [...getCustomEqualityTesters(), iterableEquality]

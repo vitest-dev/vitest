@@ -457,7 +457,45 @@ describe('vi.when()', () => {
       expect(a.mockedA()).toBe(undefined)
     })
 
-    test('works with vi.spyOn()', () => {
+    test('falls through to original implementation of a vi.spyOn()', () => {
+      const obj = {
+        fn(arg: string) {
+          return `arg:${arg}`
+        },
+      }
+      const spy = vi.spyOn(obj, 'fn')
+
+      vi.when(spy).calledWith('a').thenReturn('mocked:a')
+
+      expect(obj.fn('a')).toBe('mocked:a')
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenLastCalledWith('a')
+
+      expect(obj.fn('b')).toBe('arg:b')
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy).toHaveBeenLastCalledWith('b')
+    })
+
+    test('falls through to original implementation of a vi.spyOn()', () => {
+      const obj = {
+        fn(arg: string) {
+          return `arg:${arg}`
+        },
+      }
+      const spy = vi.spyOn(obj, 'fn').mockImplementation((arg) => `${arg}:mock`)
+
+      vi.when(spy).calledWith('a').thenReturn('mocked:a')
+
+      expect(obj.fn('a')).toBe('mocked:a')
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenLastCalledWith('a')
+
+      expect(obj.fn('b')).toBe('b:mock')
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy).toHaveBeenLastCalledWith('b')
+    })
+
+    test('works with global vi.spyOn()', () => {
       const message = 'ResizeObserver loop completed with undelivered notifications.'
       const value = 'not undefined'
 
