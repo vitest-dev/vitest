@@ -610,21 +610,37 @@ async function testPlayback(page: Page) {
   const traceView = page.getByTestId('trace-view')
   const traceSteps = traceView.getByTestId('trace-step')
   const toggle = traceView.getByTestId('trace-playback-toggle')
+  const cursor = traceView.getByTestId('trace-playback-cursor')
   const speed = traceView.getByRole('slider', { name: 'Playback speed' })
   await expect(traceSteps).toHaveCount(7)
   await expect(traceSteps.nth(0)).toHaveAttribute('aria-selected', 'true')
   await expect(traceView.getByTestId('trace-playback-speed')).toHaveText('1x')
+  await expect(cursor).toBeHidden()
 
-  // playback steps through the trace
+  // the cursor moves onto the clicked button and clicks it
+  const leaf = traceView.frameLocator('iframe').getByRole('button', { name: 'Leaf' })
   await toggle.click()
   await expect(toggle).toHaveText('Pause')
-  await expect(traceSteps.nth(1)).toHaveAttribute('aria-selected', 'true')
-  await expect(traceSteps.nth(2)).toHaveAttribute('aria-selected', 'true')
+  await expect(traceSteps.nth(4)).toHaveAttribute('aria-selected', 'true')
+  await expect(cursor).toBeVisible()
+  const leafBox = (await leaf.boundingBox())!
+  await expect
+    .poll(async () => {
+      const box = (await cursor.boundingBox())!
+      return [Math.round(box.x), Math.round(box.y)]
+    })
+    .toEqual([
+      Math.round(leafBox.x + leafBox.width / 2),
+      Math.round(leafBox.y + leafBox.height / 2),
+    ])
+  await expect(traceView.getByTestId('trace-playback-click')).toHaveCount(1)
 
   // pause keeps the current step
   await toggle.click()
   await expect(toggle).toHaveText('Play')
-  await expect(traceSteps.nth(2)).toHaveAttribute('aria-selected', 'true')
+  await expect(cursor).toBeHidden()
+  await expect(traceView.getByTestId('trace-playback-click')).toHaveCount(0)
+  await expect(traceSteps.nth(4)).toHaveAttribute('aria-selected', 'true')
 
   // resume faster and play until the last step
   await speed.fill('4')
@@ -632,6 +648,7 @@ async function testPlayback(page: Page) {
   await toggle.click()
   await expect(traceSteps.nth(6)).toHaveAttribute('aria-selected', 'true')
   await expect(toggle).toHaveText('Play')
+  await expect(cursor).toBeHidden()
 
   // playing from the last step restarts, and selecting a step stops it
   await toggle.click()
