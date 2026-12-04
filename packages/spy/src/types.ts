@@ -245,6 +245,16 @@ export interface MockInstance<T extends Procedure | Constructable = Procedure> e
    */
   mockRestore(): void
   /**
+   * Returns the base implementation of a mock.
+   *
+   * For mocks created with `vi.fn`, it will return the provided function.
+   *
+   * For mocks created with `vi.spyOn`, it will return the original method, unless a mock implementation is provided.
+   *
+   * @internal
+   */
+  getBaseImplementation(): NormalizedProcedure<T> | undefined
+  /**
    * Returns current mock implementation if there is one. If an implementation was queued with `mockImplementationOnce`, it returns the first queued implementation instead.
    *
    * If mock was created with `vi.fn`, it will consider passed down method as a mock implementation.
