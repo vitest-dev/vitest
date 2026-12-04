@@ -7,6 +7,7 @@ import { Pane, Splitpanes } from 'splitpanes'
 import { computed, ref, watch } from 'vue'
 import { openLocation } from '~/composables/location'
 import { traceViewSplitSizes } from '~/composables/navigation'
+import { useTracePlayback } from '~/composables/trace-playback'
 import {
   getTraceEntryClass,
   selectActiveTraceStep,
@@ -14,6 +15,7 @@ import {
   useTraceSnapshotViewMode,
   useTraceZoom,
 } from '~/composables/trace-view'
+import TracePlaybackControls from './TracePlaybackControls.vue'
 
 const props = defineProps<{
   trace: NormalizedBrowserTraceData
@@ -22,6 +24,11 @@ const props = defineProps<{
 
 const entries = computed(() => props.trace.entries)
 const selectedStep = computed(() => entries.value[props.selection.selectedStepIndex])
+const { playing, toggle: togglePlayback } = useTracePlayback({
+  entries: () => entries.value,
+  selectedIndex: () => props.selection.selectedStepIndex,
+  showStep: onSelectStep,
+})
 const { showAriaSnapshot } = useTraceSnapshotViewMode(() => props.trace)
 
 const iframeEl = ref<HTMLIFrameElement>()
@@ -219,9 +226,15 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 
 <template>
   <Splitpanes class="h-full min-h-0" @resized="onSplitpanesResized">
-    <Pane :size="traceViewSplitSizes[0]" min-size="20">
+    <Pane :size="traceViewSplitSizes[0]" min-size="20" class="flex flex-col">
+      <TracePlaybackControls
+        class="px-4 pt-3 pb-1"
+        :playing="playing"
+        :disabled="entries.length < 2"
+        @toggle="togglePlayback()"
+      />
       <div
-        class="h-full min-h-0 p-4 flex flex-col gap-1 overflow-auto"
+        class="flex-1 min-h-0 px-4 pb-4 pt-2 flex flex-col gap-1 overflow-auto"
         role="listbox"
         aria-label="Trace steps"
       >
