@@ -84,6 +84,52 @@ it('runs global setup/teardown', async () => {
   `)
 })
 
+it('resolves each importer to its own version of a dependency', async () => {
+  const { stderr, testTree } = await runInlineTests(
+    {
+      'node_modules/consumer/index.js': `export { version } from 'my-lib'`,
+      'node_modules/consumer/node_modules/my-lib/package.json': JSON.stringify({ type: 'module' }),
+      'node_modules/consumer/node_modules/my-lib/index.js': `export const version = 1`,
+      'packages/my-lib/index.js': `export const version = 2`,
+      'dep1.ts': `export { version } from 'my-lib'`,
+      'dep2.ts': `export { version } from 'my-lib'`,
+      'global-setup.ts': ts`
+        import { symlinkSync } from 'node:fs'
+
+        export default async ({ provide }) => {
+          // a pnpm workspace link
+          symlinkSync(
+            new URL('./packages/my-lib', import.meta.url),
+            new URL('./node_modules/my-lib', import.meta.url),
+            'junction',
+          )
+          const consumer = await import('consumer')
+          const dep1 = await import('./dep1.ts')
+          const dep2 = await import('./dep2.ts')
+          provide('versions', [consumer.version, dep1.version, dep2.version])
+        }
+      `,
+      'basic.test.ts': ts`
+        import { expect, inject, test } from 'vitest'
+
+        test('versions', () => {
+          expect(inject('versions')).toEqual([1, 2, 2])
+        })
+      `,
+    },
+    { globalSetup: './global-setup.ts' },
+  )
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "versions": "passed",
+      },
+    }
+  `)
+})
+
 it('respects root', async () => {
   const config = resolve(import.meta.dirname, '../fixtures/global-setup-root/vitest.config.ts')
   const { stderr } = await runVitest({ config })
