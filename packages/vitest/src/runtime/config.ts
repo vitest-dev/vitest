@@ -32,7 +32,7 @@ export interface SerializedConfig {
   seed: string
   replaySeed: string | undefined
   /**
-   * The time limit of the search for a smaller random input in milliseconds.
+   * The time limit of shrinking in milliseconds.
    */
   shrink: number | undefined
   shrinkFromCli: boolean

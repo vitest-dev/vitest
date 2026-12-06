@@ -192,84 +192,78 @@ export interface TaskResultAttempt {
   /**
    * The random values of the attempt, from an entry `<seed>:<tape>` in `seeds` or
    * from `--replay-seed <seed>:<tape>`.
-   * @experimental
    */
   tape?: string
   /**
    * The forks that read another count of random values than the `tape` has for them: the code
    * changed after the tape was recorded, so the attempt did not run the same input.
-   * @experimental
    */
   tapeMismatch?: RandomTapeMismatch
   /**
-   * The search for the smallest random input that fails in the same way. The errors of every
+   * The result of shrinking: the simplest random input that fails in the same way. The errors of every
    * run of the seed are the errors of that input.
-   * @experimental
    */
   shrink?: TaskResultShrink
 }
 
 /**
- * The progress of the search for a smaller random input of 1 failed test.
- * @experimental
+ * The progress of shrinking for a single failed test.
  */
 export interface TaskShrinkProgress {
   /** The count of runs so far. */
   runs: number
-  /** The count of random values of the smallest input so far. */
+  /** The count of random values of the simplest input so far. */
   values: number
   /** The count of random values of the failed attempt. */
   initialValues: number
 }
 
 /**
- * @experimental
  */
 export interface TaskResultShrink {
   /**
-   * The search did not run, because the test timed out: each run of a smaller input can take
+   * Shrinking did not run, because the test timed out: each shrinking run can take
    * the full timeout.
    */
   skipped?: 'timeout'
   /**
-   * The random values of the smallest input. `--replay-seed <seed>:<tape>` replays it. Only an
+   * The random values of the shrunk input. `--replay-seed <seed>:<tape>` replays it. Only an
    * attempt that shrunk has it.
    */
   tape?: string
-  /** Whether a smaller input than the failed attempt failed in the same way. */
+  /** Whether shrinking found a simpler input that fails in the same way. */
   shrunk: boolean
-  /** Shrinking stopped at the time limit, so a smaller input can exist. */
+  /** Shrinking stopped at the time limit, so a simpler input can exist. */
   timedOut: boolean
-  /** The run was cancelled during the search, so a smaller input can exist. */
+  /** The run was cancelled during shrinking, so a simpler input can exist. */
   cancelled?: boolean
   /**
    * The first line of the first error of the failed attempt. The errors of the runs of the
-   * seed are the errors of the smallest input.
+   * seed are the errors of the shrunk input.
    */
   originalError?: string
-  /** The count of random values of the smallest input. */
+  /** The count of random values of the shrunk input. */
   values: number
   /** The count of random values of the failed attempt. */
   initialValues: number
-  /** The count of runs of the search. */
+  /** The count of shrinking runs. */
   runs: number
-  /** How long the search took, in milliseconds. */
+  /** How long shrinking took, in milliseconds. */
   duration: number
   /**
-   * At most 10 random values of the smallest input in the order of the calls: the value of each
+   * At most 10 random values of the shrunk input in the order of the calls: the value of each
    * outer `span` and `many`, each other call, the call of each fake random function, and each fake
    * timer that the seed changed. Above 10, the values that are not the simplest ones come first.
    */
   calls: TaskShrinkCall[]
-  /** The count of lines of the random values of the smallest input. */
+  /** The count of lines of the random values of the shrunk input. */
   callCount: number
-  /** Whether the last run of the smallest input failed in the same way. */
+  /** Whether the last run of the shrunk input failed in the same way. */
   reproduced: boolean
 }
 
 /**
  * A random call with its result.
- * @experimental
  */
 interface TaskRandomCall {
   /** The call with its arguments and its result. */
@@ -285,8 +279,7 @@ interface TaskRandomCall {
 }
 
 /**
- * A line of the random values of the smallest input.
- * @experimental
+ * A line of the random values of the shrunk input.
  */
 export interface TaskShrinkCall extends TaskRandomCall {
   /** The count of equal calls that follow each other at the same place. */
@@ -547,8 +540,8 @@ export interface Test<ExtraContext = object> extends TaskPopulated {
    */
   tapes?: (string | undefined)[]
   /**
-   * The test option that turns the search for a smaller random input on or off, or the time
-   * limit of the search in milliseconds.
+   * The test option that turns shrinking on or off, or the time
+   * limit of shrinking in milliseconds.
    * @internal
    */
   shrink?: boolean | number
@@ -828,11 +821,10 @@ export interface TestOptions {
    */
   fails?: boolean
   /**
-   * `true` turns on the search for a smaller random input of a failed test, with the time limit
-   * of the config or 10 seconds. A number is the time limit of the search in milliseconds.
-   * `false` turns the search off, for example if each run of the test is slow or has side
+   * `true` turns on shrinking for a failed test, with the time limit
+   * of the config or 10 seconds. A number is the time limit of shrinking in milliseconds.
+   * `false` turns shrinking off, for example if each run of the test is slow or has side
    * effects. A `--shrink <time>` or `--no-shrink` flag wins over `true` and a number.
-   * @experimental
    */
   shrink?: boolean | number
   /**
@@ -1842,10 +1834,9 @@ export interface TestTryOptions {
   retry: number
   repeats: number
   /**
-   * The attempt runs a smaller random input of a failed attempt. It records no
-   * traces or screenshots. Only the last run, which runs the smallest input, reports its logs,
+   * The attempt is a shrinking run of a failed attempt. It records no
+   * traces or screenshots. Only the last run, which runs the shrunk input, reports its logs,
    * annotations and artifacts.
-   * @experimental
    */
   shrink?: boolean
 }

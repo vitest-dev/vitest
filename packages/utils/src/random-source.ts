@@ -59,15 +59,15 @@ export interface RandomSource {
    */
   fork: (label: string) => RandomSource
   /**
-   * Calls `fn` and returns its result. The values that `fn` reads are 1 part of the input:
-   * the search for a smaller input removes or simplifies the part as a whole. `fn` must not be async.
+   * Calls `fn` and returns its result. The values that `fn` reads are one part of the input:
+   * shrinking removes or simplifies the part as a whole. `fn` must not be async.
    * @see {@link https://vitest.dev/api/random#span}
    */
   span: <T>(label: string, fn: () => T) => T
   /**
-   * Returns an array of the results of `fn`. Before each item, it reads 1 value that decides if
-   * the array gets 1 more item, so that the search for a smaller input can remove any item.
-   * The label names the array in the output of the search. `fn` must not be async.
+   * Returns an array of the results of `fn`. Before each item, it reads one value that decides if
+   * the array gets one more item, so that shrinking can remove any item.
+   * The label names the array in the output of shrinking. `fn` must not be async.
    * @see {@link https://vitest.dev/api/random#many}
    */
   many: <T>(label: string, fn: (index: number) => T, options?: RandomManyOptions) => T[]
@@ -617,7 +617,7 @@ function integerAt(min: number, max: number, index: number): number {
   return (index & 1) === 1 ? distance : -distance
 }
 
-// The chance of 1 more item after `min`, so that `many` returns `extra` more items on average.
+// The chance of one more item after `min`, so that `many` returns `extra` more items on average.
 // The count of these items is geometric, and `limit` cuts it.
 function getMoreProbability(extra: number, limit: number): number {
   if (extra <= 0) {

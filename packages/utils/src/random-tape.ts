@@ -2,7 +2,7 @@ import type { RandomSource } from './random-source'
 import { deriveSeed, SeededRandom } from './random-source'
 
 /**
- * A part of the input: the values that 1 method call or 1 `span` read.
+ * A part of the input: the values that one method call or one `span` read.
  */
 export interface RandomSpan {
   label: string
@@ -22,7 +22,7 @@ export interface RandomSpanLink {
 }
 
 /**
- * The values of 1 random source. The path has the labels of the forks.
+ * The values of one random source. The path has the labels of the forks.
  */
 export interface RandomTapeStream {
   path: string[]
@@ -149,7 +149,7 @@ export class RandomTape {
    * Returns a random source that records its values on this tape, or reads them from it.
    */
   createSource(seed: string): RandomSource {
-    // each path has 1 stream, so a second source would write over the values of the first one
+    // each path has one stream, so a second source would write over the values of the first one
     if (this.hasSource) {
       throw new Error('A random tape can have only 1 source.')
     }
@@ -244,7 +244,7 @@ function createTapeState(path: readonly string[], values: number[], length: numb
   return { path, values, length, spans: [], read: 0, depth: 0 }
 }
 
-// The code of a span is synchronous, so its values in 1 fork are next to each other. A span reads
+// The code of a span is synchronous, so its values in one fork are next to each other. A span reads
 // few forks, so a search in an array is faster than a map.
 function addLink(span: OpenSpan, state: TapeState, start: number, end: number): void {
   const links = (span.links ??= [])
@@ -265,7 +265,7 @@ function toLinks(links: OpenLink[]): RandomSpanLink[] {
 
 /**
  * Calls `fn`, which reads values from `source`. If the source has a tape, the tape shows
- * 1 call with this method name, the arguments and the result, and not the calls inside `fn`.
+ * one call with this method name, the arguments and the result, and not the calls inside `fn`.
  * `describe` runs only when the tape reports the call.
  */
 export function recordRandomCall<T>(
@@ -284,10 +284,10 @@ function getArgs(a: unknown, b: unknown, c: unknown): unknown[] {
 }
 
 // It records the raw values that it reads, or it reads them from the tape. Each method call and
-// each span is 1 part of the input.
+// each span is one part of the input.
 class TapeRandom extends SeededRandom {
   // the methods of SeededRandom; they read raw values through the new `uint32`. A new method
-  // must be added here, or it shows each raw value as 1 call.
+  // must be added here, or it shows each raw value as one call.
   private readonly base: Omit<RandomSource, 'seed' | 'fork'>
 
   private readonly tape: RandomTape
@@ -339,7 +339,7 @@ class TapeRandom extends SeededRandom {
 
   private read = (): number => this.readValue(false)
 
-  // the value of a call with 1 possible result is 0 on the tape
+  // the value of a call with a single possible result is 0 on the tape
   protected override skip(): void {
     this.readValue(true)
   }
