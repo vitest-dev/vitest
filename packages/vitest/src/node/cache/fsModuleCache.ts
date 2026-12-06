@@ -74,7 +74,7 @@ export class FileSystemModuleCache {
   private rootCache: string
   private metadataFilePath: string
 
-  private version = '1.0.0-beta.10'
+  private version = '1.0.0-beta.11'
   private fsCacheRoots = new WeakMap<ResolvedConfig, string | null>()
   private fsEnvironmentHashMap = new WeakMap<DevEnvironment, string>()
   private fsCacheKeyGenerators = new WeakMap<ResolvedConfig, Set<CacheKeyIdGenerator>>()
@@ -197,6 +197,7 @@ export class FileSystemModuleCache {
       code,
       sourceMap,
       imports: meta.imports,
+      watchFiles: meta.watchFiles,
       mappings: meta.mappings,
       moduleType: meta.moduleType,
       deps: meta.deps,
@@ -214,12 +215,14 @@ export class FileSystemModuleCache {
     imports: CachedModuleImports = { urls: [], ids: {} },
     mappings: boolean = false,
     coverageData?: unknown,
+    watchFiles?: Record<string, string | null>,
   ): Promise<void> {
     if ('code' in fetchResult) {
       const result = {
         file: fetchResult.file,
         id: fetchResult.id,
         imports,
+        watchFiles,
         mappings,
         moduleType: fetchResult.moduleType,
         deps: transformResult?.deps,
@@ -708,6 +711,7 @@ export interface CachedInlineModuleMeta {
   sourceMap?: string
   mappings: boolean
   imports: CachedModuleImports
+  watchFiles?: Record<string, string | null>
   moduleType?: ModuleType
   deps?: string[]
   dynamicDeps?: string[]

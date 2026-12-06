@@ -42,6 +42,7 @@ const saveCachePromises = new Map<
   Promise<VitestFetchResult | FetchCachedFileSystemResult>
 >()
 const readFilePromises = new Map<string, Promise<string | null>>()
+const watchFileHashPromises = new Map<string, Promise<string | null>>()
 
 export class ModuleTransformService {
   private tmpDirectories = new Set<string>()
@@ -231,6 +232,7 @@ export class ModuleTransformService {
       this.fsCache.recordTransform(cachePath)
     }
     const imports = this.getCachedImports(environment, moduleGraphModule)
+    const watchFiles = await this.getCachedWatchFiles(moduleGraphModule)
     const map = moduleGraphModule.transformResult?.map
     const mappings = map && !('version' in map) && map.mappings === ''
     const coverageData = this.fsCache.getCoverageData(environment, moduleGraphModule.id!)
@@ -242,6 +244,7 @@ export class ModuleTransformService {
       imports,
       !!mappings,
       coverageData,
+      watchFiles,
     )
     // remember where the code is stored on disk so that repeat fetches and the
     // `fetchWarmModules` snapshot can point at it in this session already, not
@@ -267,6 +270,32 @@ export class ModuleTransformService {
       }
     })
     return imports
+  }
+
+  private async getCachedWatchFiles(
+    node: EnvironmentModuleNode,
+  ): Promise<Record<string, string | null> | undefined> {
+    if (!node.importedModules.size) {
+      return undefined
+    }
+    const importedUrls = getImportedUrls(node, node.transformResult)
+    const files: string[] = []
+    node.importedModules.forEach((imported) => {
+      if (
+        !importedUrls.has(imported.url) &&
+        imported.file != null &&
+        !isVirtualFile(imported.file)
+      ) {
+        files.push(imported.file)
+      }
+    })
+    if (!files.length) {
+      return undefined
+    }
+    const entries = await Promise.all(
+      files.map(async (file) => [file, await hashWatchFileConcurrently(file)] as const),
+    )
+    return Object.fromEntries(entries)
   }
 
   private recordResult(trace: Span, result: FetchResult | FetchCachedFileSystemResult): void {
@@ -373,13 +402,21 @@ export class ModuleTransformService {
       return
     }
 
-    const importedModules = await this.resolveCachedImports(environment, cachedModule)
-    if (!importedModules) {
+    const [importedModules, watchFilesFresh] = await Promise.all([
+      this.resolveCachedImports(environment, cachedModule),
+      this.areWatchFilesFresh(cachedModule),
+    ])
+    if (!importedModules || !watchFilesFresh) {
       return
     }
 
     if (cachedModule.file) {
       this.fsCache.watchFile(cachedModule.file)
+    }
+    if (cachedModule.watchFiles) {
+      for (const file of Object.keys(cachedModule.watchFiles)) {
+        this.fsCache.watchFile(file)
+      }
     }
 
     // Notify coverage provider that cached results were read
@@ -474,6 +511,28 @@ export class ModuleTransformService {
     }
   }
 
+  private async areWatchFilesFresh(cachedModule: CachedInlineModuleMeta): Promise<boolean> {
+    const watchFiles = cachedModule.watchFiles
+    if (!watchFiles) {
+      return true
+    }
+    const entries = Object.entries(watchFiles)
+    if (!entries.length) {
+      return true
+    }
+    const results = await Promise.all(
+      entries.map(async ([file, cachedHash]) => {
+        const currentHash = await hashWatchFileConcurrently(file)
+        if (currentHash !== cachedHash) {
+          debugFs?.(`${c.red('[stale]')} ${cachedModule.id} watches ${file}, whose content changed`)
+          return false
+        }
+        return true
+      }),
+    )
+    return results.every(Boolean)
+  }
+
   private async fetchAndProcess(
     environment: DevEnvironment,
     url: string,
@@ -538,6 +597,7 @@ export class ModuleTransformService {
     imports?: CachedModuleImports,
     mappings = false,
     coverageData?: unknown,
+    watchFiles?: Record<string, string | null>,
   ): Promise<FetchResult | FetchCachedFileSystemResult> {
     const returnResult = 'code' in result ? getCachedResult(result, cachePath) : result
 
@@ -546,7 +606,15 @@ export class ModuleTransformService {
     }
 
     const savePromise = this.fsCache
-      .saveCachedModule(cachePath, result, transformResult, imports, mappings, coverageData)
+      .saveCachedModule(
+        cachePath,
+        result,
+        transformResult,
+        imports,
+        mappings,
+        coverageData,
+        watchFiles,
+      )
       .then(() => returnResult)
       .catch((error) => {
         debugFs?.(`failed to cache ${cachePath}, serving it inline: ${error}`)
@@ -580,6 +648,53 @@ export class ModuleTransformService {
 // \x00 is a virtual file convention
 function isVirtualFile(file: string): boolean {
   return file.startsWith('\x00') || file.startsWith('virtual:')
+}
+
+const importQueryRE = /([?&])import=?(?:&|$)/
+const trailingSeparatorRE = /[?&]$/
+
+function removeImportQuery(url: string): string {
+  return url.replace(importQueryRE, '$1').replace(trailingSeparatorRE, '')
+}
+
+// Vite stores JS imports in `staticImportedUrls` (and `deps`/`dynamicDeps` in SSR);
+// remaining entries in `importedModules` were added by plugins via `this.addWatchFile`
+function getImportedUrls(
+  node: EnvironmentModuleNode,
+  transformResult: TransformResult | null | undefined,
+): Set<string> {
+  const urls = new Set<string>()
+  const staticUrls = (node as { staticImportedUrls?: Set<string> }).staticImportedUrls
+  if (staticUrls) {
+    for (const url of staticUrls) {
+      urls.add(removeImportQuery(url))
+    }
+  } else if (transformResult) {
+    for (const url of transformResult.deps ?? []) {
+      urls.add(removeImportQuery(url))
+    }
+    for (const url of transformResult.dynamicDeps ?? []) {
+      urls.add(removeImportQuery(url))
+    }
+  }
+  return urls
+}
+
+function hashWatchFileConcurrently(file: string): Promise<string | null> {
+  if (!watchFileHashPromises.has(file)) {
+    watchFileHashPromises.set(
+      file,
+      readFile(file)
+        .then(
+          (content) => hash('sha1', content, 'hex'),
+          () => null,
+        )
+        .finally(() => {
+          watchFileHashPromises.delete(file)
+        }),
+    )
+  }
+  return watchFileHashPromises.get(file)!
 }
 
 // inverts the url that import analysis writes for a resolved id
