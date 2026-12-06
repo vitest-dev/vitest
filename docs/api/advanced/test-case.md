@@ -332,7 +332,6 @@ interface TestAttempt {
    * The zero-based index of the entry in the `examples` option, if the
    * attempt ran an example. The examples run before the other repeats, and an
    * example has no seed.
-   * @experimental
    */
   readonly example: number | undefined
   /**
