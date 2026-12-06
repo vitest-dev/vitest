@@ -67,7 +67,7 @@ export interface RandomSource {
    * Returns a string of characters of the alphabet, which is printable ASCII by default.
    *
    * A number is the length of the string. With `min`, `max` or `average`, the length is random,
-   * and the search for a smaller input can remove any character.
+   * and shrinking can remove any character.
    * @see {@link https://vitest.dev/api/random#string}
    */
   string: (length: number | RandomLengthOptions, alphabet?: string) => string
@@ -473,7 +473,7 @@ export class SeededRandom implements RandomSource {
   }
 
   subset = <T>(items: readonly T[]): T[] => {
-    // With 1 rate for all items, each count of items has the same chance. With a fair decision
+    // With one rate for all items, each count of items has the same chance. With a fair decision
     // for each item, almost all results have about half of the items.
     const rate = this.float()
     const result: T[] = []
@@ -602,7 +602,7 @@ export class SeededRandom implements RandomSource {
     let more = true
     while (more && items.length < max) {
       more = this.withSpan('item', () => {
-        // the value is read also below `min`, so that each item is 1 part
+        // the value is read also below `min`, so that each item is one part
         if (items.length < min) {
           this.skip()
         } else if (!this.readMore(probability)) {
@@ -817,7 +817,7 @@ function integerAt(min: number, max: number, index: number): number {
 interface LengthRange {
   min: number
   max: number
-  // the chance of 1 more item after `min`
+  // the chance of one more item after `min`
   probability: number
 }
 

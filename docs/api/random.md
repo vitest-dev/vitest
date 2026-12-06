@@ -43,7 +43,7 @@ A random source is a [`xoshiro128**`](https://prng.di.unimi.it/) generator that 
 Each method reads the next numbers of the sequence and makes its result from them. `uint32()` returns 1 number as it is.
 :::
 
-See [Seeded Tests](/guide/seeded-tests) for repeats, the replay of a failed seed, and the search for a smaller input.
+See [Seeded Tests](/guide/seeded-tests) for repeats, the replay of a failed seed, and shrinking.
 
 ## seed
 
@@ -64,24 +64,31 @@ export const test = baseTest.extend('rng', ({ random }) => {
 })
 ```
 
+[Shrinking](/guide/seeded-tests#shrink-a-failure) cannot simplify the values of a library that gets only a seed. See [`uint32`](#uint32).
+
 ## uint32
 
 ```ts
 function uint32(): number
 ```
 
-Returns an integer in `[0, 2^32)`. Use it as a numeric seed for another library. Make a new instance of the library for each test, for example in a fixture:
+Returns an integer in `[0, 2^32)`. Use it as a numeric seed for a library that cannot read its numbers from the random source.
+
+::: warning
+A library that gets a seed makes its values with its own generator. A run with the same seed repeats these values, but [shrinking](/guide/seeded-tests#shrink-a-failure) cannot simplify them: it can only change the seed, and a different seed gives different values that are not simpler.
+
+If the library accepts a function that returns random numbers, give it [`float`](#float) in place of a seed:
 
 ```ts
-import { base, en, Faker } from '@faker-js/faker'
-import { test as baseTest } from 'vitest'
+// shrinking can only change the seed
+new Faker({ locale: [en, base], seed: random.uint32() })
 
-export const test = baseTest.extend('faker', ({ random }) => {
-  return new Faker({ locale: [en, base], seed: random.fork('faker').uint32() })
-})
+// shrinking can simplify each value
+new Faker({ locale: [en, base], randomizer: { next: () => random.float(), seed: () => {} } })
 ```
+:::
 
-Do not seed a shared instance, such as the `faker` export of the package. Tests that run at the same time (see [`test.concurrent`](/api/test#test-concurrent)) use the same instance, so its values depend on the order of the calls.
+Make a new instance of the library for each test, for example in a fixture. Do not seed a shared instance. Tests that run at the same time (see [`test.concurrent`](/api/test#test-concurrent)) use the same instance, so its values depend on the order of the calls.
 
 ## int
 
@@ -125,6 +132,8 @@ Returns a float in `[min, max)`. If `min` equals `max`, returns `min`. By defaul
 ```ts
 const price = random.float(0.5, 100)
 ```
+
+Give `float` to a library that accepts a function in place of `Math.random()`, for example the `randomizer` of faker. Then the library reads its numbers from the random source, and [shrinking](/guide/seeded-tests#shrink-a-failure) can simplify its values.
 
 ::: warning
 With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, 0 if the range contains it, or the largest float below `max`, for example `0.9999999999999999` for `float(0, 1)`.
@@ -213,13 +222,13 @@ Throws a `RangeError` if `count` is not an integer from `0` to the length of the
 function subset<T>(items: readonly T[]): T[]
 ```
 
-Returns some items of the array, in their original order. The count of items is random, and each count from `0` to the length of the array has the same chance. The original array does not change.
+Returns a random subset of the array, preserving the original item order. All subset sizes, from zero to the full array length, are equally likely. The original array does not change.
 
 ```ts
 const offline = random.subset(['node-1', 'node-2', 'node-3', 'node-4'])
 ```
 
-The [search for a smaller input](/guide/seeded-tests#shrink-a-failure) can remove any item from the result. The simplest result is an empty array.
+[Shrinking](/guide/seeded-tests#shrink-a-failure) can remove any item from the result. The simplest result is an empty array.
 
 For an exact count of items in a random order, use [`sample`](#sample).
 
@@ -275,13 +284,13 @@ With a number, the string has exactly this length. With `min`, `max` or `average
 const name = random.string({ min: 1, max: 20 }, 'abcdefghijklmnopqrstuvwxyz')
 ```
 
-The [search for a smaller input](/guide/seeded-tests#shrink-a-failure) replaces characters with characters that come earlier in the alphabet. It can remove characters only from a string of random length:
+[Shrinking](/guide/seeded-tests#shrink-a-failure) replaces characters with those that come earlier in the alphabet. It can remove them only from a string of random length, down to `min` characters:
 
 ```ts
-// the search can remove any character
+// shrinking can remove any character
 const text = random.string({ max: 20 })
 
-// the search keeps the 20 characters
+// shrinking keeps the 20 characters
 const text = random.string(20)
 ```
 
@@ -356,7 +365,7 @@ interface RandomManyOptions<T> {
 }
 ```
 
-Returns an array of random length with the results of `fn`, which gets the index of the item. The label names the array in the output of the [search](/guide/seeded-tests#shrink-a-failure) and in [`examples`](/api/test#examples):
+Returns an array of random length with the results of `fn`, which gets the index of the item. The label names the array in the output of [shrinking](/guide/seeded-tests#shrink-a-failure) and in [`examples`](/api/test#examples):
 
 ::: code-group
 
@@ -380,13 +389,13 @@ export function enqueue(jobs) {
 
 The array has at least `min` and at most `max` items, and `average` items on average. The simplest array has `min` items.
 
-If you pick the length first and then make the items, [the search](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
+If you pick the length first and then make the items, [shrinking](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
 
 ```ts
 // shrinking can remove any job
 const jobs = random.many('jobs', () => random.int(1, 1000))
 
-// the search can remove only the last jobs
+// shrinking can remove only the last jobs
 const length = random.int(0, 10)
 const jobs = Array.from({ length }, () => random.int(1, 1000))
 ```
@@ -411,8 +420,6 @@ const users = random.many(
 
 In a test with [`examples`](/api/test#examples), `many` returns the value of the example with its label.
 
-It can throw `TypeError`, `RangeError`, or an `Error` if the arguments are invalid.
-
 ## span
 
 ```ts
@@ -432,7 +439,7 @@ function createUser(random: RandomSource) {
 }
 ```
 
-Without the span, the search can remove only the name and keep the age. Then the number for the age picks the name, and the next users get other values.
+Without the span, shrinking can remove only the name and keep the age. Then the number for the age picks the name, and the next users get other values.
 
 You need a span only for a value that several calls make. A single call, for example `random.int()`, is already one part.
 

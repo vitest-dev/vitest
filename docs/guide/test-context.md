@@ -143,7 +143,7 @@ test('formats any amount', ({ random }) => {
 })
 ```
 
-See the [Random API](/api/random) for all methods.
+See the [Random API](/api/random) for all methods, and [Seeded Tests](/guide/seeded-tests) for repeats and the replay of a failed seed.
 
 ::: warning
 If you define a fixture with the name `random` with [`test.extend`](#extend-test-context), your fixture replaces the built-in value and its type in tests, hooks and all fixtures that use `random`. Your fixture itself receives the built-in value.
