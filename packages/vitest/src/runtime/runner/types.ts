@@ -207,14 +207,12 @@ export interface TaskResultAttempt {
   /**
    * The replay of a failed seed did not fail again in the same way, so Vitest compared it with
    * the failed run. Only the replay has it.
-   * @experimental
    */
   divergence?: TaskResultDivergence
 }
 
 /**
  * How the replay of a failed seed differs from the failed run.
- * @experimental
  */
 export interface TaskResultDivergence {
   /**
@@ -224,15 +222,14 @@ export interface TaskResultDivergence {
    */
   sources: string[][]
   /**
-   * If `sources` is not empty, Vitest ran the seed 1 more time and compared its random calls
+   * If `sources` is not empty, Vitest ran the seed one more time and compared its random calls
    * with the calls of the replay.
    */
   nextRun?: TaskResultNextRun
 }
 
 /**
- * The random calls of the replay of a failed seed and of 1 more run of the seed.
- * @experimental
+ * The random calls of the replay of a failed seed and of one more run of the seed.
  */
 export interface TaskResultNextRun {
   /** The count of random calls of each run. */

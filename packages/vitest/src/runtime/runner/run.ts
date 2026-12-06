@@ -798,7 +798,7 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
       }
       const isReplay = replaysFailedSeed && retryCount > 0
       const recordsTape = shrinkTime != null && (!replaysFailedSeed || isReplay)
-      // the replay keeps its random calls, to compare them with 1 more run if it does not fail
+      // the replay keeps its random calls, to compare them with one more run if it does not fail
       // again in the same way
       callLog = isReplay ? createRandomCallLog() : undefined
       tape = keptTape
