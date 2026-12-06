@@ -42,7 +42,7 @@ export function createRandomCallLog(): RandomCallLog {
 }
 
 // The replay did not fail again in the same way. If its random sources returned other values than
-// in the failed run, the seed runs 1 more time to find the first random call that differs.
+// in the failed run, the seed runs one more time to find the first random call that differs.
 export async function findDivergence(
   test: Test,
   runner: VitestRunner,
@@ -60,7 +60,7 @@ export async function findDivergence(
   let same: number | undefined
   let calls: TaskResultNextRun['calls']
   const tape = createTape({
-    // 1 call after the end of the log shows that this run made more calls
+    // one call after the end of the log shows that this run made more calls
     maxReportedCalls: log.calls.length + 1,
     onCall: (call) => {
       const i = index++

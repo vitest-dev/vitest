@@ -217,7 +217,7 @@ export class RandomTape {
     return count ? { forks, count } : undefined
   }
 
-  /** The paths of the forks that read at least 1 value, also without a record. */
+  /** The paths of the forks that read at least one value, also without a record. */
   getReadPaths(): (readonly string[])[] {
     const paths: (readonly string[])[] = []
     for (const state of this.states.values()) {
