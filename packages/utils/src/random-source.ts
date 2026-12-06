@@ -67,8 +67,8 @@ export interface RandomSource {
    * Returns a string of characters of the alphabet, which is printable ASCII by default.
    *
    * A string alphabet is split into code points. In an array, each item is one character. A number
-   * is the count of characters. With `min` or `max`, the count is random, and the search for a
-   * smaller input can remove any character.
+   * is the count of characters. With `min` or `max`, the count is random, and shrinking can remove
+   * any character.
    * @see {@link https://vitest.dev/api/random#string}
    */
   string: (length: number | RandomLengthOptions, alphabet?: string | readonly string[]) => string

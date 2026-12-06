@@ -279,12 +279,7 @@ const password = random.string(12)
 const code = random.string(6, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789')
 ```
 
-With a number, the string has exactly this count of characters. With `min` or `max`, the count is random, as the length of the array of [`many`](#many):
-
-```ts
-// from 1 to 20 lowercase letters
-const name = random.string({ min: 1, max: 20 }, 'abcdefghijklmnopqrstuvwxyz')
-```
+With a number, the string has exactly this count of characters. With an object, the count is random, from `min` to `max` characters. In general, short strings are more frequent than long ones.
 
 [Shrinking](/guide/seeded-tests#shrink-a-failure) replaces characters with those that come earlier in the alphabet. It can remove them only from a string of random length, down to `min` characters:
 
@@ -396,7 +391,7 @@ export function enqueue(jobs) {
 
 :::
 
-The array has at least `min` and at most `max` items, and short arrays are more frequent than long ones. The simplest array has `min` items.
+The array has from `min` to `max` items. In general, short arrays are more frequent than long ones. The simplest array has `min` items.
 
 If you pick the length first and then make the items, [shrinking](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
 
