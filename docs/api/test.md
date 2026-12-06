@@ -158,7 +158,7 @@ How many times the test will run again. If set to `0` (the default), the test wi
 
 This can be useful for debugging flaky tests.
 
-Each repeat gets its own seed for [`context.random`](/api/random) and [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), so a test that uses them runs with other values each time. If a repeat that used its seed fails, Vitest prints the seed and a command that runs the test with this seed. See [Seeded Tests](/guide/seeded-tests).
+Each repeat gets its own seed for [`context.random`](/api/random) and [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), so a test that uses them runs with other values each time. If a repeat that relied on randomness fails, Vitest prints the seed and a command that runs the test with this seed. See [Seeded Tests](/guide/seeded-tests/).
 
 If a repeat calls `skip()`, Vitest skips only this repeat, and the next repeats run. The test is skipped only if all of its repeats are skipped.
 
@@ -179,7 +179,7 @@ test('toSorted puts numbers in order', { repeats: 99 }, ({ random }) => {
 - **Type:** `string[]`
 - **Default:** `[]`
 
-Seeds that run before the [repeats](#repeats). Each seed has 16 hexadecimal digits, as Vitest prints it, and adds one run. A seed can be in the list only one time. An entry `<seed>:<tape>` runs the shrunk input that [shrinking](/guide/seeded-tests#shrink-a-failure) found for this seed. See [Keep the Seeds That Failed](/guide/seeded-tests#keep-the-seeds-that-failed).
+Seeds that run before the [repeats](#repeats). Each seed has 16 hexadecimal digits, as Vitest prints it, and adds one run. A seed can be in the list only one time. An entry `<seed>:<tape>` runs the shrunk input that [shrinking](/guide/seeded-tests/shrinking) found for this seed. See [Keep the Seeds That Failed](/guide/seeded-tests/kept-seeds#seeds).
 
 ```ts
 import { test } from 'vitest'
@@ -196,7 +196,7 @@ The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of
 - **Type:** `Record<string, unknown>[]`
 - **Default:** `[]`
 
-Inputs that you choose for the test. Each example sets the results of [`random.span`](/api/random#span) and [`random.many`](/api/random#many) by their labels, without calling their functions. Each example adds one run before the [`seeds`](#seeds) and the [repeats](#repeats):
+Inputs that you choose for the test. Each example sets the results of [`random.span`](/api/random#span), [`random.many`](/api/random#many) and [`random.draw`](/api/random#draw) by their labels, without calling their functions. Each example adds one run before the [`seeds`](#seeds) and the [repeats](#repeats):
 
 ::: code-group
 
@@ -265,7 +265,7 @@ The keys:
 
 All other random values come from a seed that does not change, so an example tests the same input on every run.
 
-An example can hold any value, also a class instance or a function. Vitest does not copy the values, so each [retry](#retry) of an example gets the same objects. Do not change them in the test. See [Keep an Example](/guide/seeded-tests#keep-an-example).
+An example can hold any value, also a class instance or a function. Vitest does not copy the values, so each [retry](#retry) of an example gets the same objects. Do not change them in the test. See [Keep an Example](/guide/seeded-tests/kept-seeds#examples).
 
 ::: warning
 If a test depends on a side effect of these functions, an example does not give the same run as a seed because it does not run the callback.
@@ -276,7 +276,7 @@ If a test depends on a side effect of these functions, an example does not give 
 - **Type:** `boolean | number`
 - **Default:** the [`shrink`](/config/shrink) config option, which is `false`
 
-If the test fails with its seed, Vitest can shrink the input: it runs the test again with simpler random values, and shows a simpler input that fails in the same way. Shrinking is off by default. `true` turns it on for the test. See [Shrinking](/guide/seeded-tests#shrink-a-failure).
+If the test fails with its seed, Vitest can shrink the input: it runs the test again with simpler random values, and shows a simpler input that fails in the same way. Shrinking is off by default. `true` turns it on for the test. See [Shrinking](/guide/seeded-tests/shrinking).
 
 ```ts
 import { test } from 'vitest'
@@ -323,7 +323,7 @@ test('shows the date of the order', {
 })
 ```
 
-In the test option, `now` can also be a range. Then the clock starts at a time from the [seed](/config/seed) of the test. Each repeat tests another date, and the [replay command](/guide/seeded-tests#replay-a-seed) of a failure starts at the same date. The range includes `min` and `max`:
+In the test option, `now` can also be a range. Then the clock starts at a time from the [seed](/config/seed) of the test. Each repeat tests another date, and the [replay command](/guide/seeded-tests/failed-seeds#replay-a-seed) of a failure starts at the same date. The range includes `min` and `max`:
 
 ```ts
 test('a subscription renews in the next month', {

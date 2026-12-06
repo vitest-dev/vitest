@@ -363,7 +363,7 @@ With [`repeats`](/api/test#repeats), each repeat gets its own seed. Without `ret
 ]
 ```
 
-After [shrinking](/guide/seeded-tests#shrink-a-failure), the last run of the failed seed has `shrink`, and the runs of the seed have the errors of the shrunk input:
+After [shrinking](/guide/seeded-tests/shrinking), the last run of the failed seed has `shrink`, and the runs of the seed have the errors of the shrunk input:
 
 ```ts
 [

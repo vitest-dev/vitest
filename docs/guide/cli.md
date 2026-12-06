@@ -322,8 +322,10 @@ Runs each selected test 1 time with this seed of [`context.random`](/api/random)
 vitest run src/raft.test.ts -t '^log entries are never lost$' --seed 158412337095872 --replay-seed 3fa2c9e1b07d5a44
 ```
 
-Use it together with the [`--seed`](/config/seed) of the failed run, because values outside the test, for example in `beforeAll` hooks, come from it. A test with [`repeats`](/api/test#repeats) runs only 1 time. See [Seeded Tests](/guide/seeded-tests#replay-a-seed).
+::: warning
+Note that `replay-seed` is the seed of a single test, not a global `seed`.
 
-After [shrinking](/guide/seeded-tests#shrink-a-failure), the replay command has the seed and the [tape](/guide/seeded-tests#how-the-search-works) of the shrunk input: `--replay-seed <seed>:<tape>`. The test then runs the shrunk input once, and does not shrink it again. If the test reads more random values than the tape has, the rest come from the seed.
+Use it together with the [`--seed`](/config/seed) of the failed run, because values outside the test, for example in `beforeAll` hooks, come from it. A test with [`repeats`](/api/test#repeats) runs only once. See [Seeded Tests](/guide/seeded-tests/failed-seeds#replay-a-seed).
+:::
 
-If the test passes with the same count of random values as the tape has, the `Tapes` row of the summary says that the failure does not occur now. If `context.random` or one of its forks reads another count of random values than the tape has for it, the code changed after the search, and the row says that the tape does not fit the code and shows both counts for up to 3 of them.
+After [shrinking](/guide/seeded-tests/shrinking), the replay command has the seed and the [tape](/guide/seeded-tests/kept-seeds#seeds) of the shrunk input: `--replay-seed <seed>:<tape>`. The test then runs the shrunk input once, and does not shrink it again. If the test reads more random values than the tape has, the rest come from the seed.
