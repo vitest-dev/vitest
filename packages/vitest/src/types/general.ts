@@ -126,7 +126,7 @@ export interface FailedSeed {
   command: string
   /** The tape of the shrunk input, or of the entry in `seeds`. */
   tape?: string
-  /** The smallest input as an entry of the `examples` option, if Vitest could print it. */
+  /** The shrunk input as an entry of the `examples` option, if Vitest could print it. */
   example?: string
   /** The result of shrinking: a simpler input that fails in the same way. */
   shrink?: {

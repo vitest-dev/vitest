@@ -449,7 +449,7 @@ interface TestAttemptShrink {
   /** Whether the last run of the shrunk input failed in the same way. */
   reproduced: boolean
   /**
-   * The values of the outer `span` and `many` calls of the smallest input as
+   * The values of the outer `span` and `many` calls of the shrunk input as
    * the text of an entry of the `examples` option, if the test read every
    * random value in them and each value has a literal. A long entry has more
    * lines.

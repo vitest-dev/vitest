@@ -191,16 +191,19 @@ test('one leader per term', { repeats: 199, seeds: ['3fa2c9e1b07d5a44'] }, async
 
 The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` and without `repeats` runs its seeds and then 1 time with its own seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`. A tag cannot set `seeds`.
 
-### examples <Experimental /> <Version type="experimental">5.2.0</Version> {#examples}
+### examples <Version>5.2.0</Version> {#examples}
 
 - **Type:** `Record<string, unknown>[]`
 - **Default:** `[]`
 
-Inputs that you choose for the test. Each example sets the results of [`random.span`](/api/random#span) and [`random.many`](/api/random#many) by their labels, without calling their functions. If a test depends on a side effect of these functions, an example does not give the same run as a seed. Each example adds 1 run before the [`seeds`](#seeds) and the [repeats](#repeats):
+Inputs that you choose for the test. Each example sets the results of [`random.span`](/api/random#span) and [`random.many`](/api/random#many) by their labels, without calling their functions. Each example adds one run before the [`seeds`](#seeds) and the [repeats](#repeats):
 
-```ts
+::: code-group
+
+```ts [src/chat.test.ts]
 import type { RandomSource } from 'vitest'
 import { expect, test } from 'vitest'
+import { Chat } from './chat.js'
 
 function createUser(random: RandomSource) {
   return random.span('user', () => ({
@@ -213,7 +216,10 @@ test('a message reaches an offline user', {
   repeats: 99,
   examples: [
     {
-      $user: [{ name: 'Alice', online: true }, { name: 'Bob', online: false }],
+      $user: [
+        { name: 'Alice', online: true },
+        { name: 'Bob', online: false },
+      ],
       network: { delay: 51 },
     },
   ],
@@ -227,16 +233,43 @@ test('a message reaches an offline user', {
 })
 ```
 
+```js [src/chat.js]
+export class Chat {
+  #inboxes = new Map()
+
+  constructor({ delay }) {
+    this.delay = delay
+  }
+
+  // keeps the message also if the receiver is offline
+  async send(sender, receiver, text) {
+    await new Promise(resolve => setTimeout(resolve, this.delay))
+    const inbox = this.#inboxes.get(receiver.name) ?? []
+    this.#inboxes.set(receiver.name, [...inbox, text])
+  }
+
+  async inbox(receiver) {
+    return this.#inboxes.get(receiver.name) ?? []
+  }
+}
+```
+
+:::
+
 The keys:
 
 - A call inside another `span` or `many` gets no value from the example.
 - The values of a fork are in an object with the label of the fork, as `network` above.
-- A label that runs more than 1 time uses `$label`, with 1 value for each call, as `$user` above.
+- A label that runs more than once uses `$label`, with one value for each call, as `$user` above.
 - A key that no call uses fails the test, for example after you rename a label.
 
-All other random values come from a seed that does not change, so an example tests the same input on every run. [`--replay-seed`](/guide/cli#replay-seed) runs no example.
+All other random values come from a seed that does not change, so an example tests the same input on every run.
 
-An example can hold any value, also a class instance or a function. Vitest does not copy the values, so each [retry](#retry) of an example gets the same objects. Do not change them in the test. Suites and [tags](/guide/test-tags) cannot set `examples`. See [Keep an Example](/guide/seeded-tests#keep-an-example).
+An example can hold any value, also a class instance or a function. Vitest does not copy the values, so each [retry](#retry) of an example gets the same objects. Do not change them in the test. See [Keep an Example](/guide/seeded-tests#keep-an-example).
+
+::: warning
+If a test depends on a side effect of these functions, an example does not give the same run as a seed because it does not run the callback.
+:::
 
 ### shrink <Version>5.2.0</Version> {#shrink}
 
