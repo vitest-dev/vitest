@@ -192,7 +192,6 @@ export interface TaskResultAttempt {
   /**
    * The zero-based index of the entry in the `examples` option, if the attempt ran an example.
    * An example has no `seed`.
-   * @experimental
    */
   example?: number
   /**
@@ -305,7 +304,7 @@ export interface TaskResultShrink {
   /** Whether the last run of the shrunk input failed in the same way. */
   reproduced: boolean
   /**
-   * The values of the outer `span` and `many` calls of the smallest input as the text of an
+   * The values of the outer `span` and `many` calls of the shrunk input as the text of an
    * entry of the `examples` option, if the test read every random value in them and each value
    * has a literal. A long entry has more lines.
    */
@@ -854,9 +853,8 @@ export interface TestOptions {
   /**
    * Values for the outer `random.span` and `random.many` calls, by their labels. The values of
    * a fork are in an object with the label of the fork, and the values of a label that runs more
-   * than 1 time are in an array with the key `$label`. Each example adds 1 run before the seeds.
+   * than once are in an array with the key `$label`. Each example adds one run before the seeds.
    * The other random values of the run come from a seed that does not change between runs.
-   * @experimental
    */
   examples?: Record<string, unknown>[]
   /**

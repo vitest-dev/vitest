@@ -169,7 +169,7 @@ export function resolveTestSeeds(
   }
 }
 
-// each example adds 1 run before the seeds
+// each example adds one run before the seeds
 export function resolveTestExamples(
   examples: TestOptions['examples'],
 ): Record<string, unknown>[] | undefined {

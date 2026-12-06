@@ -413,10 +413,10 @@ Without the span, the search can remove only the name and keep the age. Then all
 
 You need a span only for a value that several calls make. A single call, for example `random.int()`, is already one part.
 
-The label also names the value in the output of the search and in [`examples`](/api/test#examples). In a test with examples, `span` returns the value of the example with its label and does not call `fn`.
+The label also names the value in the output of shrinking and in [`examples`](/api/test#examples). In a test with examples, `span` returns the value of the example with its label and does not call `fn`.
 
 ::: warning
-The labels of `span`, `many` and `fork` cannot start with `$`, because `$label` is the key of a label that runs more than 1 time in an example. These methods throw a `TypeError` for such a label.
+The labels of `span`, `many` and `fork` cannot start with `$`, because `$label` is the key of a label that runs more than once in an example. These methods throw a `TypeError` for such a label.
 :::
 
 A span can contain spans with the same label. Then shrinking can also replace a part with a part of the same label inside it, for example a node of a tree with one of its child nodes:
