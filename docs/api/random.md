@@ -3,7 +3,7 @@ title: Random API
 outline: deep
 ---
 
-# Random <Experimental /> <Version type="experimental">5.2.0</Version> {#random}
+# Random <Version>5.2.0</Version> {#random}
 
 A random source returns random values from a seed. Two sources with the same seed return the same values in the same order, so a run with the same [`seed`](/config/seed) option repeats the values of the previous run.
 
@@ -40,7 +40,7 @@ Each call reads the next numbers of the source. If you add a call, the calls aft
 ::: info
 A random source is a [`xoshiro128**`](https://prng.di.unimi.it/) generator that makes a sequence of 32-bit numbers. Its 128-bit state comes from 2 outputs of splitmix64 on the 64-bit seed. A fork gets its seed from the seed of the parent and the label, so it reads no numbers from the parent.
 
-Each method reads the next numbers of the sequence and makes its result from them. `uint32()` returns 1 number as it is.
+Each method reads the next numbers of the sequence and makes its result from them. `uint32()` returns one number as it is.
 :::
 
 See [Seeded Tests](/guide/seeded-tests/) for repeats, the replay of a failed seed, and shrinking.
@@ -121,8 +121,6 @@ Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: tru
 
 [Shrinking](/guide/seeded-tests/shrinking) moves the integer toward 0.
 
-Throws a `RangeError` if `min` or `max` is not a safe integer, or if `min` is greater than `max`. Throws a `TypeError` if `edgeCases` is not a boolean.
-
 ## float
 
 ```ts
@@ -141,8 +139,6 @@ Give `float` to a library that accepts a function in place of `Math.random()`, f
 With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, 0 if the range contains it, or the largest float below `max`, for example `0.9999999999999999` for `float(0, 1)`.
 :::
 
-Throws a `RangeError` if `min` or `max` is not a finite number, if `min` is greater than `max`, or if `max - min` is greater than `Number.MAX_VALUE`. Throws a `TypeError` if `edgeCases` is not a boolean.
-
 ## bool
 
 ```ts
@@ -155,21 +151,17 @@ Returns `true` with the given probability, from `0` to `1`. The default probabil
 const offline = random.bool(0.1) // true in 10% of the cases
 ```
 
-Throws a `RangeError` if the probability is not between `0` and `1`.
-
 ## pick
 
 ```ts
 function pick<T>(items: readonly T[]): T
 ```
 
-Returns one item of the array. Each item has the same chance.
+Returns one item of the array. Each item has the same chance. Throws an error if array is empty.
 
 ```ts
 const locale = random.pick(['en-US', 'de-DE', 'ja-JP'])
 ```
-
-Throws a `RangeError` if the array is empty.
 
 ## weighted
 
@@ -177,7 +169,7 @@ Throws a `RangeError` if the array is empty.
 function weighted<T>(entries: readonly (readonly [value: T, weight: number])[]): T
 ```
 
-Returns one value from a list of `[value, weight]` entries. The chance of each value is its weight divided by the sum of all weights. A value with the weight `0` is never returned.
+Returns one value from a list of `[value, weight]` entries. The chance of each value is its weight divided by the sum of all weights. A value with the weight `0` is never returned, but at least one weight must be greater than `0`.
 
 ```ts
 // 'read' in 80% of the cases, 'write' in 15% and 'delete' in 5%
@@ -187,8 +179,6 @@ const operation = random.weighted([
   ['delete', 5],
 ])
 ```
-
-Throws a `RangeError` if a weight is negative or not finite, if the sum of the weights is greater than `Number.MAX_VALUE`, or if no weight is greater than `0`.
 
 ## shuffle
 
@@ -208,15 +198,13 @@ const events = random.shuffle(['connect', 'message', 'close'])
 function sample<T>(items: readonly T[], count: number): T[]
 ```
 
-Returns `count` items from different positions of the array, in a random order. If a value is at 2 positions of the array, the result can contain it 2 times. The original array does not change.
+Picks `count` items of the array at random, without picking the same item twice. The result is in a random order. If a value is at two positions of the array, the result can contain it twice. If `count` is larger than the length of the array, `sample` throws an error. The original array does not change.
 
 ```ts
 const winners = random.sample(users, 3)
 ```
 
 For a random count of items in their original order, use [`subset`](#subset).
-
-Throws a `RangeError` if `count` is not an integer from `0` to the length of the array.
 
 ## subset
 
@@ -245,8 +233,6 @@ Returns a new `Uint8Array` with `length` random bytes.
 ```ts
 const key = random.bytes(32)
 ```
-
-Throws a `RangeError` if `length` is not an integer of `0` or more.
 
 ## uuid
 

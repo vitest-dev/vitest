@@ -1,0 +1,7 @@
+[2m Test Files [22m [1m[31m2 failed[39m[22m[2m | [22m[1m[32m4 passed[39m[22m[90m (6)[39m
+[2m      Tests [22m [1m[31m3 failed[39m[22m[2m | [22m[1m[32m120 passed[39m[22m[90m (123)[39m
+[2m       Seed [22m 158412337095872 [2m(blob-1-2.json)[22m
+[2m            [22m 994512338100417 [2m(blob-2-2.json)[22m
+[2m   Start at [22m 10:24:31
+[2m   Duration [22m 8.12s
+[2m   Per blob [22m 4.20s 3.92s

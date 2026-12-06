@@ -490,7 +490,6 @@ export interface VitestUtils {
    * Returns a random source for code without a test context, such as `beforeAll`, fixtures and module scope.
    * The values depend only on the `seed` option, the project name and the labels,
    * so equal labels return equal values in every file of the project.
-   * @experimental
    * @see {@link https://vitest.dev/api/vi#vi-createrandom}
    */
   createRandom: (label: string, ...labels: string[]) => RandomSource
@@ -501,18 +500,15 @@ export interface VitestUtils {
    * Each test gets its own values, so its values do not depend on other tests.
    * In a concurrent test, the call changes the functions only for that test. On Node.js 22 and in browser mode,
    * the functions throw an error in concurrent tests.
-   * @experimental
    * @see {@link https://vitest.dev/api/vi#vi-usefakerandom}
    */
   useFakeRandom: () => VitestUtils
   /**
    * Restores the functions that [`vi.useFakeRandom()`](https://vitest.dev/api/vi#vi-usefakerandom) replaced.
-   * @experimental
    */
   useRealRandom: () => VitestUtils
   /**
    * Checks if [`vi.useFakeRandom()`](https://vitest.dev/api/vi#vi-usefakerandom) replaced the random functions.
-   * @experimental
    */
   isFakeRandom: () => boolean
 }

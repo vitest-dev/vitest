@@ -130,16 +130,16 @@ test('compare parsers', async ({ bench }) => {
 
 See the [Benchmarks guide](/guide/benchmarking) for full documentation on comparisons, baselines, and assertion matchers.
 
-### `random` <Experimental /> <Version type="experimental">5.2.0</Version> {#random}
+### `random` <Version>5.2.0</Version> {#random}
 
-A [random source](/api/random) with the seed of the current test. A run with the same [`seed`](/config/seed) option returns the same values. Each retry and repeat of the test starts again from the first value.
+A [random source](/api/random) with the seed of the current test. A run with the same [`seed`](/config/seed) option returns the same values. A [retry](/api/test#retry) gets the same values again, and each [repeat](/api/test#repeats) gets other values.
 
 ```ts
 import { expect, test } from 'vitest'
 
-test('formats any amount', ({ random }) => {
-  const cents = random.int(0, 1_000_000)
-  expect(parseAmount(formatAmount(cents))).toBe(cents)
+test('a time survives a round trip through ISO text', ({ random }) => {
+  const time = random.int(0, Date.UTC(2100, 0, 1))
+  expect(Date.parse(new Date(time).toISOString())).toBe(time)
 })
 ```
 
@@ -159,7 +159,7 @@ The [`onTestFailed`](/api/hooks#ontestfailed) hook bound to the current test.
 
 The [`onTestFinished`](/api/hooks#ontestfinished) hook bound to the current test.
 
-## Concurrent Tests {#concurrent-tests}
+## Concurrent Tests <Version>5.2.0</Version> {#concurrent-tests}
 
 On Node.js 24 and later, Vitest tracks the current test with [`AsyncLocalStorage`](https://nodejs.org/api/async_context.html#class-asynclocalstorage). This means the global `expect` and global hooks work in [concurrent tests](/api/test#test-concurrent) like the ones from the test context. The following belong to the test whose code started them, even after the test times out:
 
@@ -186,6 +186,8 @@ test.concurrent('math is hard', ({ expect }) => {
   expect(2 * 2).toMatchInlineSnapshot()
 })
 ```
+
+The fake random functions throw an error in concurrent tests on Node.js 22 and in browser mode. Use [`context.random`](#random) there.
 
 Vitest doesn't track the current test on Node.js 22 because `AsyncLocalStorage` relies on promise hooks there, which slow down every promise.
 

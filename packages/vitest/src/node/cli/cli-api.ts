@@ -28,11 +28,10 @@ export interface CliOptions extends UserConfig {
    */
   lastFailed?: boolean
   /**
-   * Runs the selected tests 1 time with this seed of `context.random`.
+   * Runs the selected tests once with this seed of `context.random`.
    * The seed has 16 hexadecimal digits, as Vitest prints it for a failed test.
    * `<seed>:<tape>` runs the shrunk input of a failed test,
    * and does not shrink it again.
-   * @experimental
    */
   replaySeed?: string
   /**

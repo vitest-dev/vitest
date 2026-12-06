@@ -947,7 +947,7 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
         // the replay does not change the result of the failed run
         test.result.state = 'fail'
         // the errors of the replay stay only in its attempt, so each failed run has its errors
-        // 1 time in the errors of the test
+        // once in the errors of the test
         test.result.errors?.splice(attemptErrorsStart)
         const runs = test.result.attempts!.filter((run) => run.repeatIndex === repeatCount)
         if (

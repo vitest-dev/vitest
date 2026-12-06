@@ -3,7 +3,7 @@ title: seed | Config
 outline: deep
 ---
 
-# seed <CRoot /> <Experimental /> <Version type="experimental">5.2.0</Version> {#seed}
+# seed <CRoot /> <Version>5.2.0</Version> {#seed}
 
 - **Type:** `'random' | string | number`
 - **Default:** a new random seed on every run
@@ -35,27 +35,19 @@ Any string other than `'random'` is a valid seed, for example a commit hash, a b
 
 If you do not set a seed, Vitest generates a new seed on every run. A test that reads `context.random` gets new values on every run, so it can find a failure that one fixed seed does not show.
 
-Vitest prints the seed in the summary of every run. If the process exits while tests run, for example after <kbd>Ctrl</kbd>+<kbd>C</kbd>, Vitest prints the seed before it exits. Use the seed to repeat the run with the same order and the same values:
+Vitest always prints the seed after the run is finished.
+
+<<< ./snippets/seed-summary.ansi [Output]
+
+Use the seed to repeat the run with the same order and the same values:
 
 ```sh
-$ vitest
-
- RUN  v5.2.0 /home/user/project
-
- ✓ src/queue.test.ts (12 tests) 18ms
-
- Test Files  1 passed (1)
-      Tests  12 passed (12)
-       Seed  158412337095872
-   Start at  10:24:31
-   Duration  412ms
-
-$ vitest --seed 158412337095872
+vitest --seed 158412337095872
 ```
 
 These runs use the seed of a previous run, so a failure that depends on the seed fails again:
 
-- [`--last-failed`](/guide/cli#last-failed) uses the seed of the run in which the tests failed. A run of other tests between the 2 runs does not change it. If the tests failed in runs with different seeds, Vitest uses the seed of the last of these runs, and the summary shows the other seeds. Use `--seed random` to get a new seed.
+- [`--last-failed`](/guide/cli#last-failed) uses the seed of the run in which the tests failed. If the tests failed in runs with different seeds, Vitest uses the seed of the last of these runs, and the summary shows the other seeds.
 - Watch mode keeps the seed for the whole session, also when it restarts after a change to the config file.
 
 The value `random` is not a seed: it tells Vitest to generate a new seed, as if no seed was set. Use it to replace a seed that the config sets:
@@ -64,33 +56,15 @@ The value `random` is not a seed: it tells Vitest to generate a new seed, as if 
 vitest --seed random
 ```
 
-To get the same values on every run, for example for a snapshot of values from `context.random` or [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), set a fixed seed in the config:
-
-```ts [vitest.config.ts]
-import { defineConfig } from 'vitest/config'
-
-export default defineConfig({
-  test: {
-    seed: 'my-fixed-seed',
-  },
-})
-```
-
 ## Seeds in CI
 
 If you split the run with [`--shard`](/guide/cli#shard) and the seed is random, each shard generates its own seed. The summary of [`--merge-reports`](/guide/cli#merge-reports) shows the seed of each blob report:
 
 ```sh
-$ vitest run --merge-reports
-
- Test Files  2 failed | 4 passed (6)
-      Tests  3 failed | 120 passed (123)
-       Seed  158412337095872 (blob-1-2.json)
-             994512338100417 (blob-2-2.json)
-   Start at  10:24:31
-   Duration  8.12s
-   Per blob  4.20s 3.92s
+vitest run --merge-reports
 ```
+
+<<< ./snippets/seed-merge-reports.ansi [Output]
 
 The [replay command](/guide/seeded-tests/failed-seeds#replay-a-seed) of a failed test has the seed and the flags of the blob that tested its file.
 
@@ -106,8 +80,6 @@ A test gets the same values in each shard and in a run without `--shard`:
 ```yaml
 - run: npx vitest run --reporter=blob --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} --seed=${{ github.sha }}
 ```
-
-Vitest throws an error if the value is an empty string or a number that is not finite.
 
 ::: tip
 [`sequence.seed`](/config/sequence#sequence-seed) is deprecated. If `seed` is not set, Vitest uses `sequence.seed` as the seed. If both are set, Vitest ignores `sequence.seed`.

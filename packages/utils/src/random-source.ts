@@ -140,7 +140,7 @@ const FLOAT_INDEXES = (EDGE_START / 32) * UINT26_RANGE
 let hexBytes: string[] | undefined
 let asciiUnits: string[] | undefined
 let floatView: DataView | undefined
-// the edge cases of 1 call of `int` or `float`, reused so that a call creates no array
+// the edge cases of a single call of `int` or `float`, reused so that a call creates no array
 const edges = [0, 0, 0, 0, 0]
 // Numbers are exact only up to 2^53 and BigInt is slow, so 64-bit values are two 32-bit
 // halves: `high` and `low`. `mix64` and `multiply64` return their result in these variables,
@@ -699,7 +699,7 @@ export class SeededRandom implements RandomSource {
     return 0
   }
 
-  // A call with 1 possible result reads its raw values too, so that a call reads the same count
+  // A call with a single possible result reads its raw values too, so that a call reads the same count
   // of raw values for each range. A tape records 0 for them, so that the search does not change them.
   protected skip(): void {
     this.uint32()

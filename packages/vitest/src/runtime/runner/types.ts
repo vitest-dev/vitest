@@ -181,12 +181,10 @@ export interface TaskResultAttempt {
    * The attempt is the second run of a failed seed. Vitest runs it to check that the seed fails
    * again in the same way. It is not a retry, although it has a `retryIndex` of 1. Its errors
    * are not in the errors of the test.
-   * @experimental
    */
   replay?: true
   /**
    * The seed of the test, if the attempt used `context.random` or `vi.useFakeRandom()`.
-   * @experimental
    */
   seed?: string
   /**
@@ -845,9 +843,8 @@ export interface TestOptions {
   repeats?: number
   /**
    * Seeds that run before the repeats, for example seeds that failed before.
-   * Each seed has 16 hexadecimal digits, as Vitest prints it, and adds 1 run.
+   * Each seed has 16 hexadecimal digits, as Vitest prints it, and adds one run.
    * An entry `<seed>:<tape>` runs the random values of a tape from the `Keep` line with this seed.
-   * @experimental
    */
   seeds?: string[]
   /**
@@ -890,7 +887,6 @@ export interface TestOptions {
    * before the `beforeEach` hooks and `vi.useRealTimers()` after the `afterEach` hooks.
    * With a `now` range, the clock starts at a time from the seed of the test, and the range
    * includes `min` and `max`. `false` turns off the option of a suite or a tag.
-   * @experimental
    */
   fakeTimers?:
     | boolean
@@ -900,7 +896,6 @@ export interface TestOptions {
   /**
    * `true` replaces `Math.random` and the random functions of `crypto` while the test runs, as
    * `vi.useFakeRandom()` does. `false` restores the real functions while the test runs.
-   * @experimental
    */
   fakeRandom?: boolean
   /**
@@ -1612,7 +1607,6 @@ export interface TestContext {
    * Random values from the seed of this test. `random.seed` is the seed as 16 hexadecimal
    * digits. It comes from the run seed (the `seed` option), the project, the file and the
    * full name of the test. Each attempt of the test (a retry or a repeat) starts again from the same seed.
-   * @experimental
    * @see {@link https://vitest.dev/guide/test-context#random}
    */
   readonly random: RandomSource

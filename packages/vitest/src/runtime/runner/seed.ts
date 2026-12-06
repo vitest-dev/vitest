@@ -110,7 +110,7 @@ export function createRepeatsResult(
   }
 }
 
-// each seed adds 1 run before the repeats
+// each seed adds one run before the repeats
 export function resolveTestSeeds(
   repeats: TestOptions['repeats'],
   seeds: TestOptions['seeds'],

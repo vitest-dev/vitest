@@ -231,7 +231,7 @@ interface TestResultPassed {
 Note that the test with `passed` state can still have errors attached - this can happen if `retry` was triggered at least once. Use [`attempts()`](#attempts) to see which run produced each error.
 :::
 
-The errors of a [replay](#attempts) of a failed seed are not in `errors`. They are only in the attempt of the replay, so each failed run has its errors 1 time in `errors`.
+The errors of a [replay](#attempts) of a failed seed are not in `errors`. They are only in the attempt of the replay, so each failed run has its errors once in `errors`.
 
 ## diagnostic
 
@@ -352,7 +352,7 @@ For example, a test with `retry: 2` that passes on its third run returns:
 ]
 ```
 
-With [`repeats`](/api/test#repeats), each repeat gets its own seed. Without `retry`, a failed repeat that used its seed runs 1 more time to check that it fails with the same error. This replay has `replay: true` and `retryIndex: 1`, but it does not count in `diagnostic().retryCount`. Its errors are only in its attempt, not in [`result().errors`](#result):
+With [`repeats`](/api/test#repeats), each repeat gets its own seed. Without `retry`, a failed repeat that used its seed runs one more time to check that it fails with the same error. This replay has `replay: true` and `retryIndex: 1`, but it does not count in `diagnostic().retryCount`. Its errors are only in its attempt, not in [`result().errors`](#result):
 
 ```ts
 [
