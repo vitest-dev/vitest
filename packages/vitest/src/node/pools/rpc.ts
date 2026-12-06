@@ -8,6 +8,8 @@ import type { TestProject } from '../project'
 import type { ResolveSnapshotPathHandlerContext } from '../types/config'
 import { fileURLToPath } from 'node:url'
 import { cleanUrl } from '@vitest/utils/helpers'
+import { normalize } from 'pathe'
+import { distDir } from '../../paths'
 import { isBuiltin, toBuiltin } from '../../utils/modules'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
 import { getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
@@ -41,7 +43,9 @@ type ModuleFetcher = (
   accountModuleDuration?: boolean,
 ) => Promise<FetchResult | FetchCachedFileSystemResult>
 
-function createModuleFetcher(project: TestProject, cacheFs: boolean): ModuleFetcher {
+const normalizedDistDir = normalize(distDir)
+
+export function createModuleFetcher(project: TestProject, cacheFs: boolean): ModuleFetcher {
   project.vitest.state.metadata[project.name] ??= {
     duration: {},
   }
@@ -52,9 +56,8 @@ function createModuleFetcher(project: TestProject, cacheFs: boolean): ModuleFetc
     environment,
     options,
     otelCarrier,
-    // per-module durations are only recorded for direct worker fetches: the
-    // graph prewarm fetches whole levels concurrently, so its per-module wall
-    // times measure the queue position, not the module's own transform cost
+    // the prewarm's concurrent fetches inflate durations. The vm pools skip
+    // them since their worker fetches the modules again
     accountModuleDuration = true,
   ) {
     const state = project.vitest.state
@@ -321,7 +324,7 @@ export function createMethodsRPC(
  * of the worker, skipping what the worker won't request: mocked modules and
  * dynamic-only imports.
  */
-async function prewarmModuleGraph(
+export async function prewarmModuleGraph(
   project: TestProject,
   environment: DevEnvironment,
   files: string[],
@@ -386,7 +389,14 @@ async function prewarmModuleGraph(
     const dynamicOnly = getDynamicOnlyIds(node)
     const children: Promise<void>[] = []
     for (const child of node.importedModules) {
-      if (child.id == null || skip.has(child.id) || dynamicOnly?.has(child.id)) {
+      if (
+        child.id == null ||
+        skip.has(child.id) ||
+        dynamicOnly?.has(child.id) ||
+        // the worker imports Vitest natively. Mostly matters in the Vitest
+        // monorepo and its CI, where vitest isn't inside node_modules
+        child.id.startsWith(normalizedDistDir)
+      ) {
         continue
       }
       skip.add(child.id)

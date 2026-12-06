@@ -16,7 +16,7 @@ import type {
 import { EventEmitter } from 'node:events'
 import { createDefer } from '@vitest/utils/helpers'
 import { createBirpc } from 'birpc'
-import { createMethodsRPC } from './rpc'
+import { createMethodsRPC, createModuleFetcher, prewarmModuleGraph } from './rpc'
 
 enum RunnerState {
   IDLE = 'idle',
@@ -44,6 +44,14 @@ interface StopOptions {
 
 const START_TIMEOUT = 60_000
 const STOP_TIMEOUT = 60_000
+
+// the Vite environments of the builtin test environments, custom ones are only known in the worker
+const builtinViteEnvironments: Record<string, string> = {
+  node: 'ssr',
+  'edge-runtime': 'ssr',
+  jsdom: 'client',
+  'happy-dom': 'client',
+}
 
 /** @experimental */
 export class PoolRunner {
@@ -156,6 +164,28 @@ export class PoolRunner {
       return end(endTime)
     }
     return span
+  }
+
+  /**
+   * Transforms the import graph of the test files while the worker starts.
+   * The vm pools do it from the worker.
+   */
+  prewarm(files: string[]): void {
+    const viteEnvironment = builtinViteEnvironments[this.environment.name]
+    const environment = viteEnvironment && this.project.vite.environments[viteEnvironment]
+    if (
+      !environment ||
+      (this.worker.name !== 'forks' && this.worker.name !== 'threads') ||
+      this.project.config.experimental.viteModuleRunner === false ||
+      // a single non-isolated worker receives all test files in one task
+      (this.project.config.isolate === false && this.project.config.maxWorkers === 1)
+    ) {
+      return
+    }
+    const fetchModule = createModuleFetcher(this.project, this.worker.cacheFs ?? false)
+    prewarmModuleGraph(this.project, environment, files, (url, importer) =>
+      fetchModule(url, importer, environment),
+    ).catch(() => {})
   }
 
   request(method: 'run' | 'collect', context: WorkerExecuteContext): void {
