@@ -319,13 +319,11 @@ interface TestAttempt {
    * Whether the attempt is the second run of a failed seed. It is not a
    * retry, although it has a `retryIndex` of 1. Its errors are only in this
    * attempt, not in `result().errors`.
-   * @experimental
    */
   readonly replay: boolean
   /**
    * The seed of `context.random` as 16 hexadecimal digits, if the attempt
    * used it or the functions of `vi.useFakeRandom()`.
-   * @experimental
    */
   readonly seed: string | undefined
   /**
