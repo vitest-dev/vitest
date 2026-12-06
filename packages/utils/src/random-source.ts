@@ -261,7 +261,7 @@ function assertLabel(label: unknown, method: string): void {
       `random.${method}() expects a string label, received ${label === null ? 'null' : typeof label}.`,
     )
   }
-  // `$label` is the key of the values of a label that runs more than 1 time in an example
+  // `$label` is the key of the values of a label that runs more than once in an example
   if (label.startsWith('$')) {
     throw new TypeError(
       `random.${method}() expects a label that does not start with "$", received "${label}".`,

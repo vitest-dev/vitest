@@ -397,7 +397,7 @@ class FinalRunValues {
   }
 
   // The value as `Keep` prints it. A value without a literal, or a value after the row has
-  // MAX_KEEP_LINES lines, has 1 short line.
+  // MAX_KEEP_LINES lines, has a single short line.
   private formatValue(result: unknown, value: ValueCall): string {
     const literal = value.literal ?? createExampleNode(result, MAX_VALUE_WIDTH)
     if (literal !== undefined && getExampleNodeWidth(literal) <= MAX_VALUE_WIDTH) {
@@ -417,7 +417,7 @@ class FinalRunValues {
     return (this.valueCounts.get(JSON.stringify([...path, label])) ?? 0) > 1
   }
 
-  // a label that runs more than 1 time has the key `$label` with 1 item for each call
+  // a label that runs more than once has the key `$label` with one item for each call
   private formatPath(value: ValueCall): string {
     return this.isRepeated(value)
       ? formatExamplePath([...value.path, `$${value.label}`], value.index)

@@ -2,10 +2,10 @@ import type { RandomExampleLookup } from '@vitest/utils/random-source'
 import { formatExamplePath } from '../../utils/example-literal'
 
 /**
- * The values of 1 example for the outer `span` and `many` calls of a random source and its
+ * The values of one example for the outer `span` and `many` calls of a random source and its
  * forks. A call with a key returns the value and reads no numbers. The values of a fork are in an
- * object with the label of the fork, and the values of a label that runs more than 1 time are in
- * an array with the key `$label`, 1 value for each call.
+ * object with the label of the fork, and the values of a label that runs more than once are in
+ * an array with the key `$label`, one value for each call.
  */
 export class RandomExample implements RandomExampleLookup {
   // the paths of the keys that the calls read, and the first call that read each key
@@ -119,7 +119,7 @@ export class RandomExample implements RandomExampleLookup {
 
 /**
  * The values of `$label` in the values of an example or a fork. Throws a `TypeError` if the values
- * have both `label` and `$label`, or if `$label` is not an array with at least 1 value.
+ * have both `label` and `$label`, or if `$label` is not an array with at least one value.
  */
 export function getExampleItems(
   values: Record<string, unknown>,

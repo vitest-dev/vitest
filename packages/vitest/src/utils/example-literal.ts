@@ -26,7 +26,7 @@ const getTypedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype,
 const getMapSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!.get!
 const getSetSize = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!.get!
 
-// A JavaScript literal as a tree: a text that stays on 1 line, or a group that can break into
+// A JavaScript literal as a tree: a text that stays on a single line, or a group that can break into
 // lines. `new Map([` and `])` are the brackets of the array of a map.
 export type ExampleNode = string | ExampleGroup
 
@@ -40,7 +40,7 @@ interface ExampleGroup {
   keys?: string[]
   // an array of numbers puts as many items on a line as fit
   fill: boolean
-  // the length on 1 line
+  // the length on a single line
   width: number
 }
 
@@ -91,7 +91,7 @@ export function getExampleNodeWidth(node: ExampleNode): number {
   return typeof node === 'string' ? node.length : node.width
 }
 
-// The text of the literal. A group that fits in the rest of its line stays on 1 line, else each
+// The text of the literal. A group that fits in the rest of its line stays on a single line, else each
 // item gets its own line, with 2 more spaces and a comma. `start` is the column of the first
 // character, and `end` is the count of characters after the last one.
 export function formatExampleNode(
@@ -133,7 +133,7 @@ function createGroup(
   for (const [i, item] of items.entries()) {
     width += getExampleNodeWidth(item) + (keys?.[i].length ?? 0)
   }
-  // a hole at the end needs 1 more comma
+  // a hole at the end needs one more comma
   if (items.at(-1) === '') {
     width++
   }

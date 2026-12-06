@@ -347,7 +347,7 @@ function createSuiteCollector(
       }, {} as TestOptions)
 
     const testOwnMeta = options.meta
-    // an example belongs to 1 test, so suites and tags do not pass it on
+    // an example belongs to a single test, so suites and tags do not pass it on
     const examples = resolveTestExamples(options.examples)
     const parentOptions = collectorContext.currentSuite?.options
     options = assignDefined({ ...parentOptions, ...tagsOptions }, options)
