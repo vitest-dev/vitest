@@ -685,9 +685,8 @@ export interface TestAttempt {
    */
   readonly seed: string | undefined
   /**
-   * The search for the smallest random input that fails in the same way. The errors of every
+   * The result of shrinking: the simplest random input that fails in the same way. The errors of every
    * run of the seed are the errors of that input.
-   * @experimental
    */
   readonly shrink: Readonly<TestAttemptShrink> | undefined
 }

@@ -89,11 +89,10 @@ export interface Reporter {
   onTestCaseArtifactRecord?: (testCase: TestCase, artifact: TestArtifact) => Awaitable<void>
 
   /**
-   * @experimental
-   * Called while Vitest searches for a smaller random input of a failed test: when the search
+   * Called while Vitest shrinks the input of a failed test: when shrinking
    * starts, and then after a run of the test if 100 ms or more passed since the last call.
    * A test that runs for a long time is reported less often. `onTestCaseResult` is called
-   * after the search.
+   * after shrinking.
    */
   onTestCaseShrink?: (testCase: TestCase, progress: TestShrinkProgress) => Awaitable<void>
 

@@ -121,7 +121,7 @@ export function getRetryCount(retry: number | { count?: number } | undefined): n
   return retry.count ?? 0
 }
 
-// without `retry`, a failed test that used its seed runs 1 more time to check that it fails again
+// without `retry`, a failed test that used its seed runs one more time to check that it fails again
 export function isSeedReplay(test: Test, retryIndex: number): boolean {
   return retryIndex > 0 && !getRetryCount(test.retry)
 }

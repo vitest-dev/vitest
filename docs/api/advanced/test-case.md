@@ -329,7 +329,7 @@ interface TestAttempt {
    */
   readonly seed: string | undefined
   /**
-   * The search for the smallest random input that fails in the same way.
+   * The result of shrinking: the simplest random input that fails in the same way.
    * The errors of every run of the seed are the errors of that input.
    * @experimental
    */
@@ -358,7 +358,7 @@ With [`repeats`](/api/test#repeats), each repeat gets its own seed. Without `ret
 ]
 ```
 
-After a [search for a smaller input](/guide/seeded-tests#shrink-a-failure), the last run of the failed seed has `shrink`, and the runs of the seed have the errors of the smaller input:
+After [shrinking](/guide/seeded-tests#shrink-a-failure), the last run of the failed seed has `shrink`, and the runs of the seed have the errors of the shrunk input:
 
 ```ts
 [
@@ -397,34 +397,34 @@ After a [search for a smaller input](/guide/seeded-tests#shrink-a-failure), the 
 ```ts
 interface TestAttemptShrink {
   /**
-   * `'timeout'` if the search did not run, because the test timed out:
-   * each run of a smaller input can take the full timeout.
+   * `'timeout'` if shrinking did not run, because the test timed out:
+   * each shrinking run can take the full timeout.
    */
   skipped?: 'timeout'
   /**
-   * The random values of the smallest input. Replay it with
+   * The random values of the shrunk input. Replay it with
    * `--replay-seed <seed>:<tape>`, or keep it as `'<seed>:<tape>'` in
    * `seeds`. Only an attempt that shrunk has it.
    */
   tape?: string
-  /** Whether an input smaller than the failed attempt failed in the same way. */
+  /** Whether shrinking found a simpler input that fails in the same way. */
   shrunk: boolean
-  /** The search stopped at the time limit, so a smaller input can exist. */
+  /** Shrinking stopped at the time limit, so a simpler input can exist. */
   timedOut: boolean
-  /** The run was cancelled during the search, so a smaller input can exist. */
+  /** The run was cancelled during shrinking, so a simpler input can exist. */
   cancelled?: boolean
   /** The first line of the first error of the failed attempt. */
   originalError?: string
-  /** The count of random values of the smallest input. */
+  /** The count of random values of the shrunk input. */
   values: number
   /** The count of random values of the failed attempt. */
   initialValues: number
-  /** The count of runs of the search. */
+  /** The count of shrinking runs. */
   runs: number
-  /** How long the search took, in milliseconds. */
+  /** How long shrinking took, in milliseconds. */
   duration: number
   /**
-   * At most 10 random values of the smallest input in the order of the calls:
+   * At most 10 random values of the shrunk input in the order of the calls:
    * the value of each outer `span` and `many`, each other call, the call of
    * each fake random function, and each fake timer that the seed changed.
    * Above 10, the values that are not the simplest ones come first.
@@ -437,9 +437,9 @@ interface TestAttemptShrink {
     /** The count of equal calls that follow each other at the same place. */
     count?: number
   }[]
-  /** The count of lines of the random values of the smallest input. */
+  /** The count of lines of the random values of the shrunk input. */
   callCount: number
-  /** Whether the last run of the smallest input failed in the same way. */
+  /** Whether the last run of the shrunk input failed in the same way. */
   reproduced: boolean
 }
 ```

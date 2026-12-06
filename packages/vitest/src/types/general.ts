@@ -124,17 +124,17 @@ export interface FailedSeed {
   reproducedRuns: number
   /** A command that runs the test 1 time with this seed. */
   command: string
-  /** The tape of the smallest input of the search, or of the entry in `seeds`. */
+  /** The tape of the shrunk input, or of the entry in `seeds`. */
   tape?: string
-  /** The search for a smaller input that fails in the same way. */
+  /** The result of shrinking: a simpler input that fails in the same way. */
   shrink?: {
     /** The count of random values of the failed run. */
     initialValues: number
-    /** The count of random values of the smallest input. */
+    /** The count of random values of the shrunk input. */
     values: number
-    /** The count of tries of the search. */
+    /** The count of shrinking runs. */
     runs: number
-    /** How long the search took, in milliseconds. */
+    /** How long shrinking took, in milliseconds. */
     duration: number
   }
 }
@@ -152,7 +152,7 @@ export interface SeedDetail {
     | 'Keep'
     | 'Tape'
     | 'Replay'
-  // `Values` has 1 line for each random call
+  // `Values` has one line for each random call
   value: string
   // a seed did not fail with the same error on every run
   warning?: boolean

@@ -128,7 +128,7 @@ const size = random.int(0, 1000, { edgeCases: true })
 Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: true }) <= 5` is true in about 8% of the calls, not in 5%. For a probability, use [`bool`](#bool). For a seed of another library, use [`uint32`](#uint32).
 :::
 
-The [search for a smaller input](/guide/seeded-tests#shrink-a-failure) makes the integer nearer to 0.
+[Shrinking](/guide/seeded-tests#shrink-a-failure) moves the integer toward 0.
 
 Throws a `RangeError` if `min` or `max` is not a safe integer, or if `min` is greater than `max`. Throws a `TypeError` if `edgeCases` is not a boolean.
 
@@ -368,7 +368,7 @@ The array has at least `min` and at most `max` items, and `average` items on ave
 Use `many` for arrays of random length. If you pick the length first and then make the items, the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) can remove items only from the end of the array. With `many`, it can remove any item:
 
 ```ts
-// the search can remove any job
+// shrinking can remove any job
 const jobs = random.many('jobs', () => random.int(1, 1000))
 
 // the search can remove only the last jobs. If it removes the numbers of the
@@ -385,7 +385,7 @@ Throws a `TypeError` if `label` is not a string. Throws a `RangeError` if `min` 
 function span<T>(label: string, fn: () => T): T
 ```
 
-Calls `fn` and returns its result. The numbers that `fn` reads are 1 part of the input, so the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) removes or simplifies the whole part, and the values after it keep their meaning:
+Calls `fn` and returns its result. The numbers that `fn` reads are one part of the input, so [shrinking](/guide/seeded-tests#shrink-a-failure) removes or simplifies the whole part, and the values after it keep their meaning:
 
 ```ts
 import type { RandomSource } from 'vitest'
@@ -400,9 +400,9 @@ function createUser(random: RandomSource) {
 
 Without the span, the search can remove only the name and keep the age. Then all values after it move 1 place: the number for the age picks the name, and the next users get other values.
 
-You need a span only for a value that several calls make. A single call, for example `random.int()`, is already 1 part.
+You need a span only for a value that several calls make. A single call, for example `random.int()`, is already one part.
 
-A span can contain spans with the same label. Then the search can also replace a part with a smaller part of the same label inside it, for example a node of a tree with 1 of its child nodes:
+A span can contain spans with the same label. Then shrinking can also replace a part with a part of the same label inside it, for example a node of a tree with one of its child nodes:
 
 ```ts
 import type { RandomSource } from 'vitest'
@@ -420,9 +420,9 @@ function createTree(random: RandomSource, depth = 0): TreeNode {
 }
 ```
 
-If a test fails for a deep tree, the search can replace the root with the child node that has the failure, and so remove the other branches in 1 step.
+If a test fails for a deep tree, shrinking can replace the root with the child node that has the failure, and so remove the other branches in a single step.
 
-The output of the search shows the value that `fn` returned, not the calls inside it. A long value shows only its first properties:
+The output of shrinking shows the value that `fn` returned, not the calls inside it. A long value shows only its first properties:
 
 ```
      Values  random.span('user') → { name: 'Carol', age: 51 }

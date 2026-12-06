@@ -46,7 +46,7 @@ const BLOCK_SIZES = [8, 4, 2, 1]
 const MAX_STALLED_RUNS = 200
 const MAX_FAILED_STEPS = 20
 
-// A pass makes 1 kind of change. Each step changes 1 place of a fork, and can make many runs.
+// A pass makes one kind of change. Each step changes one place of a fork, and can make many runs.
 interface Pass {
   count: (stream: RandomTapeRecord) => number
   step: (stream: RandomTapeRecord, index: number) => Promise<unknown>
@@ -148,7 +148,7 @@ export async function shrinkTape(
   const passes: Pass[] = [
     // the whole fork reads zeros
     { count: () => 1, step: ({ path, values }) => tryValues(path, zeros(values.length)) },
-    // remove 1 part, and then the parts that follow it at the same level, for example the next
+    // remove one part, and then the parts that follow it at the same level, for example the next
     // items of `many`
     {
       count: (stream) => getSpansBySize(stream).length,
@@ -490,7 +490,7 @@ function getKey(streams: RandomTapeStream[]): string {
 }
 
 // Each value is 2 UTF-16 code units: `fromCharCode` keeps the lower 16 bits of each argument.
-// 4 values in each call are faster than JSON and than 1 value in each call.
+// 4 values in each call are faster than JSON and than one value in each call.
 function valuesText(values: number[], length: number): string {
   let text = ''
   let i = 0
@@ -539,7 +539,7 @@ interface Part extends Range {
   links?: RandomSpanLink[]
 }
 
-// the new values of 1 fork in a try
+// the new values of one fork in a try
 interface Change {
   path: readonly string[]
   values: number[]
@@ -548,7 +548,7 @@ interface Change {
 const spansBySize = new WeakMap<RandomTapeRecord, Part[]>()
 const nestedPairs = new WeakMap<RandomTapeRecord, { outer: RandomSpan; inner: RandomSpan }[]>()
 
-// the largest parts first, each range 1 time with its outer level
+// the largest parts first, each range once with its outer level
 function getSpansBySize(stream: RandomTapeRecord): Part[] {
   let result = spansBySize.get(stream)
   if (!result) {

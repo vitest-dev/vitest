@@ -81,7 +81,7 @@ export interface FailedSeed {
   tape: RandomTape | undefined
 }
 
-// 1 search for each kind of failure, with the first seed that failed in the same way on each
+// one search for each kind of failure, with the first seed that failed in the same way on each
 // run, as the report shows it
 export function selectFailedSeed(
   failedSeeds: Map<string, FailedSeed>,
@@ -110,7 +110,7 @@ export async function shrinkFailedSeeds(
   failedSeeds: FailedSeed[],
   timeLimit: number,
 ): Promise<void> {
-  // the searches of 1 test share the time limit
+  // the searches of a single test share the time limit
   const deadline = now() + timeLimit
   for (const failedSeed of failedSeeds) {
     if (test.context.signal.reason instanceof TestRunAbortError) {
@@ -210,7 +210,7 @@ async function shrinkFailedSeed(
     },
   ).finally(() => setShrinkSearchRun(test, false))
   const cancelled = test.context.signal.reason instanceof TestRunAbortError
-  // 1 more run of the smallest input reports its errors, logs and random calls
+  // one more run of the smallest input reports its errors, logs and random calls
   const values = new FinalRunValues()
   const final = await runInput(result.records, { onCall: (call) => values.add(call) })
   test.result!.repeatCount = repeatCount
@@ -254,7 +254,7 @@ interface ValueLine {
 }
 
 // The lines of the random values of the last run. Equal calls at the same place that follow each
-// other share 1 line. A fake timer has a line only if the seed changed it. The run keeps at most
+// other share a single line. A fake timer has a line only if the seed changed it. The run keeps at most
 // 10 lines that are the simplest values and 10 that are not, because a test can make many calls.
 class FinalRunValues {
   count = 0
