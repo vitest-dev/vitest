@@ -1989,11 +1989,11 @@ test('callback was called', async () => {
 })
 ```
 
-## expect.sometimes <Version type="experimental">5.2.0</Version> <Experimental /> {#expect-sometimes}
+## expect.sometimes <Version>5.2.0</Version> {#expect-sometimes}
 
 - **Type:** `(condition: boolean, label: string) => void`
 
-Marks a case that the repeats of a test must reach. In a test with [`repeats`](/api/test#repeats), Vitest fails the test if `condition` is `false` in every call with this `label` in all repeats. Use it to check that the [seeds](/guide/seeded-tests) test the cases that you expect, for example a lost message:
+Marks a case that the repeats of a test must reach. In a test with [`repeats`](/api/test#repeats), Vitest fails the test if `condition` is `false` in every call with this `label` in all repeats. Use it to check that the [seeds](/guide/seeded-tests) are testing the cases that you expect, for example a lost message:
 
 ```ts
 import type { RandomSource } from 'vitest'
@@ -2016,20 +2016,14 @@ export class SimulatedNetwork implements Network {
 
 A test that passes with every seed can still check less than you expect, for example if a bug in the simulation makes a fault impossible. If no repeat loses a message, the test fails at the first call with this label:
 
-```
- FAIL  src/cluster.test.ts > one leader per term
-NeverReachedError: expect.sometimes() was never true for "a lost message" in 200 runs
- ❯ src/simulated-network.ts:11:12
-```
+<<< ../guide/seeded-tests/snippets/never-reached.ansi [Output]
 
 Then make the case more likely, or add repeats.
 
 - The calls with the same label count together, also from other places in the code. The error shows the first call.
 - Without `repeats`, or with [`--replay-seed`](/guide/cli#replay-seed), Vitest does not check the labels. The runs of [`seeds`](/api/test#seeds) alone do not turn on the check. In a test with `repeats`, they count like the other repeats.
 - Vitest knows a label only after a call with it. If no run calls `expect.sometimes` with a label, for example because the code returns before the call, Vitest does not report the label.
-- The second run of a failed seed and the retries count. The [third run](/guide/seeded-tests#reproduced-or-not) of a seed and the runs of the [search for a smaller input](/guide/seeded-tests#shrink-a-failure) do not count, because they are not reported.
-
-Throws a `TypeError` if `label` is not a string or is empty.
+- The second run of a failed seed and the retries count. The [replay run](/guide/seeded-tests#reproduced-or-not) of a seed and [shrinking](/guide/seeded-tests#shrink-a-failure) runs do not count, because they are not reported.
 
 ::: warning
 On Node.js 22 and in browser mode, use `expect` from the local [Test Context](/guide/test-context) in [concurrent tests](/api/test#test-concurrent), so that Vitest counts the call for the correct test. See [Concurrent Tests](/guide/test-context#concurrent-tests).
