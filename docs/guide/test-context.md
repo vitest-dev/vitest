@@ -157,7 +157,7 @@ The [`onTestFinished`](/api/hooks#ontestfinished) hook bound to the current test
 
 On Node.js 24 and later, Vitest tracks the current test with [`AsyncLocalStorage`](https://nodejs.org/api/async_context.html#class-asynclocalstorage). This means the global `expect` and global hooks work in [concurrent tests](/api/test#test-concurrent) like the ones from the test context. The following belong to the test whose code started them, even after the test times out:
 
-- the global `expect`: snapshot assertions, `expect.soft`, `.resolves` and `.rejects`, the `expect.assertions`, `expect.hasAssertions`, and [`expect.requireAssertions`](/config/expect#expect-requireassertions) checks, `expect.getState()` and `expect.setState()`, and `this.task` in [custom matchers](/guide/extending-matchers#task)
+- the global `expect`: snapshot assertions, `expect.soft`, [`expect.sometimes`](/api/expect#expect-sometimes), `.resolves` and `.rejects`, the `expect.assertions`, `expect.hasAssertions`, and [`expect.requireAssertions`](/config/expect#expect-requireassertions) checks, `expect.getState()` and `expect.setState()`, and `this.task` in [custom matchers](/guide/extending-matchers#task)
 - global hooks like [`onTestFinished`](/api/hooks#ontestfinished) and [`onTestFailed`](/api/hooks#ontestfailed)
 - console output
 - the test name reported with an unhandled error
