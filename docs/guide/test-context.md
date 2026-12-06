@@ -143,7 +143,7 @@ test('formats any amount', ({ random }) => {
 })
 ```
 
-See the [Random API](/api/random) for all methods, and [Seeded Tests](/guide/seeded-tests) for repeats and the replay of a failed seed.
+See the [Random API](/api/random) for all methods, and [Seeded Tests](/guide/seeded-tests/) for repeats and the replay of a failed seed.
 
 ::: warning
 If you define a fixture with the name `random` with [`test.extend`](#extend-test-context), your fixture replaces the built-in value and its type in tests, hooks and all fixtures that use `random`. Your fixture itself receives the built-in value.
@@ -165,6 +165,7 @@ On Node.js 24 and later, Vitest tracks the current test with [`AsyncLocalStorage
 
 - the global `expect`: snapshot assertions, `expect.soft`, [`expect.sometimes`](/api/expect#expect-sometimes), `.resolves` and `.rejects`, the `expect.assertions`, `expect.hasAssertions`, and [`expect.requireAssertions`](/config/expect#expect-requireassertions) checks, `expect.getState()` and `expect.setState()`, and `this.task` in [custom matchers](/guide/extending-matchers#task)
 - global hooks like [`onTestFinished`](/api/hooks#ontestfinished) and [`onTestFailed`](/api/hooks#ontestfailed)
+- the values of [fake random functions](/guide/seeded-tests/fake-random), and calls of [`vi.useFakeRandom`](/api/vi#vi-usefakerandom) and [`vi.useRealRandom`](/api/vi#vi-userealrandom)
 - console output
 - the test name reported with an unhandled error
 - steps of `expect.poll`, `vi.waitFor`, and `vi.waitUntil` in [`experimental.traceTimeline`](/config/experimental#experimental-tracetimeline)

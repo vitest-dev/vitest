@@ -9,7 +9,7 @@ outline: deep
 - **Default:** `false`
 - **CLI:** `--shrink [time]`, `--no-shrink`
 
-If a test fails with its [`context.random`](/api/random) or [`vi.useFakeRandom`](/api/vi#vi-usefakerandom) values, Vitest can shrink the input: it runs the test again with fewer and simpler random values, and shows a simpler input that fails in the same way. See [Shrinking](/guide/seeded-tests#shrink-a-failure).
+If a test fails with its [`context.random`](/api/random) or [`vi.useFakeRandom`](/api/vi#vi-usefakerandom) values, Vitest can shrink the input: it runs the test again with fewer and simpler random values, and shows a simpler input that fails in the same way. See [Shrinking](/guide/seeded-tests/shrinking).
 
 Shrinking is off by default. It runs a failed test many times, with its hooks and fixtures. `true` turns it on with a time limit of 10 seconds for each failed test. A number is the time limit in milliseconds:
 
@@ -68,4 +68,4 @@ These values come from the seed of the test:
 
 Without `repeats` or `seeds`, a failed test that reads only fake values runs once, and the output shows only its replay command. To shrink its fake values, add its seed to `seeds`.
 
-Before shrinking, Vitest runs the failed seed one more time to check that the failure [reproduces](/guide/seeded-tests#reproduced-or-not). A test with `repeats` or `seeds` gets this run also when shrinking is off, but not after a timeout. With [`--replay-seed`](/guide/cli#replay-seed), shrinking starts after the first run. With [`retry`](/api/test#retry), the retries do this check. Vitest does not shrink a timeout, because each shrinking run could take the full timeout. Vitest shrinks only one of the seeds that fail at the same place.
+Before shrinking, Vitest runs the failed seed one more time to check that the failure [reproduces](/guide/seeded-tests/debugging#a-failure-that-does-not-repeat). A test with `repeats` or `seeds` gets this run also when shrinking is off, but not after a timeout. With [`--replay-seed`](/guide/cli#replay-seed), shrinking starts after the first run. With [`retry`](/api/test#retry), the retries do this check. Vitest does not shrink a timeout, because each shrinking run could take the full timeout. Vitest shrinks only one of the seeds that fail at the same place.
