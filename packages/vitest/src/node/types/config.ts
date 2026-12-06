@@ -779,11 +779,10 @@ export interface InlineConfig {
   seed?: number | string
 
   /**
-   * Shrinks the random values of a failed test to a smaller input that fails in the same way.
-   * `true` turns the search on with a time limit of 10 seconds for each failed test. A number is
+   * Shrinks the random values of a failed test to a simpler input that fails in the same way.
+   * `true` turns shrinking on with a time limit of 10 seconds for each failed test. A number is
    * the time limit in milliseconds.
    * @default false
-   * @experimental
    */
   shrink?: boolean | number
 
@@ -1347,7 +1346,7 @@ export interface ResolvedConfig extends Omit<
    */
   replaySeed?: string
   /**
-   * The time limit of the search for a smaller input in milliseconds, or `undefined` if the search is off.
+   * The time limit of shrinking in milliseconds, or `undefined` if shrinking is off.
    */
   shrink?: number
   /**

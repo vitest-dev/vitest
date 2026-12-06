@@ -579,13 +579,13 @@ export const cliOptionsConfig: VitestCLIOptions = {
   },
   replaySeed: {
     description:
-      'Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the smaller input that the search for a failed test found',
+      'Runs the selected tests once with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the shrunk input of a failed test',
     argument: '<seed>',
     string: true,
   },
   shrink: {
     description:
-      'Shrinks the random values of a failed test to a smaller input that fails in the same way. The value is the time limit of the search for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn the search off also for tests that turn it on (default: `false`)',
+      'Shrinks the random values of a failed test to a simpler input that fails in the same way. The value is the time limit of shrinking for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn shrinking off also for tests that turn it on (default: `false`)',
     argument: '[time]',
     transform(value) {
       if (value === 'true' || value === 'yes' || value === true) {

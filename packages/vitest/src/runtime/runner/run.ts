@@ -612,7 +612,7 @@ function passesRetryCondition(retry: Test['retry'], errors: TestError[] | undefi
   return false
 }
 
-// the hooks, the fixtures and the function of 1 attempt. Returns `false` if the fakes of the test
+// the hooks, the fixtures and the function of a single attempt. Returns `false` if the fakes of the test
 // or the fixtures that start before them fail, so the test does not run
 export async function runTestAttempt(
   test: Test,
@@ -761,7 +761,7 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
     test.result.repeats = repeatRuns
   }
   const shrinkTime = getShrinkTime(test, runner.config)
-  // Without `retry`, a failed seed runs 1 more time to check that it fails with the same error.
+  // Without `retry`, a failed seed runs one more time to check that it fails with the same error.
   // This run records the random values for the search.
   const replaysFailedSeed =
     !getRetryCount(test.retry) &&
