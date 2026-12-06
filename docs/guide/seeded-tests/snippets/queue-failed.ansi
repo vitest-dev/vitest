@@ -1,0 +1,12 @@
+[41m[1m FAIL [22m[49m src/queue.test.ts[2m > [22mthe queue keeps every job
+[31m[1mAssertionError[22m: expected [ 63 ] to deeply equal [ 575, 63 ][39m
+[36m [2m❯[22m src/queue.test.ts:[2m6:25[22m[39m
+    [90m  4|[39m [34mtest[39m([32m'the queue keeps every job'[39m[33m,[39m { repeats[33m:[39m [34m99[39m }[33m,[39m ({ random }) [33m=>[39m {
+    [90m  5|[39m   [35mconst[39m jobs [33m=[39m random[33m.[39m[34mmany[39m([32m'jobs'[39m[33m,[39m () [33m=>[39m random[33m.[39m[34mint[39m([34m0[39m[33m,[39m [34m1000[39m))
+    [90m  6|[39m   [34mexpect[39m([34menqueue[39m(jobs))[33m.[39m[34mtoEqual[39m(jobs)
+    [90m   |[39m                         [31m^[39m
+    [90m  7|[39m })
+    [90m  8|[39m
+
+[2m     Failed [22m 71 of 100 runs
+[2m     Replay [22m [2mvitest run src/queue.test.ts -t '^the queue keeps every job$' --seed 0 --replay-seed 46f01f11a800ae42[22m

@@ -366,7 +366,7 @@ interface TestShrinkProgress {
 }
 ```
 
-Vitest calls this method when [shrinking](/guide/seeded-tests#shrink-a-failure) of a failed test starts, and then at most once every 100 ms. The calls happen only between runs of the test, so a slow test is reported less often. Each shrinking run calls the `beforeEach`, `afterEach` and `aroundEach` hooks again, so Vitest also calls [`onHookStart`](#onhookstart) and [`onHookEnd`](#onhookend) for each run, as for a retry.
+Vitest calls this method when [shrinking](/guide/seeded-tests/shrinking) of a failed test starts, and then at most once every 100 ms. The calls happen only between runs of the test, so a slow test is reported less often. Each shrinking run calls the `beforeEach`, `afterEach` and `aroundEach` hooks again, so Vitest also calls [`onHookStart`](#onhookstart) and [`onHookEnd`](#onhookend) for each run, as for a retry.
 
 Shrinking runs do not report their logs, annotations and artifacts. Only the last run, which runs the shrunk input again, calls `onUserConsoleLog`, [`onTestCaseAnnotate`](#ontestcaseannotate) and [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord).
 

@@ -153,7 +153,7 @@ Vitest UI replays recorded browser interactions when [`browser.traceView`](/guid
 
 ## Seeds
 
-The dashboard shows the run seed. The report of a test that failed with [seeds](/guide/seeded-tests) shows the seed details below each error, and a button that copies the replay command. The trace view shows the seed of the selected attempt. The Live UI and HTML reports show the same seeds as the terminal.
+The dashboard shows the run seed. The report of a test that failed with [seeds](/guide/seeded-tests/) shows the seed details below each error, and a button that copies the replay command. The trace view shows the seed of the selected attempt. The Live UI and HTML reports show the same seeds as the terminal.
 
 ## Module Graph
 

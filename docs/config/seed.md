@@ -25,7 +25,7 @@ The seed for the order of shuffled files and tests (see [`sequence.shuffle`](/co
 
 A test keeps its random values when you filter or shuffle tests, or add other tests to the file. A shuffled suite keeps its order when you add or remove other suites.
 
-Each [repeat](/api/test#repeats) of a test gets another seed. Vitest derives it from the seed of the test and the index of the repeat. See [Seeded Tests](/guide/seeded-tests).
+Each [repeat](/api/test#repeats) of a test gets another seed. The first run keeps the seed of the test, and the seeds of the other runs come from it, so the same `--seed` gives the same repeats. See [Seeded Tests](/guide/seeded-tests/).
 
 Each project gets different values. In browser mode, each [browser instance](/config/browser/instances) is a separate project, so a test gets different values in each browser.
 
@@ -92,7 +92,7 @@ $ vitest run --merge-reports
    Per blob  4.20s 3.92s
 ```
 
-The [replay command](/guide/seeded-tests#replay-a-seed) of a failed test has the seed and the flags of the blob that tested its file.
+The [replay command](/guide/seeded-tests/failed-seeds#replay-a-seed) of a failed test has the seed and the flags of the blob that tested its file.
 
 To use one seed in all shards, give each shard the same seed. The commit hash is a good seed:
 
