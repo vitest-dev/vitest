@@ -862,10 +862,6 @@ export const cliOptionsConfig: VitestCLIOptions = {
       'The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)',
     argument: '<dir>',
   },
-  traceTimeline: {
-    description:
-      'Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `true`)',
-  },
   openTelemetry: {
     description: 'Collect OpenTelemetry traces (default: `false`)',
     argument: '', // allow boolean
@@ -1002,7 +998,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Controls whether Vitest will use Node.js Loader API to process in-source or mocked files. This has no effect if `viteModuleRunner` is enabled. Disabling this can increase performance. (default: `true`)',
       },
-      traceTimeline: null,
+      traceTimeline: {
+        description:
+          'Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `false`)',
+      },
       vcsProvider: {
         argument: '<path>',
         description:

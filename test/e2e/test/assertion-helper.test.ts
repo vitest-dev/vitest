@@ -6,7 +6,6 @@ it('assertion helper', async () => {
   const { stderr, errorTree } = await runVitest({
     root: resolve(import.meta.dirname, '../fixtures/assertion-helper'),
     printConsoleTrace: true,
-    traceTimeline: false,
   })
   expect(stderr).toMatchInlineSnapshot(`
     "stderr | basic.test.ts > helper with logs

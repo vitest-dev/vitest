@@ -922,13 +922,6 @@ Collect test and suite locations in the `location` property
 
 The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)
 
-### traceTimeline
-
-- **CLI:** `--traceTimeline`
-- **Config:** [traceTimeline](/config/tracetimeline)
-
-Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `true`)
-
 ### openTelemetry.enabled
 
 - **CLI:** `--openTelemetry.enabled`
@@ -1060,6 +1053,13 @@ Control whether Vitest uses Vite's module runner to run the code or fallback to 
 - **Config:** [experimental.nodeLoader](/config/experimental#experimental-nodeloader)
 
 Controls whether Vitest will use Node.js Loader API to process in-source or mocked files. This has no effect if `viteModuleRunner` is enabled. Disabling this can increase performance. (default: `true`)
+
+### experimental.traceTimeline
+
+- **CLI:** `--experimental.traceTimeline`
+- **Config:** [experimental.traceTimeline](/config/experimental#experimental-tracetimeline)
+
+Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `false`)
 
 ### experimental.vcsProvider
 
