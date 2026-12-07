@@ -633,10 +633,6 @@ export default ({ mode }: { mode: string }) => {
                     link: '/config/opentelemetry',
                   },
                   {
-                    text: 'traceTimeline',
-                    link: '/config/tracetimeline',
-                  },
-                  {
                     text: 'experimental',
                     link: '/config/experimental',
                   },

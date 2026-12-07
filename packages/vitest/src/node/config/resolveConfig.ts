@@ -1057,15 +1057,6 @@ export function resolveTestConfig(
   resolved.experimental ??= {} as any
   resolved.sharedViteServer ??= true
 
-  const legacyTraceTimeline = resolved.experimental.traceTimeline
-  // projects inherit the root option, so they warn only when they set it themselves
-  if (legacyTraceTimeline != null && globalConfig?.experimental.traceTimeline == null) {
-    logger.deprecate(
-      '`experimental.traceTimeline` is deprecated. Use the top-level `traceTimeline` option instead.',
-    )
-  }
-  resolved.traceTimeline ??= legacyTraceTimeline ?? true
-
   const legacyOpenTelemetry = resolved.experimental.openTelemetry
   if (legacyOpenTelemetry) {
     // projects inherit the root option, so they warn only when they set it themselves
