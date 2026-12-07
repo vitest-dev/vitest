@@ -88,9 +88,11 @@ it('resolves each importer to its own version of a dependency', async () => {
   const { stderr, testTree } = await runInlineTests(
     {
       'node_modules/consumer/index.js': `export { version } from 'my-lib'`,
+      'node_modules/consumer/package.json': '{}',
       'node_modules/consumer/node_modules/my-lib/package.json': JSON.stringify({ type: 'module' }),
       'node_modules/consumer/node_modules/my-lib/index.js': `export const version = 1`,
       'packages/my-lib/index.js': `export const version = 2`,
+      'packages/my-lib/package.json': '{}',
       'dep1.ts': `export { version } from 'my-lib'`,
       'dep2.ts': `export { version } from 'my-lib'`,
       'global-setup.ts': ts`
