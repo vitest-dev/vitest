@@ -407,3 +407,47 @@ test('prints the timeline of the replay seed, not of its replay', async () => {
     ]
   `)
 })
+
+test('times steps with the real clock under fake timers', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      test('fake timers', async () => {
+        vi.useFakeTimers()
+        vi.advanceTimersByTime(60_000)
+        await vi.waitFor(() => vi.advanceTimersByTime(60_000))
+        await expect.poll(() => {
+          vi.advanceTimersByTime(60_000)
+          return 1
+        }, { timeout: 100 }).toBe(2)
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+      experimental: { traceTimeline: true },
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fake timers": [
+          "expected 1 to be 2 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                  start    duration  location
+    vi.waitFor()          +<time>  <time>    basic.test.ts:7:18
+    expect.poll().toBe()  +<time>  <time>    basic.test.ts:11:30",
+    ]
+  `)
+  const times = [...stderr.matchAll(/(-?\d+)ms\b/g)].map((match) => Number(match[1]))
+  expect(times.filter((time) => time < 0 || time >= 60_000)).toEqual([])
+})
