@@ -25,7 +25,7 @@
 import fs, { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { editFile, runInlineTests, runVitest } from '../../test-utils'
+import { editFile, redactTraceTimes, runInlineTests, runVitest } from '../../test-utils'
 
 test('domain snapshot with poll', async () => {
   const root = join(import.meta.dirname, 'fixtures/domain-poll')
@@ -35,7 +35,7 @@ test('domain snapshot with poll', async () => {
   fs.rmSync(join(root, '__snapshots__'), { recursive: true, force: true })
 
   // --- create snapshots (update: new) ---
-  let result = await runVitest({ root, update: 'new', experimental: { traceTimeline: false } })
+  let result = await runVitest({ root, update: 'new' })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -91,7 +91,7 @@ test('domain snapshot with poll', async () => {
   `)
 
   // --- re-run unchanged (update: none) ---
-  const result2 = await runVitest({ root, update: 'none', experimental: { traceTimeline: false } })
+  const result2 = await runVitest({ root, update: 'none' })
   expect(result2.stderr).toBe(result.stderr)
   expect(result2.errorTree()).toEqual(result.errorTree())
 
@@ -100,8 +100,8 @@ test('domain snapshot with poll', async () => {
   // Should produce a mismatch error with diff, not "unstable" error
   editFile(snapshotFile, (s) => s.replace('name=a\n', 'name=a-changed\n'))
 
-  result = await runVitest({ root, update: 'none', experimental: { traceTimeline: false } })
-  expect(result.stderr).toMatchInlineSnapshot(`
+  result = await runVitest({ root, update: 'none' })
+  expect(redactTraceTimes(result.stderr)).toMatchInlineSnapshot(`
     "
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
 
@@ -126,6 +126,11 @@ test('domain snapshot with poll', async () => {
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:6:3
 
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvSnapshot()  <time>  <time>  basic.test.ts:9:24
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
 
     "
@@ -147,7 +152,7 @@ test('domain snapshot with poll', async () => {
 
   // --- update mode (update: all) ---
   // Rewrite snapshots with current stable values
-  result = await runVitest({ root, update: 'all', experimental: { traceTimeline: false } })
+  result = await runVitest({ root, update: 'all' })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -206,7 +211,7 @@ test('domain snapshot with poll', async () => {
   // Inject regex pattern into snapshot, verify --update preserves it
   editFile(snapshotFile, (s) => s.replace('name=a\n', 'name=/\\\\w/\n'))
 
-  result = await runVitest({ root, update: 'all', experimental: { traceTimeline: false } })
+  result = await runVitest({ root, update: 'all' })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -382,10 +387,9 @@ test('throwing', async () => {
     },
     {
       update: 'all',
-      experimental: { traceTimeline: false },
     },
   )
-  expect(result.stderr).toMatchInlineSnapshot(`
+  expect(redactTraceTimes(result.stderr)).toMatchInlineSnapshot(`
     "
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
 
@@ -402,6 +406,11 @@ test('throwing', async () => {
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:7:3
 
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvSnapshot()  <time>  <time>  basic.test.ts:10:38
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
 
      FAIL  basic.test.ts > hanging
@@ -417,6 +426,11 @@ test('throwing', async () => {
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:15:3
 
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvSnapshot()  <time>  <time>  basic.test.ts:18:38
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
 
      FAIL  basic.test.ts > throwing
@@ -431,6 +445,11 @@ test('throwing', async () => {
 
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:23:3
+
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvSnapshot()  <time>  <time>  basic.test.ts:26:38
 
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
 

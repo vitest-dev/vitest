@@ -1,6 +1,6 @@
 import { resolve } from 'pathe'
 import { expect, it } from 'vitest'
-import { runVitest } from '../../test-utils'
+import { redactTraceTimes, runVitest } from '../../test-utils'
 
 it('assertion helper', async () => {
   const { stderr, errorTree } = await runVitest({
@@ -310,9 +310,3 @@ it('assertion helper', async () => {
     }
   `)
 })
-
-function redactTraceTimes(stderr: string) {
-  return stderr.replace(/^ *Trace:\n(?:.+\n)+/gm, (block) =>
-    block.replace(/\+?\d+ms/g, '<time>').replace(/ {2,}/g, '  '),
-  )
-}

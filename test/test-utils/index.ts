@@ -780,6 +780,12 @@ export async function runInlineTests(
 
 const isWindows = process.platform === 'win32'
 
+export function redactTraceTimes(output: string): string {
+  return output.replace(/^ *Trace:\n(?:.+\n)+/gm, (block) =>
+    block.replace(/\+?\d+ms/g, '<time>').replace(/ {2,}/g, '  '),
+  )
+}
+
 export function replaceRoot(string: string, root: string) {
   const schemaRoot = root.startsWith('file://') ? root : pathToFileURL(root).toString()
   if (!root.endsWith('/') && !isWindows) {
