@@ -157,7 +157,7 @@ export default defineConfig({
 
 Otherwise your snapshots will have a lot of escaped `"` characters.
 
-## Custom Snapshot Matchers <Experimental /> <Version>4.1.3</Version> {#custom-snapshot-matcher}
+## Custom Snapshot Matchers <Version>4.1.3</Version> {#custom-snapshot-matcher}
 
 Jest imports snapshot composables from `jest-snapshot`. In Vitest, use `Snapshots` from `vitest` instead:
 
