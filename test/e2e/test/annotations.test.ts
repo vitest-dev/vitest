@@ -522,7 +522,7 @@ describe('reporters', () => {
       .replace(/\d+ms/g, '<time>')
       .split('\n')
       // remove banner and summary
-      .slice(3, -7)
+      .slice(3, -8)
       .join('\n')
 
     expect(result).toMatchInlineSnapshot(`

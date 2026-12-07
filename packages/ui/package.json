@@ -92,6 +92,6 @@
     "vue": "catalog:",
     "vue-router": "^5.5.1",
     "vue-tsc": "^3.3.14",
-    "vue-virtual-scroller": "2.0.1"
+    "vue-virtual-scroller": "3.0.5"
   }
 }

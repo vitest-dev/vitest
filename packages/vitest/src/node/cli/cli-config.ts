@@ -862,6 +862,24 @@ export const cliOptionsConfig: VitestCLIOptions = {
       'The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)',
     argument: '<dir>',
   },
+  openTelemetry: {
+    description: 'Collect OpenTelemetry traces (default: `false`)',
+    argument: '', // allow boolean
+    transform: transformNestedBoolean,
+    subcommands: {
+      enabled: {
+        description: 'Collect OpenTelemetry traces (default: `false`)',
+      },
+      sdkPath: {
+        description: 'Path to a module that exports a started OpenTelemetry SDK for Node.js',
+        argument: '<path>',
+      },
+      browserSdkPath: {
+        description: 'Path to a module that exports a started OpenTelemetry SDK for the browser',
+        argument: '<path>',
+      },
+    },
+  },
 
   // CLI only options
   run: {

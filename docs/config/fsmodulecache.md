@@ -23,6 +23,18 @@ VITEST_FS_MODULE_CACHE=false vitest
 At the moment, this option does not affect [the browser](/guide/browser/).
 :::
 
+The summary at the end of a test run shows how many modules Vitest read from the cache and how many it transformed:
+
+```txt
+ Test Files  4 passed (4)
+      Tests  312 passed (312)
+      Cache  209 from disk, 5 transformed
+   Start at  11:37:00
+   Duration  1.84s
+```
+
+On the first run, when the cache directory is created, the row also shows where the modules are saved. The row is not printed when the cache is disabled.
+
 You can debug if your modules are cached by running vitest with a `DEBUG=vitest:cache:fs` environment variable:
 
 ```shell

@@ -6,7 +6,6 @@ import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
 import type { CreateImportMeta } from './moduleRunner'
 import fs from 'node:fs'
-import { isBareImport } from '@vitest/utils/helpers'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { isInspectorOpen } from '../inspector'
@@ -15,7 +14,7 @@ import { getCachedVitestImport } from './cachedResolver'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { VitestModuleRunner } from './moduleRunner'
-import { removeQuery } from './utils'
+import { injectQuery, removeQuery, toModuleNotFoundError } from './utils'
 
 const { readFileSync } = fs
 
@@ -167,7 +166,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           }
         }
 
-        const vitest = getCachedVitestImport(id, state)
+        const vitest = getCachedVitestImport(id, state().config.root)
         if (vitest) {
           return vitest
         }
@@ -193,11 +192,13 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
               return {
                 code: '',
                 file: null,
-                id: resolvedMock.id,
+                // each fetch replaces the meta of its node, so the placeholder needs its own id,
+                // the query keeps the file of the original module for the recorded dependencies
+                id: injectQuery(resolvedMock.id, '_vitest_mocked'),
                 url: resolvedMock.url,
                 invalidate: false,
                 // the module node outlives the test file, so it must not keep the mock factory alive
-                mockedModule: true,
+                mockedModule: resolvedMock.id,
               }
             }
           }
@@ -255,21 +256,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           }
           return result
         } catch (cause: any) {
-          // rethrow vite error if it cannot load the module because it's not resolved
-          if (
-            (typeof cause === 'object' && cause != null && cause.code === 'ERR_LOAD_URL') ||
-            (typeof cause?.message === 'string' && cause.message.includes('Failed to load url')) ||
-            (typeof cause?.message === 'string' && cause.message.startsWith("Cannot find module '"))
-          ) {
-            const error = new Error(
-              `Cannot find ${isBareImport(id) ? 'package' : 'module'} '${id}'${importer ? ` imported from ${importer}` : ''}`,
-              { cause },
-            ) as Error & { code: string }
-            error.code = 'ERR_MODULE_NOT_FOUND'
-            throw error
-          }
-
-          throw cause
+          throw toModuleNotFoundError(cause, id, importer)
         } finally {
           resolvingModules.delete(rawId)
         }

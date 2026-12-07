@@ -1,5 +1,6 @@
 ---
 title: Cancellable Test Resources | Recipes
+description: "Stop a `fetch`, a child process or a stream when Vitest cancels the test, with the `signal` of the test context."
 ---
 
 # Cancellable Test Resources

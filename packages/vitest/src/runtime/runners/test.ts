@@ -27,7 +27,9 @@ import { createFileTask, getNames, getTestName, getTests } from '../../utils/tas
 import { createBench, kFinalize } from '../benchmark'
 import { rpc } from '../rpc'
 import { getTestFakes, hasOwnRandomFakes, setTestFakesRestore } from '../runner/fakes'
+import { TestFixtures } from '../runner/fixture'
 import { getFn, getHooks } from '../runner/map'
+import { getCurrentAttempt } from '../runner/run'
 import { createTaskCollector, getCurrentSuite } from '../runner/suite'
 import { getCurrentTest } from '../runner/test-state'
 import { createChainable } from '../runner/utils/chain'
@@ -59,11 +61,10 @@ export class TestRunner implements VitestTestRunner {
     const environment = this.workerState.environment
     this.viteEnvironment = environment.viteEnvironment || environment.name
     this.viteModuleRunner = config.experimental.viteModuleRunner
-    // vm pools downgrade worker-scoped fixtures to file scope, so the hook has
-    // nothing to tear down there; registering it anyway would keep the
-    // listener, an in-context closure, alive for the lifetime of the worker
+    this.workerState.getCurrentAttempt = getCurrentAttempt
+    // vm pools downgrade worker-scoped fixtures to file scope
     if (this.pool !== 'vmThreads' && this.pool !== 'vmForks') {
-      this.onCleanupWorkerContext = (listener) => this.workerState.onCleanup(listener)
+      this.workerState.onCleanup(TestFixtures.cleanupWorkerContexts)
     }
   }
 
@@ -93,8 +94,6 @@ export class TestRunner implements VitestTestRunner {
       vi.useFakeRandom()
     }
   }
-
-  onCleanupWorkerContext?: (listener: () => unknown) => void
 
   onAfterRunFiles(_files: File[]): void {
     this.snapshotClient.clear()

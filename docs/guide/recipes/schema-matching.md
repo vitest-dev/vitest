@@ -1,5 +1,6 @@
 ---
 title: Schema-Driven Assertions | Recipes
+description: "Check values against a Zod, Valibot or ArkType schema with `expect.schemaMatching`."
 ---
 
 # Schema-Driven Assertions

@@ -45,6 +45,10 @@ bun add -D vitest
 deno add -D vitest
 ```
 
+```bash [vlt]
+vlt install -D vitest
+```
+
 :::
 
 :::tip

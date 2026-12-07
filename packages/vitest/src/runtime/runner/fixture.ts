@@ -45,12 +45,12 @@ export class TestFixtures {
   private static _fixtureScopes: string[] = ['test', 'file', 'worker']
   private static _workerContextSuite = { type: 'worker' } as const
 
-  static clearDefinitions(): void {
-    TestFixtures._definitions.length = 0
-  }
-
-  static getWorkerContexts(): Record<string, any>[] {
-    return TestFixtures._definitions.map((f) => f.getWorkerContext())
+  static async cleanupWorkerContexts(): Promise<void> {
+    await callFixtureCleanups(TestFixtures._definitions.map((f) => f.getWorkerContext())).finally(
+      () => {
+        TestFixtures._definitions.length = 0
+      },
+    )
   }
 
   static getFileContexts(file: File): Record<string, any>[] {

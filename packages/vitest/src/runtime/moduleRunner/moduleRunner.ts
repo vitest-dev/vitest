@@ -178,14 +178,15 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
     }
 
     let mocked: any
-    if (mod.meta && 'mockedModule' in mod.meta) {
-      const mockId = this.mocker.getMockPath(mod.id)
-      const currentMock = this.mocker.getDependencyMock(mod.id)
+    const meta = mod.meta
+    if (meta && 'mockedModule' in meta && typeof meta.mockedModule === 'string') {
+      const mockId = this.mocker.getMockPath(meta.mockedModule)
+      const currentMock = this.mocker.getDependencyMock(meta.mockedModule)
       // bypass mock and force "importActual" behavior when:
       // - mock was removed by doUnmock (stale mockedModule in meta)
       if (!currentMock) {
         const node = await this.fetchModule(injectQuery(url, '_vitest_original'))
-        return this._cachedRequest(node.url, node, callstack, metadata)
+        return this.cachedRequest(node.url, node, callstack, metadata, true)
       }
       // - self-import: mock factory/file is importing the module it's mocking
       const isSelfImport =
@@ -195,7 +196,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         ('redirect' in currentMock && callstack.includes(currentMock.redirect))
       if (isSelfImport) {
         const node = await this.fetchModule(injectQuery(url, '_vitest_original'))
-        return this._cachedRequest(node.url, node, callstack, metadata)
+        return this.cachedRequest(node.url, node, callstack, metadata, true)
       }
       // mocked metadata comes from a manual or redirect mock and has no code to automock
       const isAutoMock = currentMock.type === 'automock' || currentMock.type === 'autospy'

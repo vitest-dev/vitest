@@ -13,13 +13,36 @@ export interface AfterSuiteRunMeta {
 }
 
 export interface UserConsoleLog {
+  /**
+   * The printed text.
+   */
   content: string
+  /**
+   * The stack trace of the console call. Set only when `printConsoleTrace` is enabled.
+   */
   origin?: string
+  /**
+   * Whether the log comes from browser mode.
+   */
   browser?: boolean
   type: 'stdout' | 'stderr'
+  /**
+   * The id of the task that printed the log.
+   */
   taskId?: string
+  /**
+   * Time in milliseconds when the log was printed.
+   */
   time: number
   size: number
+  /**
+   * The zero-based retry index of the attempt that printed the log.
+   */
+  retryIndex?: number
+  /**
+   * The zero-based repeat index of the attempt that printed the log.
+   */
+  repeatIndex?: number
 }
 
 interface ModuleGraphModules {

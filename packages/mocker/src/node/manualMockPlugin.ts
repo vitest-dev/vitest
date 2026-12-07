@@ -110,14 +110,18 @@ async function collectExports(
   if (!result) {
     throw new Error(`[vitest] Cannot collect the exports of "${moduleId}" for its factory mock`)
   }
-  await initModuleLexer
-  const [imports, exports] = parseModuleSyntax(result.code, moduleId)
-  const reexports = imports.filter(({ ss, se, n }) => {
-    const statement = result.code.slice(ss, se).replace(/\s+/g, ' ')
-    return n && statement.startsWith('export *') && !statement.startsWith('export * as')
-  })
-  const names = await Promise.all(
-    reexports.map(({ n }) => collectExports(environment, unwrapId(n!), seen)),
+  await initModuleLexer()
+  const names: string[] = []
+  const reexports: string[] = []
+  for (const entry of parseModuleSyntax(result.code, moduleId)[1]) {
+    if (entry.type === 'reexport-all') {
+      reexports.push(entry.from)
+    } else {
+      names.push(entry.name)
+    }
+  }
+  const reexported = await Promise.all(
+    reexports.map((from) => collectExports(environment, unwrapId(from), seen)),
   )
-  return Array.from(new Set([...exports.map((entry) => entry.n), ...names.flat()]))
+  return Array.from(new Set([...names, ...reexported.flat()]))
 }

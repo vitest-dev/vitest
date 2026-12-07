@@ -605,6 +605,7 @@ function trimReporterOutput(report: string) {
     .replace(/blob report written to (.*)/g, 'blob report written to <path>')
     // the seeds are random, and blobs with other seeds add 1 row for each blob
     .replace(/^( +Seed {2}).*(?:\n {13}\d+ \([^)]+\))*$/m, '$1<seed>')
+    .replace(/(Cache {2}).*/g, '$1<cache>')
     .split('\n')
 
   // Trim start and end, capture just rendered tree
@@ -709,6 +710,7 @@ test("macos only", () => {})
      Test Files  1 failed | 1 passed (2)
           Tests  1 failed | 3 passed (4)
            Seed  <seed>
+          Cache  <cache>
        Duration  <time> (<breakdown>)
 
     blob report written to <path>"
