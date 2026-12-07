@@ -181,7 +181,7 @@ export class TestRunner implements VitestTestRunner {
   }
 
   onBeforeTryTask(test: Task, options: TestTryOptions): void {
-    if (this.config.experimental.traceTimeline && test.type === 'test') {
+    if (this.config.traceTimeline && test.type === 'test') {
       startTraceAttempt(test, options)
     }
     clearModuleMocks(
@@ -244,7 +244,7 @@ export class TestRunner implements VitestTestRunner {
   }
 
   async onAfterRetryTask(test: Test, _options: TestTryOptions): Promise<void> {
-    if (this.config.experimental.traceTimeline) {
+    if (this.config.traceTimeline) {
       await finishTraceAttempt(test)
     }
   }

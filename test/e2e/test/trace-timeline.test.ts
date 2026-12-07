@@ -25,7 +25,7 @@ function extractTimelines(stderr: string) {
   })
 }
 
-test('prints expect.poll steps on failure', async () => {
+test('prints expect.poll steps on failure by default', async () => {
   const { stderr, errorTree } = await runInlineTests(
     {
       'basic.test.ts': /* ts */ `
@@ -45,7 +45,6 @@ test('prints expect.poll steps on failure', async () => {
     },
     {
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -90,7 +89,6 @@ test('prints vi.waitFor and vi.waitUntil steps on failure', async () => {
     },
     {
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -135,7 +133,6 @@ test('names steps with message', async () => {
     },
     {
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -180,7 +177,6 @@ test('keeps steps of each concurrent test', async () => {
     },
     {
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -249,7 +245,6 @@ test.runIf(tracksCurrentTask)(
       },
       {
         reporters: 'default',
-        experimental: { traceTimeline: true },
       },
     )
 
@@ -306,7 +301,6 @@ test('resolves locations like errors', async () => {
     },
     {
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -351,7 +345,6 @@ test('prints the timeline of each failed attempt', async () => {
     },
     {
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -394,7 +387,6 @@ test('prints the timeline of the replay seed, not of its replay', async () => {
       // the timelines are those of this seed
       seed: 5,
       reporters: 'default',
-      experimental: { traceTimeline: true },
     },
   )
 
@@ -404,6 +396,84 @@ test('prints the timeline of the replay seed, not of its replay', async () => {
     step                                    start    duration  location
     expect.poll().toBeGreaterThanOrEqual()  +<time>  <time>    queue.test.ts:6:42
     expect.poll().toBeLessThan()            +<time>  <time>    queue.test.ts:7:59",
+    ]
+  `)
+})
+
+const failingPoll = {
+  'basic.test.ts': /* ts */ `
+    import { expect, test } from 'vitest'
+
+    test('fail', async () => {
+      await expect.poll(() => 1, { timeout: 100 }).toBe(10)
+    })
+  `,
+}
+
+test('traceTimeline: false prints no timeline', async () => {
+  const { stderr, errorTree } = await runInlineTests(failingPoll, {
+    reporters: 'default',
+    traceTimeline: false,
+  })
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "expected 1 to be 10 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toEqual([])
+})
+
+test('--no-traceTimeline reaches projects', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      ...failingPoll,
+      'vitest.config.js': /* js */ `
+        export default {
+          test: {
+            projects: [{ test: { name: 'a' } }],
+          },
+        }
+      `,
+    },
+    { reporters: 'default', $cliOptions: { traceTimeline: false } },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "expected 1 to be 10 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toEqual([])
+})
+
+test('experimental.traceTimeline still works and is deprecated', async () => {
+  const { stderr, errorTree } = await runInlineTests(failingPoll, {
+    reporters: 'default',
+    experimental: { traceTimeline: false },
+  })
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "expected 1 to be 10 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toEqual([])
+  expect(stderr.split('\n').filter((line) => line.includes('deprecated'))).toMatchInlineSnapshot(`
+    [
+      " DEPRECATED  \`experimental.traceTimeline\` is deprecated. Use the top-level \`traceTimeline\` option instead.",
     ]
   `)
 })

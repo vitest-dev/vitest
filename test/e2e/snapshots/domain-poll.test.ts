@@ -35,7 +35,7 @@ test('domain snapshot with poll', async () => {
   fs.rmSync(join(root, '__snapshots__'), { recursive: true, force: true })
 
   // --- create snapshots (update: new) ---
-  let result = await runVitest({ root, update: 'new' })
+  let result = await runVitest({ root, update: 'new', traceTimeline: false })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -91,7 +91,7 @@ test('domain snapshot with poll', async () => {
   `)
 
   // --- re-run unchanged (update: none) ---
-  const result2 = await runVitest({ root, update: 'none' })
+  const result2 = await runVitest({ root, update: 'none', traceTimeline: false })
   expect(result2.stderr).toBe(result.stderr)
   expect(result2.errorTree()).toEqual(result.errorTree())
 
@@ -100,7 +100,7 @@ test('domain snapshot with poll', async () => {
   // Should produce a mismatch error with diff, not "unstable" error
   editFile(snapshotFile, (s) => s.replace('name=a\n', 'name=a-changed\n'))
 
-  result = await runVitest({ root, update: 'none' })
+  result = await runVitest({ root, update: 'none', traceTimeline: false })
   expect(result.stderr).toMatchInlineSnapshot(`
     "
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
@@ -147,7 +147,7 @@ test('domain snapshot with poll', async () => {
 
   // --- update mode (update: all) ---
   // Rewrite snapshots with current stable values
-  result = await runVitest({ root, update: 'all' })
+  result = await runVitest({ root, update: 'all', traceTimeline: false })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -206,7 +206,7 @@ test('domain snapshot with poll', async () => {
   // Inject regex pattern into snapshot, verify --update preserves it
   editFile(snapshotFile, (s) => s.replace('name=a\n', 'name=/\\\\w/\n'))
 
-  result = await runVitest({ root, update: 'all' })
+  result = await runVitest({ root, update: 'all', traceTimeline: false })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -382,6 +382,7 @@ test('throwing', async () => {
     },
     {
       update: 'all',
+      traceTimeline: false,
     },
   )
   expect(result.stderr).toMatchInlineSnapshot(`

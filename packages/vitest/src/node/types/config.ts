@@ -976,6 +976,17 @@ export interface InlineConfig {
   attachmentsDir?: string
 
   /**
+   * Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails.
+   * Only failed attempts keep their steps.
+   *
+   * This applies to projects that don't run in browser mode. Browser mode records its steps with `browser.traceView`.
+   *
+   * {@link https://vitest.dev/config/tracetimeline}
+   * @default true
+   */
+  traceTimeline?: boolean
+
+  /**
    * {@link https://vitest.dev/guide/open-telemetry}
    *
    * @default { enabled: false }
@@ -1064,11 +1075,7 @@ export interface InlineConfig {
     nodeLoader?: boolean
 
     /**
-     * Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails.
-     * Steps of passing tests are dropped without being reported.
-     *
-     * This has no effect in browser mode, which records its steps with `browser.traceView`.
-     * @default false
+     * @deprecated Use the top-level `traceTimeline` option instead.
      */
     traceTimeline?: boolean
 

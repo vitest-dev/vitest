@@ -145,13 +145,13 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     serializedDefines: config.browser.enabled ? '' : project._serializedDefines || '',
     fsModuleCache: config.fsModuleCache ?? false,
     openTelemetry: config.openTelemetry,
+    // browser mode records its own trace through `browser.traceView`
+    traceTimeline: config.traceTimeline && !config.browser.enabled,
     experimental: {
       importDurations: config.experimental.importDurations,
       viteModuleRunner: config.experimental.viteModuleRunner ?? true,
       nodeLoader: config.experimental.nodeLoader ?? true,
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
-      // browser mode records its own trace through `browser.traceView`
-      traceTimeline: (config.experimental.traceTimeline ?? true) && !config.browser.enabled,
     },
     tags: config.tags || [],
     tagsFilter: config.tagsFilter,
