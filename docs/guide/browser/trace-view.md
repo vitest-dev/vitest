@@ -83,7 +83,7 @@ Vitest records a step for:
 
 Each step records its timing, selector, and the source location that triggered it.
 
-Tests outside browser mode can print the same timeline for their `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps with [`experimental.traceTimeline`](/config/experimental#experimental-tracetimeline).
+Tests outside browser mode print the same timeline for their `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps, controlled by [`traceTimeline`](/config/tracetimeline).
 
 ## Custom Trace Entries
 
