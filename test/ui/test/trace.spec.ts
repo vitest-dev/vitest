@@ -32,7 +32,7 @@ test.describe('ui', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto(baseURL)
-    await assertTestCounts(page, { pass: 16, fail: 0 })
+    await assertTestCounts(page, { pass: 17, fail: 0 })
   })
 
   test('basic', async ({ page }) => {
@@ -41,6 +41,10 @@ test.describe('ui', () => {
 
   test('viewport', async ({ page }) => {
     await testViewport(page)
+  })
+
+  test('step in helper does not open editor', async ({ page }) => {
+    await testHelperStep(page)
   })
 
   test('popover', async ({ page }) => {
@@ -135,7 +139,7 @@ test.describe('html reporter', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto(baseURL)
-    await assertTestCounts(page, { pass: 16, fail: 0 })
+    await assertTestCounts(page, { pass: 17, fail: 0 })
   })
 
   test('basic', async ({ page }) => {
@@ -241,6 +245,38 @@ async function testAriaSnapshot(page: Page) {
   const traceFrame = traceView.frameLocator('iframe')
   await expect(traceFrame.getByRole('button', { name: 'Another' })).toBeVisible()
   await expect(traceFrame.getByTestId('trace-view-highlight')).toBeVisible()
+}
+
+async function testHelperStep(page: Page) {
+  const openInEditorRequests: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/__open-in-editor')) {
+      openInEditorRequests.push(request.url())
+    }
+  })
+
+  const traceView = page.getByTestId('trace-view')
+  await openExplorerItem(page, 'helper-mark')
+  const traceSteps = traceView.getByTestId('trace-step')
+  const traceStepNames = traceView.getByTestId('trace-step-name')
+  await expect
+    .poll(() => traceStepNames.allInnerTexts())
+    .toEqual(['Render in test', 'Render in helper', 'test finished'])
+
+  // step located in the test file switches to the editor view
+  await traceSteps.nth(0).click()
+  await expect(page.getByTestId('btn-code')).toContainClass('tab-button-active')
+  const activeLine = page.getByTestId('editor').locator('.CodeMirror-activeline')
+  await expect(activeLine).toContainText('Render in test')
+
+  // step located in another file only updates the trace view
+  await traceSteps.nth(1).click()
+  await expect(traceSteps.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await traceSteps.nth(1).press('ArrowUp')
+  await traceSteps.nth(0).press('ArrowDown')
+  await expect(traceSteps.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await expect(activeLine).toContainText('Render in test')
+  expect(openInEditorRequests).toEqual([])
 }
 
 async function testBasic(page: Page) {
