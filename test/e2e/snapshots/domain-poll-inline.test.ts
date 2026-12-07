@@ -13,7 +13,7 @@ test('domain inline snapshot with poll', async () => {
   )
 
   // --- create snapshots (update: new) ---
-  let result = await runVitest({ root, update: 'new' })
+  let result = await runVitest({ root, update: 'new', experimental: { traceTimeline: false } })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -77,7 +77,7 @@ test('domain inline snapshot with poll', async () => {
   `)
 
   // --- re-run unchanged (update: none) ---
-  result = await runVitest({ root, update: 'none' })
+  result = await runVitest({ root, update: 'none', experimental: { traceTimeline: false } })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -95,7 +95,7 @@ test('domain inline snapshot with poll', async () => {
   // --- mismatch — stable on wrong value ---
   editFile(testFile, (s) => s.replace('name=a\n', 'name=a-changed\n'))
 
-  result = await runVitest({ root, update: 'none' })
+  result = await runVitest({ root, update: 'none', experimental: { traceTimeline: false } })
   expect(result.stderr).toMatchInlineSnapshot(`
     "
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
@@ -141,7 +141,7 @@ test('domain inline snapshot with poll', async () => {
   `)
 
   // --- update mode (update: all) ---
-  result = await runVitest({ root, update: 'all' })
+  result = await runVitest({ root, update: 'all', experimental: { traceTimeline: false } })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -207,7 +207,7 @@ test('domain inline snapshot with poll', async () => {
   // --- pattern-preserving update ---
   editFile(testFile, (s) => s.replace('name=a\n', 'name=/\\\\w/\n'))
 
-  result = await runVitest({ root, update: 'all' })
+  result = await runVitest({ root, update: 'all', experimental: { traceTimeline: false } })
   expect(result.stderr).toMatchInlineSnapshot(`""`)
   expect(result.errorTree()).toMatchInlineSnapshot(`
     {
@@ -389,6 +389,7 @@ test('throwing', async () => {
     },
     {
       update: 'all',
+      experimental: { traceTimeline: false },
     },
   )
   expect(result.stderr).toMatchInlineSnapshot(`
