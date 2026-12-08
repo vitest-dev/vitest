@@ -139,15 +139,22 @@ vi.mock('./path/to/module.js', () => {
 
 :::
 
-If there is a `__mocks__` folder alongside a file that you are mocking, and the factory is not provided, Vitest will try to find a file with the same name in the `__mocks__` subfolder and use it as an actual module. If you are mocking a dependency, Vitest will try to find a `__mocks__` folder in the [root](/config/root) of the project (default is `process.cwd()`). You can tell Vitest where the dependencies are located through the [`deps.moduleDirectories`](/config/deps#deps-moduledirectories) config option.
+If the factory is not provided, Vitest looks for a file with the same name in a `__mocks__` folder and uses it instead of the original module:
+
+- If the path is a package name, like `axios` or `@company/utils/format`, Vitest looks in the `__mocks__` folder in the [root](/config/root) of the project (default is `process.cwd()`) for a file with this path and any extension, for example, `__mocks__/@company/utils/format.ts`. This also applies to a package that is linked from outside of `node_modules`, like a workspace package in a monorepo.
+- If the module resolves to a file outside of `node_modules`, Vitest looks in the `__mocks__` folder next to that file for a file with the same name and extension, for example, `src/__mocks__/increment.js` for `src/increment.js`. For a package name, Vitest does this only if the root `__mocks__` folder doesn't have the file.
+
+Vitest treats files in other [`deps.moduleDirectories`](/config/deps#deps-moduledirectories) the same as files in `node_modules`.
 
 For example, you have this file structure:
 
 ```
 - __mocks__
+  - @company
+    - utils.js
   - axios.js
 - src
-  __mocks__
+  - __mocks__
     - increment.js
   - increment.js
 - tests
@@ -162,13 +169,18 @@ import { vi } from 'vitest'
 // axios is a default export from `__mocks__/axios.js`
 import axios from 'axios'
 
+// format is a named export from `__mocks__/@company/utils.js`,
+// even if `@company/utils` is a workspace package
+import { format } from '@company/utils'
+
 // increment is a named export from `src/__mocks__/increment.js`
-import { increment } from '../increment.js'
+import { increment } from '../src/increment.js'
 
 vi.mock('axios')
-vi.mock('../increment.js')
+vi.mock('@company/utils')
+vi.mock('../src/increment.js')
 
-axios.get(`/apples/${increment(1)}`)
+axios.get(`/apples/${format(increment(1))}`)
 ```
 
 ::: warning
@@ -526,6 +538,10 @@ expect(spied.simple()).toBe('value')
 expect(spied.simple).toHaveBeenCalled()
 expect(spied.simple.mock.results[0]).toEqual({ type: 'return', value: 'value' })
 ```
+
+::: warning
+With `spy: true`, `vi.mockObject` doesn't copy objects. It returns the same `original` object and replaces its methods, including the methods of nested objects and class prototypes, with spies in place.
+:::
 
 ### vi.isMockFunction
 
@@ -1221,6 +1237,15 @@ vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 vi.useFakeTimers({ toNotFake: ['setInterval'] })
 ```
 
+Use `tickMode` to start fake timers in one of the modes of [`vi.setTimerTickMode()`](#vi-settimertickmode):
+
+```ts
+vi.useFakeTimers({ tickMode: 'nextTimerAsync' })
+
+// advance timers by 50ms every 50ms of real time
+vi.useFakeTimers({ tickMode: 'interval', advanceTimeDelta: 50 })
+```
+
 ### vi.setTimerTickMode <Version>4.1.0</Version> {#vi-settimertickmode}
 
 - **Type:** `(mode: 'manual' | 'nextTimerAsync') => Vitest | (mode: 'interval', interval?: number) => Vitest`
@@ -1276,6 +1301,73 @@ function useRealTimers(): Vitest
 ```
 
 When timers have run out, you may call this method to return mocked timers to its original implementations. All timers that were scheduled before will be discarded.
+
+## Fake Random Values
+
+### vi.useFakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-usefakerandom}
+
+```ts
+function useFakeRandom(): Vitest
+```
+
+Replaces `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` with functions that return values from the [`seed`](/config/seed) option, until [`vi.useRealRandom()`](#vi-userealrandom) is called. Use it for code that calls these functions, such as a library that shuffles items or generates IDs. In your own test code, use [`context.random`](/guide/test-context#random).
+
+The values come from these seeds:
+
+- In a test, its hooks and its fixtures of test scope: the seed of the test. The values are those of `context.random.fork('vitest:globals')`, so a test keeps its values when you filter or shuffle tests, and each retry starts again from the first value.
+- In a fixture of file or worker scope: a seed of the fixture. So the fixture has the same values, whichever test uses it first.
+- In `beforeAll`, `afterAll` and `aroundAll` of a suite, and between its tests: a seed of the suite.
+- While a file loads, in setup files, at the top level of the file and in the modules that it imports: a seed of the project. Each file starts again from the first value.
+
+```ts
+import { expect, test, vi } from 'vitest'
+import { dealHands } from './cards.js'
+
+test('deals every card one time', () => {
+  vi.useFakeRandom()
+  // `dealHands` calls `Math.random()`, so a run with the same seed deals the same hands
+  const hands = dealHands(4)
+  expect(new Set(hands.flat()).size).toBe(52)
+})
+```
+
+To use the fake only while 1 test runs, set the [`fakeRandom`](/api/test#fakerandom) test option.
+
+In Node.js, it also replaces `randomBytes`, `randomFill`, `randomFillSync`, `randomInt` and `randomUUID` of `node:crypto`, also in named imports such as `import { randomUUID } from 'node:crypto'`.
+
+Some libraries keep a reference to these functions when they load. For example, lodash keeps `Math.random`, and `uuid` keeps `randomUUID` of `node:crypto`. A call to `vi.useFakeRandom()` after the library loaded does not change this reference, so the library still returns real values. To replace the functions before your modules load, set the [`fakeRandom.enableGlobally`](/config/fakerandom#fakerandom-enableglobally) option.
+
+The fake cannot make these values repeatable:
+
+- Values from libraries that keep random bytes in a pool, such as `nanoid` and `uuid`. They use the bytes of earlier calls first, so the values of a test depend on the tests before it in the same file.
+- Keys, signatures and other values that OpenSSL creates in `node:crypto` and `crypto.subtle`. Load keys from fixed data in a fixture instead.
+- Values in workers, child processes and iframes. They have their own random functions.
+
+If the config does not set a [`seed`](/config/seed), each run gets new values, and the summary prints the seed that repeats them. For values that must be the same on every run, for example IDs in a snapshot, set `seed` in the config. Then the values repeat on every run, so do not use the fake for values that must be different on every run, such as rows in a database that keeps its data between runs.
+
+On Node.js 24 and later, each [concurrent](/api/test#test-concurrent) test and suite gets its own values, and `vi.useFakeRandom()` and `vi.useRealRandom()` in a concurrent test or suite change the functions only for that test or suite, until it ends.
+
+::: warning
+On Node.js 22 and in browser mode, Vitest doesn't know which concurrent test calls the functions, so their values would depend on the order of the calls. There, the fake functions throw an error in concurrent tests and suites. Use `context.random` in concurrent tests.
+
+Hooks that run at the same time (see [`sequence.hooks`](/config/sequence#sequence-hooks)) share the values of their test, so the fake functions throw an error in them on every Node.js version.
+:::
+
+### vi.isFakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-isfakerandom}
+
+```ts
+function isFakeRandom(): boolean
+```
+
+Returns `true` if [`vi.useFakeRandom()`](#vi-usefakerandom) replaced the random functions. In a concurrent test on Node.js 24 and later, it returns `true` if the test gets the fake values.
+
+### vi.useRealRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-userealrandom}
+
+```ts
+function useRealRandom(): Vitest
+```
+
+Restores the functions that [`vi.useFakeRandom()`](#vi-usefakerandom) replaced. To restore them before each test, set [`restoreRandom`](/config/restorerandom).
 
 ## Miscellaneous
 
@@ -1346,6 +1438,13 @@ test('Element exists in a DOM', async () => {
 })
 ```
 
+The `message` option describes what the callback waits for. If the wait fails, Vitest adds the message to the start of the error. The message also names the step in the [trace timeline](/config/experimental#experimental-tracetimeline).
+
+```ts
+await vi.waitFor(() => server.ping(), { message: 'server started' })
+// Error: server started: connect ECONNREFUSED
+```
+
 If `vi.useFakeTimers` is used, `vi.waitFor` automatically calls `vi.advanceTimersByTime(interval)` in every check callback. See [Automatic Advancing](/guide/mocking/timers#automatic-advancing) for details.
 
 ### vi.waitUntil {#vi-waituntil}
@@ -1376,6 +1475,13 @@ test('Element render correctly', async () => {
   // do something with the element
   expect(element.querySelector('.element-child')).toBeTruthy()
 })
+```
+
+Like `vi.waitFor`, `vi.waitUntil` accepts a `message` option that prefixes the error and names the step in the [trace timeline](/config/experimental#experimental-tracetimeline).
+
+```ts
+await vi.waitUntil(() => db.users.findByName('alice'), { message: 'user saved' })
+// Error: user saved: Timed out in waitUntil!
 ```
 
 If `vi.useFakeTimers` is used, `vi.waitUntil` automatically calls `vi.advanceTimersByTime(interval)` in every check callback. See [Automatic Advancing](/guide/mocking/timers#automatic-advancing) for details.
@@ -1458,6 +1564,42 @@ const json = await vi.hoisted(async () => {
   return response.json()
 })
 ```
+
+### vi.createRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-createrandom}
+
+```ts
+function createRandom(label: string, ...labels: string[]): RandomSource
+```
+
+Returns a [random source](/api/random) for code that has no test context: suite hooks such as `beforeAll`, fixtures of file or worker scope, setup files, and the top level of a module. In a test, in its hooks and in fixtures of test scope, use [`context.random`](/guide/test-context#random) instead. In a [global setup file](/config/globalsetup), use [`project.createRandom`](/api/advanced/test-project#createrandom).
+
+The values depend only on the [`seed`](/config/seed) option, the project name and the labels. They do not depend on the file or the test that calls `createRandom`, so equal labels return equal values in every file of the project, also with [`isolate: false`](/config/isolate). Each call starts again from the first value. Use different labels for values that must be different:
+
+```ts
+import { base, en, Faker } from '@faker-js/faker'
+import { beforeAll, vi } from 'vitest'
+
+beforeAll(async () => {
+  const faker = new Faker({ locale: [en, base], seed: vi.createRandom('products').uint32() })
+  await db.products.insertMany(
+    Array.from({ length: 20 }, () => ({ name: faker.commerce.productName() })),
+  )
+})
+```
+
+::: tip
+If test files share a database, the same label gives the same rows in each file. To make the values different in each file or suite, add the name of the suite as a label. `beforeAll` and `afterAll` get the suite as their second argument, `task`, and `aroundAll` as its third. At the top level of a file, the task is the file:
+
+```ts
+beforeAll(async ({}, task) => {
+  // for example 'src/orders.test.ts > checkout'
+  const random = vi.createRandom('users', task.fullName)
+  // ...
+})
+```
+
+`fullName` starts with the path of the file relative to the [root](/config/root), so the values are the same on every machine. Do not use `import.meta.filename`: it is an absolute path, so the values change from one machine to another.
+:::
 
 ### vi.setConfig
 

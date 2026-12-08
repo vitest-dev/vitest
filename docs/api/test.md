@@ -158,6 +158,64 @@ How many times the test will run again. If set to `0` (the default), the test wi
 
 This can be useful for debugging flaky tests.
 
+Each repeat gets its own seed for [`context.random`](/api/random) and [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), so a test that uses them runs with other values each time. If a repeat that used its seed fails, Vitest prints the seed and a command that runs the test with this seed. See [Seeded Tests](/guide/seeded-tests).
+
+If a repeat calls `skip()`, Vitest skips only this repeat, and the next repeats run. The test is skipped only if all of its repeats are skipped.
+
+```ts
+import { expect, test } from 'vitest'
+
+test('the queue keeps the order of messages', { repeats: 99 }, async ({ random }) => {
+  const queue = new Queue()
+  const messages = random.sample(['create', 'update', 'delete', 'archive'], 3)
+
+  for (const message of messages) {
+    await queue.push(message, { delay: random.int(0, 50) })
+  }
+
+  expect(await queue.drain()).toEqual(messages)
+})
+```
+
+### seeds <Experimental /> <Version type="experimental">5.2.0</Version> {#seeds}
+
+- **Type:** `string[]`
+- **Default:** `[]`
+
+Seeds that run before the [repeats](#repeats), for example seeds that failed before. Each seed has 16 hexadecimal digits, as Vitest prints it, and adds 1 run. A seed can be in the list only 1 time. See [Keep the Seeds That Failed](/guide/seeded-tests#keep-the-seeds-that-failed).
+
+```ts
+import { test } from 'vitest'
+
+test('one leader per term', { repeats: 199, seeds: ['3fa2c9e1b07d5a44'] }, async ({ random }) => {
+  // ...
+})
+```
+
+The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` and without `repeats` runs its seeds and then 1 time with its own seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`. A tag cannot set `seeds`.
+
+### fakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#fakerandom}
+
+- **Type:** `boolean`
+
+`true` runs the test with the fake functions of [`vi.useFakeRandom()`](/api/vi#vi-usefakerandom), so `Math.random` and the random functions of `crypto` return values from the [seed](/config/seed) of the test. The `aroundEach`, `beforeEach` and `afterEach` hooks and the fixtures of the test also get the fake functions. After them, Vitest restores the functions that the test started with:
+
+```ts
+import { expect, test } from 'vitest'
+import { dealHands } from './cards.js'
+
+test('deals every card one time', { repeats: 20, fakeRandom: true }, () => {
+  const hands = dealHands(4)
+  expect(new Set(hands.flat()).size).toBe(52)
+})
+```
+
+`false` runs the test with the real functions. Use it for a test in a project with [`fakeRandom.enableGlobally`](/config/fakerandom#fakerandom-enableglobally).
+
+On Node.js 24 and later, the option of a [concurrent](#concurrent) test doesn't change the functions for the other tests that run at the same time. On Node.js 22 and in browser mode, a concurrent test cannot set `true`.
+
+A library that kept a reference to a random function when it loaded still calls that function. To replace the functions before your modules load, set `fakeRandom.enableGlobally`.
+
 ### tags <Version>4.1.0</Version> {#tags}
 
 - **Type:** `string[]`
@@ -445,7 +503,7 @@ test.only.concurrent(/* ... */) // or test.concurrent.only(/* ... */)
 test.todo.concurrent(/* ... */) // or test.concurrent.todo(/* ... */)
 ```
 
-When running concurrent tests, Snapshots and Assertions must use `expect` from the local [Test Context](/guide/test-context.md) to ensure the right test is detected.
+The [Test Context guide](/guide/test-context#concurrent-tests) explains when concurrent tests need `expect` and hooks from the test context.
 
 ```ts
 test.concurrent('test 1', async ({ expect }) => {

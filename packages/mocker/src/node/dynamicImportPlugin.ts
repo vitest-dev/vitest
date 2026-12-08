@@ -1,8 +1,8 @@
+import type { Import } from 'es-module-lexer'
 import type { SourceMap } from 'magic-string'
-import type { Environment, Plugin, Rollup } from 'vite'
-import type { Expression, Positioned } from './esmWalker'
+import type { Environment, Plugin } from 'vite'
+import { parse } from 'es-module-lexer'
 import MagicString from 'magic-string'
-import { esmWalker } from './esmWalker'
 
 const regexDynamicImport = /import\s*\(/
 
@@ -28,23 +28,10 @@ export function dynamicImportPlugin(options: DynamicImportPluginOptions = {}): P
         if (options.filter && !options.filter(id, this.environment)) {
           return
         }
-        // bundled environments transform TypeScript after the plugins
-        const lang = this.environment.config.isBundled ? getLang(id) : undefined
-        const parse: Rollup.PluginContext['parse'] = lang
-          ? (code, parseOptions) => this.parse(code, { ...parseOptions, lang })
-          : this.parse
-        return injectDynamicImport(source, id, parse, options)
+        return injectDynamicImport(source, id, options)
       },
     },
   }
-}
-
-function getLang(id: string): 'ts' | 'tsx' | 'jsx' | undefined {
-  const ext = /\.([cm]?tsx?|jsx)(?:$|\?)/.exec(id)?.[1]
-  if (!ext) {
-    return
-  }
-  return ext === 'tsx' || ext === 'jsx' ? ext : 'ts'
 }
 
 export interface DynamicImportInjectorResult {
@@ -55,43 +42,52 @@ export interface DynamicImportInjectorResult {
 export function injectDynamicImport(
   code: string,
   id: string,
-  parse: Rollup.PluginContext['parse'],
   options: DynamicImportPluginOptions = {},
 ): DynamicImportInjectorResult | undefined {
   if (code.includes('wrapDynamicImport')) {
     return
   }
 
-  const s = new MagicString(code)
-
-  let ast: ReturnType<Rollup.PluginContext['parse']>
+  let imports: readonly Import[]
   try {
-    ast = parse(code)
+    imports = parse(code, id)[0]
   } catch (err) {
     console.error(`Cannot parse ${id}:\n${(err as any).message}`)
     return
   }
 
-  // 3. convert references to import bindings & import.meta references
-  esmWalker(ast, {
-    // TODO: make env updatable
-    onImportMeta() {
-      // s.update(node.start, node.end, viImportMetaKey)
-    },
-    onDynamicImport(node) {
-      const globalThisAccessor = options.globalThisAccessor || '"__vitest_mocker__"'
-      const replaceString = `globalThis[${globalThisAccessor}].wrapDynamicImport(async () => import(`
-      const importSubstring = code.substring(node.start, node.end)
-      const hasIgnore = importSubstring.includes('/* @vite-ignore */')
-      s.overwrite(
-        node.start,
-        (node.source as Positioned<Expression>).start,
-        replaceString + (hasIgnore ? '/* @vite-ignore */ ' : ''),
-      )
-      s.overwrite(node.end - 1, node.end, '))')
-    },
-  })
+  const globalThisAccessor = options.globalThisAccessor || '"__vitest_mocker__"'
+  const wrapper = `globalThis[${globalThisAccessor}].wrapDynamicImport`
+  const s = new MagicString(code)
+  // the last import goes first, so the options of a computed import
+  // are copied after the imports in them are wrapped
+  for (const entry of imports.toReversed()) {
+    if (entry.type !== 'dynamic') {
+      continue
+    }
+    const { importStart, importEnd, start, end } = entry
+    // a string or a template literal without expressions
+    if (entry.specifier !== undefined && !entry.glob) {
+      s.appendLeft(importStart, `${wrapper}(async () => `)
+      // the `)` stays with this import if the options of an outer import follow it
+      s.appendLeft(importEnd, ')')
+      continue
+    }
+    // the mocker resolves a computed specifier before the import,
+    // because Vite cannot rewrite it to the URL that a mock is registered with
+    const head = code.slice(importStart, start)
+    const importOptions = s.slice(end, importEnd - 1)
+    s.update(
+      importStart,
+      start,
+      `${wrapper}(async (__vi_specifier__) => ${head}__vi_specifier__${importOptions}), `,
+    )
+    s.overwrite(end, importEnd, `, ${JSON.stringify(id)})`)
+  }
 
+  if (!s.hasChanged()) {
+    return
+  }
   return {
     code: s.toString(),
     map: s.generateMap({ hires: 'boundary', source: id }),

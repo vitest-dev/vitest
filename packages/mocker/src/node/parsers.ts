@@ -7,7 +7,7 @@ import { init as initCjsLexer, parse as parseCjsSyntax } from 'cjs-module-lexer'
 import { init as initModuleLexer, parse as parseModuleSyntax } from 'es-module-lexer'
 
 export async function initSyntaxLexers(): Promise<void> {
-  await Promise.all([initCjsLexer(), initModuleLexer])
+  await Promise.all([initCjsLexer(), initModuleLexer()])
 }
 
 const isTransform =
@@ -25,7 +25,10 @@ export function transformCode(code: string, filename: string): string {
       `Cannot parse '${filename}' because "module.stripTypeScriptTypes" is not supported. Module mocking requires Node.js 22.15 or higher. This is NOT a bug of Vitest.`,
     )
   }
-  return module.stripTypeScriptTypes(code, { mode: isTransform ? 'transform' : 'strip' })
+  // Node 26 removed the 'transform' mode, older versions still support it
+  return module.stripTypeScriptTypes(code, {
+    mode: (isTransform ? 'transform' : 'strip') as 'strip',
+  })
 }
 
 const cachedFileExports = new Map<string, string[]>()
@@ -37,16 +40,20 @@ export function collectModuleExports(
   exports: string[] = [],
 ): string[] {
   if (format === 'module') {
-    const [imports_, exports_] = parseModuleSyntax(code, filename)
-    const fileExports = exports_.map((p) => p.n)
+    const fileExports: string[] = []
+    const reexports: string[] = []
+    for (const entry of parseModuleSyntax(code, filename)[1]) {
+      if (entry.type === 'reexport-all') {
+        reexports.push(entry.from)
+      } else {
+        fileExports.push(entry.name)
+      }
+    }
     // cached before re-exports are parsed, so circular re-exports stop here
     cachedFileExports.set(filename, fileExports)
-    imports_.forEach(({ ss: start, se: end, n: name }) => {
-      const substring = code.substring(start, end).replace(/ +/g, ' ')
-      if (name && substring.startsWith('export *') && !substring.startsWith('export * as')) {
-        fileExports.push(...tryParseModule(name))
-      }
-    })
+    for (const name of reexports) {
+      fileExports.push(...tryParseModule(name))
+    }
     exports.push(...fileExports)
   } else {
     const { exports: exports_, reexports } = parseCjsSyntax(code, filename)

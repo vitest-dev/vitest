@@ -1,12 +1,9 @@
-import type {
-  BrowserTraceData,
-  BrowserTraceEntry,
-} from '../../../packages/browser/src/client/tester/trace'
+import type { BrowserTraceData, BrowserTraceEntry } from '../../../packages/utils/src/trace'
 import { stripVTControlCharacters } from 'node:util'
 import { relative } from 'pathe'
 import { expect, test } from 'vitest'
 import { buildTestProjectTree } from '../../test-utils'
-import { instances, provider, runBrowserTests } from './utils'
+import { instances, provider, runBrowserTests, runInlineBrowserTests } from './utils'
 
 // update snapshots by
 //   TEST_BROWSER=chromium pnpm -C test/browser/ test:playwright specs/trace.test.ts -u --run
@@ -36,8 +33,8 @@ test('trace view artifacts', async () => {
       startTime: undefined,
       duration: undefined,
       snapshot: {
-        selectorResolution: raw.snapshot.selectorResolution,
-        selectorError: raw.snapshot.selectorError,
+        selectorResolution: raw.snapshot?.selectorResolution,
+        selectorError: raw.snapshot?.selectorError,
       },
     }
     // remove noisy undefined properties
@@ -400,7 +397,7 @@ test('trace view artifacts', async () => {
                     },
                     "kind": "expect",
                     "location": "expect.test.ts:15",
-                    "name": "toHaveTextContent [ERROR]",
+                    "name": "toHaveTextContent",
                     "range": {
                       "phase": "end",
                     },
@@ -1690,4 +1687,112 @@ test('trace view artifacts', async () => {
       `)
     }
   }
+})
+
+test('action settling after its attempt ended is not recorded', async () => {
+  const { stderr, errorTree } = await runInlineBrowserTests(
+    {
+      'basic.test.ts': /* ts */ `
+        import { test } from 'vitest'
+        import { page } from 'vitest/browser'
+
+        test('unawaited', () => {
+          document.body.innerHTML = '<button>Click</button>'
+          // attaching a handler starts the call without awaiting it
+          page.getByRole('button').click().then(() => {})
+        })
+
+        test('wait', async () => {
+          await new Promise(resolve => setTimeout(resolve, 500))
+        })
+      `,
+    },
+    {
+      browser: {
+        instances: instances.slice(0, 1),
+        traceView: 'on',
+      },
+    },
+  )
+  expect(stderr).toBe('')
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "unawaited": "passed",
+        "wait": "passed",
+      },
+    }
+  `)
+})
+
+test('locator without a match is traced without reading its selector', async () => {
+  const { stderr, errorTree, results } = await runInlineBrowserTests(
+    {
+      'basic.test.ts': /* ts */ `
+        import { expect, test } from 'vitest'
+        import { page } from 'vitest/browser'
+
+        test('absent', async () => {
+          const locator = page.getByRole('button')
+          // mimic providers whose selector resolves elements and throws when nothing matches
+          Object.defineProperties(locator, {
+            _pwSelector: { value: locator.selector },
+            selector: { get() { throw new Error('selector should not be read') } },
+          })
+          // the only matcher that passes when nothing matches
+          await expect.element(locator).not.toBeInTheDocument()
+          await locator.mark('absent mark')
+        })
+      `,
+    },
+    {
+      browser: {
+        instances: instances.slice(0, 1),
+        traceView: 'on',
+      },
+    },
+  )
+  expect(stderr).toBe('')
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "absent": "passed",
+      },
+    }
+  `)
+  const entries = results
+    .flatMap((testModule) => [...testModule.children.allTests()])
+    .flatMap((testCase) => testCase.artifacts())
+    .flatMap((artifact) =>
+      artifact.type === 'internal:browserTrace' ? (artifact.data as BrowserTraceData).entries : [],
+    )
+    .map((entry) => ({
+      name: entry.name,
+      locator: entry.element?.locator,
+      selectorResolution: entry.snapshot?.selectorResolution,
+    }))
+  expect(entries).toMatchInlineSnapshot(`
+    [
+      {
+        "locator": "getByRole('button')",
+        "name": "not.toBeInTheDocument",
+        "selectorResolution": "missing",
+      },
+      {
+        "locator": "getByRole('button')",
+        "name": "not.toBeInTheDocument",
+        "selectorResolution": "missing",
+      },
+      {
+        "locator": "getByRole('button')",
+        "name": "absent mark",
+        "selectorResolution": "missing",
+      },
+      {
+        "locator": undefined,
+        "name": "vitest:onAfterRetryTask",
+        "selectorResolution": undefined,
+      },
+    ]
+  `)
 })

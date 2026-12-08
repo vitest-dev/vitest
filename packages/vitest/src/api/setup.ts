@@ -13,7 +13,12 @@ import type {
   TestAnnotation,
   TestArtifact,
 } from '../runtime/runner/types'
-import type { LabelColor, ModuleGraphData, UserConsoleLog } from '../types/general'
+import type {
+  LabelColor,
+  ModuleGraphData,
+  TestFailureReport,
+  UserConsoleLog,
+} from '../types/general'
 import type {
   ExternalResult,
   TransformResultWithSource,
@@ -35,7 +40,14 @@ import { stringifyReplace } from '../utils/serialization'
 import { isValidApiRequest } from './check'
 
 export function setup(ctx: Vitest, _server?: ViteDevServer): void {
-  const wss = new WebSocketServer({ noServer: true })
+  const wss = new WebSocketServer({
+    noServer: true,
+    // Emit one message per event loop, allowing the server to fairly distribute
+    // received messages from clients in the main thread.
+    // Otherwise, a client that floods its connection will saturate the main thread,
+    // delaying message handling, leading to timeouts.
+    allowSynchronousEvents: false,
+  })
 
   const clients = new Map<WebSocket, WebSocketRPC>()
 
@@ -185,6 +197,19 @@ export function setup(ctx: Vitest, _server?: ViteDevServer): void {
         },
         getUnhandledErrors() {
           return ctx.state.getUnhandledErrors()
+        },
+        getFailureReports(testIds) {
+          const reports: Record<string, TestFailureReport> = {}
+          for (const id of testIds) {
+            const task = ctx.state.idMap.get(id)
+            if (task?.type === 'test') {
+              reports[id] = ctx._getTestFailureReport(task)
+            }
+          }
+          return reports
+        },
+        getRunSeeds() {
+          return ctx._getRunSeeds()
         },
         async getTestFiles() {
           const spec = await ctx.globTestSpecifications()

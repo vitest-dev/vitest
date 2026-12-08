@@ -13,9 +13,11 @@ import type {
   UserConfig,
 } from '../types/config'
 import type { CoverageOptions, CoverageReporterWithOptions } from '../types/coverage'
+import { randomInt } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { deepClone, deepMerge, slash, toArray } from '@vitest/utils/helpers'
+import { isSeed } from '@vitest/utils/random-source'
 import { resolveModule } from 'local-pkg'
 import { join, normalize, relative, resolve } from 'pathe'
 import { isDynamicPattern } from 'tinyglobby'
@@ -23,6 +25,7 @@ import c from 'tinyrainbow'
 import { mergeConfig, resolveConfig as viteResolveConfig } from 'vite'
 import { configFiles, defaultInspectPort } from '../../constants'
 import { benchmarkConfigDefaults, configDefaults } from '../../defaults'
+import { isInspectorOpen } from '../../runtime/inspector'
 import { wildcardPatternToRegExp } from '../../utils/base'
 import { isAgent, isCI, stdProvider } from '../../utils/env'
 import { getDefaultMaxWorkers, resolveMaxWorkers } from '../../utils/workers'
@@ -120,7 +123,7 @@ export function resolveApiServerConfig(
   }
 
   if (api) {
-    if (!api.port && !api.middlewareMode) {
+    if (api.port == null && !api.middlewareMode) {
       api.port = defaultPort
     }
   } else {
@@ -132,7 +135,7 @@ export function resolveApiServerConfig(
     api.middlewareMode = false
     // The browser server is standalone, so it always needs a port even when the
     // user didn't configure `api`/`ui` (in which case `api` defaulted above)
-    if (!api.port) {
+    if (api.port == null) {
       api.port = defaultPort
     }
   }
@@ -195,6 +198,7 @@ export function resolveTestConfig(
   options: UserConfig,
   viteConfig: ResolvedViteConfig,
   globalConfig?: ResolvedConfig,
+  lastSeed?: string,
 ): ResolvedConfig {
   if (options.dom) {
     if (viteConfig.test?.environment != null && viteConfig.test!.environment !== 'happy-dom') {
@@ -231,6 +235,7 @@ export function resolveTestConfig(
     resolved.coverage = globalConfig.coverage
     resolved.attachmentsDir = globalConfig.attachmentsDir
     resolved.mergeReportsLabel = globalConfig.mergeReportsLabel
+    resolved.watch = globalConfig.watch
   }
 
   const rootStats = statSync(resolved.root, { throwIfNoEntry: false })
@@ -315,6 +320,12 @@ export function resolveTestConfig(
     if (tag.priority != null && (typeof tag.priority !== 'number' || tag.priority < 0)) {
       throw new TypeError(`Tag "${tag.name}": priority must be a non-negative number.`)
     }
+    // a kept seed belongs to 1 test
+    if ('seeds' in tag && tag.seeds != null) {
+      throw new TypeError(
+        `Tag "${tag.name}": a tag cannot set "seeds". Set them on the test or on its suite.`,
+      )
+    }
     definedTags.add(tag.name)
   })
 
@@ -343,6 +354,7 @@ export function resolveTestConfig(
     ...parseInspector(inspector),
     enabled: !!inspector,
     waitForDebugger: options.inspector?.waitForDebugger ?? !!resolved.inspectBrk,
+    openInMainProcess: isInspectorOpen(),
   }
 
   if (viteConfig.base !== '/') {
@@ -377,6 +389,10 @@ export function resolveTestConfig(
 
   if (resolved.mergeReports && resolved.watch) {
     throw new Error(`Cannot merge reports with --watch enabled`)
+  }
+
+  if (resolved.fakeRandom.enableGlobally && resolved.restoreRandom) {
+    throw new Error('`fakeRandom.enableGlobally` and `restoreRandom` cannot be used together.')
   }
 
   resolved.maxWorkers = resolved.maxWorkers
@@ -515,7 +531,14 @@ export function resolveTestConfig(
     }
   }
   // CLI options are merged into the test config
-  if ((options as CliOptions).sinceLastRun) {
+  const { sinceLastRun } = options as CliOptions
+  if (options.related && (resolved.changed || sinceLastRun)) {
+    const flag = sinceLastRun ? '--since-last-run' : '--changed'
+    throw new Error(
+      `The "${flag}" flag cannot be used with "vitest related". Use "vitest run ${flag}" to run the tests affected by the changed files, or "vitest related <files>" to run the tests affected by the given files.`,
+    )
+  }
+  if (sinceLastRun) {
     if (resolved.cache === false) {
       throw new Error(
         'The "--since-last-run" flag requires the "cache" option to store the dependencies of the test files.',
@@ -857,7 +880,25 @@ export function resolveTestConfig(
   }
   resolved.sequence.groupOrder ??= 0
   resolved.sequence.hooks ??= 'stack'
-  resolved.sequence.seed ??= Date.now()
+  if (globalConfig) {
+    resolved.seed = globalConfig.seed
+    resolved.replaySeed = globalConfig.replaySeed
+  } else {
+    // projects inherit the root option, so only the root config warns
+    if (options.sequence?.seed != null) {
+      logger.deprecate('`sequence.seed` is deprecated. Use the top-level `seed` option instead.')
+    }
+    const seed = options.seed ?? options.sequence?.seed
+    resolved.seed = seed != null ? resolveSeed(seed) : (lastSeed ?? createRandomSeed())
+
+    const { replaySeed } = options as CliOptions
+    if (replaySeed != null && !isSeed(replaySeed)) {
+      throw new TypeError(
+        `The "--replay-seed" flag must have 16 hexadecimal digits, received ${JSON.stringify(replaySeed)}.`,
+      )
+    }
+    resolved.replaySeed = replaySeed?.toLowerCase()
+  }
 
   resolved.typecheck = {
     ...configDefaults.typecheck,
@@ -867,7 +908,11 @@ export function resolveTestConfig(
   resolved.typecheck ??= {} as any
   resolved.typecheck.enabled ??= false
 
-  if (resolved.typecheck.enabled && !warnedTypeCheck) {
+  if (
+    resolved.typecheck.enabled &&
+    !warnedTypeCheck &&
+    !process.env.VITEST_DISABLE_EXPERIMENTAL_LOG
+  ) {
     warnedTypeCheck = true
     logger.console.warn(
       c.yellow(
@@ -953,21 +998,31 @@ export function resolveTestConfig(
   }
 
   const traceView = resolved.browser.traceView
-  resolved.browser.traceView =
-    typeof traceView === 'object'
-      ? {
-          enabled: traceView.enabled ?? false,
-          recordCanvas: traceView.recordCanvas ?? false,
-          inlineImages: traceView.inlineImages ?? false,
-          ariaSnapshot: traceView.ariaSnapshot ?? true,
-        }
-      : {
-          enabled: traceView ?? false,
-          recordCanvas: false,
-          inlineImages: false,
-          ariaSnapshot: true,
-        }
-  if (resolved.browser.enabled && resolved.browser.traceView.enabled) {
+  const traceViewOptions = typeof traceView === 'object' ? traceView : undefined
+  if (traceViewOptions?.enabled != null) {
+    logger.deprecate(
+      '`browser.traceView.enabled` is deprecated. Use `browser.traceView.mode` instead.',
+    )
+  }
+  const traceViewMode =
+    typeof traceView === 'string'
+      ? traceView
+      : typeof traceView === 'object'
+        ? (traceView.mode ??
+          (traceView.enabled === undefined ? 'failure-only' : traceView.enabled ? 'on' : 'off'))
+        : traceView === undefined
+          ? 'failure-only'
+          : traceView
+            ? 'on'
+            : 'off'
+  resolved.browser.traceView = {
+    enabled: traceViewMode !== 'off',
+    mode: traceViewMode,
+    recordCanvas: traceViewOptions?.recordCanvas ?? false,
+    inlineImages: traceViewOptions?.inlineImages ?? false,
+    ariaSnapshot: traceViewOptions?.ariaSnapshot ?? true,
+  }
+  if (resolved.browser.enabled && resolved.browser.traceView.mode === 'on') {
     resolved.browser.detailsPanelPosition = 'bottom'
   }
   if (resolved.browser.trace.tracesDir != null) {
@@ -989,12 +1044,10 @@ export function resolveTestConfig(
   resolved.server ??= {}
   resolved.server.deps ??= {}
 
-  if (resolved.server.debug?.dump || process.env.VITEST_DEBUG_DUMP) {
-    const userFolder = resolved.server.debug?.dump || process.env.VITEST_DEBUG_DUMP
-    resolved.dumpDir = resolve(
-      resolved.root,
-      typeof userFolder === 'string' && userFolder !== 'true' ? userFolder : '.vitest-dump',
-      resolved.name || 'root',
+  // projects inherit the root option, so they warn only when they set it themselves
+  if (resolved.server.debug && (!globalConfig || !globalConfig.server.debug)) {
+    logger.deprecate(
+      '`server.debug` is deprecated and has no effect. To inspect or edit the transformed code, look up the module in the `fsModuleCache` manifest: https://vitest.dev/config/fsmodulecache#manifest',
     )
   }
 
@@ -1079,9 +1132,16 @@ export function resolveTestConfig(
       resolved.fsModuleCachePath = legacyExperimental.fsModuleCachePath
     }
   }
+  // the config and the CLI take priority over the environment
+  const fsModuleCacheEnv = process.env.VITEST_FS_MODULE_CACHE
+  if (resolved.fsModuleCache == null && fsModuleCacheEnv) {
+    resolved.fsModuleCache = fsModuleCacheEnv !== 'false' && fsModuleCacheEnv !== '0'
+    resolved.providedOptions.fsModuleCache = true
+  }
   resolved.fsModuleCache ??= true
-  if (resolved.fsModuleCachePath) {
-    resolved.fsModuleCachePath = resolve(resolved.root, resolved.fsModuleCachePath)
+  const fsModuleCachePath = resolved.fsModuleCachePath || process.env.VITEST_FS_MODULE_CACHE_PATH
+  if (fsModuleCachePath) {
+    resolved.fsModuleCachePath = resolve(resolved.root, fsModuleCachePath)
   }
 
   return resolved
@@ -1171,10 +1231,14 @@ export async function resolveConfig(
 
   const rootViteConfig = await viteResolveConfig(inlineConfig, 'serve')
 
+  const rootOptions = (rootViteConfig.test as UserConfig | undefined) || {}
   const rootConfig = resolveTestConfig(
     pluginsHarness.logger,
-    (rootViteConfig.test as UserConfig | undefined) || {},
+    rootOptions,
     rootViteConfig,
+    undefined,
+    pluginsHarness._lastSeed ??
+      (await readLastFailedSeed(pluginsHarness, rootOptions, rootViteConfig)),
   )
   rootViteConfig.test = rootConfig
 
@@ -1210,6 +1274,16 @@ export async function resolveConfig(
       // restart.
       rootViteConfig.server.open = rootConfig.uiBase
     }
+  }
+
+  if (rootConfig.replaySeed && cliOptionsCopy.repeats != null) {
+    pluginsHarness.logger.warn(
+      withLabel(
+        'yellow',
+        'Vitest',
+        `"--repeats" has no effect with "--replay-seed". Each selected test runs 1 time with the replay seed.`,
+      ),
+    )
   }
 
   rootConfig.cliOptions = cliOptionsCopy
@@ -1297,4 +1371,37 @@ export function isExcludedByProjectFilter(projects: string[], name: string): boo
     const positivePattern = project.slice(1)
     return wildcardPatternToRegExp(positivePattern).test(name)
   })
+}
+
+function resolveSeed(seed: unknown): string {
+  if (seed === 'random') {
+    return createRandomSeed()
+  }
+  if (typeof seed === 'string' && seed.trim() !== '') {
+    return seed
+  }
+  if (typeof seed === 'number' && Number.isFinite(seed)) {
+    return String(seed)
+  }
+  throw new TypeError(
+    `The "seed" option must be a non-empty string or a finite number, received ${typeof seed === 'number' ? seed : JSON.stringify(seed)}.`,
+  )
+}
+
+// `--last-failed` reuses the seed of the failed tests, so a failure that depends on the seed fails again
+async function readLastFailedSeed(
+  harness: PluginHarness,
+  options: UserConfig,
+  viteConfig: ResolvedViteConfig,
+): Promise<string | undefined> {
+  if (!(options as CliOptions).lastFailed || options.cache === false) {
+    return undefined
+  }
+  const results = harness._getResults(viteConfig.cacheDir)
+  await results.read()
+  return results.failedSeed
+}
+
+function createRandomSeed(): string {
+  return String(randomInt(2 ** 48 - 1))
 }

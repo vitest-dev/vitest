@@ -14,6 +14,8 @@ export type CLIOption<Value> = {
   transform?: (value: unknown) => unknown
   array?: boolean
   normalize?: boolean
+  // keep the value as a string: a number with 16 digits loses precision
+  string?: boolean
 } & (NestedOption<Value> extends never // require subcommands for nested options
   ? object
   : { subcommands: CLIOptions<NestedOption<Value>> | null }) &
@@ -415,12 +417,24 @@ export const cliOptionsConfig: VitestCLIOptions = {
         },
       },
       traceView: {
-        description: 'Enable Vitest trace-view collection for browser tests (default: `false`)',
+        description:
+          'Enable Vitest trace-view collection for browser tests. `true` records every test, and `false` turns it off (default: `"failure-only"`)',
         argument: '',
-        transform: transformNestedBoolean,
+        transform(value) {
+          if (typeof value === 'boolean') {
+            return { mode: value ? 'on' : 'off' }
+          }
+          return value
+        },
         subcommands: {
           enabled: {
-            description: 'Enable Vitest trace-view collection for browser tests (default: `false`)',
+            description:
+              'Deprecated, use `--browser.traceView.mode` instead. `true` is the same as `--browser.traceView.mode=on`',
+          },
+          mode: {
+            description:
+              'How trace view records tests. Supported: "on" (every test), "failure-only" (only failed tests), "off" (default: `"failure-only"`)',
+            argument: '<mode>',
           },
           recordCanvas: {
             description: 'Capture canvas pixels in trace-view snapshots (default: `false`)',
@@ -513,7 +527,6 @@ export const cliOptionsConfig: VitestCLIOptions = {
     argument: '[since]',
   },
   sinceLastRun: {
-    alias: 'since-last-run',
     description:
       'Run only the tests whose recorded dependencies were modified since the last run of the test, and the tests that failed in their last run. Enables `--changed`, `--experimental.recordDependencies` and the `mtime` provider (default: `false`)',
   },
@@ -542,8 +555,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description: 'Make tests run in parallel (default: `false`)',
       },
       seed: {
-        description:
-          'Set the randomization seed. This option will have no effect if `--sequence.shuffle` is falsy. Visit ["Random Seed" page](https://en.wikipedia.org/wiki/Random_seed) for more information',
+        description: 'Deprecated alias of `--seed`',
         argument: '<seed>',
       },
       hooks: {
@@ -558,6 +570,18 @@ export const cliOptionsConfig: VitestCLIOptions = {
       },
       groupOrder: null,
     },
+  },
+  seed: {
+    description:
+      'Seed for the order of shuffled files and tests, and for `context.random`. Accepts any string. `random` generates a new seed (default: a new random seed on every run)',
+    argument: '<seed>',
+    string: true,
+  },
+  replaySeed: {
+    description:
+      'Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test',
+    argument: '<seed>',
+    string: true,
   },
   inspect: {
     description: 'Enable Node.js inspector (default: `127.0.0.1:9229`)',
@@ -598,7 +622,17 @@ export const cliOptionsConfig: VitestCLIOptions = {
   },
   bail: {
     description: 'Stop test execution when given number of tests have failed (default: `0`)',
-    argument: '<number>',
+    argument: '[number]',
+    transform(value) {
+      if (value === true) {
+        return 1
+      }
+      if (typeof value === 'number') {
+        return value
+      }
+
+      throw new TypeError(`Unexpected value "--bail=${value}". Use "--bail=1 ${value}" instead.`)
+    },
   },
   retry: {
     description: 'Retry the test specific number of times if it fails (default: `0`)',
@@ -946,6 +980,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Controls whether Vitest will use Node.js Loader API to process in-source or mocked files. This has no effect if `viteModuleRunner` is enabled. Disabling this can increase performance. (default: `true`)',
       },
+      traceTimeline: {
+        description:
+          'Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `false`)',
+      },
       vcsProvider: {
         argument: '<path>',
         description:
@@ -1003,6 +1041,8 @@ export const cliOptionsConfig: VitestCLIOptions = {
   mockReset: null,
   forceRerunTriggers: null,
   unstubGlobals: null,
+  restoreRandom: null,
+  fakeRandom: null,
   uiBase: null,
   benchmark: null,
   include: null,
@@ -1047,7 +1087,6 @@ export const collectCliOptionsConfig: VitestCLIOptions = {
     argument: '[since]',
   },
   sinceLastRun: {
-    alias: 'since-last-run',
     description:
       'Print only the tests whose recorded dependencies were modified since the last run of the test, and the tests that failed in their last run (default: `false`)',
   },

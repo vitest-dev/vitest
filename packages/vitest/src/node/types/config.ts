@@ -153,7 +153,7 @@ interface SequenceOptions {
   setupFiles?: SequenceSetupFiles
   /**
    * Seed for the random number generator.
-   * @default Date.now()
+   * @deprecated Use the top-level `seed` option. If `seed` is not set, Vitest uses this value as `seed`.
    */
   seed?: number
   /**
@@ -216,7 +216,8 @@ interface DepsOptions {
   interopDefault?: boolean
 
   /**
-   * A list of directories relative to the config file that should be treated as module directories.
+   * A list of directories that contain dependencies. A file is a dependency if its path includes `/<directory>/`.
+   * `node_modules` is always included.
    *
    * @default ['node_modules']
    */
@@ -288,21 +289,13 @@ export interface InlineConfig {
 
   server?: {
     deps?: ServerDepsOptions
+    /**
+     * @deprecated This option does nothing. To inspect or edit the transformed code,
+     * look up the module in the `fsModuleCache` manifest.
+     * @see {@link https://vitest.dev/config/fsmodulecache#manifest}
+     */
     debug?: {
-      /**
-       * The folder where Vitest stores the contents of transformed
-       * test files that can be inspected manually.
-       *
-       * If `true`, Vitest dumps the files in `.vitest-dump` folder relative to the root of the project.
-       *
-       * You can also use `VITEST_DEBUG_DUMP` env variable to enable this.
-       */
       dump?: string | true
-      /**
-       * If dump is enabled, should Vitest load the files from there instead of transforming them.
-       *
-       * You can also use `VITEST_DEBUG_LOAD_DUMP` env variable to enable this.
-       */
       load?: boolean
     }
   }
@@ -566,6 +559,26 @@ export interface InlineConfig {
   unstubGlobals?: boolean
 
   /**
+   * Will call `vi.useRealRandom()` before each test
+   * @default false
+   * @experimental
+   */
+  restoreRandom?: boolean
+
+  /**
+   * Options for `vi.useFakeRandom()`
+   * @experimental
+   */
+  fakeRandom?: {
+    /**
+     * Will call `vi.useFakeRandom()` before Vitest imports the setup files and the test file,
+     * and again before each test if the random functions are real
+     * @default false
+     */
+    enableGlobally?: boolean
+  }
+
+  /**
    * Will restore all env stubs to their original values before each test
    * @default false
    */
@@ -752,6 +765,18 @@ export interface InlineConfig {
    * Options for configuring the order of running tests.
    */
   sequence?: SequenceOptions
+
+  /**
+   * The seed for the order of shuffled files and tests, and for `context.random`.
+   * Each test gets its own random values from this seed, the project, the file
+   * and the full name of the test.
+   *
+   * Any string is a valid seed. A number is converted to a string.
+   * `'random'` generates a new seed, which is also the default.
+   * @default a new random seed on every run
+   * @experimental
+   */
+  seed?: number | string
 
   /**
    * Overrides Vite mode
@@ -1026,6 +1051,15 @@ export interface InlineConfig {
     nodeLoader?: boolean
 
     /**
+     * Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails.
+     * Steps of passing tests are dropped without being reported.
+     *
+     * This has no effect in browser mode, which records its steps with `browser.traceView`.
+     * @default false
+     */
+    traceTimeline?: boolean
+
+    /**
      * Provider for detecting changed files. Used with the `--changed` flag
      * to determine which files have been modified.
      *
@@ -1260,6 +1294,7 @@ export interface ResolvedConfig extends Omit<
   | 'shard'
   | 'cache'
   | 'sequence'
+  | 'seed'
   | 'typecheck'
   | 'runner'
   | 'pool'
@@ -1274,9 +1309,18 @@ export interface ResolvedConfig extends Omit<
   | 'tagsFilter'
   | 'reporter'
   | 'ui'
+  | 'inspector'
 > {
   name: ProjectName['label']
   color?: ProjectName['color']
+  /**
+   * The seed of the run: the `seed` option, or a random seed.
+   */
+  seed: string
+  /**
+   * The seed of `context.random` for every test, from the `--replay-seed` flag.
+   */
+  replaySeed?: string
   base?: string
   diff?: string | SerializedDiffOptions
   bail?: number
@@ -1306,6 +1350,14 @@ export interface ResolvedConfig extends Omit<
    */
   _scriptDefines?: Record<string, any>
 
+  inspector: NonNullable<UserConfig['inspector']> & {
+    /**
+     * The main process has an open inspector. A debugger attached to it can attach to workers too.
+     * @internal
+     */
+    openInMainProcess: boolean
+  }
+
   api: ResolvedApiConfig
   ui: boolean
   uiOptions: Required<Omit<UIOptions, 'enabled'>>
@@ -1333,7 +1385,10 @@ export interface ResolvedConfig extends Omit<
     setupFiles: SequenceSetupFiles
     shuffle?: boolean
     concurrent?: boolean
-    seed: number
+    /**
+     * @deprecated Vitest does not read this value. Use the top-level `seed`.
+     */
+    seed?: number
     groupOrder: number
   }
 
@@ -1345,7 +1400,6 @@ export interface ResolvedConfig extends Omit<
   maxWorkers: number
 
   vmMemoryLimit?: string | number
-  dumpDir?: string
   tagsFilter?: string[]
   mergeReportsLabel?: string
 
@@ -1500,6 +1554,7 @@ export interface ResolvedProjectEntry {
 
 type NonProjectOptions =
   | 'shard'
+  | 'seed'
   | 'watch'
   | 'run'
   | 'cache'

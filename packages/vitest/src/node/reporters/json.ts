@@ -1,6 +1,7 @@
 import type { CoverageMap } from '@vitest/istanbul-lib-coverage'
 import type { SnapshotSummary } from '@vitest/snapshot'
-import type { Suite, TaskMeta, TaskState, TestBenchmark } from '../../runtime/runner/types'
+import type { File, Suite, TaskMeta, TaskState, TestBenchmark } from '../../runtime/runner/types'
+import type { FailedSeed } from '../../types/general'
 import type { Vitest } from '../core'
 import type { Reporter } from '../types/reporter'
 import type { TestModule } from './reported-tasks'
@@ -8,6 +9,7 @@ import { existsSync, promises as fs } from 'node:fs'
 import { dirname, resolve } from 'pathe'
 import { getOutputFile } from '../../utils/config-helpers'
 import { getSuites, getTests } from '../../utils/tasks'
+import { getFailedSeeds, getRunSeeds } from './renderers/seeds'
 
 // for compatibility reasons, the reporter produces a JSON similar to the one produced by the Jest JSON reporter
 // the following types are extracted from the Jest repository (and simplified)
@@ -41,6 +43,11 @@ export interface JsonAssertionResult {
   location?: Callsite | null
   tags: string[]
   benchmarks: TestBenchmark[]
+  /**
+   * The seeds of the failed attempts that used `context.random` or `vi.useFakeRandom()`.
+   * @experimental
+   */
+  failedSeeds?: FailedSeed[]
 }
 
 export interface JsonTestResult {
@@ -69,6 +76,11 @@ export interface JsonTestResults {
   testResults: Array<JsonTestResult>
   snapshot: SnapshotSummary
   coverageMap?: CoverageMap | null | undefined
+  /**
+   * The seed of the run. In a merged report, it is set only if all blobs have the same seed.
+   * @experimental
+   */
+  runSeed?: string
   // numRuntimeErrorTestSuites: number
   // wasInterrupted: boolean
 }
@@ -113,9 +125,15 @@ export class JsonReporter implements Reporter {
     const tests = getTests(files)
     const numTotalTests = tests.length
 
-    const numFailedTestSuites = suites.filter((s) => s.result?.state === 'fail').length
+    const unfinishedFiles = new Set<Suite>(files.filter(isUnfinished))
+
+    const numFailedTestSuites = suites.filter(
+      (s) => s.result?.state === 'fail' || unfinishedFiles.has(s),
+    ).length
     const numPendingTestSuites = suites.filter(
-      (s) => s.result?.state === 'run' || s.result?.state === 'queued' || s.mode === 'todo',
+      (s) =>
+        !unfinishedFiles.has(s) &&
+        (s.result?.state === 'run' || s.result?.state === 'queued' || s.mode === 'todo'),
     ).length
     const numPassedTestSuites = numTotalTestSuites - numFailedTestSuites - numPendingTestSuites
 
@@ -160,6 +178,7 @@ export class JsonReporter implements Reporter {
           iter = iter.suite
         }
         ancestorTitles.reverse()
+        const failedSeeds = getFailedSeeds(this.ctx, t)
 
         return {
           ancestorTitles,
@@ -183,6 +202,7 @@ export class JsonReporter implements Reporter {
             : t.meta,
           tags: t.tags || [],
           benchmarks: t.benchmarks,
+          failedSeeds: failedSeeds.length ? failedSeeds : undefined,
         } satisfies JsonAssertionResult
       })
 
@@ -200,12 +220,16 @@ export class JsonReporter implements Reporter {
         assertionResults,
         startTime,
         endTime,
-        status: file.result?.state === 'fail' || hasFailedTests ? 'failed' : 'passed',
+        status:
+          unfinishedFiles.has(file) || file.result?.state === 'fail' || hasFailedTests
+            ? 'failed'
+            : 'passed',
         message: file.result?.errors?.[0]?.message ?? '',
         name: file.filepath,
       })
     }
 
+    const runSeeds = getRunSeeds(this.ctx)
     const result: JsonTestResults = {
       numTotalTestSuites,
       numPassedTestSuites,
@@ -221,6 +245,7 @@ export class JsonReporter implements Reporter {
       success,
       testResults,
       coverageMap: this.coverageMap,
+      runSeed: runSeeds.length === 1 ? runSeeds[0] : undefined,
     }
 
     const resultString = JSON.stringify(result)
@@ -244,4 +269,15 @@ export class JsonReporter implements Reporter {
       this.ctx.logger.log(`JSON report written to ${resolve(report.root, 'output.json')}`)
     }
   }
+}
+
+// the file did not finish, for example because its worker crashed
+// (same as `pending` or `queued` in `TestModule.state()`)
+function isUnfinished(file: File): boolean {
+  const state = file.result?.state
+  return (
+    file.mode !== 'skip' &&
+    file.mode !== 'todo' &&
+    (state == null || state === 'run' || state === 'only' || state === 'queued')
+  )
 }

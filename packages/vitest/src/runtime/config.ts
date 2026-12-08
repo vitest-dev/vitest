@@ -23,13 +23,14 @@ export interface SerializedConfig {
   sequence: {
     shuffle?: boolean
     concurrent?: boolean
-    seed: number
     hooks: SequenceHooks
     setupFiles: SequenceSetupFiles
   }
   maxConcurrency: number
   testTimeout: number
   hookTimeout: number
+  seed: string
+  replaySeed: string | undefined
   retry: SerializableRetry
   repeats?: number
   includeTaskLocation: boolean | undefined
@@ -55,6 +56,8 @@ export interface SerializedConfig {
   mockReset: boolean
   restoreMocks: boolean
   unstubGlobals: boolean
+  restoreRandom: boolean
+  fakeRandom: { enableGlobally: boolean }
   unstubEnvs: boolean
   // TODO: make optional
   fakeTimers: FakeTimersConfig
@@ -108,6 +111,7 @@ export interface SerializedConfig {
     port?: number
     host?: string
     waitForDebugger?: boolean
+    openInMainProcess?: boolean
   }
   watch: boolean
   env: Record<string, any>
@@ -132,6 +136,7 @@ export interface SerializedConfig {
     trace: BrowserTraceViewMode
     traceView: {
       enabled: boolean
+      mode: BrowserTraceViewRecordingMode
       recordCanvas: boolean
       inlineImages: boolean
       ariaSnapshot: boolean
@@ -167,6 +172,7 @@ export interface SerializedConfig {
     viteModuleRunner: boolean
     nodeLoader: boolean
     recordDependencies: boolean
+    traceTimeline: boolean
     openTelemetry:
       | {
           enabled: boolean
@@ -215,6 +221,7 @@ export type RuntimeConfig = Pick<
 }
 
 export type RuntimeOptions = Partial<RuntimeConfig>
+export type BrowserTraceViewRecordingMode = 'off' | 'on' | 'failure-only'
 export type BrowserTraceViewMode =
   | 'on'
   | 'off'

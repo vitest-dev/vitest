@@ -36,14 +36,7 @@ export class StateManager {
   metadata: Record<
     string,
     {
-      externalized: Record<string, string>
       duration: Record<string, number[]>
-      tmps: Record<string, string>
-      dumpDir?: string
-      outline?: {
-        externalized: number
-        inlined: number
-      }
     }
   > = {}
 
@@ -151,12 +144,7 @@ export class StateManager {
   collectFiles(project: TestProject, files: File[] = []): void {
     files.forEach((file) => {
       const existing = this.filesMap.get(file.filepath) || []
-      const currentFile = existing.find(
-        (i) =>
-          i.projectName === file.projectName &&
-          i.meta.typecheck === file.meta.typecheck &&
-          i.meta.__vitest_label__ === file.meta.__vitest_label__,
-      )
+      const currentFile = existing.find((i) => i.id === file.id)
       // keep logs for the previous file because it should always be initiated before the collections phase
       // which means that all logs are collected during the collection and not inside tests
       if (currentFile) {
@@ -244,8 +232,10 @@ export class StateManager {
     }
   }
 
-  getCountOfFailedTests(): number {
-    return Array.from(this.idMap.values()).filter((t) => t.result?.state === 'fail').length
+  getCountOfFailedTests(excludedTestId?: string): number {
+    return Array.from(this.idMap.values()).filter(
+      (t) => t.result?.state === 'fail' && t.id !== excludedTestId,
+    ).length
   }
 
   cancelFiles(files: FileSpecification[], project: TestProject): void {

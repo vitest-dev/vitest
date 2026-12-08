@@ -28,11 +28,10 @@ import {
   takeCoverageInsideWorker,
 } from 'vitest/internal/browser'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
-import { getTestName } from '../../../../vitest/src/utils/tasks'
+import { getTestName, isRepeatReplay } from '../../../../vitest/src/utils/tasks'
 import {
   getBrowserState,
   getBundledEntryUrl,
-  getOrchestratorState,
   getWorkerState,
   importBundledEntry,
   isBundled,
@@ -108,8 +107,6 @@ function createBrowserRunner(
         return
       }
       if (shouldTraceView) {
-        getBrowserState().browserTraceDomSnapshot ??=
-          await getOrchestratorState().browserTraceDomSnapshotPromise
         getBrowserState().browserTraceAttempts.set(test.id, { retry, repeats, startTime: now() })
       } else {
         getBrowserState().browserTraceAttempts.delete(test.id)
@@ -121,7 +118,8 @@ function createBrowserRunner(
       getBrowserState().activeTraceTaskIds.add(test.id)
       let title = getTestName(test)
       if (retry) {
-        title += ` (retry x${retry})`
+        const replay = repeats ? ' (replay)' : ' (replay of initial run)'
+        title += isRepeatReplay(test, retry) ? replay : ` (retry x${retry})`
       }
       if (repeats) {
         title += ` (repeat x${repeats})`
@@ -204,8 +202,10 @@ function createBrowserRunner(
         task.type === 'test' &&
         !(
           lastErrorContext &&
-          Reflect.get(lastErrorContext, 'assertionName') === 'toMatchScreenshot' &&
-          Reflect.get(lastErrorContext, 'meta')?.outcome !== 'unstable-screenshot'
+          lastErrorContext.assertionName === 'toMatchScreenshot' &&
+          lastErrorContext.meta &&
+          'outcome' in lastErrorContext.meta &&
+          lastErrorContext.meta.outcome !== 'unstable-screenshot'
         )
       ) {
         const { retry, repeats } = this.testAttemptIndexMap.get(task.id) ?? { retry: 0, repeats: 0 }
@@ -216,7 +216,7 @@ function createBrowserRunner(
               this.config.attachmentsDir,
               'failure-screenshots',
               basename(task.file.filepath),
-              `${getFailureScreenshotName(task, retry, repeats)}.png`,
+              `${getFailureScreenshotName(task, this.config.name, retry, repeats)}.png`,
             ),
           })
           .catch((err) => {
@@ -280,6 +280,7 @@ function createBrowserRunner(
     }
 
     onCollectStart = (file: File) => {
+      super.onCollectStart(file)
       return rpc().onQueued(this.method, file)
     }
 
@@ -484,8 +485,14 @@ async function updateTestFilesLocations(files: File[], sourceMaps: Map<string, a
   await Promise.all(promises)
 }
 
-function getFailureScreenshotName(test: Test, retry: number, repeats: number) {
-  const name = test.fullTestName.replace(/\W/g, '-')
+// the browser instances run the same test at the same time, so each one needs its own file
+function getFailureScreenshotName(
+  test: Test,
+  projectName: string | undefined,
+  retry: number,
+  repeats: number,
+) {
+  const name = `${projectName ? `${projectName}-` : ''}${test.fullTestName}`.replace(/\W/g, '-')
   const maxRetries = typeof test.retry === 'number' ? test.retry : (test.retry?.count ?? 0)
   // add '<name>-<repeat>-<retry>' suffix only when test enables retry or repeat
   if (!maxRetries && !test.repeats) {

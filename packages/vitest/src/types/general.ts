@@ -1,3 +1,4 @@
+import type { TestError } from '@vitest/utils'
 import type { FetchResult } from 'vite/module-runner'
 
 export type { ParsedStack, TestError } from '@vitest/utils'
@@ -12,13 +13,36 @@ export interface AfterSuiteRunMeta {
 }
 
 export interface UserConsoleLog {
+  /**
+   * The printed text.
+   */
   content: string
+  /**
+   * The stack trace of the console call. Set only when `printConsoleTrace` is enabled.
+   */
   origin?: string
+  /**
+   * Whether the log comes from browser mode.
+   */
   browser?: boolean
   type: 'stdout' | 'stderr'
+  /**
+   * The id of the task that printed the log.
+   */
   taskId?: string
+  /**
+   * Time in milliseconds when the log was printed.
+   */
   time: number
   size: number
+  /**
+   * The zero-based retry index of the attempt that printed the log.
+   */
+  retryIndex?: number
+  /**
+   * The zero-based repeat index of the attempt that printed the log.
+   */
+  repeatIndex?: number
 }
 
 interface ModuleGraphModules {
@@ -49,7 +73,11 @@ export interface ResolveFunctionResult {
 
 export type ModuleType = 'cjs' | 'esm'
 
-export type VitestFetchResult = FetchResult & { moduleType?: ModuleType }
+export type VitestFetchResult = FetchResult & {
+  moduleType?: ModuleType
+  // the source map of `code` as a JSON string, `code` has no source map comment
+  sourceMap?: string
+}
 
 export interface FetchCachedFileSystemResult {
   cached: true
@@ -77,4 +105,41 @@ export interface AsyncLeak {
   projectName: string
   stack: string
   type: string
+}
+
+/**
+ * A seed of a failed attempt that used `context.random` or `vi.useFakeRandom()`.
+ * @experimental
+ */
+export interface FailedSeed {
+  /** The seed, 16 hexadecimal digits. */
+  seed: string
+  /** The zero-based index of the repeat that ran the seed. */
+  repeatIndex: number
+  /** The index of the first error of the seed in `failureMessages`. */
+  failureIndex?: number
+  /** The runs of the seed: the failed run, and its replay or retries. */
+  runs: number
+  /** The runs that failed with the same error as the first run. */
+  reproducedRuns: number
+  /** A command that runs the test 1 time with this seed. */
+  command: string
+}
+
+export interface SeedDetail {
+  key: 'Failed' | 'Runs' | 'Seed' | 'Seeds' | 'Reproduced' | 'Replay'
+  value: string
+  // a seed did not fail with the same error on every run
+  warning?: boolean
+}
+
+export interface TestFailure {
+  error: TestError
+  details: SeedDetail[]
+}
+
+export interface TestFailureReport {
+  // the errors of the test in the groups of the terminal
+  failures: TestFailure[]
+  failedSeeds: FailedSeed[]
 }

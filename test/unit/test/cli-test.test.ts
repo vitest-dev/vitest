@@ -227,6 +227,18 @@ test('maxConcurrency is parsed correctly', () => {
   expect(getCLIOptions('--max-concurrency=1000')).toEqual({ maxConcurrency: 1000 })
 })
 
+test('bail is parsed correctly', () => {
+  expect(getCLIOptions('--bail')).toEqual({ bail: 1 })
+  expect(getCLIOptions('--bail --run')).toEqual({ bail: 1, run: true })
+  expect(getCLIOptions('--bail 2')).toEqual({ bail: 2 })
+  expect(getCLIOptions('--bail=2')).toEqual({ bail: 2 })
+  expect(getCLIOptions('--bail=0')).toEqual({ bail: 0 })
+
+  expect(() => getCLIOptions('--bail example.test.ts')).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: Unexpected value "--bail=example.test.ts". Use "--bail=1 example.test.ts" instead.]`,
+  )
+})
+
 test('project is parsed correctly', () => {
   // cac copies the raw value to the shorthand key, it is ignored by vitest
   expect(getCLIOptions('--project space_1')).toEqual({ project: ['space_1'], p: 'space_1' })
@@ -236,6 +248,28 @@ test('project is parsed correctly', () => {
   expect(getCLIOptions('-p space_1 -p space_2')).toEqual({
     project: ['space_1', 'space_2'],
     p: ['space_1', 'space_2'],
+  })
+})
+
+test('seed keeps the value as a string', () => {
+  expect(getCLIOptions('--seed 007')).toEqual({ seed: '007' })
+  expect(getCLIOptions('--seed=9007199254740993')).toEqual({ seed: '9007199254740993' })
+  expect(getCLIOptions('--seed 1e3')).toEqual({ seed: '1e3' })
+  expect(getCLIOptions('--seed 9fd1f22a4c1e0b7d2f63a8e5c4b9d0a1e2f3c4b5')).toEqual({
+    seed: '9fd1f22a4c1e0b7d2f63a8e5c4b9d0a1e2f3c4b5',
+  })
+})
+
+test('replaySeed keeps a seed with only digits as a string', () => {
+  expect(getCLIOptions('--replay-seed 0123456789012345')).toEqual({
+    replaySeed: '0123456789012345',
+  })
+  expect(getCLIOptions('--replaySeed=9007199254740993')).toEqual({
+    replaySeed: '9007199254740993',
+  })
+  expect(getCLIOptions('--replay-seed 3fa2c9e1b07d5a44 --repeats 99')).toEqual({
+    replaySeed: '3fa2c9e1b07d5a44',
+    repeats: 99,
   })
 })
 
@@ -313,6 +347,24 @@ test('browser.locators are passed correctly', () => {
   expect(getCLIOptions('--browser.locators.exact')).toEqual({
     browser: { locators: { exact: true } },
   })
+})
+
+test('browser.traceView boolean is parsed as mode', () => {
+  expect(getCLIOptions('--browser.traceView')).toEqual({
+    browser: { traceView: { mode: 'on' } },
+  })
+  expect(getCLIOptions('--browser.traceView=false')).toEqual({
+    browser: { traceView: { mode: 'off' } },
+  })
+  expect(getCLIOptions('--browser.traceView.mode=failure-only')).toEqual({
+    browser: { traceView: { mode: 'failure-only' } },
+  })
+})
+
+test('browser.traceView keeps the following filter', () => {
+  const { options, args } = parseArguments('--browser.traceView basic.test.ts')
+  expect(options).toEqual({ browser: { traceView: { mode: 'on' } } })
+  expect(args).toEqual(['basic.test.ts'])
 })
 
 test('clearScreen', async (ctx) => {
@@ -564,6 +616,26 @@ test('public parseCLI works correctly', () => {
       color: true,
     },
   })
+})
+
+test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (command) => {
+  for (const flag of ['--sinceLastRun', '--since-last-run']) {
+    expect(getCLIOptions(`${command} ${flag}`)).toEqual({ sinceLastRun: true })
+    expect(getCLIOptions(`${command} ${flag.replace('--', '--no-')}`)).toEqual({
+      sinceLastRun: false,
+    })
+  }
+})
+
+test.each(['', 'run', 'list'])('help uses camelCase for sinceLastRun (%s)', (command) => {
+  const cli = createCLI()
+  let helpText = ''
+  cli.help((sections) => {
+    helpText = sections.map((section) => section.body).join('\n')
+  })
+  cli.parse(['node', '/index.js', ...(command ? [command] : []), '--help'], { run: false })
+
+  expect(new Set(helpText.match(/--since\S+/g))).toEqual(new Set(['--sinceLastRun']))
 })
 
 test('should include builtin reporters list', () => {

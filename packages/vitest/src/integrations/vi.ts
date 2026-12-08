@@ -6,9 +6,11 @@ import type {
   MaybePartiallyMockedDeep,
   MockInstance,
 } from '@vitest/spy'
+import type { RandomSource } from '@vitest/utils/random-source'
 import type { Disposable } from 'vitest/optional-runtime-types.js'
 import type { RuntimeOptions, SerializedConfig } from '../runtime/config'
 import type { VitestMocker } from '../runtime/moduleRunner/moduleMocker'
+import type { Suite, Test } from '../runtime/runner/types'
 import type { MockFactoryWithHelper, MockOptions } from '../types/mocker'
 import type { FakeTimersConfig } from './mock/timers'
 import {
@@ -21,8 +23,18 @@ import {
 } from '@vitest/spy'
 import { assertTypes, createSimpleStackTrace } from '@vitest/utils/helpers'
 import { getSafeTimers } from '@vitest/utils/timers'
+import { hasOwnRandomFakes } from '../runtime/runner/fakes'
+import {
+  getCurrentFixtureRandom,
+  getGlobalsRandom,
+  isRunningParallelHooks,
+} from '../runtime/runner/seed'
+import { getCurrentContext, tracksCurrentTask } from '../runtime/runner/test-state'
 import { getWorkerState, isChildProcess, resetModules } from '../runtime/utils'
+import { copyStackTrace } from '../utils/errors'
+import { createLabelRandom } from '../utils/random'
 import { parseSingleStack } from '../utils/source-map'
+import { FakeRandom } from './mock/random'
 import { FakeTimers } from './mock/timers'
 import { isWhenChain, when } from './mock/when'
 import { waitFor, waitUntil } from './wait'
@@ -472,7 +484,44 @@ export interface VitestUtils {
    * If config was changed with `vi.setConfig`, this will reset it to the original state().
    */
   resetConfig: () => void
+
+  /**
+   * Returns a random source for code without a test context, such as `beforeAll`, fixtures and module scope.
+   * The values depend only on the `seed` option, the project name and the labels,
+   * so equal labels return equal values in every file of the project.
+   * @experimental
+   * @see {@link https://vitest.dev/api/vi#vi-createrandom}
+   */
+  createRandom: (label: string, ...labels: string[]) => RandomSource
+
+  /**
+   * Replaces `Math.random`, `crypto.getRandomValues`, `crypto.randomUUID` and the random functions of `node:crypto`
+   * with functions that return values from the `seed` option, until [`vi.useRealRandom()`](https://vitest.dev/api/vi#vi-userealrandom) is called.
+   * Each test gets the values of `context.random.fork('vitest:globals')`, so its values do not depend on other tests.
+   * In a concurrent test, the call changes the functions only for that test. On Node.js 22 and in browser mode,
+   * the functions throw an error in concurrent tests.
+   * @experimental
+   * @see {@link https://vitest.dev/api/vi#vi-usefakerandom}
+   */
+  useFakeRandom: () => VitestUtils
+  /**
+   * Restores the functions that [`vi.useFakeRandom()`](https://vitest.dev/api/vi#vi-usefakerandom) replaced.
+   * @experimental
+   */
+  useRealRandom: () => VitestUtils
+  /**
+   * Checks if [`vi.useFakeRandom()`](https://vitest.dev/api/vi#vi-usefakerandom) replaced the random functions.
+   * @experimental
+   */
+  isFakeRandom: () => boolean
 }
+
+let _random: FakeRandom | undefined
+let _workerRandom: RandomSource | undefined
+let _loadingFileId: string | undefined
+// `vi.useFakeRandom()` outside of the concurrent tasks that have their own fakes
+let globalFakeRandom = false
+const taskFakeRandom = new Map<Test | Suite, boolean>()
 
 function createVitest(): VitestUtils {
   let _config: null | SerializedConfig = null
@@ -812,9 +861,123 @@ function createVitest(): VitestUtils {
         Object.assign(state().config, _config)
       }
     },
+
+    createRandom(label: string, ...labels: string[]) {
+      const config = state().config
+      return createLabelRandom(config.seed, config.name ?? '', [label, ...labels])
+    },
+
+    useFakeRandom() {
+      const task = getOwnRandomTask()
+      if (task) {
+        setTaskFakeRandom(task, true)
+      } else {
+        globalFakeRandom = false
+        random().useFakeRandom()
+        globalFakeRandom = true
+      }
+      return utils
+    },
+
+    useRealRandom() {
+      const task = getOwnRandomTask()
+      if (task) {
+        setTaskFakeRandom(task, false)
+      } else {
+        globalFakeRandom = false
+        removeUnusedFakeRandom()
+      }
+      return utils
+    },
+
+    isFakeRandom() {
+      const context = getCurrentContext()
+      return context ? isFakeRandomIn(context.task) : globalFakeRandom
+    },
   }
 
   return utils
+}
+
+function random(): FakeRandom {
+  return (_random ??= new FakeRandom(globalThis, getFakeRandomSource))
+}
+
+function getFakeRandomSource(): RandomSource | undefined {
+  const { current, config } = getWorkerState()
+  if (current?.concurrent && !tracksCurrentTask()) {
+    throw new Error(
+      'The fake random functions cannot be used in concurrent tests and suites on Node.js 22 and in browser mode, because their values would depend on the order of the calls. Use `context.random` or `vi.createRandom()` instead.',
+    )
+  }
+  if (isRunningParallelHooks()) {
+    throw new Error(
+      "The fake random functions cannot be used in hooks that run at the same time (`sequence.hooks: 'parallel'`), because their values would depend on the order of the calls. Use `context.random` or `vi.createRandom()` instead.",
+    )
+  }
+  const context = getCurrentContext()
+  if (context) {
+    if (!isFakeRandomIn(context.task)) {
+      return undefined
+    }
+    return (
+      getGlobalsRandom(context.task, config.seed, context.fixtureRandom) ?? getWorkerRandom(config)
+    )
+  }
+  // a file that is not collected yet loads its modules, and their values do not depend on it
+  const loading = current?.type === 'suite' && current.mode === 'queued'
+  // each file starts the values again, as in a new worker, also with `isolate: false`
+  if (loading && current.id !== _loadingFileId) {
+    _loadingFileId = current.id
+    _workerRandom = undefined
+  }
+  return (
+    (loading ? undefined : getGlobalsRandom(current, config.seed, getCurrentFixtureRandom())) ??
+    getWorkerRandom(config)
+  )
+}
+
+// the modules that load, and code that runs outside of a file, for example after the last file
+function getWorkerRandom(config: SerializedConfig): RandomSource {
+  return (_workerRandom ??= createLabelRandom(config.seed, config.name ?? '', ['vitest:globals']))
+}
+
+function getOwnRandomTask(): Test | Suite | undefined {
+  const task = getCurrentContext()?.task
+  return task && hasOwnRandomFakes(task) ? task : undefined
+}
+
+function isFakeRandomIn(task: Test | Suite | undefined): boolean {
+  for (let current = task; current; current = current.suite) {
+    const fake = taskFakeRandom.get(current)
+    if (fake !== undefined) {
+      return fake
+    }
+  }
+  return globalFakeRandom
+}
+
+// the fakes of a concurrent test or suite, and of the tasks in it, until the task ends
+export function setTaskFakeRandom(task: Test | Suite, fake: boolean | undefined): void {
+  if (fake && !random().isFakeRandom()) {
+    random().useFakeRandom()
+  }
+  if (fake === undefined) {
+    taskFakeRandom.delete(task)
+  } else {
+    taskFakeRandom.set(task, fake)
+  }
+  removeUnusedFakeRandom()
+}
+
+function removeUnusedFakeRandom(): void {
+  if (
+    !globalFakeRandom &&
+    _random?.isFakeRandom() &&
+    !Array.from(taskFakeRandom.values()).includes(true)
+  ) {
+    _random.useRealRandom()
+  }
 }
 
 export const vitest: VitestUtils = createVitest()
@@ -859,13 +1022,6 @@ function getImporter(name: string) {
   })
   const stack = parseSingleStack(stackArray[importerStackIndex + 1])
   return stack?.file || ''
-}
-
-function copyStackTrace(target: Error, source: Error) {
-  if (source.stack !== undefined) {
-    target.stack = source.stack.replace(source.message, target.message)
-  }
-  return target
 }
 
 function waitNextTick() {

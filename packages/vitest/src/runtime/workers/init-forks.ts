@@ -2,6 +2,12 @@ import type { WorkerGlobalState, WorkerSetupContext } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import { init } from './init'
 
+// the pool sets these only for Node to enable the compile cache on startup
+if (process.env.VITEST_INTERNAL_COMPILE_CACHE) {
+  delete process.env.NODE_COMPILE_CACHE
+  delete process.env.VITEST_INTERNAL_COMPILE_CACHE
+}
+
 if (!process.send) {
   throw new Error('Expected worker to be run in node:child_process')
 }
@@ -27,6 +33,7 @@ if (isProfiling) {
 }
 
 processOn('error', onError)
+processOn('disconnect', onDisconnect)
 
 export default function workerInit(options: {
   runTests: (method: 'run' | 'collect', state: WorkerGlobalState, traces: Traces) => Promise<void>
@@ -41,6 +48,7 @@ export default function workerInit(options: {
     teardown: () => {
       processRemoveAllListeners('message')
       processOff('error', onError)
+      processOff('disconnect', onDisconnect)
       // the guard installed by the test runner stays active between test
       // files: with `isolate: false` a late process.exit would kill the
       // other files sharing this process
@@ -58,4 +66,9 @@ function onError(error: any) {
   if (error?.code === 'ERR_IPC_CHANNEL_CLOSED' || error?.code === 'EPIPE') {
     processExit(1)
   }
+}
+
+// Main process has died, there is no one to report results to
+function onDisconnect() {
+  processExit(1)
 }

@@ -171,7 +171,7 @@ Checks the running state of the suite. Possible return values:
 - **skipped**: this suite was skipped during collection.
 
 ::: warning
-Note that [test module](/api/advanced/test-module) also has a `state` method that returns the same values, but it can also return an additional `queued` state if the module wasn't executed yet.
+Note that [test module](/api/advanced/test-module) also has a `state` method that returns the same values, but it can also return an additional `queued` state if the module is queued, but Vitest did not collect its tests yet.
 :::
 
 ## errors
@@ -229,7 +229,7 @@ If metadata was attached during collection (outside of the `test` function), the
 function logs(): ReadonlyArray<UserConsoleLog>
 ```
 
-Console logs recorded during test collection of this suite. For example:
+Console logs ([`UserConsoleLog`](/api/advanced/test-case#logs)) recorded during test collection of this suite. For example:
 
 ```ts
 describe('suite', () => {

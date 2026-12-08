@@ -41,6 +41,9 @@ jobs:
 
       - uses: $/.github/actions/setup-and-cache
 
+      - name: Check duplicate dependencies
+        run: pnpm dedupe --check
+
       - name: Install
         run: pnpm i --filter '!docs'
 
@@ -50,7 +53,7 @@ jobs:
       - name: Generate CLI docs
         run: pnpm -C docs run cli-table
 
-      # check uncommited LICENSE.md, auto-imports.d.ts, etc...
+      # check uncommitted LICENSE.md, auto-imports.d.ts, etc...
       - name: Check stale build artifacts
         run: git diff --exit-code
 
@@ -150,6 +153,10 @@ jobs:
     name: 'Test: ${{ matrix.suite }}, node-${{ matrix.node_version }}, ${{ matrix.os }}'
     if: needs.changed.outputs.should_skip != 'true'
     runs-on: ${{ matrix.os }}
+    permissions:
+      id-token: write # upload test reports to flakiness.io via OIDC
+    env:
+      VITEST_CI_FLAKINESS: true
 
     timeout-minutes: 30
 
@@ -160,6 +167,7 @@ jobs:
       # version, currently in maintenance LTS) gets a single e2e leg as a floor
       # smoke. macOS runs one e2e leg as an Apple-hardware smoke; unit/coverage are
       # redundant on both.
+      # Keep the CI table in test/README.md in sync with these jobs.
       matrix:
         suite: [unit, e2e, coverage]
         os: [ubuntu-latest]
@@ -186,6 +194,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: flakiness/authenticate-fork-prs@b84c39fb86796b063a9152bdec3020b71c870477 # v1.2.0
+        with:
+          flakiness-project: vitest/vitest
 
       - uses: $/.github/actions/setup-and-cache
         with:
@@ -250,6 +262,10 @@ jobs:
     if: needs.changed.outputs.should_skip != 'true'
 
     runs-on: windows-latest
+    permissions:
+      id-token: write # upload test reports to flakiness.io via OIDC
+    env:
+      VITEST_CI_FLAKINESS: true
     strategy:
       matrix:
         include:
@@ -267,6 +283,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: flakiness/authenticate-fork-prs@b84c39fb86796b063a9152bdec3020b71c870477 # v1.2.0
+        with:
+          flakiness-project: vitest/vitest
 
       - uses: $/.github/actions/setup-and-cache
         with:
@@ -296,6 +316,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       packages: read # pull the playwright-deps image from GHCR
+      id-token: write # upload test reports to flakiness.io via OIDC
+    env:
+      VITEST_CI_FLAKINESS: true
     container:
       # the tag is version-keyed, built by playwright-deps-image in this workflow
       image: ${{ needs.playwright-deps-image.outputs.image }} # zizmor: ignore[unpinned-images]
@@ -318,6 +341,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: flakiness/authenticate-fork-prs@b84c39fb86796b063a9152bdec3020b71c870477 # v1.2.0
+        with:
+          flakiness-project: vitest/vitest
 
       - uses: $/.github/actions/setup-and-cache
         with:
@@ -347,6 +374,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       packages: read # pull the playwright-deps image from GHCR
+      id-token: write # upload test reports to flakiness.io via OIDC
+    env:
+      VITEST_CI_FLAKINESS: true
+      # the Install step adds a local commit; report the checked-out one
+      FLAKINESS_COMMIT_ID: ${{ github.sha }}
+      FK_ENV_VITE: '7'
     container:
       # the tag is version-keyed, built by playwright-deps-image in this workflow
       image: ${{ needs.playwright-deps-image.outputs.image }} # zizmor: ignore[unpinned-images]
@@ -369,6 +402,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: flakiness/authenticate-fork-prs@b84c39fb86796b063a9152bdec3020b71c870477 # v1.2.0
+        with:
+          flakiness-project: vitest/vitest
 
       - uses: $/.github/actions/setup-and-cache
         with:

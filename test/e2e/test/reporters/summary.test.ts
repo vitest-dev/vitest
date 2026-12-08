@@ -11,6 +11,7 @@ test('states of running tests are reported', async () => {
       reporters: [['default', { summary: true, summaryOptions: { threshold: 0 }, isTTY: true }]],
       config: false,
       fileParallelism: false,
+      slowTestThreshold: Infinity,
       sequence: { sequencer: StableTestFileOrderSorter },
     },
     undefined,
@@ -178,6 +179,8 @@ test('states of running tests are reported', async () => {
 
      Test Files  2 passed (2)
           Tests  6 passed (6)
+           Seed  <seed>
+          Cache  <cache>
        Start at  <time>
        Duration  <time> (<breakdown>)
 
@@ -206,7 +209,9 @@ function trimReporterOutput(report: string) {
     .replace(/\d+\.\d+s/g, '<time>')
     .replace(normalize(process.cwd()), '<process-cwd>')
     .replace(/RUN {2}v([\w\-.]+) /, 'RUN  v[...] ')
+    .replace(/Seed {2}\d+/, 'Seed  <seed>')
     .replace(/(Start at {1,2})\d+:\d+:\d+/, '$1<time>')
+    .replace(/(Cache {2}).*/, '$1<cache>')
     .split('\n')
     .join('\n')
 }

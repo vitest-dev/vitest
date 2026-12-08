@@ -414,7 +414,14 @@ Enable trace view mode. Supported: "on", "off", "on-first-retry", "on-all-retrie
 - **CLI:** `--browser.traceView.enabled`
 - **Config:** [browser.traceView.enabled](/config/browser/traceview#traceview-enabled)
 
-Enable Vitest trace-view collection for browser tests (default: `false`)
+Deprecated, use `--browser.traceView.mode` instead. `true` is the same as `--browser.traceView.mode=on`
+
+### browser.traceView.mode
+
+- **CLI:** `--browser.traceView.mode <mode>`
+- **Config:** [browser.traceView.mode](/config/browser/traceview#traceview-mode)
+
+How trace view records tests. Supported: "on" (every test), "failure-only" (only failed tests), "off" (default: `"failure-only"`)
 
 ### browser.traceView.recordCanvas
 
@@ -560,7 +567,7 @@ Make tests run in parallel (default: `false`)
 - **CLI:** `--sequence.seed <seed>`
 - **Config:** [sequence.seed](/config/sequence#sequence-seed)
 
-Set the randomization seed. This option will have no effect if `--sequence.shuffle` is falsy. Visit ["Random Seed" page](https://en.wikipedia.org/wiki/Random_seed) for more information
+Deprecated alias of `--seed`
 
 ### sequence.hooks
 
@@ -575,6 +582,19 @@ Changes the order in which hooks are executed. Accepted values are: "stack", "li
 - **Config:** [sequence.setupFiles](/config/sequence#sequence-setupfiles)
 
 Changes the order in which setup files are executed. Accepted values are: "list" and "parallel". If set to "list", will run setup files in the order they are defined. If set to "parallel", will run setup files in parallel (default: `"list"`)
+
+### seed
+
+- **CLI:** `--seed <seed>`
+- **Config:** [seed](/config/seed)
+
+Seed for the order of shuffled files and tests, and for `context.random`. Accepts any string. `random` generates a new seed (default: a new random seed on every run)
+
+### replaySeed
+
+- **CLI:** `--replaySeed <seed>`
+
+Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test
 
 ### inspect
 
@@ -604,7 +624,7 @@ Default hook timeout in milliseconds (default: `10000`). Use `0` to disable time
 
 ### bail
 
-- **CLI:** `--bail <number>`
+- **CLI:** `--bail [number]`
 - **Config:** [bail](/config/bail)
 
 Stop test execution when given number of tests have failed (default: `0`)
@@ -1012,6 +1032,13 @@ Control whether Vitest uses Vite's module runner to run the code or fallback to 
 - **Config:** [experimental.nodeLoader](/config/experimental#experimental-nodeloader)
 
 Controls whether Vitest will use Node.js Loader API to process in-source or mocked files. This has no effect if `viteModuleRunner` is enabled. Disabling this can increase performance. (default: `true`)
+
+### experimental.traceTimeline
+
+- **CLI:** `--experimental.traceTimeline`
+- **Config:** [experimental.traceTimeline](/config/experimental#experimental-tracetimeline)
+
+Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `false`)
 
 ### experimental.vcsProvider
 

@@ -162,6 +162,44 @@ test('import scheduled by the factory gets the mock', async () => {
   `)
 })
 
+test('importOriginal() gets the original while the mocked module is imported again', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    './basic.test.js': `
+import { expect, test, vi } from 'vitest'
+
+test('the mock keeps the original exports', async () => {
+  const roundsWithoutOriginal = []
+  // node:os resolves in the worker, so each round starts the second import one microtask later
+  for (let round = 0; round < 60; round++) {
+    vi.resetModules()
+    vi.doMock('node:os', async (importOriginal) => ({
+      ...(await importOriginal()),
+      hostname: () => 'mocked',
+    }))
+    const first = import('node:os')
+    for (let tick = 0; tick < round; tick++) {
+      await null
+    }
+    const [os] = await Promise.all([first, import('node:os')])
+    if (!('platform' in os) || os.hostname() !== 'mocked') {
+      roundsWithoutOriginal.push(round)
+    }
+  }
+  expect(roundsWithoutOriginal).toEqual([])
+})
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "the mock keeps the original exports": "passed",
+      },
+    }
+  `)
+})
+
 test('factory gets partial exports of a module that waits for the mock', async () => {
   const { stderr, errorTree } = await runInlineTests({
     './dep.js': `export const value = 'original'`,
@@ -735,6 +773,54 @@ test('mock works without loading original', () => {
 )
 
 test.for(['node', 'playwright'])(
+  'a module with vi.mock re-exports its imports (%s)',
+  async (mode) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        './values.js': `
+export const arrow = () => 'arrow'
+export function declared() { return 'declared' }
+    `,
+        './target.js': `export const value = 'original'`,
+        './harness.js': `
+import { vi } from 'vitest'
+import { arrow, declared } from './values.js'
+import { value } from './target.js'
+
+vi.mock('./target.js', () => ({ value: 'mocked' }))
+
+export { arrow, declared, value }
+    `,
+        './basic.test.js': `
+import { test, expect } from 'vitest'
+import { arrow, declared, value } from './harness.js'
+
+test('re-exports imported bindings', () => {
+  expect(arrow()).toBe('arrow')
+  expect(declared()).toBe('declared')
+})
+
+test('re-exports a mocked binding', () => {
+  expect(value).toBe('mocked')
+})
+    `,
+      },
+      modeToConfig(mode),
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "re-exports a mocked binding": "passed",
+        "re-exports imported bindings": "passed",
+      },
+    }
+  `)
+  },
+)
+
+test.for(['node', 'playwright'])(
   'mocking actual module with factory skips loading original (%s)',
   async (mode) => {
     const { stderr, errorTree } = await runInlineTests(
@@ -819,6 +905,49 @@ test('mock works without loading original', () => {
     {
       "basic.test.js": {
         "mock works without loading original": "passed",
+      },
+    }
+  `)
+  },
+)
+
+// https://github.com/vitest-dev/vitest/issues/7708
+test.for(['node', 'playwright'])(
+  'root __mocks__ applies to a linked package (%s)',
+  async (mode) => {
+    const { stderr, errorTree } = await runInlineTests(
+      {
+        './__mocks__/@test/test-dep-linked/ts.js': `export default 'mocked'`,
+        './mock.test.js': `
+import { test, expect, vi } from 'vitest'
+import value from '@test/test-dep-linked/ts'
+
+vi.mock('@test/test-dep-linked/ts')
+
+test('vi.mock loads the mock', () => {
+  expect(value).toBe('mocked')
+})
+    `,
+        './import-mock.test.js': `
+import { test, expect, vi } from 'vitest'
+
+test('vi.importMock loads the mock', async () => {
+  const mod = await vi.importMock('@test/test-dep-linked/ts')
+  expect(mod.default).toBe('mocked')
+})
+    `,
+      },
+      modeToConfig(mode),
+    )
+
+    expect(stderr).toBe('')
+    expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "import-mock.test.js": {
+        "vi.importMock loads the mock": "passed",
+      },
+      "mock.test.js": {
+        "vi.mock loads the mock": "passed",
       },
     }
   `)

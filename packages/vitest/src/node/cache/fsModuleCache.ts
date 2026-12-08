@@ -3,14 +3,16 @@ import type { DevEnvironment, TransformResult } from 'vite'
 import type { ModuleType, VitestFetchResult } from '../../types/general'
 import type { Vitest } from '../core'
 import type { ResolvedConfig } from '../types/config'
+import { hash } from 'node:crypto'
 import fs, { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { parse, stringify } from 'flatted'
-import { dirname, join } from 'pathe'
+import { basename, dirname, join } from 'pathe'
 import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
-import { hash } from '../hash'
+import { appendSourceMap, splitSourceMap } from '../../utils/moduleSourceMap'
+import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 
 const debugFs = createDebugger('vitest:cache:fs')
@@ -21,6 +23,35 @@ const cacheCommentLength = cacheComment.length
 
 const METADATA_FILE = '_metadata.json'
 
+interface CacheManifest extends ManifestContent {
+  name: string
+  root: string
+}
+
+interface ManifestContent {
+  // environment name -> module url -> cache file name
+  modules: Record<string, Record<string, string>>
+  // environment name -> module url -> the file that Node imports
+  externalized: Record<string, Record<string, string>>
+}
+
+type ManifestSection = keyof ManifestContent
+
+const MANIFEST_SECTIONS: ManifestSection[] = ['modules', 'externalized']
+
+interface ManifestState {
+  path: string
+  name: string
+  root: string
+  // the content on disk, loaded by the first write in this process
+  content?: ManifestContent
+  // environment name -> entries recorded since the last write
+  environments: Map<string, ManifestEntries>
+}
+
+// module url -> cache path for `modules`, or the externalized file
+type ManifestEntries = Record<ManifestSection, Map<string, string>>
+
 // Default location of the module cache. It lives inside `node_modules` at the
 // workspace root so it's shared by every project and is naturally invalidated
 // whenever dependencies are reinstalled.
@@ -28,7 +59,7 @@ const DEFAULT_CACHE_DIRNAME = '.vitest-cache'
 
 const parallelFsCacheRead = new Map<
   string,
-  Promise<{ code: string; meta: CachedInlineModuleMeta } | undefined>
+  Promise<{ code: string; sourceMap: string | undefined; meta: CachedInlineModuleMeta } | undefined>
 >()
 
 export class FileSystemModuleCache {
@@ -43,8 +74,8 @@ export class FileSystemModuleCache {
   private rootCache: string
   private metadataFilePath: string
 
-  private version = '1.0.0-beta.8'
-  private fsCacheRoots = new WeakMap<ResolvedConfig, string>()
+  private version = '1.0.0-beta.10'
+  private fsCacheRoots = new WeakMap<ResolvedConfig, string | null>()
   private fsEnvironmentHashMap = new WeakMap<DevEnvironment, string>()
   private fsCacheKeyGenerators = new WeakMap<ResolvedConfig, Set<CacheKeyIdGenerator>>()
   private warnedDeprecatedIgnore = new Set<string>()
@@ -55,6 +86,12 @@ export class FileSystemModuleCache {
     // Map<id, tmp | null>
     Map<string, string | null>
   >()
+  private manifests = new Map<string, ManifestState>()
+  private manifestEntries = new WeakMap<DevEnvironment, ManifestEntries>()
+
+  private createdCachePath: string | undefined
+  private readModules = new Set<string>()
+  private transformedModules = new Set<string>()
 
   constructor(private vitest: Vitest) {
     this.rootCache =
@@ -98,9 +135,7 @@ export class FileSystemModuleCache {
     ]
     const uniquePaths = Array.from(new Set(fsCachePaths))
     uniquePaths.forEach(forgetCacheDirTag)
-    await Promise.all(
-      uniquePaths.map((directory) => rm(directory, { force: true, recursive: true })),
-    )
+    await Promise.all(uniquePaths.map((directory) => removeDirectory(directory)))
     if (log) {
       this.vitest.logger.log(`[cache] cleared fs module cache at ${uniquePaths.join(', ')}`)
     }
@@ -111,17 +146,34 @@ export class FileSystemModuleCache {
       parallelFsCacheRead.set(
         cachedFilePath,
         readFile(cachedFilePath, 'utf-8')
-          .then((code) => {
-            const matchIndex = code.lastIndexOf(cacheComment)
-            if (matchIndex === -1) {
-              debugFs?.(
-                `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a ${cacheComment} comment, transforming by vite instead`,
-              )
-              return
-            }
+          .then(
+            (content) => {
+              const { code, sourceMap } = splitSourceMap(content)
+              const matchIndex = code.lastIndexOf(cacheComment)
+              if (matchIndex === -1) {
+                debugFs?.(
+                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a ${cacheComment} comment, transforming by vite instead`,
+                )
+                return
+              }
 
-            return { code, meta: this.fromBase64(code.slice(matchIndex + cacheCommentLength)) }
-          })
+              return {
+                code,
+                sourceMap,
+                meta: this.fromBase64(code.slice(matchIndex + cacheCommentLength)),
+              }
+            },
+            (error) => {
+              // another process can remove the cache at any time
+              if (error?.code !== 'ENOENT') {
+                throw error
+              }
+              debugFs?.(
+                `${c.red('[empty]')} ${cachedFilePath} doesn't exist, transforming by vite first`,
+              )
+              return undefined
+            },
+          )
           .finally(() => {
             parallelFsCacheRead.delete(cachedFilePath)
           }),
@@ -131,16 +183,11 @@ export class FileSystemModuleCache {
   }
 
   async getCachedModule(cachedFilePath: string): Promise<CachedInlineModuleMeta | undefined> {
-    if (!existsSync(cachedFilePath)) {
-      debugFs?.(`${c.red('[empty]')} ${cachedFilePath} doesn't exist, transforming by vite first`)
-      return
-    }
-
     const fileResult = await this.readCachedFileConcurrently(cachedFilePath)
     if (!fileResult) {
       return
     }
-    const { code, meta } = fileResult
+    const { code, sourceMap, meta } = fileResult
 
     debugFs?.(`${c.green('[read]')} ${meta.id} is cached in ${cachedFilePath}`)
 
@@ -148,12 +195,15 @@ export class FileSystemModuleCache {
       id: meta.id,
       file: meta.file,
       code,
+      sourceMap,
       imports: meta.imports,
       mappings: meta.mappings,
       moduleType: meta.moduleType,
       deps: meta.deps,
       dynamicDeps: meta.dynamicDeps,
       staticMocks: meta.staticMocks,
+      hasCoverageData: meta.hasCoverageData,
+      coverageData: meta.hasCoverageData ? await readCoverageData(cachedFilePath) : undefined,
     }
   }
 
@@ -163,6 +213,7 @@ export class FileSystemModuleCache {
     transformResult: TransformResult | null,
     imports: CachedModuleImports = { urls: [], ids: {} },
     mappings: boolean = false,
+    coverageData?: unknown,
   ): Promise<void> {
     if ('code' in fetchResult) {
       const result = {
@@ -174,12 +225,52 @@ export class FileSystemModuleCache {
         deps: transformResult?.deps,
         dynamicDeps: transformResult?.dynamicDeps,
         staticMocks: transformResult?.__vitestStaticMocks,
-      } satisfies Omit<CachedInlineModuleMeta, 'code'>
+        hasCoverageData: coverageData !== undefined,
+      } satisfies Omit<CachedInlineModuleMeta, 'code' | 'coverageData'>
       debugFs?.(`${c.yellow('[write]')} ${fetchResult.id} is cached in ${cachedFilePath}`)
-      await atomicWriteFile(
-        cachedFilePath,
-        `${fetchResult.code}${cacheComment}${this.toBase64(result)}`,
-      )
+
+      await Promise.all([
+        // Coverage data is stored in separate file so that it's not transferred to the workers
+        result.hasCoverageData &&
+          atomicWriteFile(getCoverageDataPath(cachedFilePath), JSON.stringify(coverageData)),
+
+        atomicWriteFile(
+          cachedFilePath,
+          appendSourceMap(
+            `${fetchResult.code}${cacheComment}${this.toBase64(result)}`,
+            fetchResult.sourceMap,
+          ),
+        ),
+      ])
+    }
+  }
+
+  getCoverageData(environment: DevEnvironment, id: string): unknown {
+    const coverageProvider = this.vitest.coverageProvider
+
+    if (!this.vitest.config.coverage.enabled || !coverageProvider?.requiresTransform?.(id)) {
+      return
+    }
+
+    return coverageProvider.getModuleCacheData?.(environment, id)
+  }
+
+  /**
+   * Passes the data of the coverage provider back to it when the cached module is used
+   */
+  restoreCoverageData(environment: DevEnvironment, id: string, data: unknown): void {
+    this.vitest.coverageProvider?.restoreModuleCacheData?.(environment, id, data)
+  }
+
+  // Vite watches the files outside of the root when it loads them, a cached module skips that
+  watchFile(file: string): void {
+    const server = this.vitest.vite
+    // plugins can import modules in `configureServer` before the root server is attached
+    if (!server) {
+      return
+    }
+    if (!file.startsWith(`${server.config.root}/`) && existsSync(file)) {
+      server.watcher.add(file)
     }
   }
 
@@ -203,6 +294,31 @@ export class FileSystemModuleCache {
     this.fsCacheKeys.get(environment)?.clear()
   }
 
+  recordRead(cachePath: string): void {
+    if (!this.transformedModules.has(cachePath)) {
+      this.readModules.add(cachePath)
+    }
+  }
+
+  recordTransform(cachePath: string): void {
+    this.readModules.delete(cachePath)
+    this.transformedModules.add(cachePath)
+  }
+
+  getRunStats(): { read: number; transformed: number; createdCachePath: string | undefined } {
+    return {
+      read: this.readModules.size,
+      transformed: this.transformedModules.size,
+      createdCachePath: this.createdCachePath,
+    }
+  }
+
+  resetRunStats(): void {
+    this.createdCachePath = undefined
+    this.readModules.clear()
+    this.transformedModules.clear()
+  }
+
   getMemoryCachePath(environment: DevEnvironment, id: string): string | null | undefined {
     const result = this.fsCacheKeys.get(environment)?.get(id)
     if (result != null) {
@@ -213,12 +329,41 @@ export class FileSystemModuleCache {
     return result
   }
 
+  /** Returns null when the cache directory cannot be created. */
+  getCacheRoot(vitestConfig: ResolvedConfig): string | null {
+    if (this.fsCacheRoots.has(vitestConfig)) {
+      return this.fsCacheRoots.get(vitestConfig) ?? null
+    }
+    let cacheRoot: string | null = vitestConfig.fsModuleCachePath || this.rootCache
+    try {
+      mkdirSync(cacheRoot, { recursive: true })
+      tagCacheDir(cacheRoot)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      this.vitest.logger.warn(
+        withLabel(
+          'yellow',
+          'Vitest',
+          `fsModuleCache is enabled, but its directory "${cacheRoot}" could not be created (${reason}). Continuing without caching modules on disk. Set \`fsModuleCache: false\` to disable the cache and this warning.`,
+        ),
+      )
+      cacheRoot = null
+    }
+    this.fsCacheRoots.set(vitestConfig, cacheRoot)
+    return cacheRoot
+  }
+
   generateCachePath(
     vitestConfig: ResolvedConfig,
     environment: DevEnvironment,
     id: string,
     fileContent: string,
   ): string | null {
+    const cacheRoot = this.getCacheRoot(vitestConfig)
+    if (cacheRoot == null) {
+      return null
+    }
+
     // bail out if file has a glob import because it depends on other files
     // TODO: figure out a way to still support it
     if (hasGlobImport(fileContent, environment.config.consumer)) {
@@ -244,9 +389,13 @@ export class FileSystemModuleCache {
     const config = environment.config
     // coverage provider is dynamic, so we also clear the whole cache if
     // vitest.enableCoverage/vitest.disableCoverage is called
-    const coverageAffectsCache = String(
-      this.vitest.config.coverage.enabled && this.vitest.coverageProvider?.requiresTransform?.(id),
-    )
+    const coverageProvider = this.vitest.coverageProvider
+
+    const coverageAffectsCache =
+      this.vitest.config.coverage.enabled && coverageProvider?.requiresTransform?.(id)
+        ? `${coverageProvider.name}@${coverageProvider.version}`
+        : 'false'
+
     let environmentHash = this.fsEnvironmentHashMap.get(environment)
     if (!environmentHash) {
       const cacheConfig = JSON.stringify(
@@ -286,24 +435,140 @@ export class FileSystemModuleCache {
       this.fsEnvironmentHashMap.set(environment, environmentHash)
     }
 
-    hashString += id + fileContent + environmentHash + coverageAffectsCache
+    // cached code imports optimized deps from `cacheDir` with `?v=<browserHash>`;
+    // read live because the optimizer can re-run after `environmentHash` is memoized
+    const depsOptimizer = environment.depsOptimizer
+    const optimizerHash = depsOptimizer
+      ? environment.config.cacheDir + depsOptimizer.metadata.browserHash
+      : ''
+
+    hashString += id + fileContent + environmentHash + coverageAffectsCache + optimizerHash
 
     const cacheKey = hash('sha1', hashString, 'hex')
-
-    let cacheRoot = this.fsCacheRoots.get(vitestConfig)
-    if (cacheRoot == null) {
-      cacheRoot = vitestConfig.fsModuleCachePath || this.rootCache
-      this.fsCacheRoots.set(vitestConfig, cacheRoot)
-      if (!existsSync(cacheRoot)) {
-        mkdirSync(cacheRoot, { recursive: true })
-      }
-      tagCacheDir(cacheRoot)
-    }
 
     const fsResultPath = join(cacheRoot, cacheKey)
     debugMemory?.(`${c.yellow('[write]')} ${id} generated a cache in ${fsResultPath}`)
     this.saveMemoryCache(environment, id, fsResultPath)
     return fsResultPath
+  }
+
+  recordManifestModule(
+    vitestConfig: ResolvedConfig,
+    environment: DevEnvironment,
+    url: string,
+    cachePath: string,
+  ): void {
+    this.getManifestEntries(vitestConfig, environment)?.modules.set(url, cachePath)
+  }
+
+  recordManifestExternal(
+    vitestConfig: ResolvedConfig,
+    environment: DevEnvironment,
+    url: string,
+    externalized: string,
+  ): void {
+    this.getManifestEntries(vitestConfig, environment)?.externalized.set(url, externalized)
+  }
+
+  private getManifestEntries(
+    vitestConfig: ResolvedConfig,
+    environment: DevEnvironment,
+  ): ManifestEntries | undefined {
+    let entries = this.manifestEntries.get(environment)
+    if (entries) {
+      return entries
+    }
+    const cacheRoot = this.getCacheRoot(vitestConfig)
+    if (cacheRoot == null) {
+      return
+    }
+    const manifest = this.getManifest(vitestConfig, cacheRoot)
+    entries = manifest.environments.get(environment.name)
+    if (!entries) {
+      entries = { modules: new Map(), externalized: new Map() }
+      manifest.environments.set(environment.name, entries)
+    }
+    this.manifestEntries.set(environment, entries)
+    return entries
+  }
+
+  private getManifest(vitestConfig: ResolvedConfig, cacheRoot: string): ManifestState {
+    // several projects and Vitest processes can share the cache directory
+    const label = (vitestConfig.name || basename(vitestConfig.root))
+      .replace(/[^\w@-]+/g, '_')
+      .slice(0, 50)
+    const key = hash('sha1', `${vitestConfig.root}\0${vitestConfig.name}`, 'hex').slice(0, 8)
+    const path = join(cacheRoot, `_manifest-${label}-${key}.json`)
+    let manifest = this.manifests.get(path)
+    if (!manifest) {
+      manifest = { path, name: vitestConfig.name, root: vitestConfig.root, environments: new Map() }
+      this.manifests.set(path, manifest)
+    }
+    return manifest
+  }
+
+  async writeManifests(): Promise<void> {
+    await Promise.all(
+      Array.from(this.manifests.values(), (manifest) => this.writeManifest(manifest)),
+    )
+  }
+
+  private async writeManifest(manifest: ManifestState): Promise<void> {
+    const recorded = Array.from(manifest.environments.values())
+    if (recorded.every((entries) => !entries.modules.size && !entries.externalized.size)) {
+      return
+    }
+    const loaded = manifest.content
+    const content = loaded ?? (await readManifestContent(manifest.path))
+    manifest.content = content
+
+    const changes: [section: ManifestSection, environment: string, url: string, value: string][] =
+      []
+    for (const [environment, entries] of manifest.environments) {
+      for (const section of MANIFEST_SECTIONS) {
+        const values = content[section][environment]
+        for (const [url, recordedValue] of entries[section]) {
+          const value =
+            section === 'modules'
+              ? recordedValue.slice(recordedValue.lastIndexOf('/') + 1)
+              : recordedValue
+          if (values?.[url] !== value) {
+            changes.push([section, environment, url, value])
+          }
+        }
+        entries[section].clear()
+      }
+    }
+    if (!changes.length) {
+      return
+    }
+
+    let target = content
+    if (loaded) {
+      // another process can update the manifest after this one loaded it
+      target = await readManifestContent(manifest.path)
+      for (const section of MANIFEST_SECTIONS) {
+        for (const environment in content[section]) {
+          target[section][environment] = {
+            ...content[section][environment],
+            ...target[section][environment],
+          }
+        }
+      }
+    }
+    for (const [section, environment, url, value] of changes) {
+      ;(target[section][environment] ??= {})[url] = value
+      // a module can switch between being inlined and externalized
+      delete target[section === 'modules' ? 'externalized' : 'modules'][environment]?.[url]
+    }
+    manifest.content = target
+    try {
+      const data: CacheManifest = { name: manifest.name, root: manifest.root, ...target }
+      await atomicWriteFile(manifest.path, JSON.stringify(data, null, 2))
+    } catch (error) {
+      manifest.content = undefined
+      debugFs?.(`failed to write fs cache manifest ${manifest.path}: ${error}`)
+    }
   }
 
   private saveMemoryCache(environment: DevEnvironment, id: string, cache: string | null) {
@@ -359,6 +624,7 @@ export class FileSystemModuleCache {
     if (!metadata) {
       debugFs?.(`fs metadata file was created with hash ${currentLockfileHash}`)
       await this.writeMetadata(currentLockfileHash)
+      this.createdCachePath = this.rootCache
       return
     }
 
@@ -375,6 +641,15 @@ export class FileSystemModuleCache {
       environment: c.yellow('[vitest]'),
     })
     debugFs?.(`fs cache was cleared because lockfile has changed`)
+  }
+}
+
+async function readManifestContent(path: string): Promise<ManifestContent> {
+  try {
+    const manifest = JSON.parse(await readFile(path, 'utf-8'))
+    return { modules: manifest.modules ?? {}, externalized: manifest.externalized ?? {} }
+  } catch {
+    return { modules: {}, externalized: {} }
   }
 }
 
@@ -408,16 +683,37 @@ export async function atomicWriteFile(realFilePath: string, data: string): Promi
   }
 }
 
+async function removeDirectory(directory: string): Promise<void> {
+  // parallel processes can clear the same cache at once; moving it away first
+  // keeps their removal from racing with another process recreating it
+  const detachedPath = `${directory}.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+  try {
+    await rename(directory, detachedPath)
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') {
+      return
+    }
+    // Windows can refuse to rename a directory with open files
+    await rm(directory, { force: true, recursive: true })
+    return
+  }
+  await rm(detachedPath, { force: true, recursive: true })
+}
+
 export interface CachedInlineModuleMeta {
   id: string
   file: string | null
   code: string
+  sourceMap?: string
   mappings: boolean
   imports: CachedModuleImports
   moduleType?: ModuleType
   deps?: string[]
   dynamicDeps?: string[]
   staticMocks?: StaticMockCall[] | null
+  hasCoverageData?: boolean
+  coverageData?: unknown
 }
 
 export interface CachedModuleImports {
@@ -567,4 +863,14 @@ function tryStatSync(file: string): fs.Stats | undefined {
   } catch {
     // Ignore errors
   }
+}
+
+async function readCoverageData(cachedFilePath: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(getCoverageDataPath(cachedFilePath), 'utf-8'))
+  } catch {}
+}
+
+function getCoverageDataPath(cachedFilePath: string): string {
+  return `${cachedFilePath}.coverage.json`
 }

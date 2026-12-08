@@ -173,13 +173,12 @@ export interface MockContext<T extends Procedure | Constructable = Procedure> {
 export type Procedure = (...args: any[]) => any
 // pick a single function type from function overloads, unions, etc...
 type NormalizedProcedure<T extends Procedure | Constructable> = T extends Constructable
-  ?
-      | {
-          new (...args: ConstructorParameters<T>): InstanceType<T>
-        }
-      | {
-          (this: InstanceType<T>, ...args: ConstructorParameters<T>): void
-        }
+  ? | {
+        new (...args: ConstructorParameters<T>): InstanceType<T>
+      }
+    | {
+        (this: InstanceType<T>, ...args: ConstructorParameters<T>): void
+      }
   : T extends Procedure
     ? (...args: Parameters<T>) => ReturnType<T>
     : never
@@ -408,13 +407,12 @@ type PartialMaybePromise<T> =
   T extends Promise<Awaited<T>> ? Promise<Partial<Awaited<T>>> : Partial<T>
 
 type PartialResultFunction<T> = T extends Constructable
-  ?
-      | {
-          new (...args: ConstructorParameters<T>): InstanceType<T>
-        }
-      | {
-          (this: InstanceType<T>, ...args: ConstructorParameters<T>): void
-        }
+  ? | {
+        new (...args: ConstructorParameters<T>): InstanceType<T>
+      }
+    | {
+        (this: InstanceType<T>, ...args: ConstructorParameters<T>): void
+      }
   : T extends Procedure
     ? (...args: Parameters<T>) => PartialMaybePromise<ReturnType<T>>
     : T
@@ -435,13 +433,12 @@ type DeepPartialMaybePromise<T> =
   T extends Promise<Awaited<T>> ? Promise<DeepPartial<Awaited<T>>> : DeepPartial<T>
 
 type DeepPartialResultFunction<T> = T extends Constructable
-  ?
-      | {
-          new (...args: ConstructorParameters<T>): InstanceType<T>
-        }
-      | {
-          (this: InstanceType<T>, ...args: ConstructorParameters<T>): void
-        }
+  ? | {
+        new (...args: ConstructorParameters<T>): InstanceType<T>
+      }
+    | {
+        (this: InstanceType<T>, ...args: ConstructorParameters<T>): void
+      }
   : T extends Procedure
     ? (...args: Parameters<T>) => DeepPartialMaybePromise<ReturnType<T>>
     : T

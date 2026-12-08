@@ -1,5 +1,3 @@
-// @vitest-environment jsdom
-
 import { expect, test, vi } from 'vitest'
 import { workerDep } from '../src/web-worker/mock/worker-dep'
 import '@vitest/web-worker'

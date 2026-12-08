@@ -389,8 +389,8 @@ document.body.innerHTML = `
   <button>Visible</button>
 `
 const tree = utils.aria.generateAriaTree(document.body)
-const yaml = utils.aria.renderAriaNode(tree)
+const yaml = utils.aria.renderAriaTree(tree)
 console.log(yaml)
 // - heading "Hello, World!" [level=1]
-// - button "Visible""
+// - button "Visible"
 ```

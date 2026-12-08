@@ -305,7 +305,7 @@ export class VitestMocker extends BareModuleMocker {
     let mock = this.getDependencyMock(id)
 
     if (!mock) {
-      const redirect = this.findMockRedirect(id, external)
+      const redirect = this.findMockRedirect(id, external, rawId)
       if (redirect) {
         mock = new RedirectedModule(rawId, id, rawId, redirect)
       } else {
@@ -335,7 +335,7 @@ export class VitestMocker extends BareModuleMocker {
     mock: MockedModule,
   ): Promise<any> {
     return this._otel.$('vitest.mocker.evaluate', async (span) => {
-      const mockId = this.getMockPath(evaluatedNode.id)
+      const mockId = this.getMockPath(mock.id)
 
       span.setAttributes({
         'vitest.module.id': mockId,

@@ -1,3 +1,4 @@
+import type { BrowserTraceEntryStatus } from '@vitest/utils/trace'
 import type {
   Locator,
   SelectorOptions,
@@ -6,7 +7,6 @@ import type {
   UserEventWheelOptions,
 } from 'vitest/browser'
 import type { BrowserRPC } from '../client'
-import type { BrowserTraceEntryStatus } from './trace'
 import { __INTERNAL } from 'vitest/internal/browser'
 import { getBrowserState, getWorkerState } from '../utils'
 import { createBrowserTraceRangeId, recordBrowserTraceEntry } from './trace'
@@ -178,6 +178,7 @@ export class CommandsManager {
         }
         let status: BrowserTraceEntryStatus = 'pass'
         const traceRangeId = hasActiveTraceView ? createBrowserTraceRangeId() : undefined
+        // commands that target an element pass its `SerializedLocator` first
         const element =
           typeof args[0] === 'object' &&
           args[0] !== null &&

@@ -1,12 +1,13 @@
+import type { BrowserTraceEntryStatus } from '@vitest/utils/trace'
 import type { Assertion, ExpectPollOptions } from 'vitest'
 import type { Locator } from 'vitest/browser'
-import type { BrowserTraceEntryStatus } from './trace'
 import { chai, expect } from 'vitest'
 import { getType } from 'vitest/internal/browser'
 import { getBrowserState, getWorkerState, now } from '../utils'
 import { resolveActionTimeout } from './action'
 import { ariaMatchers } from './aria'
 import { matchers } from './expect'
+import { Locator as InternalLocator } from './locators'
 import { createBrowserTraceRangeId, recordBrowserTraceEntry } from './trace'
 
 const kLocator = Symbol.for('$$vitest:locator')
@@ -71,14 +72,13 @@ function element<T extends HTMLElement | SVGElement | null | Locator>(
     const sourceError = new Error('__vitest_mark_trace__')
     const traceRangeId = hasActiveTraceView ? createBrowserTraceRangeId() : undefined
     const getSelector = () =>
-      !elementOrLocator || elementOrLocator instanceof Element
-        ? undefined
-        : elementOrLocator.serialize()
-    const getTraceName = (assertion: Assertion, status?: BrowserTraceEntryStatus) => {
+      elementOrLocator instanceof InternalLocator ? elementOrLocator._toTraceElement() : undefined
+    const getTraceName = (assertion: Assertion) => {
       const isNot = chai.util.flag(assertion, 'negate')
       const name = chai.util.flag(assertion, '_name') || '<unknown>'
-      const baseName = `${isNot ? 'not.' : ''}${name}`
-      return status === 'fail' ? `${baseName} [ERROR]` : baseName
+      const message = chai.util.flag(assertion, 'message')
+      const matcher = `${isNot ? 'not.' : ''}${name}`
+      return message ? `${message} (${matcher})` : matcher
     }
     chai.util.flag(expectElement, '_poll.onStart', async (meta: { assertion: Assertion }) => {
       if (hasActiveTraceView) {
@@ -95,7 +95,7 @@ function element<T extends HTMLElement | SVGElement | null | Locator>(
       expectElement,
       '_poll.onSettled',
       async (meta: { assertion: Assertion; status: BrowserTraceEntryStatus }) => {
-        const traceName = getTraceName(meta.assertion, meta.status)
+        const traceName = getTraceName(meta.assertion)
         if (hasActiveTraceView) {
           await recordBrowserTraceEntry(currentTest, {
             name: traceName,
@@ -111,7 +111,8 @@ function element<T extends HTMLElement | SVGElement | null | Locator>(
             '__vitest_markTrace',
             [
               {
-                name: traceName,
+                // trace marks have no status, so the name shows the failure
+                name: meta.status === 'fail' ? `${traceName} [ERROR]` : traceName,
                 element: getSelector(),
                 stack: sourceError.stack,
               },

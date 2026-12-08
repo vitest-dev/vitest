@@ -1,6 +1,6 @@
 import type vm from 'node:vm'
 import type { EvaluatedModules, FetchResult } from 'vite/module-runner'
-import type { FetchCachedFileSystemResult } from '../../types/general'
+import type { FetchCachedFileSystemResult, ResolveFunctionResult } from '../../types/general'
 import type { WorkerGlobalState } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
@@ -8,12 +8,14 @@ import type { CreateImportMeta } from './moduleRunner'
 import fs from 'node:fs'
 import { isBareImport } from '@vitest/utils/helpers'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
+import { splitSourceMap } from '../../utils/moduleSourceMap'
+import { isInspectorOpen } from '../inspector'
 import { getSafeWorkerState } from '../utils'
 import { getCachedVitestImport } from './cachedResolver'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { VitestModuleRunner } from './moduleRunner'
-import { removeQuery } from './utils'
+import { injectQuery, removeQuery } from './utils'
 
 const { readFileSync } = fs
 
@@ -73,53 +75,71 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
         }
       : undefined
 
-  // A fresh worker pays one strictly sequential `fetch` round-trip per module
-  // in its test files' import graphs, even when the server processed all of
-  // them already. Ask the server ONCE per run request for everything it has on
-  // disk and answer those fetches locally. A file change invalidates the module
-  // server-side, dropping it from the snapshot of every subsequent run request,
-  // which keeps reused (isolate: false) workers in sync; an edit DURING a run
-  // was racy before this fast path existed and stays racy with it — the
-  // scheduled rerun always sees the fresh transform.
+  // A fresh worker pays one sequential `fetch` round-trip per module in its
+  // test files' import graphs, even when the server has already processed
+  // them. So the module runner asks the server once for everything it has on
+  // disk for its first run request, and answers those fetches locally. Modules
+  // that only later files import are fetched one by one. Keeping the snapshot
+  // for the runner's lifetime is safe because a worker doesn't outlive a run,
+  // and the scheduled rerun picks up a file edited during a run.
   let warmModules:
     | Promise<Record<string, FetchResult | FetchCachedFileSystemResult> | null>
     | undefined
-  let warmModulesContext: unknown
 
   function fetchWarmModules() {
-    const workerState = state()
-    if (warmModulesContext !== workerState.ctx) {
-      warmModulesContext = workerState.ctx
-      warmModules = rpc()
-        .fetchWarmModules(
-          environment(),
-          workerState.ctx.files.map((file) => file.filepath),
-        )
-        // if the snapshot cannot be fetched, fall back to per-module fetches
-        .catch(() => null)
+    warmModules ??= rpc()
+      .fetchWarmModules(
+        environment(),
+        state().ctx.files.map((file) => file.filepath),
+      )
+      // if the snapshot cannot be fetched, fall back to per-module fetches
+      .catch(() => null)
+    return warmModules
+  }
+
+  // setup files are re-evaluated before every test file, so a reused worker
+  // resolves them and their `vi.mock` paths again each time
+  const resolvedIds = new Map<
+    string,
+    ResolveFunctionResult | null | Promise<ResolveFunctionResult | null>
+  >()
+
+  async function resolveId(id: string, importer?: string) {
+    const key = `${environment()}\0${importer ?? ''}\0${id}`
+    if (resolvedIds.has(key)) {
+      return resolvedIds.get(key)!
     }
-    return warmModules!
+    const resolved = rpc().resolve(id, importer, environment())
+    resolvedIds.set(key, resolved)
+    resolved.then(
+      (value) => resolvedIds.set(key, value),
+      () => resolvedIds.delete(key),
+    )
+    return resolved
   }
 
   const evaluator =
     options.evaluator ||
-    new VitestModuleEvaluator(vm, {
-      traces,
-      metaEnv: state().metaEnv,
-      evaluatedModules: options.evaluatedModules,
-      get moduleExecutionInfo() {
-        return state().moduleExecutionInfo
+    new VitestModuleEvaluator(
+      {
+        traces,
+        metaEnv: state().metaEnv,
+        evaluatedModules: options.evaluatedModules,
+        get moduleExecutionInfo() {
+          return state().moduleExecutionInfo
+        },
+        get interopDefault() {
+          return state().config.deps.interopDefault
+        },
+        get injectCjsGlobals() {
+          return state().config.injectCjsGlobals
+        },
+        getCurrentTestFilepath: () => state().filepath,
+        getEnvironmentName: environment,
+        getterTracker: state().getterTracker,
       },
-      get interopDefault() {
-        return state().config.deps.interopDefault
-      },
-      get injectCjsGlobals() {
-        return state().config.injectCjsGlobals
-      },
-      getCurrentTestFilepath: () => state().filepath,
-      getEnvironmentName: environment,
-      getterTracker: state().getterTracker,
-    })
+      vm,
+    )
 
   const moduleRunner: VitestModuleRunner = new VitestModuleRunner({
     spyModule: options.spyModule,
@@ -128,6 +148,10 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     traces,
     mocker: options.mocker,
     transport: {
+      get inlineSourceMap() {
+        // a debugger attached to the main process can attach to worker threads too
+        return state().config.inspector.openInMainProcess || isInspectorOpen()
+      },
       async fetchModule(id, importer, options) {
         const resolvingModules = state().resolvingModules
 
@@ -169,11 +193,13 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
               return {
                 code: '',
                 file: null,
-                id: resolvedMock.id,
+                // each fetch replaces the meta of its node, so the placeholder needs its own id,
+                // the query keeps the file of the original module for the recorded dependencies
+                id: injectQuery(resolvedMock.id, '_vitest_mocked'),
                 url: resolvedMock.url,
                 invalidate: false,
                 // the module node outlives the test file, so it must not keep the mock factory alive
-                mockedModule: true,
+                mockedModule: resolvedMock.id,
               }
             }
           }
@@ -210,8 +236,8 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
             if (warmResult) {
               if ('tmp' in warmResult) {
                 try {
-                  const code = readFileSync(warmResult.tmp, 'utf-8')
-                  return { code, ...warmResult }
+                  const { code, sourceMap } = splitSourceMap(readFileSync(warmResult.tmp, 'utf-8'))
+                  return { code, sourceMap, ...warmResult }
                 } catch {
                   // the tmp file is gone — fall back to a live fetch
                 }
@@ -226,8 +252,8 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
             rpc().fetch(id, importer, environment(), options, otelCarrier),
           )
           if ('cached' in result) {
-            const code = readFileSync(result.tmp, 'utf-8')
-            return { code, ...result }
+            const { code, sourceMap } = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
+            return { code, sourceMap, ...result }
           }
           return result
         } catch (cause: any) {
@@ -250,9 +276,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           resolvingModules.delete(rawId)
         }
       },
-      resolveId(id, importer) {
-        return rpc().resolve(id, importer, environment())
-      },
+      resolveId,
     },
     getWorkerState: state,
     vm,

@@ -6,10 +6,11 @@ import type { PoolTask } from './pools/types'
 import type { TestProject } from './project'
 import type { TestSpecification } from './test-specification'
 import type { ResolvedConfig } from './types/config'
+import { existsSync } from 'node:fs'
 import * as nodeos from 'node:os'
 import process from 'node:process'
 import { isatty } from 'node:tty'
-import { resolve } from 'pathe'
+import { join, resolve } from 'pathe'
 import { version as viteVersion } from 'vite'
 import { rootDir } from '../paths'
 import { isWindows } from '../utils/env'
@@ -19,6 +20,8 @@ import { createBrowserPool } from './pools/browser'
 import { Pool } from './pools/pool'
 
 const suppressWarningsPath = resolve(rootDir, './suppress-warnings.cjs')
+
+const COMPILE_CACHE_MIN_FILES_RATIO = 10
 
 type RunWithFiles = (files: TestSpecification[], invalidates?: string[]) => Promise<void>
 
@@ -53,9 +56,6 @@ export function createPool(ctx: Vitest): ProcessPool {
 
   const options = resolveOptions(ctx)
 
-  const Sequencer = ctx.config.sequence.sequencer
-  const sequencer = new Sequencer(ctx)
-
   let browserPool: BrowserPool | undefined
 
   async function executeTests(
@@ -65,16 +65,6 @@ export function createPool(ctx: Vitest): ProcessPool {
   ): Promise<void> {
     ctx.onCancel(() => pool.cancel())
 
-    if (ctx.config.shard) {
-      if (!ctx.config.passWithNoTests && ctx.config.shard.count > specs.length) {
-        throw new Error(
-          '--shard <count> must be a smaller than count of test files. ' +
-            `Resolved ${specs.length} test files for --shard=${ctx.config.shard.index}/${ctx.config.shard.count}.`,
-        )
-      }
-      specs = await sequencer.shard(Array.from(specs))
-    }
-
     const taskGroups: {
       tasks: PoolTask[]
       maxWorkers: number
@@ -83,12 +73,12 @@ export function createPool(ctx: Vitest): ProcessPool {
     }[] = []
     let workerId = 1
 
-    const sorted = await sequencer.sort(specs)
     const { environments, tags } = await getSpecificationsOptions(specs)
-    const groups = groupSpecs(sorted, environments)
+    const groups = groupSpecs(specs, environments)
 
     const projectEnvs = new WeakMap<TestProject, Partial<NodeJS.ProcessEnv>>()
     const projectExecArgvs = new WeakMap<TestProject, string[]>()
+    const forksFiles = countForksFiles(specs)
 
     for (const group of groups) {
       if (!group) {
@@ -135,6 +125,26 @@ export function createPool(ctx: Vitest): ProcessPool {
             env.NODE_DISABLE_COMPILE_CACHE = '1'
           }
 
+          // Node reads the variable when the worker starts, so the cache also covers
+          // Vitest itself, and the worker removes it. The first workers only write
+          // the cache, so it pays off only with many more test files than parallel
+          // workers. On macOS and Windows, the file operations for one cache file
+          // per module cost more than the cache saves.
+          const compileCacheDir = join(project.tmpDir, 'compile-cache')
+          if (
+            process.platform === 'linux' &&
+            getFilePoolName(project) === 'forks' &&
+            project.config.isolate &&
+            !env.NODE_COMPILE_CACHE &&
+            !env.NODE_DISABLE_COMPILE_CACHE &&
+            ((forksFiles.get(project) ?? 0) >=
+              COMPILE_CACHE_MIN_FILES_RATIO * project.config.maxWorkers ||
+              existsSync(compileCacheDir))
+          ) {
+            env.NODE_COMPILE_CACHE = compileCacheDir
+            env.VITEST_INTERNAL_COMPILE_CACHE = '1'
+          }
+
           // env are case-insensitive on Windows, but spawned processes don't support it
           if (isWindows) {
             for (const name in env) {
@@ -162,6 +172,7 @@ export function createPool(ctx: Vitest): ProcessPool {
               testNames: spec.testNames,
               testTagsFilter: spec.testTagsFilter,
             })),
+            // Vitest's own pools don't read it, but a custom pool whose worker outlives a run can use it
             invalidates,
             providedContext: project.getProvidedContext(),
             workerId: workerId++,
@@ -319,6 +330,16 @@ function getMemoryLimit(config: ResolvedConfig, pool: string) {
 
   // just ignore "memoryLimit" value because we cannot detect memory limit
   return null
+}
+
+function countForksFiles(specs: TestSpecification[]) {
+  const counts = new Map<TestProject, number>()
+  for (const spec of specs) {
+    if (spec.pool === 'forks') {
+      counts.set(spec.project, (counts.get(spec.project) ?? 0) + 1)
+    }
+  }
+  return counts
 }
 
 function groupSpecs(

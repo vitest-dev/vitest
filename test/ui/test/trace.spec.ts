@@ -1,8 +1,14 @@
 import type { Page } from '@playwright/test'
 import type { PreviewServer } from 'vite'
 import type { Vitest } from 'vitest/node'
-import { expect, test } from '@playwright/test'
-import { assertTestCounts, openExplorerItem, startHtmlReportPreview, startVitestUi } from './helper'
+import { expect } from '@playwright/test'
+import {
+  assertTestCounts,
+  openExplorerItem,
+  startHtmlReportPreview,
+  startVitestUi,
+  test,
+} from './helper'
 
 test.describe('ui', () => {
   let vitest: Vitest | undefined
@@ -26,7 +32,7 @@ test.describe('ui', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto(baseURL)
-    await assertTestCounts(page, { pass: 15, fail: 0 })
+    await assertTestCounts(page, { pass: 16, fail: 0 })
   })
 
   test('basic', async ({ page }) => {
@@ -67,6 +73,7 @@ test.describe('ui', () => {
 
   test('attempts', async ({ page }) => {
     await testAttempts(page)
+    await testAttemptSeeds(page)
   })
 
   test('persists selection in URL', async ({ page }) => {
@@ -108,7 +115,7 @@ test.describe('html reporter', () => {
         reporters: 'html',
         browser: {
           traceView: {
-            enabled: true,
+            mode: 'on',
             inlineImages: true,
           },
         },
@@ -128,7 +135,7 @@ test.describe('html reporter', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto(baseURL)
-    await assertTestCounts(page, { pass: 15, fail: 0 })
+    await assertTestCounts(page, { pass: 16, fail: 0 })
   })
 
   test('basic', async ({ page }) => {
@@ -169,6 +176,7 @@ test.describe('html reporter', () => {
 
   test('attempts', async ({ page }) => {
     await testAttempts(page)
+    await testAttemptSeeds(page)
   })
 
   test('persists selection in URL', async ({ page }) => {
@@ -259,7 +267,10 @@ async function testBasic(page: Page) {
   await expect(activeLine).toContainText('Render simple')
 
   // markers ordered by 'test finished' > 'Render simple' > 'Render another'
-  const traceEditorMarkers = page.getByTestId('editor').getByTestId('trace-editor-marker')
+  const editor = page.getByTestId('editor')
+  const traceEditorMarkers = editor.getByTestId('trace-editor-marker')
+  const traceGutter = editor.locator('.CodeMirror-gutter.trace-step-gutter')
+  await expect(traceGutter).toBeVisible()
   await expect(traceEditorMarkers).toHaveCount(3)
   await expect(traceEditorMarkers.nth(1)).toHaveAttribute('aria-current', 'step')
   await expect(traceEditorMarkers.nth(2)).not.toHaveAttribute('aria-current', 'step')
@@ -319,6 +330,7 @@ async function testBasic(page: Page) {
   // verify closing trace viewer doesn't immediately auto-open it again
   await traceView.getByRole('button', { name: 'Close Trace Viewer' }).click()
   await expect(traceView).toBeHidden()
+  await expect(traceGutter).toHaveCount(0)
 
   // reopen the trace viewer from the report
   await page.getByTestId('btn-report').click()
@@ -470,6 +482,8 @@ async function testPseudoState(page: Page) {
   await expect(traceFrame.locator('.test-focus')).toHaveCSS(...pseudoOff)
   await traceSteps.nth(3).click()
   await expect(traceFrame.locator('.test-focus')).toHaveCSS(...pseudoOn)
+  // restoring pseudo-state keeps case-sensitive class matching
+  await expect(traceFrame.locator('.test-focus')).toHaveCSS('color', 'rgb(0, 128, 0)')
 
   // focus-within
   await expect(traceFrame.locator('.test-focus-within')).toHaveCSS(...pseudoOff)
@@ -527,7 +541,11 @@ async function testAttempts(page: Page) {
 
   await expect(traceView).toBeVisible()
   const attemptSelect = traceView.getByRole('combobox', { name: 'Trace attempt' })
-  await expect(attemptSelect.locator('option')).toHaveText(['Initial run', 'Retry 1', 'Retry 2'])
+  await expect(attemptSelect.locator('option')).toHaveText([
+    'Initial run',
+    '1st retry',
+    '2nd retry',
+  ])
 
   await expect(attemptSelect).toHaveValue('0:0')
   await expect(traceFrame.getByText('retryCount: 0')).toBeVisible()
@@ -543,6 +561,24 @@ async function testAttempts(page: Page) {
   await attemptSelect.selectOption('0:2')
   await expect(traceFrame.getByText('retryCount: 2')).toBeVisible()
   await expect(traceFrame.getByText('repeatCount: 0')).toBeVisible()
+}
+
+// each attempt shows its seed, also a repeat that passed on its first run
+async function testAttemptSeeds(page: Page) {
+  await openExplorerItem(page, 'seeded repeated test')
+
+  const traceView = page.getByTestId('trace-view')
+  const attemptSelect = traceView.getByRole('combobox', { name: 'Trace attempt' })
+  const seed = traceView.getByTestId('trace-attempt-seed')
+  await expect(attemptSelect.locator('option')).toHaveText(['Initial run', '1st repeat'])
+
+  await expect(seed).toHaveText(/^\s*Seed [0-9a-f]{16}\s*$/)
+  const initialSeed = await seed.textContent()
+  await attemptSelect.selectOption('1:0')
+  await expect(seed).toHaveText(/^\s*Seed [0-9a-f]{16}\s*$/)
+  await expect(seed).not.toHaveText(initialSeed!)
+  // a passed attempt has no replay command to copy
+  await expect(traceView.getByRole('button', { name: 'Copy the replay command' })).toHaveCount(0)
 }
 
 async function testNested(page: Page) {
