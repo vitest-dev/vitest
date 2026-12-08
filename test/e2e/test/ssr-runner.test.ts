@@ -36,7 +36,11 @@ it('ssr runner.import() works in configureServer with a cached module', async ()
         },
       })
     `,
-    'routes.js': `export const routes = ['/', '/about']`,
+    'routes.js': /* js */ `
+      import { about } from './about.js'
+      export const routes = ['/', about]
+    `,
+    'about.js': `export const about = '/about'`,
     'basic.test.js': /* js */ `
       import { expect, test } from 'vitest'
 
