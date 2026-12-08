@@ -73,8 +73,8 @@ export function createPool(ctx: Vitest): ProcessPool {
     }[] = []
     let workerId = 1
 
-    const { environments, tags } = await getSpecificationsOptions(specs)
-    const groups = groupSpecs(specs, environments)
+    const { environments, tags, isolation } = await getSpecificationsOptions(specs)
+    const groups = groupSpecs(specs, environments, isolation)
 
     const projectEnvs = new WeakMap<TestProject, Partial<NodeJS.ProcessEnv>>()
     const projectExecArgvs = new WeakMap<TestProject, string[]>()
@@ -161,6 +161,8 @@ export function createPool(ctx: Vitest): ProcessPool {
           projectExecArgvs.set(project, execArgv)
         }
 
+        const isolate = isolation.get(specs[0]) ?? project.config.isolate
+
         taskGroup.push({
           context: {
             files: specs.map((spec) => ({
@@ -177,12 +179,13 @@ export function createPool(ctx: Vitest): ProcessPool {
             providedContext: project.getProvidedContext(),
             workerId: workerId++,
             environment,
+            isolate,
           },
           project,
           env,
           execArgv,
           worker: pool,
-          isolate: project.config.isolate,
+          isolate,
           memoryLimit: getMemoryLimit(ctx.config, pool) ?? null,
         })
       }
@@ -345,6 +348,7 @@ function countForksFiles(specs: TestSpecification[]) {
 function groupSpecs(
   specs: TestSpecification[],
   environments: WeakMap<TestSpecification, ContextTestEnvironment>,
+  isolation: WeakMap<TestSpecification, boolean>,
 ) {
   // Test files are passed to test runner one at a time, except for Typechecker or when "--maxWorker=1 --no-isolate"
   type SpecsForRunner = TestSpecification[]
@@ -401,6 +405,10 @@ function groupSpecs(
     return getSerializedOptions(aEnv) === getSerializedOptions(bEnv)
   }
 
+  // Files with overridden isolation are queued after the other files of the same groupOrder,
+  // so that they run back to back and can reuse workers
+  const overrides = new Map<number, Map<boolean, Groups>>()
+
   function getGroup(group: Groups | undefined, spec: TestSpecification): Groups {
     const maxWorkers = spec.project.config.maxWorkers
     group ||= { specs: [], maxWorkers }
@@ -451,6 +459,18 @@ function groupSpecs(
 
     const order = spec.project.config.sequence.groupOrder
     const isolate = spec.project.config.isolate
+    const fileIsolate = isolation.get(spec)
+
+    if (fileIsolate != null && fileIsolate !== isolate) {
+      let byIsolate = overrides.get(order)
+      if (!byIsolate) {
+        byIsolate = new Map()
+        overrides.set(order, byIsolate)
+      }
+      const group = getGroup(byIsolate.get(fileIsolate), spec)
+      byIsolate.set(fileIsolate, group)
+      return addSpec(group, spec, fileIsolate)
+    }
 
     // Files that have disabled parallelism and default groupOrder are set into their own group
     if (isolate === true && order === 0 && spec.project.config.maxWorkers === 1) {
@@ -460,6 +480,16 @@ function groupSpecs(
     groups[order] = getGroup(groups[order], spec)
     addSpec(groups[order], spec, isolate)
   })
+
+  for (const [order, byIsolate] of overrides) {
+    for (const isolate of [false, true]) {
+      const override = byIsolate.get(isolate)
+      if (override) {
+        groups[order] = getGroup(groups[order], override.specs[0][0])
+        groups[order].specs.push(...override.specs)
+      }
+    }
+  }
 
   const result = groups.filter(Boolean)
 
