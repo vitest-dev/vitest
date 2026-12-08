@@ -279,7 +279,7 @@ const password = random.string(12)
 const code = random.string(6, 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789')
 ```
 
-With a number, the string has exactly this count of characters. With an object, the count is random, from `min` to `max` characters. In general, short strings are more frequent than long ones.
+When `length` is a number, the string has exactly that many characters. When it is an object, the length is random, from `min` to `max`. In general, short strings are more frequent than long ones.
 
 [Shrinking](/guide/seeded-tests#shrink-a-failure) replaces characters with those that come earlier in the alphabet. It can remove them only from a string of random length, down to `min` characters:
 
