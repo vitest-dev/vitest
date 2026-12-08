@@ -42,12 +42,11 @@ function getVmInlineScript(
   url: string,
   wrappedCode: string,
   options: vm.ScriptOptions,
-  importModuleDynamically: vm.DynamicModuleLoader<vm.Script>,
 ): vm.Script {
   const key = `${environment}:${id}`
   let script = vmInlineScriptCache.get(key)
   if (!script) {
-    script = new vm.Script(wrappedCode, { ...options, importModuleDynamically })
+    script = new vm.Script(wrappedCode, options)
     // @ts-expect-error the referencer of dynamic imports from this script
     script.identifier = url
     vmInlineScriptCache.set(key, script)
@@ -407,6 +406,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       filename: module.id.startsWith('mock:') ? module.id.slice(5) : module.id,
       lineOffset: 0,
       columnOffset: -codeDefinition.length,
+      importModuleDynamically: this.vm?.externalModulesExecutor.scriptImportModuleDynamically,
     }
 
     // this will always be 1 element because it's cached after load
@@ -436,7 +436,6 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
             meta.url,
             wrappedCode,
             options,
-            this.vm.externalModulesExecutor.scriptImportModuleDynamically,
           ).runInContext(this.vm.context)
         : vm.runInThisContext(wrappedCode, options)
 
