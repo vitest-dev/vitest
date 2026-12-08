@@ -193,6 +193,7 @@ export type {
   MockSettledResultFulfilled,
   MockSettledResultIncomplete,
   MockSettledResultRejected,
+  Procedure,
 } from '@vitest/spy'
 
 export type { SerializedError } from '@vitest/utils'
