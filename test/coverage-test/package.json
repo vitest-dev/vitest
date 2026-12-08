@@ -8,7 +8,7 @@
   "devDependencies": {
     "@flakiness/vitest": "catalog:",
     "@jridgewell/remapping": "catalog:",
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitejs/plugin-vue": "^6.1.0",
     "@vitest/browser-playwright": "workspace:*",
     "@vitest/cjs-lib": "file:../browser/cjs-lib",
     "@vitest/coverage-istanbul": "workspace:*",

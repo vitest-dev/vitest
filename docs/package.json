@@ -29,7 +29,7 @@
     "@vite-pwa/assets-generator": "^2.0.0",
     "@vite-pwa/vitepress": "^1.1.0",
     "@vitejs/plugin-vue": "catalog:",
-    "@voidzero-dev/vitepress-theme": "^5.0.7",
+    "@voidzero-dev/vitepress-theme": "^5.1.0",
     "https-localhost": "^4.7.2",
     "pathe": "catalog:",
     "tinyglobby": "catalog:",
