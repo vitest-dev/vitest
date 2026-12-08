@@ -67,6 +67,45 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+// https://github.com/vitest-dev/vitest/issues/12209
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s supports import() inside runtime-generated functions',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'dep.js': `export const answer = 42`,
+        'run.js': `
+          const AsyncFunction = (async function () {}).constructor
+          export const runSync = new Function('specifier', 'return import(specifier)')
+          export const runAsync = new AsyncFunction('specifier', 'return await import(specifier)')
+        `,
+        'basic.test.js': `
+          import { expect, test } from 'vitest'
+          import { runAsync, runSync } from './run.js'
+
+          test.for(['runSync', 'runAsync'])('%s', async (name) => {
+            const run = name === 'runSync' ? runSync : runAsync
+            expect((await run('node:path')).posix.basename('/a/b')).toBe('b')
+            expect((await run('./dep.js')).answer).toBe(42)
+            expect((await run(new URL('./dep.js', import.meta.url).href)).answer).toBe(42)
+          })
+        `,
+      },
+      { pool },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.js": {
+          "runAsync": "passed",
+          "runSync": "passed",
+        },
+      }
+    `)
+  },
+)
+
 // the same module is transformed differently by the client (jsdom) and ssr
 // (node) environments, so a worker running both must not reuse one's script
 // (env names are interpolated so they don't set this file's own environment)
