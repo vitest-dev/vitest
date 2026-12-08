@@ -80,7 +80,7 @@ export class FakeRandom {
       'random',
       () => {
         const source = getSource()
-        return source ? recordRandomCall(source, 'Math.random', NO_ARGS, source.next) : random()
+        return source ? recordRandomCall(source, 'Math.random', NO_ARGS, source.float) : random()
       },
       restores,
     )

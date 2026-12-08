@@ -66,11 +66,11 @@ describe('createRandomSource', () => {
     ])
   })
 
-  test('next() takes 53 bits from 2 raw values', () => {
+  test('float() takes 53 bits from 2 raw values', () => {
     const raw = createRandomSource(RUN_SEED)
     const high = raw.uint32() >>> 5
     const low = raw.uint32() >>> 6
-    expect(createRandomSource(RUN_SEED).next()).toBe((high * 2 ** 26 + low) / 2 ** 53)
+    expect(createRandomSource(RUN_SEED).float()).toBe((high * 2 ** 26 + low) / 2 ** 53)
   })
 
   test('accepts upper case seeds', () => {
@@ -224,10 +224,26 @@ describe('createRandomSource', () => {
     expect(() => random.float(1, Number.POSITIVE_INFINITY)).toThrowErrorMatchingInlineSnapshot(
       `[RangeError: random.float() expects finite numbers with min <= max, received 1 and Infinity.]`,
     )
-    // @ts-expect-error the range is required
-    expect(() => random.float()).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.float() expects finite numbers with min <= max, received undefined and undefined.]`,
+  })
+
+  test('float() returns a value in [0, 1) without arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    const explicit = createRandomSource(RUN_SEED)
+    for (let i = 0; i < 1_000; i++) {
+      const value = random.float()
+      expect(value).toBe(explicit.float(0, 1))
+      expect(value).toBeGreaterThanOrEqual(0)
+      expect(value).toBeLessThan(1)
+    }
+    expect(random.float(0.5)).toBe(explicit.float(0.5, 1))
+    expect(random.float(undefined, 10)).toBe(explicit.float(0, 10))
+    // `min` is above the default of `max`
+    expect(() => random.float(2)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.float() expects finite numbers with min <= max, received 2 and 1.]`,
     )
+    // code that accepts a function like `Math.random` calls it without arguments
+    const { float } = createRandomSource(RUN_SEED)
+    expect(float()).toBe(createRandomSource(RUN_SEED).float(0, 1))
   })
 
   test('int() and float() reject an `edgeCases` option that is not a boolean', () => {
@@ -412,6 +428,29 @@ describe('createRandomSource', () => {
     )
   })
 
+  test('subset() returns items in their original order, and each count has the same chance', () => {
+    const random = createRandomSource(RUN_SEED)
+    const items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    const counts = countValues(55_000, () => {
+      const subset = random.subset(items)
+      expect(subset.every((item, index) => index === 0 || item > subset[index - 1])).toBe(true)
+      return subset.length
+    })
+    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    for (const count of counts.values()) {
+      expect(count).toBeGreaterThan(4_700)
+      expect(count).toBeLessThan(5_300)
+    }
+    expect(random.subset([])).toEqual([])
+    // raw values of 0 select no item
+    expect(replay([]).subset(items)).toEqual([])
+    // 1 rate, and then 1 decision for each item
+    const subset = createRandomSource(RUN_SEED).subset(items)
+    const plain = createRandomSource(RUN_SEED)
+    const rate = plain.float()
+    expect(subset).toEqual(items.filter(() => plain.bool(rate)))
+  })
+
   test('bytes() returns the raw values in little endian order', () => {
     const value = createRandomSource(RUN_SEED).uint32()
     const bytes = createRandomSource(RUN_SEED).bytes(6)
@@ -428,6 +467,65 @@ describe('createRandomSource', () => {
     const uuid = createRandomSource(RUN_SEED).uuid()
     expect(uuid).toMatchInlineSnapshot(`"5d04c9de-759d-489a-a2d3-77ab0564e1c3"`)
     expect(uuid).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
+  })
+
+  test('string() returns characters of the alphabet', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(random.string(12)).toMatch(/^[ -~]{12}$/)
+    expect(random.string(8, 'ab')).toMatch(/^[ab]{8}$/)
+    expect(random.string(0)).toBe('')
+    // a character with 2 code units stays whole
+    expect(random.string(4, '😀🎉')).toMatch(/^(?:😀|🎉){4}$/u)
+    // a string alphabet is split into code points, so a skin tone is a character of its own
+    expect(new Set(random.string(200, '👍🏽'))).toEqual(new Set(['👍', '🏽']))
+    // in an array, each item is one character
+    expect(random.string(4, ['👍🏽', '🇺🇸', 'GET'])).toMatch(/^(?:👍🏽|🇺🇸|GET){4}$/u)
+    expect(random.string(3, ['👍🏽'])).toHaveLength(12)
+    const counts = countValues(30_000, () => random.string(1, 'abc'))
+    expect([...counts.keys()].sort()).toEqual(['a', 'b', 'c'])
+    for (const count of counts.values()) {
+      expect(count).toBeGreaterThan(9_500)
+      expect(count).toBeLessThan(10_500)
+    }
+    // the default alphabet has each printable ASCII character
+    const characters = new Set(random.string(5_000))
+    expect(characters.size).toBe(95)
+    expect([...characters].sort().join('')).toMatch(/^ .*~$/)
+    // raw values of 0 give the first character
+    expect(replay([]).string(3, 'abc')).toBe('aaa')
+    expect(replay([]).string(3)).toBe('   ')
+    expect(replay([]).string(2, ['GET', 'POST'])).toBe('GETGET')
+  })
+
+  test('string() rejects invalid arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.string(-1)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects a length of 0 or more, received -1.]`,
+    )
+    expect(() => random.string(1.5)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects a length of 0 or more, received 1.5.]`,
+    )
+    // @ts-expect-error the length is required
+    expect(() => random.string()).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a length, received undefined.]`,
+    )
+    expect(() => random.string(3, '')).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, [])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, ['a', ''])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects characters of the alphabet that are not empty, received an empty string at index 1.]`,
+    )
+    // @ts-expect-error the items of the alphabet are strings
+    expect(() => random.string(3, ['a', 1])).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects strings in the alphabet, received number at index 1.]`,
+    )
+    // @ts-expect-error the alphabet is a string or an array
+    expect(() => random.string(3, 5)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a string or an array of strings as the alphabet, received number.]`,
+    )
   })
 
   test('fork() does not depend on the values that the parent returned before', () => {
@@ -523,8 +621,8 @@ describe('createRandomSource', () => {
     expect(createRandomSource(FIRST_VALUE_ZERO).uint32()).toBe(0)
 
     const random = () => createRandomSource(FIRST_VALUE_ZERO)
-    // the first raw value gives the high bits of next()
-    expect(random().next()).toBeLessThan(2 ** -27)
+    // the first raw value gives the high bits of a float
+    expect(random().float()).toBeLessThan(2 ** -27)
     expect(random().int(5, 10)).toBe(5)
     expect(random().int(-5, 10)).toBe(0)
     expect(random().int(-10, -5)).toBe(-5)
