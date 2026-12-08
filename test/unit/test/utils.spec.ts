@@ -349,6 +349,19 @@ describe('objectAttr', () => {
   `('objectAttr($value, $path) -> $expected', ({ value, path, expected }) => {
     expect(objectAttr(value, path)).toEqual(expected)
   })
+
+  test('works when global Object is wrapped in a Proxy (e.g. edge-runtime)', () => {
+    const OriginalObject = globalThis.Object
+    globalThis.Object = new Proxy(OriginalObject, {})
+    onTestFinished(() => {
+      globalThis.Object = OriginalObject
+    })
+
+    expect(objectAttr({ code: 'A' }, 'code')).toBe('A')
+    expect(objectAttr({ nested: { x: 42 } }, 'nested.x')).toBe(42)
+    expect(objectAttr({ arr: ['first'] }, 'arr.0')).toBe('first')
+    expect(objectAttr(null, 'code')).toBeUndefined()
+  })
 })
 
 describe('isNegativeNaN', () => {
