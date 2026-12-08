@@ -349,6 +349,19 @@ describe('objectAttr', () => {
   `('objectAttr($value, $path) -> $expected', ({ value, path, expected }) => {
     expect(objectAttr(value, path)).toEqual(expected)
   })
+
+  test('works when global Object is wrapped in a Proxy (e.g. @edge-runtime/vm)', () => {
+    const originalObject = globalThis.Object
+    globalThis.Object = new Proxy(originalObject, {})
+    try {
+      expect(objectAttr({ code: 'A' }, 'code')).toBe('A')
+      expect(objectAttr({ n: { x: 42 } }, 'n.x')).toBe(42)
+      expect(objectAttr('hello', 'length')).toBe(5)
+      expect(objectAttr(null, 'foo', 'fallback')).toBe('fallback')
+    } finally {
+      globalThis.Object = originalObject
+    }
+  })
 })
 
 describe('isNegativeNaN', () => {
