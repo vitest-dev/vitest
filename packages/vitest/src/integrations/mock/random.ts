@@ -78,7 +78,7 @@ export class FakeRandom {
       'random',
       () => {
         const source = getSource()
-        return source ? source.next() : random()
+        return source ? source.float() : random()
       },
       restores,
     )
