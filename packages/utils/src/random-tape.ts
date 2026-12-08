@@ -309,8 +309,10 @@ class TapeRandom extends SeededRandom {
       weighted: this.weighted,
       shuffle: this.shuffle,
       sample: this.sample,
+      subset: this.subset,
       bytes: this.bytes,
       uuid: this.uuid,
+      string: this.string,
       span: this.span,
       many: this.many,
     }
@@ -326,8 +328,10 @@ class TapeRandom extends SeededRandom {
     this.shuffle = <T>(items: readonly T[]) => this.callMethod('shuffle', base.shuffle<T>, items)
     this.sample = <T>(items: readonly T[], count: number) =>
       this.callMethod('sample', base.sample<T>, items, count)
+    this.subset = <T>(items: readonly T[]) => this.callMethod('subset', base.subset<T>, items)
     this.bytes = (length) => this.callMethod('bytes', base.bytes, length)
     this.uuid = () => this.callMethod('uuid', base.uuid)
+    this.string = (length, alphabet) => this.callMethod('string', base.string, length, alphabet)
     this.span = (label, fn) => this.callWithValue('span', [label], () => base.span(label, fn))
     this.many = (label, fn, options) =>
       this.callWithValue('many', options === undefined ? [label] : [label, options], () =>
