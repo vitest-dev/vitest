@@ -22,17 +22,25 @@ function findFailingSeed<T>(generate: (random: RandomSource) => T, check: (value
 }
 
 // runs the check with the values of a tape, as a test attempt does. The initial value is the
-// first one that fails `initialCheck`.
+// first one that fails `initialCheck`, or the value that `initialValues` give.
 async function shrink<T>(
   generate: (random: RandomSource) => T,
   check: (value: T) => boolean,
   {
     initialCheck = check,
+    initialValues,
     ...options
-  }: Partial<ShrinkOptions> & { initialCheck?: (value: T) => boolean } = {},
+  }: Partial<ShrinkOptions> & {
+    initialCheck?: (value: T) => boolean
+    initialValues?: number[]
+  } = {},
 ) {
-  const seed = findFailingSeed(generate, initialCheck)
-  const recording = new RandomTape()
+  const seed = initialValues
+    ? deriveSeed(['shrink', 'values'])
+    : findFailingSeed(generate, initialCheck)
+  const recording = new RandomTape(
+    initialValues ? { streams: [{ path: [], values: initialValues }] } : {},
+  )
   const initial = generate(recording.createSource(seed))
   const result = await shrinkTape(
     recording.getRecords(),
@@ -63,6 +71,100 @@ describe('shrinkTape', () => {
     expect(shrunk).toEqual([501])
   })
 
+  test('removes any character of a string of random length', async () => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789 '
+    const { initial, shrunk } = await shrink(
+      (random) => random.string({ max: 20 }, alphabet),
+      // the check fails if a space follows a digit
+      (text) => !/\d /.test(text),
+    )
+    expect({ initial, shrunk }).toMatchInlineSnapshot(`
+      {
+        "initial": "3 1d4m",
+        "shrunk": "0 ",
+      }
+    `)
+  })
+
+  test('removes and replaces whole items of an array alphabet', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.string({ max: 20 }, ['a', ' ', '\n', '\r\n']),
+      // the check fails for a Windows line break
+      (text) => !text.includes('\r\n'),
+      { initialCheck: (text) => !text.includes('a\r\n') },
+    )
+    expect(initial).toContain('a\r\n')
+    expect(shrunk).toBe('\r\n')
+  })
+
+  test('a string with a fixed length keeps its length', async () => {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789 '
+    const { initial, shrunk } = await shrink(
+      (random) => random.string(8, alphabet),
+      (text) => !/\d /.test(text),
+    )
+    expect({ initial, shrunk }).toMatchInlineSnapshot(`
+      {
+        "initial": "1x0 ef2m",
+        "shrunk": "aa0 aaaa",
+      }
+    `)
+  })
+
+  test('removes any item of a subset', async () => {
+    const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9']
+    const { initial, shrunk } = await shrink(
+      (random) => random.subset(nodes),
+      // the check fails if n3 and n7 are both in the subset
+      (down) => !(down.includes('n3') && down.includes('n7')),
+    )
+    expect({ initial, shrunk }).toMatchInlineSnapshot(`
+      {
+        "initial": [
+          "n0",
+          "n1",
+          "n2",
+          "n3",
+          "n6",
+          "n7",
+          "n8",
+        ],
+        "shrunk": [
+          "n3",
+          "n7",
+        ],
+      }
+    `)
+  })
+
+  test('removes the duplicates and the other items of a unique array', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.many('ids', () => random.int(0, 50), { unique: true }),
+      // the check fails if 2 ids differ by 1
+      (ids) => !ids.some((id) => ids.includes(id + 1)),
+    )
+    expect({ initial, shrunk }).toMatchInlineSnapshot(`
+      {
+        "initial": [
+          35,
+          33,
+          29,
+          45,
+          30,
+          38,
+          22,
+          27,
+          5,
+          12,
+        ],
+        "shrunk": [
+          1,
+          0,
+        ],
+      }
+    `)
+  })
+
   test('moves a byte that causes the failure to the start of its value', async () => {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
     const { initial, shrunk } = await shrink(
@@ -79,7 +181,7 @@ describe('shrinkTape', () => {
 
   test('removes the items that do not cause the failure', async () => {
     const { shrunk } = await shrink(
-      (random) => random.many('jobs', () => random.int(0, 100), { average: 20 }),
+      (random) => random.many('jobs', () => random.int(0, 100)),
       // fails if a 7 comes before a value above 50
       (values) => !values.some((value, i) => value === 7 && values.slice(i).some((v) => v > 50)),
     )
@@ -89,10 +191,11 @@ describe('shrinkTape', () => {
   test('removes the next parts at the same level with few runs', async () => {
     const sizes: number[] = []
     const { initial, shrunk } = await shrink(
-      (random) => random.many('jobs', () => random.int(0, 100), { average: 500 }),
+      (random) => random.many('jobs', () => random.int(0, 100)),
       (values) => values.length < 3,
       {
-        initialCheck: (values) => values.length <= 100,
+        // 150 items: the largest raw value adds an item, and the next raw value is the item
+        initialValues: Array.from({ length: 150 }, () => [0xffffffff, 0x80000000]).flat(),
         onProgress: ({ values }) => sizes.push(values),
       },
     )
@@ -191,7 +294,7 @@ describe('shrinkTape', () => {
 
   test('stops after the maximum count of runs', async () => {
     const { result } = await shrink(
-      (random) => random.many('jobs', () => random.int(0, 1000), { average: 50 }),
+      (random) => random.many('jobs', () => random.int(0, 1000)),
       (values) => values.every((value) => value <= 500),
       { maxRuns: 5 },
     )
