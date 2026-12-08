@@ -28,8 +28,9 @@ const isWindows = process.platform === 'win32'
 // Compiled scripts of inlined modules, shared across vm contexts: vm pools
 // evaluate every module again in each fresh context, but the compiled script
 // holds no per-context state (Vite rewrites dynamic imports to
-// `__vite_ssr_dynamic_import__`, so no per-context import callback is baked
-// in) — only its evaluation has to happen per context. Keyed by module id
+// `__vite_ssr_dynamic_import__`, and the callback for the remaining ones, like
+// `import()` inside `new Function`, is static) — only its evaluation has to
+// happen per context. Keyed by module id
 // (`mock:` ids stay distinct from their originals) and Vite environment: one
 // worker can run files of different environments, which transform the same id
 // differently.
@@ -38,13 +39,17 @@ const vmInlineScriptCache = new Map<string, vm.Script>()
 function getVmInlineScript(
   environment: string,
   id: string,
+  url: string,
   wrappedCode: string,
   options: vm.ScriptOptions,
+  importModuleDynamically: vm.DynamicModuleLoader<vm.Script>,
 ): vm.Script {
   const key = `${environment}:${id}`
   let script = vmInlineScriptCache.get(key)
   if (!script) {
-    script = new vm.Script(wrappedCode, options)
+    script = new vm.Script(wrappedCode, { ...options, importModuleDynamically })
+    // @ts-expect-error the referencer of dynamic imports from this script
+    script.identifier = url
     vmInlineScriptCache.set(key, script)
   }
   return script
@@ -428,8 +433,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         ? getVmInlineScript(
             this.options.getEnvironmentName?.() ?? '',
             module.id,
+            meta.url,
             wrappedCode,
             options,
+            this.vm.externalModulesExecutor.scriptImportModuleDynamically,
           ).runInContext(this.vm.context)
         : vm.runInThisContext(wrappedCode, options)
 
