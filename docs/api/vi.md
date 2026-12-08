@@ -842,7 +842,7 @@ interface BehaviorOptions {
 function when(spy: Mock, options?: WhenOptions): When
 ```
 
-Defines per-argument behaviors on a spy, replacing its implementation for the duration of the `when` chain.
+Defines argument-specific behaviors on an existing spy without replacing its implementation. Conditional behaviors take precedence over the spy's configured implementation, including implementations queued through `mockImplementationOnce` and its shorthand methods.
 
 Call `.calledWith(...args)` on the returned object to specify which call arguments to match, then chain one or more `then*` methods to declare what the spy should return, throw, or resolve when invoked with those arguments. Arguments are matched with the same deep equality as [`toEqual`](/api/expect#toequal) and support asymmetric matchers such as `expect.any()`.
 
@@ -872,7 +872,7 @@ Available `then*` methods:
 | `thenReject(error, options?)`  | Returns a rejected `Promise` with `error`. |
 | `thenRejectOnce(error)`        | Rejects once, then falls back.             |
 
-The optional `times` option limits how many times a behavior applies before being exhausted. Behaviors registered for the same arguments are consumed last-in-first-out: the most recently registered behavior is tried first, and once exhausted, earlier ones act as fallbacks.
+The optional `times` option limits how many times an action applies before being exhausted. Actions registered for the same behavior are consumed in last-in-first-out order: the most recently registered action is used first, and once exhausted, earlier actions act as fallbacks. An action without a `times` limit applies indefinitely.
 
 ```ts
 const spy = vi.fn<(key: string) => string>()
@@ -887,11 +887,15 @@ expect(spy('theme')).toBe('dark')
 expect(spy('theme')).toBe('light') // falls back
 ```
 
-When called with arguments that match no registered behavior, the spy falls through to its original implementation by default. Use the `onUnmatched` option to change this:
+When no registered behavior applies to a call, the spy falls through to its normal behavior by default. This includes any queued implementations, its configured mock implementation, or the original method if the spy was created with `vi.spyOn`.
 
-- `'passthrough'` (**default**): delegates to the spy's original implementation
+Use the `onUnmatched` option to change this:
+
+- `'passthrough'` (**default**): continues with the next older `vi.when` chain, if any, or falls through to the spy's normal behavior
 - `'throw'`: throws an error listing the unmatched arguments
-- a function: called with the unmatched arguments; its return value is used
+- a function: called with the same arguments and `this` value as the spy; its return value is used as the result of the call
+
+If multiple `vi.when` chains are active on the same spy, Vitest checks them in reverse registration order. A chain with no applicable behavior delegates to an older chain only when `onUnmatched` is set to `'passthrough'`. A custom handler or `'throw'` handles the call instead.
 
 ```ts
 const spy = vi.fn<(id: number) => string>()
@@ -904,7 +908,29 @@ expect(spy(1)).toBe('Alice')
 expect(() => spy(99)).toThrow() // no behavior defined for 99
 ```
 
-The `When` object returned by `vi.when` supports the [`toHaveBeenExhausted` assertion](/api/expect#tohavebeenexhausted), which passes once every registered behavior has been consumed.
+Since `vi.when` does not replace the spy's implementation, you can continue to configure it using methods such as `mockImplementation`, `mockReturnValue`, and their `*Once` equivalents. These changes apply to unmatched calls without affecting registered conditional behaviors. Matching calls do not consume the spy's queued implementations.
+
+```ts
+const spy = vi.fn((_key: string) => 'default')
+  .mockReturnValueOnce('once')
+
+vi.when(spy)
+  .calledWith('theme')
+  .thenReturn('dark')
+
+expect(spy('theme')).toBe('dark')
+expect(spy('other')).toBe('once')
+expect(spy('other')).toBe('default')
+
+spy.mockReturnValue('updated')
+
+expect(spy('theme')).toBe('dark')
+expect(spy('other')).toBe('updated')
+```
+
+Calling `mockClear` preserves registered conditional behaviors and their consumption state. Calling `mockReset` removes all conditional behaviors registered on the spy.
+
+The `When` object returned by `vi.when` supports the [`toHaveBeenExhausted` assertion](/api/expect#tohavebeenexhausted), which passes once every registered action in the chain has been consumed. Finite actions must be called the specified number of times, while indefinite actions only need to be called once to satisfy the assertion and remain active afterwards.
 
 ```ts
 const spy = vi.fn()
@@ -923,10 +949,10 @@ expect(w).toHaveBeenExhausted()
 ```
 
 ::: tip
-In environments that support [Explicit Resource Management](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Resource_management), you can use `using` instead of `const` to automatically restore the spy's original implementation when the containing block exits:
+In environments that support [Explicit Resource Management](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Resource_management), you can use `using` instead of `const` to automatically remove the chain's conditional behaviors when the containing block exits. This does not affect the spy's implementation or behaviors registered by other `vi.when` chains.
 
 ```ts
-const spy = vi.fn(() => 'original')
+const spy = vi.fn((_key: string) => 'original')
 
 {
   using w = vi.when(spy)
@@ -934,7 +960,7 @@ const spy = vi.fn(() => 'original')
     .thenReturn('mocked')
 
   expect(spy('hello')).toBe('mocked')
-} // ← spy's original implementation is restored here
+} // conditional behaviors are removed here
 
 expect(spy('hello')).toBe('original')
 ```
