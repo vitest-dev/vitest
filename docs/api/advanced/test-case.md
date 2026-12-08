@@ -331,7 +331,6 @@ interface TestAttempt {
   /**
    * The result of shrinking: the simplest random input that fails in the same way.
    * The errors of every run of the seed are the errors of that input.
-   * @experimental
    */
   readonly shrink: TestAttemptShrink | undefined
 }
