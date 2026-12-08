@@ -401,6 +401,47 @@ function groupSpecs(
     return getSerializedOptions(aEnv) === getSerializedOptions(bEnv)
   }
 
+  function getGroup(group: Groups | undefined, spec: TestSpecification): Groups {
+    const maxWorkers = spec.project.config.maxWorkers
+    group ||= { specs: [], maxWorkers }
+
+    // Multiple projects with different maxWorkers but same groupOrder
+    if (group.maxWorkers !== maxWorkers) {
+      const last = group.specs.at(-1)?.at(-1)?.project.name
+
+      throw new Error(
+        `Projects "${last}" and "${spec.project.name}" have different 'maxWorkers' but same 'sequence.groupOrder'.\nProvide unique 'sequence.groupOrder' for them.`,
+      )
+    }
+    return group
+  }
+
+  function addSpec(group: Groups, spec: TestSpecification, isolate: boolean) {
+    // Non-isolated single worker can receive all files at once.
+    // vm pools are excluded: their `isolate: false` comes from config
+    // resolution rather than the user, because their isolation is a fresh VM
+    // context per run request — batching files into a single run request
+    // would share one context across all of them.
+    if (
+      isolate === false &&
+      group.maxWorkers === 1 &&
+      spec.pool !== 'vmThreads' &&
+      spec.pool !== 'vmForks'
+    ) {
+      const previous = group.specs[0]?.[0]
+
+      if (
+        previous &&
+        previous.project.name === spec.project.name &&
+        isEqualEnvironments(spec, previous)
+      ) {
+        return group.specs[0].push(spec)
+      }
+    }
+
+    group.specs.push([spec])
+  }
+
   specs.forEach((spec) => {
     if (spec.pool === 'typescript') {
       typechecks[spec.project.name] ||= []
@@ -416,59 +457,26 @@ function groupSpecs(
       return sequential.specs.push([spec])
     }
 
-    const maxWorkers = spec.project.config.maxWorkers
-    groups[order] ||= { specs: [], maxWorkers }
-
-    // Multiple projects with different maxWorkers but same groupOrder
-    if (groups[order].maxWorkers !== maxWorkers) {
-      const last = groups[order].specs.at(-1)?.at(-1)?.project.name
-
-      throw new Error(
-        `Projects "${last}" and "${spec.project.name}" have different 'maxWorkers' but same 'sequence.groupOrder'.\nProvide unique 'sequence.groupOrder' for them.`,
-      )
-    }
-
-    // Non-isolated single worker can receive all files at once.
-    // vm pools are excluded: their `isolate: false` comes from config
-    // resolution rather than the user, because their isolation is a fresh VM
-    // context per run request — batching files into a single run request
-    // would share one context across all of them.
-    if (
-      isolate === false &&
-      maxWorkers === 1 &&
-      spec.pool !== 'vmThreads' &&
-      spec.pool !== 'vmForks'
-    ) {
-      const previous = groups[order].specs[0]?.[0]
-
-      if (
-        previous &&
-        previous.project.name === spec.project.name &&
-        isEqualEnvironments(spec, previous)
-      ) {
-        return groups[order].specs[0].push(spec)
-      }
-    }
-
-    groups[order].specs.push([spec])
+    groups[order] = getGroup(groups[order], spec)
+    addSpec(groups[order], spec, isolate)
   })
 
-  let order = Math.max(0, ...groups.keys()) + 1
+  const result = groups.filter(Boolean)
 
   for (const projectName in typechecks) {
     const maxWorkers = typechecks[projectName][0].project.config.maxWorkers
-    const previous = groups[order - 1]
-    if (previous && previous.typecheck && maxWorkers !== previous.maxWorkers) {
-      order += 1
-    }
+    const previous = result.at(-1)
 
-    groups[order] ||= { specs: [], maxWorkers, typecheck: true }
-    groups[order].specs.push(typechecks[projectName])
+    if (previous?.typecheck && previous.maxWorkers === maxWorkers) {
+      previous.specs.push(typechecks[projectName])
+    } else {
+      result.push({ specs: [typechecks[projectName]], maxWorkers, typecheck: true })
+    }
   }
 
   if (sequential.specs.length) {
-    groups.push(sequential)
+    result.push(sequential)
   }
 
-  return groups
+  return result
 }
