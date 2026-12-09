@@ -1,4 +1,4 @@
-import type { ModuleRunner } from 'vite/module-runner'
+import type { TestModuleRunner } from '../../runtime/moduleRunner/testModuleRunner'
 import { resolve } from 'pathe'
 import { GitVCSProvider } from './git'
 import { MtimeVCSProvider } from './mtime'
@@ -39,7 +39,7 @@ export interface VCSProvider {
 }
 
 export async function loadVCSProvider(
-  runner: ModuleRunner,
+  runner: TestModuleRunner,
   vcsProvider: string | VCSProvider | undefined,
 ): Promise<VCSProvider> {
   if (typeof vcsProvider === 'object' && vcsProvider != null) {

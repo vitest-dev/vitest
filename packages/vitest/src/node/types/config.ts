@@ -976,19 +976,32 @@ export interface InlineConfig {
   attachmentsDir?: string
 
   /**
+   * {@link https://vitest.dev/guide/open-telemetry}
+   *
+   * @default { enabled: false }
+   */
+  openTelemetry?: {
+    enabled: boolean
+    /**
+     * Path to a module that starts an OpenTelemetry SDK for Node.js and exports it by default.
+     */
+    sdkPath?: string
+    /**
+     * Path to a module that starts an OpenTelemetry SDK for the browser and exports it by default.
+     */
+    browserSdkPath?: string
+  }
+
+  /**
    * Experimental features
    *
    * @experimental
    */
   experimental?: {
     /**
-     * {@link https://vitest.dev/guide/open-telemetry}
+     * @deprecated Use the top-level `openTelemetry` option instead.
      */
-    openTelemetry?: {
-      enabled: boolean
-      sdkPath?: string
-      browserSdkPath?: string
-    }
+    openTelemetry?: InlineConfig['openTelemetry']
     /**
      * Configure import duration collection and display.
      *
@@ -1310,9 +1323,11 @@ export interface ResolvedConfig extends Omit<
   | 'reporter'
   | 'ui'
   | 'inspector'
+  | 'openTelemetry'
 > {
   name: ProjectName['label']
   color?: ProjectName['color']
+  openTelemetry?: InlineConfig['openTelemetry']
   /**
    * The seed of the run: the `seed` option, or a random seed.
    */

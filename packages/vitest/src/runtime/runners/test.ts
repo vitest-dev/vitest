@@ -26,9 +26,18 @@ import { setTaskFakeRandom, vi } from '../../integrations/vi'
 import { createFileTask, getNames, getTestName, getTests } from '../../utils/tasks'
 import { createBench, kFinalize } from '../benchmark'
 import { rpc } from '../rpc'
-import { getTestFakes, hasOwnRandomFakes, setTestFakesRestore } from '../runner/fakes'
+import {
+  getSeededStartTime,
+  getTestFakes,
+  hasOwnRandomFakes,
+  isTimeRange,
+  setTestFakesRestore,
+  toTimeRange,
+} from '../runner/fakes'
+import { TestFixtures } from '../runner/fixture'
 import { getFn, getHooks } from '../runner/map'
 import { getCurrentAttempt } from '../runner/run'
+import { getGlobalsRandom } from '../runner/seed'
 import { createTaskCollector, getCurrentSuite } from '../runner/suite'
 import { getCurrentTest } from '../runner/test-state'
 import { createChainable } from '../runner/utils/chain'
@@ -61,11 +70,9 @@ export class TestRunner implements VitestTestRunner {
     this.viteEnvironment = environment.viteEnvironment || environment.name
     this.viteModuleRunner = config.experimental.viteModuleRunner
     this.workerState.getCurrentAttempt = getCurrentAttempt
-    // vm pools downgrade worker-scoped fixtures to file scope, so the hook has
-    // nothing to tear down there; registering it anyway would keep the
-    // listener, an in-context closure, alive for the lifetime of the worker
+    // vm pools downgrade worker-scoped fixtures to file scope
     if (this.pool !== 'vmThreads' && this.pool !== 'vmForks') {
-      this.onCleanupWorkerContext = (listener) => this.workerState.onCleanup(listener)
+      this.workerState.onCleanup(TestFixtures.cleanupWorkerContexts)
     }
   }
 
@@ -95,8 +102,6 @@ export class TestRunner implements VitestTestRunner {
       vi.useFakeRandom()
     }
   }
-
-  onCleanupWorkerContext?: (listener: () => unknown) => void
 
   onAfterRunFiles(_files: File[]): void {
     this.snapshotClient.clear()
@@ -244,6 +249,29 @@ export class TestRunner implements VitestTestRunner {
       vi.useFakeRandom()
       restores.push(() => vi.useRealRandom())
     }
+    if (!fakes?.timers) {
+      return
+    }
+    if (vi.isFakeTimers()) {
+      throw new Error(
+        `The "fakeTimers" option cannot be used in the test "${test.fullTestName}", because the timers are already fake. Call \`vi.useRealTimers()\` before the test, or remove the option.`,
+      )
+    }
+    const { now, ...timers } = fakes.timers
+    vi.useFakeTimers(
+      'now' in fakes.timers
+        ? {
+            ...timers,
+            now: isTimeRange(now)
+              ? getSeededStartTime(
+                  getGlobalsRandom(test, this.config.seed)!.fork('vitest:clock'),
+                  toTimeRange(now),
+                )
+              : now,
+          }
+        : timers,
+    )
+    restores.push(() => vi.useRealTimers())
   }
 
   async onAfterRetryTask(test: Test, _options: TestTryOptions): Promise<void> {

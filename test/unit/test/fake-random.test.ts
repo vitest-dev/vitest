@@ -24,7 +24,7 @@ test('returns the values of random.fork("vitest:globals")', ({ random }) => {
   vi.useFakeRandom()
   const expected = createRandomSource(random.seed).fork('vitest:globals')
 
-  expect(Math.random()).toBe(expected.next())
+  expect(Math.random()).toBe(expected.float())
   expect(crypto.randomUUID()).toBe(expected.uuid())
   expect(crypto.getRandomValues(new Uint8Array(5))).toEqual(expected.bytes(5))
   expect(new Uint8Array(crypto.getRandomValues(new Uint32Array(2)).buffer)).toEqual(
@@ -54,9 +54,9 @@ test('restores the real functions', () => {
 test('a second call keeps the values of the test', ({ random }) => {
   const expected = createRandomSource(random.seed).fork('vitest:globals')
   vi.useFakeRandom()
-  expect(Math.random()).toBe(expected.next())
+  expect(Math.random()).toBe(expected.float())
   vi.useFakeRandom()
-  expect(Math.random()).toBe(expected.next())
+  expect(Math.random()).toBe(expected.float())
 })
 
 const tenantTest = test.extend({
@@ -71,7 +71,7 @@ const tenantTest = test.extend({
 
 tenantTest('a file fixture does not take the values of the test', ({ tenant, random }) => {
   const expected = createRandomSource(random.seed).fork('vitest:globals')
-  expect(Math.random()).toBe(expected.next())
+  expect(Math.random()).toBe(expected.float())
   expect(tenant).toMatch(/^[\da-f]{8}-[\da-f]{4}-4/)
 })
 
@@ -171,9 +171,9 @@ describe.runIf(tracksCurrentTask)('concurrent tests', { concurrent: true }, () =
   test('each test reads its own values', async ({ expect, random }) => {
     vi.useFakeRandom()
     const expected = createRandomSource(random.seed).fork('vitest:globals')
-    expect(Math.random()).toBe(expected.next())
+    expect(Math.random()).toBe(expected.float())
     await wait(20)
-    expect(Math.random()).toBe(expected.next())
+    expect(Math.random()).toBe(expected.float())
     expect(randomUUID()).toBe(expected.uuid())
   })
 
@@ -181,7 +181,7 @@ describe.runIf(tracksCurrentTask)('concurrent tests', { concurrent: true }, () =
     vi.useFakeRandom()
     const expected = createRandomSource(random.seed).fork('vitest:globals')
     await wait(10)
-    expect(Math.random()).toBe(expected.next())
+    expect(Math.random()).toBe(expected.float())
     expect(crypto.randomUUID()).toBe(expected.uuid())
   })
 

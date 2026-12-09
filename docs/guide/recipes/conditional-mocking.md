@@ -1,5 +1,6 @@
 ---
 title: Conditional Mocking with vi.when | Recipes
+description: "Return different values for different arguments of a mock with `vi.when`."
 ---
 
 # Conditional Mocking with `vi.when`
