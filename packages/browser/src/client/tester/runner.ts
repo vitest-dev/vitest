@@ -29,7 +29,15 @@ import {
 } from 'vitest/internal/browser'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
 import { getTestName, isRepeatReplay } from '../../../../vitest/src/utils/tasks'
-import { getBrowserState, getWorkerState, moduleRunner, now } from '../utils'
+import {
+  getBrowserState,
+  getBundledEntryUrl,
+  getWorkerState,
+  importBundledEntry,
+  isBundled,
+  moduleRunner,
+  now,
+} from '../utils'
 import { rpc } from './rpc'
 import { VitestBrowserSnapshotEnvironment } from './snapshot'
 import { recordBrowserTraceEntry } from './trace'
@@ -73,6 +81,10 @@ function createBrowserRunner(
 
     setMethod(method: TestExecutionMethod) {
       this.method = method
+    }
+
+    getTestFileStackPath = (filepath: string): string => {
+      return getBundledEntryUrl(filepath) ?? filepath
     }
 
     private traces = new Map<string, string[]>()
@@ -239,9 +251,14 @@ function createBrowserRunner(
             rpc().getBrowserFileSourceMap(suite.filepath))
           this.sourceMapPrefetches.delete(suite.filepath)
           this.sourceMapCache.set(suite.filepath, map)
+          // stack traces point to the chunk of the test file
+          const chunkUrl = getBundledEntryUrl(suite.filepath)
+          if (chunkUrl) {
+            this.sourceMapCache.set(chunkUrl, map)
+          }
           const snapshotEnvironment = this.config.snapshotOptions.snapshotEnvironment
           if (snapshotEnvironment instanceof VitestBrowserSnapshotEnvironment) {
-            snapshotEnvironment.addSourceMap(suite.filepath, map)
+            snapshotEnvironment.addSourceMap(suite.filepath, map, chunkUrl)
           }
         })(),
       ])
@@ -354,7 +371,11 @@ function createBrowserRunner(
       // static imports don't wait for mocks queued by a setup file
       await mocker.prepare()
       try {
-        await import(/* @vite-ignore */ importpath)
+        if (isBundled()) {
+          await importBundledEntry(filepath, query)
+        } else {
+          await import(/* @vite-ignore */ importpath)
+        }
       } catch (err) {
         throw new Error(`Failed to import test file ${filepath}`, { cause: err })
       }

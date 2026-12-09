@@ -1850,6 +1850,11 @@ export interface VitestRunner {
    * The current Vite environment that processes the files on the server.
    */
   viteEnvironment?: string
+  /**
+   * Returns the file that stack traces show for the test file if it is different.
+   * @internal
+   */
+  getTestFileStackPath?: (filepath: string) => string
 
   // oxlint-disable-next-line typescript/method-signature-style
   trace?<T>(name: string, cb: () => T): T

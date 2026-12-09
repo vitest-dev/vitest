@@ -19,6 +19,7 @@ export class ServerModuleRunner extends ModuleRunner {
     super(
       {
         hmr: false,
+        rolldownRuntime: environment.config.isBundled,
         evaluatedModules: new VitestEvaluatedModules(),
         transport: {
           async invoke(event) {

@@ -101,7 +101,7 @@ catalog:
   tinyspy: ^4.0.6
   typescript: ^7.0.2
   unocss: ^66.13.0
-  vite: 8.3.5
+  vite: 8.4.1
   vitest-sonar-reporter: 3.0.0
   vue: ^3.5.46
   wrangler: ^4.170.0
@@ -123,21 +123,6 @@ allowBuilds:
   workerd: true
 minimumReleaseAgeExclude:
   - '@flakiness/vitest@1.12.0'
-  - '@rolldown/binding-android-arm-eabi@1.2.14'
-  - '@rolldown/binding-android-arm64@1.2.14'
-  - '@rolldown/binding-darwin-arm64@1.2.14'
-  - '@rolldown/binding-darwin-x64@1.2.14'
-  - '@rolldown/binding-freebsd-x64@1.2.14'
-  - '@rolldown/binding-linux-arm-gnueabihf@1.2.14'
-  - '@rolldown/binding-linux-arm64-gnu@1.2.14'
-  - '@rolldown/binding-linux-arm64-musl@1.2.14'
-  - '@rolldown/binding-linux-ppc64-gnu@1.2.14'
-  - '@rolldown/binding-linux-s390x-gnu@1.2.14'
-  - '@rolldown/binding-linux-x64-gnu@1.2.14'
-  - '@rolldown/binding-linux-x64-musl@1.2.14'
-  - '@rolldown/binding-openharmony-arm64@1.2.14'
-  - '@rolldown/binding-win32-arm64-msvc@1.2.14'
-  - '@rolldown/binding-win32-x64-msvc@1.2.14'
   - '@vitest/istanbul-lib-coverage@2.1.1'
   - '@vitest/istanbul-lib-instrument@2.1.1'
   - '@vitest/istanbul-lib-report@2.1.1'
@@ -145,6 +130,5 @@ minimumReleaseAgeExclude:
   - react-dom@19.3.1
   - react-is@19.3.1
   - react@19.3.1
-  - rolldown@1.2.14
   # Renovate security update: happy-dom@21.0.4
   - happy-dom@21.0.4
