@@ -16,7 +16,7 @@ import type {
 import { EventEmitter } from 'node:events'
 import { createDefer } from '@vitest/utils/helpers'
 import { createBirpc } from 'birpc'
-import { createMethodsRPC } from './rpc'
+import { createMethodsRPC, createModuleFetcher, prewarmModuleGraph } from './rpc'
 
 enum RunnerState {
   IDLE = 'idle',
@@ -45,6 +45,14 @@ interface StopOptions {
 const START_TIMEOUT = 60_000
 const STOP_TIMEOUT = 60_000
 
+// the Vite environments of the builtin test environments, custom ones are only known in the worker
+const builtinViteEnvironments: Record<string, string> = {
+  node: 'ssr',
+  'edge-runtime': 'ssr',
+  jsdom: 'client',
+  'happy-dom': 'client',
+}
+
 /** @experimental */
 export class PoolRunner {
   /** Exposed to test runner as `VITEST_POOL_ID`. Value is between 1-`maxWorkers`. */
@@ -54,6 +62,7 @@ export class PoolRunner {
   public environment: ContextTestEnvironment
 
   private _lastTestFiles: string[]
+  private _prewarming: Promise<void> | undefined
   private _state: RunnerState = RunnerState.IDLE
   private _operationLock: DeferPromise<void> | null = null
   private _terminatePromise: DeferPromise<void> = createDefer()
@@ -110,6 +119,7 @@ export class PoolRunner {
       createMethodsRPC(this.project, {
         collect: options.method === 'collect',
         cacheFs: worker.cacheFs,
+        prewarming: () => this._prewarming,
       }),
       {
         eventNames: ['onCancel'],
@@ -156,6 +166,28 @@ export class PoolRunner {
       return end(endTime)
     }
     return span
+  }
+
+  /**
+   * Transforms the import graph of the test files while the worker starts.
+   * The vm pools do it from the worker.
+   */
+  prewarm(files: string[]): void {
+    const viteEnvironment = builtinViteEnvironments[this.environment.name]
+    const environment = viteEnvironment && this.project.vite.environments[viteEnvironment]
+    if (
+      !environment ||
+      (this.worker.name !== 'forks' && this.worker.name !== 'threads') ||
+      this.project.config.experimental.viteModuleRunner === false ||
+      // a single non-isolated worker receives all test files in one task
+      (this.project.config.isolate === false && this.project.config.maxWorkers === 1)
+    ) {
+      return
+    }
+    const fetchModule = createModuleFetcher(this.project, this.worker.cacheFs ?? false)
+    this._prewarming = prewarmModuleGraph(this.project, environment, files, (url, importer) =>
+      fetchModule(url, importer, environment),
+    ).catch(() => {})
   }
 
   request(method: 'run' | 'collect', context: WorkerExecuteContext): void {
@@ -210,8 +242,8 @@ export class PoolRunner {
 
       startSpan = this.startTracesSpan('vitest.worker.start')
       const startPromise = this.withTimeout(this.waitForStart(), START_TIMEOUT)
-      const globalConfig = this.project.vitest.config.experimental.openTelemetry
-      const projectConfig = this.project.config.experimental.openTelemetry
+      const globalConfig = this.project.vitest.config.openTelemetry
+      const projectConfig = this.project.config.openTelemetry
 
       const tracesEnabled = projectConfig?.enabled ?? globalConfig?.enabled === true
       const tracesSdk = projectConfig?.sdkPath ?? globalConfig?.sdkPath

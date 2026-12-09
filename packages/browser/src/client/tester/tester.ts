@@ -29,7 +29,7 @@ const debug =
     ? (...args: unknown[]) => client.rpc.debug?.(...args.map(String))
     : undefined
 
-const otelConfig = getConfig().experimental.openTelemetry
+const otelConfig = getConfig().openTelemetry
 const traces = new Traces({
   enabled: !!(otelConfig?.enabled && otelConfig?.browserSdkPath),
   sdkPath: `/@fs/${otelConfig?.browserSdkPath}`,

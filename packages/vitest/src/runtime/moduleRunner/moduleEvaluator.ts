@@ -28,8 +28,9 @@ const isWindows = process.platform === 'win32'
 // Compiled scripts of inlined modules, shared across vm contexts: vm pools
 // evaluate every module again in each fresh context, but the compiled script
 // holds no per-context state (Vite rewrites dynamic imports to
-// `__vite_ssr_dynamic_import__`, so no per-context import callback is baked
-// in) — only its evaluation has to happen per context. Keyed by module id
+// `__vite_ssr_dynamic_import__`, and the callback for the remaining ones, like
+// `import()` inside `new Function`, is static) — only its evaluation has to
+// happen per context. Keyed by module id
 // (`mock:` ids stay distinct from their originals) and Vite environment: one
 // worker can run files of different environments, which transform the same id
 // differently.
@@ -38,6 +39,7 @@ const vmInlineScriptCache = new Map<string, vm.Script>()
 function getVmInlineScript(
   environment: string,
   id: string,
+  url: string,
   wrappedCode: string,
   options: vm.ScriptOptions,
 ): vm.Script {
@@ -45,6 +47,8 @@ function getVmInlineScript(
   let script = vmInlineScriptCache.get(key)
   if (!script) {
     script = new vm.Script(wrappedCode, options)
+    // @ts-expect-error the referencer of dynamic imports from this script
+    script.identifier = url
     vmInlineScriptCache.set(key, script)
   }
   return script
@@ -407,6 +411,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       filename: module.id.startsWith('mock:') ? module.id.slice(5) : module.id,
       lineOffset: 0,
       columnOffset: -codeDefinition.length,
+      importModuleDynamically: this.vm?.externalModulesExecutor.scriptImportModuleDynamically,
     }
 
     // this will always be 1 element because it's cached after load
@@ -433,6 +438,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         ? getVmInlineScript(
             this.options.getEnvironmentName?.() ?? '',
             module.id,
+            meta.url,
             wrappedCode,
             options,
           ).runInContext(this.vm.context)

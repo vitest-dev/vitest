@@ -147,6 +147,7 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       (name) => viteConfig.environments[name].isBundled,
     ),
     fsModuleCache: config.fsModuleCache ?? false,
+    openTelemetry: config.openTelemetry,
     experimental: {
       importDurations: config.experimental.importDurations,
       viteModuleRunner: config.experimental.viteModuleRunner ?? true,
@@ -154,7 +155,6 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
       // browser mode records its own trace through `browser.traceView`
       traceTimeline: !!config.experimental.traceTimeline && !config.browser.enabled,
-      openTelemetry: config.experimental.openTelemetry,
     },
     tags: config.tags || [],
     tagsFilter: config.tagsFilter,

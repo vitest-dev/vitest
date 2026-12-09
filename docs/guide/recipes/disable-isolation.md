@@ -1,5 +1,6 @@
 ---
 title: Per-File Isolation Settings | Recipes
+description: "Turn isolation off for unit tests and keep it for integration tests, with projects."
 ---
 
 # Per-File Isolation Settings

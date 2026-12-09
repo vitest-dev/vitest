@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { open as openInspector, close as closeInspector } from 'node:inspector'
 import { join } from 'pathe'
 import { expect, onTestFinished, test } from 'vitest'
-import { runInlineTests, runVitest, ts } from '#test-utils'
+import { readModuleCacheFolders, runInlineTests, runVitest, ts } from '#test-utils'
 
 const testFile = ts`
 import type { Debugger } from 'node:inspector'
@@ -42,6 +42,7 @@ test('compiled source', async () => {
   expect({
     compiledSourceMap: script.sourceMapURL.slice(0, 29),
     codeHasSourceMap: module.meta.code.includes(sourceMapComment),
+    codeHasCacheComment: module.meta.code.includes(['vitest', 'Cache='].join('')),
     sourceMapSources: JSON.parse(module.meta.sourceMap).sources.map((s: string) => s.split('/').pop()),
     throwLocation: stack.split('\n')[1].match(/basic\.test\.ts:(\d+:\d+)/)?.[1],
   }).toEqual(inject('expected'))
@@ -54,6 +55,8 @@ function expected(compiledSourceMap: string): TestUserConfig['provide'] {
       compiledSourceMap,
       // the transport adds the comment to the fetched code
       codeHasSourceMap: compiledSourceMap !== '',
+      // only the server reads the metadata of the fs module cache
+      codeHasCacheComment: false,
       sourceMapSources: ['basic.test.ts'],
       throwLocation: '12:9',
     },
@@ -99,9 +102,11 @@ test('the fs module cache stores the source map after the code', async () => {
   expect(first.stderr).toBe('')
   expect(first.testTree()).toEqual({ 'basic.test.ts': { 'compiled source': 'passed' } })
 
-  const cacheDir = join(first.root, '.module-cache')
+  const folders = readModuleCacheFolders(join(first.root, '.module-cache'))
+  expect(folders).toHaveLength(1)
+  const cacheDir = folders[0]
   const cached = readdirSync(cacheDir)
-    .filter((file) => !file.startsWith('.') && !file.endsWith('.json') && file !== 'CACHEDIR.TAG')
+    .filter((file) => !file.endsWith('.json'))
     .map((file) => readFileSync(join(cacheDir, file), 'utf-8'))
     .find((content) => content.includes('function fail('))!
   const separator = '\n//# vitestSourceMap='
@@ -117,7 +122,7 @@ test('the fs module cache stores the source map after the code', async () => {
   const node = second
     .ctx!.getRootProject()
     .vite.environments.ssr.moduleGraph.getModuleById(join(first.root, 'basic.test.ts'))
-  expect(node?.transformResult?.code).toContain('vitestCache=')
+  expect(node?.transformResult?.code).not.toContain('vitestCache=')
   expect(node?.transformResult?.map).toMatchObject({
     file: join(first.root, 'basic.test.ts'),
     sources: ['basic.test.ts'],

@@ -159,6 +159,13 @@ export interface SerializedConfig {
   serializedDefines: string
   bundledEnvironments: string[]
   fsModuleCache: boolean
+  openTelemetry:
+    | {
+        enabled: boolean
+        sdkPath?: string
+        browserSdkPath?: string
+      }
+    | undefined
   experimental: {
     importDurations: {
       print: boolean | 'on-warn'
@@ -173,13 +180,6 @@ export interface SerializedConfig {
     nodeLoader: boolean
     recordDependencies: boolean
     traceTimeline: boolean
-    openTelemetry:
-      | {
-          enabled: boolean
-          sdkPath?: string
-          browserSdkPath?: string
-        }
-      | undefined
   }
   mergeReportsLabel: string | undefined
   slowTestThreshold: number | undefined

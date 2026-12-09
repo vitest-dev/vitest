@@ -5,23 +5,21 @@ import type { Vitest } from '../core'
 import type { ResolvedConfig } from '../types/config'
 import { hash } from 'node:crypto'
 import fs, { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { parse, stringify } from 'flatted'
-import { basename, dirname, join } from 'pathe'
+import { basename, dirname, join, relative } from 'pathe'
 import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
-import { appendSourceMap, splitSourceMap } from '../../utils/moduleSourceMap'
+import { appendCacheMeta, appendSourceMap, splitCachedModule } from '../../utils/moduleSourceMap'
 import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 
 const debugFs = createDebugger('vitest:cache:fs')
 const debugMemory = createDebugger('vitest:cache:memory')
 
-const cacheComment = '\n//# vitestCache='
-const cacheCommentLength = cacheComment.length
-
-const METADATA_FILE = '_metadata.json'
+// written by Vitest versions that stored all modules directly in the cache root
+const LEGACY_METADATA_FILE = '_metadata.json'
 
 interface CacheManifest extends ManifestContent {
   name: string
@@ -53,8 +51,8 @@ interface ManifestState {
 type ManifestEntries = Record<ManifestSection, Map<string, string>>
 
 // Default location of the module cache. It lives inside `node_modules` at the
-// workspace root so it's shared by every project and is naturally invalidated
-// whenever dependencies are reinstalled.
+// workspace root so it's shared by every project. Modules are stored in a folder
+// named after the lockfile location and content.
 const DEFAULT_CACHE_DIRNAME = '.vitest-cache'
 
 const parallelFsCacheRead = new Map<
@@ -63,16 +61,8 @@ const parallelFsCacheRead = new Map<
 >()
 
 export class FileSystemModuleCache {
-  /**
-   * Each project can point its module cache at a different directory with
-   * `fsModuleCachePath`; projects that don't override it fall back to the root
-   * cache. We still keep a single metadata file (in the root cache) for the whole
-   * workspace because
-   * - projects can reference files between each other
-   * - lockfile changes are reflected for the whole workspace, not just for a single project
-   */
   private rootCache: string
-  private metadataFilePath: string
+  private lockfile: Lockfile | undefined
 
   private version = '1.0.0-beta.10'
   private fsCacheRoots = new WeakMap<ResolvedConfig, string | null>()
@@ -97,7 +87,6 @@ export class FileSystemModuleCache {
     this.rootCache =
       vitest.config.fsModuleCachePath ||
       join(searchForWorkspaceRoot(vitest.viteConfig.root), 'node_modules', DEFAULT_CACHE_DIRNAME)
-    this.metadataFilePath = join(this.rootCache, METADATA_FILE)
   }
 
   public defineCacheKeyGenerator(config: ResolvedConfig, callback: CacheKeyIdGenerator): void {
@@ -128,17 +117,20 @@ export class FileSystemModuleCache {
   }
 
   async clearCache(log = true): Promise<void> {
-    const fsCachePaths = [
-      // the root cache also holds the shared metadata file
-      this.rootCache,
-      ...this.vitest.projects.map((r) => r.config.fsModuleCachePath || this.rootCache),
-    ]
-    const uniquePaths = Array.from(new Set(fsCachePaths))
+    const uniquePaths = this.getCacheDirectories()
     uniquePaths.forEach(forgetCacheDirTag)
     await Promise.all(uniquePaths.map((directory) => removeDirectory(directory)))
     if (log) {
       this.vitest.logger.log(`[cache] cleared fs module cache at ${uniquePaths.join(', ')}`)
     }
+  }
+
+  private getCacheDirectories(): string[] {
+    const directories = [
+      this.rootCache,
+      ...this.vitest.projects.map((r) => r.config.fsModuleCachePath || this.rootCache),
+    ]
+    return Array.from(new Set(directories))
   }
 
   private readCachedFileConcurrently(cachedFilePath: string) {
@@ -148,11 +140,10 @@ export class FileSystemModuleCache {
         readFile(cachedFilePath, 'utf-8')
           .then(
             (content) => {
-              const { code, sourceMap } = splitSourceMap(content)
-              const matchIndex = code.lastIndexOf(cacheComment)
-              if (matchIndex === -1) {
+              const { code, sourceMap, meta } = splitCachedModule(content)
+              if (meta === undefined) {
                 debugFs?.(
-                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a ${cacheComment} comment, transforming by vite instead`,
+                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a "vitestCache" comment, transforming by vite instead`,
                 )
                 return
               }
@@ -160,7 +151,7 @@ export class FileSystemModuleCache {
               return {
                 code,
                 sourceMap,
-                meta: this.fromBase64(code.slice(matchIndex + cacheCommentLength)),
+                meta: this.fromBase64(meta),
               }
             },
             (error) => {
@@ -237,7 +228,7 @@ export class FileSystemModuleCache {
         atomicWriteFile(
           cachedFilePath,
           appendSourceMap(
-            `${fetchResult.code}${cacheComment}${this.toBase64(result)}`,
+            appendCacheMeta(fetchResult.code, this.toBase64(result)),
             fetchResult.sourceMap,
           ),
         ),
@@ -334,10 +325,15 @@ export class FileSystemModuleCache {
     if (this.fsCacheRoots.has(vitestConfig)) {
       return this.fsCacheRoots.get(vitestConfig) ?? null
     }
-    let cacheRoot: string | null = vitestConfig.fsModuleCachePath || this.rootCache
+    const directory = vitestConfig.fsModuleCachePath || this.rootCache
+    let cacheRoot: string | null = join(directory, this.getLockfileFolder(directory))
     try {
+      const isNewDirectory = !existsSync(directory)
       mkdirSync(cacheRoot, { recursive: true })
-      tagCacheDir(cacheRoot)
+      tagCacheDir(directory)
+      if (isNewDirectory) {
+        this.createdCachePath ??= directory
+      }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       this.vitest.logger.warn(
@@ -580,36 +576,15 @@ export class FileSystemModuleCache {
     environmentKeys.set(id, cache)
   }
 
-  private async readMetadata(): Promise<{ lockfileHash: string } | undefined> {
-    // metadata is shared between every project in the workspace, so we always read it from the root cache
-    if (!existsSync(this.metadataFilePath)) {
-      return undefined
-    }
-    try {
-      const content = await readFile(this.metadataFilePath, 'utf-8')
-      return JSON.parse(content)
-    } catch {}
+  private getLockfileFolder(directory: string): string {
+    this.lockfile ??= getLockfile(this.vitest.config.root)
+    const location = hash('sha1', relative(directory, this.lockfile.dir), 'hex').slice(0, 8)
+    return `${location}-${this.lockfile.hash}`
   }
 
-  private async writeMetadata(lockfileHash: string): Promise<void> {
-    try {
-      if (!existsSync(this.rootCache)) {
-        mkdirSync(this.rootCache, { recursive: true })
-      }
-      tagCacheDir(this.rootCache)
-      await writeFile(this.metadataFilePath, JSON.stringify({ lockfileHash }, null, 2), 'utf-8')
-    } catch (error) {
-      // Recording the metadata is best-effort and losing the file shouldn't
-      // abort the entire execution
-      debugFs?.(`failed to write fs cache metadata: ${error}`)
-    }
-  }
-
-  // before vitest starts running tests, we check that the lockfile wasn't updated
-  // if it was, we nuke the previous cache in case a custom plugin was updated
-  // or a new version of vite/vitest is installed
-  // for the same reason we also cache config file content, but that won't catch changes made in external plugins
-  public async ensureCacheIntegrity(): Promise<void> {
+  // a lockfile change can update plugins, Vite or Vitest, so the modules cached
+  // for the previous lockfile content are removed before tests run
+  public async removeOutdatedCaches(): Promise<void> {
     const enabled = [this.vitest.getRootProject(), ...this.vitest.projects].some(
       (p) => p.config.fsModuleCache,
     )
@@ -617,30 +592,40 @@ export class FileSystemModuleCache {
       return
     }
 
-    const metadata = await this.readMetadata()
-    const currentLockfileHash = getLockfileHash(this.vitest.vite.config.root)
-
-    // no metadata found, just store a new one, don't reset the cache
-    if (!metadata) {
-      debugFs?.(`fs metadata file was created with hash ${currentLockfileHash}`)
-      await this.writeMetadata(currentLockfileHash)
-      this.createdCachePath = this.rootCache
+    if (existsSync(join(this.rootCache, LEGACY_METADATA_FILE))) {
+      debugFs?.(`fs cache was cleared because it was created by an older Vitest version`)
+      await this.clearCache(false).catch((error) => {
+        this.vitest.logger.error(
+          `failed to remove fs cache created by an older Vitest version: ${error}`,
+        )
+      })
       return
     }
 
-    // if lockfile didn't change, don't do anything
-    if (metadata.lockfileHash === currentLockfileHash) {
-      return
+    const removed = await Promise.all(
+      this.getCacheDirectories().map(async (directory) => {
+        const current = this.getLockfileFolder(directory)
+        const location = current.slice(0, current.indexOf('-') + 1)
+        const entries = await readdir(directory).catch(() => [])
+        const outdated = entries.filter((name) => name.startsWith(location) && name !== current)
+        await Promise.all(
+          outdated.map((name) => {
+            const path = join(directory, name)
+            return removeDirectory(path).catch((error) => {
+              this.vitest.logger.error(`failed to remove outdated fs cache ${path}: ${error}`)
+            })
+          }),
+        )
+        return outdated.length
+      }),
+    )
+    if (removed.some(Boolean)) {
+      this.vitest.vite.config.logger.info(`fs cache was cleared because lockfile has changed`, {
+        timestamp: true,
+        environment: c.yellow('[vitest]'),
+      })
+      debugFs?.(`fs cache was cleared because lockfile has changed`)
     }
-
-    // lockfile changed, let's clear all caches
-    await this.clearCache(false)
-    await this.writeMetadata(currentLockfileHash)
-    this.vitest.vite.config.logger.info(`fs cache was cleared because lockfile has changed`, {
-      timestamp: true,
-      environment: c.yellow('[vitest]'),
-    })
-    debugFs?.(`fs cache was cleared because lockfile has changed`)
   }
 }
 
@@ -796,23 +781,30 @@ const lockfileFormats = [
 })
 const lockfilePaths = lockfileFormats.map((l) => l.path)
 
-function getLockfileHash(root: string): string {
+interface Lockfile {
+  // the folder that has the lockfile, or the Vitest root without a lockfile
+  dir: string
+  hash: string
+}
+
+function getLockfile(root: string): Lockfile {
   const lockfilePath = lookupFile(root, lockfilePaths)
+  let dir = root
   let content = lockfilePath ? fs.readFileSync(lockfilePath, 'utf-8') : ''
   if (lockfilePath) {
     const normalizedLockfilePath = lockfilePath.replaceAll('\\', '/')
     const lockfileFormat = lockfileFormats.find((f) => normalizedLockfilePath.endsWith(f.path))!
+    dir = normalizedLockfilePath.slice(0, -lockfileFormat.path.length - 1)
     if (lockfileFormat.checkPatchesDir) {
       // Default of https://github.com/ds300/patch-package
-      const baseDir = lockfilePath.slice(0, -lockfileFormat.path.length)
-      const fullPath = join(baseDir, lockfileFormat.checkPatchesDir as string)
+      const fullPath = join(dir, lockfileFormat.checkPatchesDir as string)
       const stat = tryStatSync(fullPath)
       if (stat?.isDirectory()) {
         content += stat.mtimeMs.toString()
       }
     }
   }
-  return hash('sha256', content, 'hex').substring(0, 8).padEnd(8, '_')
+  return { dir, hash: hash('sha256', content, 'hex').substring(0, 8).padEnd(8, '_') }
 }
 
 function lookupFile(dir: string, fileNames: string[]): string | undefined {

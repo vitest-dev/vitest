@@ -528,7 +528,7 @@ function resolveBrowserOptimizeDeps(
     include.push('@vue/test-utils')
   }
 
-  const otelConfig = testConfig.experimental?.openTelemetry
+  const otelConfig = testConfig.openTelemetry
   if (otelConfig?.enabled && otelConfig.browserSdkPath) {
     entries.push(otelConfig.browserSdkPath)
     include.push('@opentelemetry/api')

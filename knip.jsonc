@@ -3,6 +3,7 @@
   "ignoreWorkspaces": ["examples/*", "test/e2e/dts/*", "test/e2e/fixtures/conditions-pkg"],
   "ignoreIssues": {
     "docs/.vitepress/blog.data.ts": ["files"],
+    "docs/.vitepress/recipes.data.ts": ["files"],
     "docs/.vitepress/components/*.vue": ["files"],
     "docs/.vitepress/contributors.ts": ["types"],
     "docs/.vitepress/meta.ts": ["exports"],

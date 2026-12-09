@@ -122,7 +122,6 @@ export interface BrowserTraceViewOptions {
    * The trace viewer's snapshot pane can then switch between "DOM" and "Aria" views.
    *
    * @default true
-   * @experimental
    */
   ariaSnapshot?: boolean
 }
