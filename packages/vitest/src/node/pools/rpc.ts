@@ -19,6 +19,7 @@ interface MethodsOptions {
   cacheFs?: boolean
   // do not report files
   collect?: boolean
+  prewarming?: () => Promise<void> | undefined
 }
 
 // externalize verdicts served during this session, shared with fresh workers
@@ -113,6 +114,10 @@ export function createMethodsRPC(
       if (!environment) {
         throw new Error(`The environment ${environmentName} was not defined in the Vite config.`)
       }
+
+      // a snapshot taken mid-prewarm would leave the worker fetching most
+      // modules one by one, so serve it once the whole graph is ready
+      await methodsOptions.prewarming?.()
 
       const warm: Record<string, FetchResult | FetchCachedFileSystemResult> = Object.create(null)
 

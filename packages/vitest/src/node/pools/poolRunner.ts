@@ -62,6 +62,7 @@ export class PoolRunner {
   public environment: ContextTestEnvironment
 
   private _lastTestFiles: string[]
+  private _prewarming: Promise<void> | undefined
   private _state: RunnerState = RunnerState.IDLE
   private _operationLock: DeferPromise<void> | null = null
   private _terminatePromise: DeferPromise<void> = createDefer()
@@ -118,6 +119,7 @@ export class PoolRunner {
       createMethodsRPC(this.project, {
         collect: options.method === 'collect',
         cacheFs: worker.cacheFs,
+        prewarming: () => this._prewarming,
       }),
       {
         eventNames: ['onCancel'],
@@ -183,7 +185,7 @@ export class PoolRunner {
       return
     }
     const fetchModule = createModuleFetcher(this.project, this.worker.cacheFs ?? false)
-    prewarmModuleGraph(this.project, environment, files, (url, importer) =>
+    this._prewarming = prewarmModuleGraph(this.project, environment, files, (url, importer) =>
       fetchModule(url, importer, environment),
     ).catch(() => {})
   }
