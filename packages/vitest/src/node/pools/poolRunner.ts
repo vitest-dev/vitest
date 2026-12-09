@@ -348,9 +348,9 @@ export class PoolRunner {
           })
         }),
         STOP_TIMEOUT,
-      ).finally(() => {
-        stopSpan.end()
-      })
+      )
+        .catch((error) => stopSpan.recordException(error))
+        .finally(() => stopSpan.end())
 
       this._eventEmitter.removeAllListeners()
       this._offCancel()
@@ -363,13 +363,8 @@ export class PoolRunner {
         { context: this._otel?.workerContext },
         () => this.worker.stop(),
       )
-
-      this._state = RunnerState.STOPPED
-    } catch (error) {
-      // Ensure we transition to stopped state even on error
-      this._state = RunnerState.STOPPED
-      throw error
     } finally {
+      this._state = RunnerState.STOPPED
       this._lastTestFiles = []
       this._operationLock.resolve()
       this._operationLock = null
