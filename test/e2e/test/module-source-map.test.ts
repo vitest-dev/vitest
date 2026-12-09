@@ -42,6 +42,7 @@ test('compiled source', async () => {
   expect({
     compiledSourceMap: script.sourceMapURL.slice(0, 29),
     codeHasSourceMap: module.meta.code.includes(sourceMapComment),
+    codeHasCacheComment: module.meta.code.includes(['vitest', 'Cache='].join('')),
     sourceMapSources: JSON.parse(module.meta.sourceMap).sources.map((s: string) => s.split('/').pop()),
     throwLocation: stack.split('\n')[1].match(/basic\.test\.ts:(\d+:\d+)/)?.[1],
   }).toEqual(inject('expected'))
@@ -54,6 +55,8 @@ function expected(compiledSourceMap: string): TestUserConfig['provide'] {
       compiledSourceMap,
       // the transport adds the comment to the fetched code
       codeHasSourceMap: compiledSourceMap !== '',
+      // only the server reads the metadata of the fs module cache
+      codeHasCacheComment: false,
       sourceMapSources: ['basic.test.ts'],
       throwLocation: '12:9',
     },
@@ -119,7 +122,7 @@ test('the fs module cache stores the source map after the code', async () => {
   const node = second
     .ctx!.getRootProject()
     .vite.environments.ssr.moduleGraph.getModuleById(join(first.root, 'basic.test.ts'))
-  expect(node?.transformResult?.code).toContain('vitestCache=')
+  expect(node?.transformResult?.code).not.toContain('vitestCache=')
   expect(node?.transformResult?.map).toMatchObject({
     file: join(first.root, 'basic.test.ts'),
     sources: ['basic.test.ts'],

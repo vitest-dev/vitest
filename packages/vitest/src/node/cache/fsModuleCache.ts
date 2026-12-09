@@ -11,15 +11,12 @@ import { basename, dirname, join, relative } from 'pathe'
 import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
-import { appendSourceMap, splitSourceMap } from '../../utils/moduleSourceMap'
+import { appendCacheMeta, appendSourceMap, splitCachedModule } from '../../utils/moduleSourceMap'
 import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 
 const debugFs = createDebugger('vitest:cache:fs')
 const debugMemory = createDebugger('vitest:cache:memory')
-
-const cacheComment = '\n//# vitestCache='
-const cacheCommentLength = cacheComment.length
 
 // written by Vitest versions that stored all modules directly in the cache root
 const LEGACY_METADATA_FILE = '_metadata.json'
@@ -143,11 +140,10 @@ export class FileSystemModuleCache {
         readFile(cachedFilePath, 'utf-8')
           .then(
             (content) => {
-              const { code, sourceMap } = splitSourceMap(content)
-              const matchIndex = code.lastIndexOf(cacheComment)
-              if (matchIndex === -1) {
+              const { code, sourceMap, meta } = splitCachedModule(content)
+              if (meta === undefined) {
                 debugFs?.(
-                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a ${cacheComment} comment, transforming by vite instead`,
+                  `${c.red('[empty]')} ${cachedFilePath} exists, but doesn't have a "vitestCache" comment, transforming by vite instead`,
                 )
                 return
               }
@@ -155,7 +151,7 @@ export class FileSystemModuleCache {
               return {
                 code,
                 sourceMap,
-                meta: this.fromBase64(code.slice(matchIndex + cacheCommentLength)),
+                meta: this.fromBase64(meta),
               }
             },
             (error) => {
@@ -232,7 +228,7 @@ export class FileSystemModuleCache {
         atomicWriteFile(
           cachedFilePath,
           appendSourceMap(
-            `${fetchResult.code}${cacheComment}${this.toBase64(result)}`,
+            appendCacheMeta(fetchResult.code, this.toBase64(result)),
             fetchResult.sourceMap,
           ),
         ),
