@@ -1,14 +1,12 @@
 export interface RandomSource {
   /**
    * The seed of this random source as 16 hexadecimal digits.
+   * @see {@link https://vitest.dev/api/random#seed}
    */
   readonly seed: string
   /**
-   * Returns a float in `[0, 1)` with 53 random bits, like `Math.random()`.
-   */
-  next: () => number
-  /**
    * Returns an integer in `[0, 2^32)`.
+   * @see {@link https://vitest.dev/api/random#uint32}
    */
   uint32: () => number
   /**
@@ -18,39 +16,59 @@ export interface RandomSource {
    */
   int: (min: number, max: number, options?: RandomNumberOptions) => number
   /**
-   * Returns a float in `[min, max)`, or `min` if `min` equals `max`. With `edgeCases`,
-   * 1 of 16 calls returns an edge case: `min`, 0 or the largest float below `max`.
+   * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
+   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, 1 of 16 calls returns
+   * an edge case: `min`, 0 or the largest float below `max`.
    * @see {@link https://vitest.dev/api/random#float}
    */
-  float: (min: number, max: number, options?: RandomNumberOptions) => number
+  float: (min?: number, max?: number, options?: RandomNumberOptions) => number
   /**
    * Returns `true` with the given probability.
+   * @see {@link https://vitest.dev/api/random#bool}
    */
   bool: (probability?: number) => boolean
   /**
    * Returns one item of the array. Each item has the same chance.
+   * @see {@link https://vitest.dev/api/random#pick}
    */
   pick: <T>(items: readonly T[]) => T
   /**
    * Returns one value. The chance of each value is its weight divided by the sum of all weights.
+   * @see {@link https://vitest.dev/api/random#weighted}
    */
   weighted: <T>(entries: readonly (readonly [value: T, weight: number])[]) => T
   /**
    * Returns a shuffled copy of the array.
+   * @see {@link https://vitest.dev/api/random#shuffle}
    */
   shuffle: <T>(items: readonly T[]) => T[]
   /**
    * Returns `count` different items of the array in a random order.
+   * @see {@link https://vitest.dev/api/random#sample}
    */
   sample: <T>(items: readonly T[], count: number) => T[]
   /**
+   * Returns a random subset of the array, preserving the original item order.
+   * All subset sizes, from zero to the full array length, are equally likely.
+   * @see {@link https://vitest.dev/api/random#subset}
+   */
+  subset: <T>(items: readonly T[]) => T[]
+  /**
    * Returns `length` random bytes.
+   * @see {@link https://vitest.dev/api/random#bytes}
    */
   bytes: (length: number) => Uint8Array
   /**
    * Returns a version 4 UUID.
+   * @see {@link https://vitest.dev/api/random#uuid}
    */
   uuid: () => string
+  /**
+   * Returns a string of `length` characters of the alphabet, which is printable ASCII by default.
+   * A string alphabet is split into code points. In an array, each item is one character.
+   * @see {@link https://vitest.dev/api/random#string}
+   */
+  string: (length: number, alphabet?: string | readonly string[]) => string
   /**
    * Returns an independent random source. Its values depend only on this seed and the label,
    * not on the values that this random source returned before. Each label can be used one time:
@@ -82,6 +100,7 @@ const EDGE_START = UINT32_RANGE - EDGE_RANGE
 const FLOAT_INDEXES = (EDGE_START / 32) * UINT26_RANGE
 
 let hexBytes: string[] | undefined
+let asciiUnits: string[] | undefined
 let floatView: DataView | undefined
 // the edge cases of 1 call of `int` or `float`, reused so that a call creates no array
 const edges = [0, 0, 0, 0, 0]
@@ -220,14 +239,6 @@ class SeededRandom implements RandomSource {
     return result
   }
 
-  // 27 bits of the first raw value and 26 bits of the second one make 53 bits, as many as a
-  // float can hold
-  next = (): number => {
-    const high = this.uint32() >>> 5
-    const low = this.uint32() >>> 6
-    return (high * UINT26_RANGE + low) / UINT53_RANGE
-  }
-
   int = (min: number, max: number, options?: RandomNumberOptions): number => {
     const edgeCases = hasEdgeCases(options, 'int')
     if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max) {
@@ -244,7 +255,7 @@ class SeededRandom implements RandomSource {
     return edge >= EDGE_START ? integerEdge(min, max, edge - EDGE_START) : value
   }
 
-  float = (min: number, max: number, options?: RandomNumberOptions): number => {
+  float = (min = 0, max = 1, options?: RandomNumberOptions): number => {
     const edgeCases = hasEdgeCases(options, 'float')
     if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
       throw new RangeError(
@@ -324,12 +335,16 @@ class SeededRandom implements RandomSource {
       throw new RangeError('random.weighted() needs at least one weight above 0.')
     }
     if (positive === 1) {
-      // the 2 raw values of `next`
+      // the 2 raw values of the float below
       this.skip()
       this.skip()
       return entries.find(([, weight]) => weight > 0)![0]
     }
-    let target = this.next() * total
+    // 27 bits of the first raw value and 26 bits of the second one make a float in [0, 1) with
+    // 53 bits, as many as a float can hold
+    const high = this.uint32() >>> 5
+    const low = this.uint32() >>> 6
+    let target = ((high * UINT26_RANGE + low) / UINT53_RANGE) * total
     let lastIndex = 0
     for (let i = 0; i < entries.length; i++) {
       const [value, weight] = entries[i]
@@ -375,6 +390,19 @@ class SeededRandom implements RandomSource {
     return result
   }
 
+  subset = <T>(items: readonly T[]): T[] => {
+    // With one rate for all items, each count of items has the same chance. With a fair decision
+    // for each item, almost all results have about half of the items.
+    const rate = this.float()
+    const result: T[] = []
+    for (let i = 0; i < items.length; i++) {
+      if (this.bool(rate)) {
+        result.push(items[i])
+      }
+    }
+    return result
+  }
+
   bytes = (length: number): Uint8Array => {
     if (!Number.isSafeInteger(length) || length < 0) {
       throw new RangeError(`random.bytes() expects a length of 0 or more, received ${length}.`)
@@ -404,6 +432,23 @@ class SeededRandom implements RandomSource {
       }
     }
     return uuid
+  }
+
+  string = (length: number, alphabet?: string | readonly string[]): string => {
+    const units = getUnits(alphabet)
+    if (typeof length !== 'number') {
+      throw new TypeError(
+        `random.string() expects a length, received ${length === null ? 'null' : typeof length}.`,
+      )
+    }
+    if (!Number.isSafeInteger(length) || length < 0) {
+      throw new RangeError(`random.string() expects a length of 0 or more, received ${length}.`)
+    }
+    let text = ''
+    for (let i = 0; i < length; i++) {
+      text += units[this.itemIndex(units.length)]
+    }
+    return text
   }
 
   fork = (label: string): RandomSource => {
@@ -514,6 +559,44 @@ function integerAt(min: number, max: number, index: number): number {
   }
   const distance = Math.ceil(index / 2)
   return (index & 1) === 1 ? distance : -distance
+}
+
+// the characters of `string`: the first one is the simplest result
+function getUnits(alphabet: string | readonly string[] | undefined): readonly string[] {
+  if (alphabet === undefined) {
+    // from the space to `~`
+    return (asciiUnits ??= Array.from({ length: 95 }, (_, index) =>
+      String.fromCharCode(32 + index),
+    ))
+  }
+  if (Array.isArray(alphabet)) {
+    if (!alphabet.length) {
+      throw new RangeError('random.string() cannot make a string from an empty alphabet.')
+    }
+    alphabet.forEach((unit, index) => {
+      if (typeof unit !== 'string') {
+        throw new TypeError(
+          `random.string() expects strings in the alphabet, received ${unit === null ? 'null' : typeof unit} at index ${index}.`,
+        )
+      }
+      if (unit === '') {
+        throw new RangeError(
+          `random.string() expects characters of the alphabet that are not empty, received an empty string at index ${index}.`,
+        )
+      }
+    })
+    return alphabet
+  }
+  if (typeof alphabet !== 'string') {
+    throw new TypeError(
+      `random.string() expects a string or an array of strings as the alphabet, received ${alphabet === null ? 'null' : typeof alphabet}.`,
+    )
+  }
+  if (alphabet === '') {
+    throw new RangeError('random.string() cannot make a string from an empty alphabet.')
+  }
+  // split by code point, because a character such as an emoji can have 2 code units
+  return Array.from(alphabet)
 }
 
 function bigIntegerAt(min: bigint, max: bigint, index: bigint): bigint {

@@ -1,10 +1,12 @@
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'pathe'
 import { expect, test } from 'vitest'
-import { runInlineTests, runVitest, useTmpFS } from '#test-utils'
+import { readModuleCacheFolders, runInlineTests, runVitest, useTmpFS } from '#test-utils'
 
 function cacheTimestamps(cachePath: string) {
-  return readdirSync(cachePath).map((file) => [file, statSync(join(cachePath, file)).mtimeMs])
+  const folders = readModuleCacheFolders(cachePath)
+  expect(folders).toHaveLength(1)
+  return readdirSync(folders[0]).map((file) => [file, statSync(join(folders[0], file)).mtimeMs])
 }
 
 // The import check must not report a false miss, or the cache is rewritten on
@@ -282,6 +284,78 @@ test('a cached importer is re-transformed after a dependency outside the root is
     {
       "src/a.test.ts": {
         "reads it": "passed",
+      },
+    }
+  `)
+})
+
+// Vite keeps a dynamic import that does not resolve as written, and the
+// mocker turns static imports into dynamic ones.
+test('a cached importer is re-transformed after its unresolved import is created', async () => {
+  const fs = useTmpFS(
+    {
+      'app/package.json': JSON.stringify({ name: 'app', type: 'module' }),
+      'app/pnpm-workspace.yaml': '',
+      'app/vitest.config.mjs': /* js */ `
+        export default {
+          test: {
+            fsModuleCache: true,
+            fsModuleCachePath: './node_modules/.vitest-fs-cache',
+          },
+        }
+      `,
+      'app/src/nested.test.js': /* js */ `
+        import { expect, it } from 'vitest'
+        it('loads the shared value', async () => {
+          const { value } = await import('../../shared/value.js')
+          expect(value).toBe(1)
+        })
+      `,
+      'app/src/format.js': `export const format = (value) => String(value)`,
+      'app/src/mocked.test.js': /* js */ `
+        import { expect, it, vi } from 'vitest'
+        import { value } from '../../shared/value.js'
+        import { format } from './format.js'
+
+        vi.mock('./format.js', () => ({ format: (value) => 'mocked ' + value }))
+
+        it('formats the shared value', () => {
+          expect(format(value)).toBe('mocked 1')
+        })
+      `,
+    },
+    false,
+  )
+  const root = join(fs.root, 'app')
+
+  const cold = await runVitest({ root })
+  expect(cold.errorTree()).toMatchInlineSnapshot(`
+    {
+      "src/mocked.test.js": {
+        "__module_errors__": [
+          "Cannot find module '/shared/value.js' imported from <root>/src/mocked.test.js",
+        ],
+      },
+      "src/nested.test.js": {
+        "loads the shared value": [
+          "Cannot find module '/shared/value.js' imported from <root>/src/nested.test.js",
+        ],
+      },
+    }
+  `)
+  await cold.ctx?.close()
+
+  fs.createFile('shared/value.js', `export const value = 1`)
+
+  const warm = await runVitest({ root })
+  expect(warm.stderr).toBe('')
+  expect(warm.errorTree()).toMatchInlineSnapshot(`
+    {
+      "src/mocked.test.js": {
+        "formats the shared value": "passed",
+      },
+      "src/nested.test.js": {
+        "loads the shared value": "passed",
       },
     }
   `)

@@ -266,7 +266,7 @@ export function createMethodsRPC(
             ),
           ).then((roots) => roots.filter((root) => root != null))
         }
-        const root = await load(file, undefined)
+        const root = await load(normalizeResolvedIdToUrl(environment, file), undefined)
         return root ? [root] : []
       }
 

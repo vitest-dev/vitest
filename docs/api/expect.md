@@ -1031,7 +1031,7 @@ The same as [`toMatchSnapshot`](#tomatchsnapshot), but expects the same value as
 
 The same as [`toMatchInlineSnapshot`](#tomatchinlinesnapshot), but expects the same value as [`toThrow`](#tothrow).
 
-## toMatchAriaSnapshot <Version type="experimental">4.1.4</Version> <Experimental /> {#tomatcharisnapshot}
+## toMatchAriaSnapshot <Version>4.1.4</Version> {#tomatcharisnapshot}
 
 - **Type:** `() => void`
 
@@ -1051,7 +1051,7 @@ test('navigation accessibility', () => {
 })
 ```
 
-## toMatchAriaInlineSnapshot <Version type="experimental">4.1.4</Version> <Experimental /> {#tomatchariainlinesnapshot}
+## toMatchAriaInlineSnapshot <Version>4.1.4</Version> {#tomatchariainlinesnapshot}
 
 - **Type:** `(snapshot?: string) => void`
 
