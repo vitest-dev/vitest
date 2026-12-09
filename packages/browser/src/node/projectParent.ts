@@ -173,7 +173,7 @@ export class ParentBrowserProject {
     if (bundledDev.hasBuildOutput) {
       await bundledDev.triggerBundleRegenerationIfStale()
     }
-    await bundledDev._waitForInitialBuildSuccess()
+    await waitForBuildSuccess(bundledDev)
   }
 
   private bundledSourceMaps = new WeakMap<object, any>()
@@ -218,7 +218,7 @@ export class ParentBrowserProject {
     if (!bundledDev || !this.bundledPages) {
       return
     }
-    await bundledDev._waitForInitialBuildSuccess()
+    await waitForBuildSuccess(bundledDev)
     const name = this.bundledPages.getOutputName(id)
     const file = bundledDev.memoryFiles.get(name)
     if (!file) {
@@ -343,4 +343,13 @@ export class ParentBrowserProject {
     const decodedTestFile = decodeURIComponent(testFile)
     return { sessionId, testFile: decodedTestFile }
   }
+}
+
+type BundledDev = NonNullable<Vite.DevEnvironment['bundledDev']>
+
+// the method is marked as internal in Vite's types
+function waitForBuildSuccess(bundledDev: BundledDev): Promise<void> {
+  return (
+    bundledDev as BundledDev & { _waitForInitialBuildSuccess: () => Promise<void> }
+  )._waitForInitialBuildSuccess()
 }

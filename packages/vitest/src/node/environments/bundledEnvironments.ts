@@ -127,7 +127,16 @@ export async function waitForLatestBundle(environment: DevEnvironment): Promise<
     return
   }
   await bundledDev.triggerBundleRegenerationIfStale()
-  await bundledDev._waitForInitialBuildSuccess()
+  await waitForBuildSuccess(bundledDev)
+}
+
+type BundledDev = NonNullable<DevEnvironment['bundledDev']>
+
+// the method is marked as internal in Vite's types
+function waitForBuildSuccess(bundledDev: BundledDev): Promise<void> {
+  return (
+    bundledDev as BundledDev & { _waitForInitialBuildSuccess: () => Promise<void> }
+  )._waitForInitialBuildSuccess()
 }
 
 const bundledImporters = new WeakMap<Environment, Map<string, Set<string>>>()
