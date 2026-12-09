@@ -126,6 +126,8 @@ export class Pool {
       runner.on('error', onTaskError)
 
       if (!runner.isStarted) {
+        runner.prewarm(task.context.files.map((file) => file.filepath))
+
         const id = setTimeout(
           () =>
             resolver.reject(new Error(`[vitest-pool]: Timeout starting ${task.worker} runner.`)),
