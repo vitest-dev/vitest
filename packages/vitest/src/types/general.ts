@@ -124,13 +124,40 @@ export interface FailedSeed {
   reproducedRuns: number
   /** A command that runs the test 1 time with this seed. */
   command: string
+  /** The tape of the shrunk input, or of the entry in `seeds`. */
+  tape?: string
+  /** The result of shrinking: a simpler input that fails in the same way. */
+  shrink?: {
+    /** The count of random values of the failed run. */
+    initialValues: number
+    /** The count of random values of the shrunk input. */
+    values: number
+    /** The count of shrinking runs. */
+    runs: number
+    /** How long shrinking took, in milliseconds. */
+    duration: number
+  }
 }
 
 export interface SeedDetail {
-  key: 'Failed' | 'Runs' | 'Seed' | 'Seeds' | 'Reproduced' | 'Replay'
+  key:
+    | 'Failed'
+    | 'Runs'
+    | 'Seed'
+    | 'Seeds'
+    | 'Reproduced'
+    | 'Shrunk'
+    | 'Original'
+    | 'Values'
+    | 'Keep'
+    | 'Tape'
+    | 'Replay'
+  // `Values` has one line for each random call
   value: string
   // a seed did not fail with the same error on every run
   warning?: boolean
+  // the text that the copy button of the UI copies, if it is not the value
+  copy?: string
 }
 
 export interface TestFailure {

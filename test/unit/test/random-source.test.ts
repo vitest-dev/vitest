@@ -415,29 +415,6 @@ describe('createRandomSource', () => {
     )
   })
 
-  test('subset() returns items in their original order, and each count has the same chance', () => {
-    const random = createRandomSource(RUN_SEED)
-    const items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    const counts = countValues(55_000, () => {
-      const subset = random.subset(items)
-      expect(subset.every((item, index) => index === 0 || item > subset[index - 1])).toBe(true)
-      return subset.length
-    })
-    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-    for (const count of counts.values()) {
-      expect(count).toBeGreaterThan(4_700)
-      expect(count).toBeLessThan(5_300)
-    }
-    expect(random.subset([])).toEqual([])
-    // raw values of 0 select no item
-    expect(replay([]).subset(items)).toEqual([])
-    // 1 rate, and then 1 decision for each item
-    const subset = createRandomSource(RUN_SEED).subset(items)
-    const plain = createRandomSource(RUN_SEED)
-    const rate = plain.float()
-    expect(subset).toEqual(items.filter(() => plain.bool(rate)))
-  })
-
   test('bytes() returns the raw values in little endian order', () => {
     const value = createRandomSource(RUN_SEED).uint32()
     const bytes = createRandomSource(RUN_SEED).bytes(6)
@@ -454,65 +431,6 @@ describe('createRandomSource', () => {
     const uuid = createRandomSource(RUN_SEED).uuid()
     expect(uuid).toMatchInlineSnapshot(`"5d04c9de-759d-489a-a2d3-77ab0564e1c3"`)
     expect(uuid).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
-  })
-
-  test('string() returns characters of the alphabet', () => {
-    const random = createRandomSource(RUN_SEED)
-    expect(random.string(12)).toMatch(/^[ -~]{12}$/)
-    expect(random.string(8, 'ab')).toMatch(/^[ab]{8}$/)
-    expect(random.string(0)).toBe('')
-    // a character with 2 code units stays whole
-    expect(random.string(4, '😀🎉')).toMatch(/^(?:😀|🎉){4}$/u)
-    // a string alphabet is split into code points, so a skin tone is a character of its own
-    expect(new Set(random.string(200, '👍🏽'))).toEqual(new Set(['👍', '🏽']))
-    // in an array, each item is one character
-    expect(random.string(4, ['👍🏽', '🇺🇸', 'GET'])).toMatch(/^(?:👍🏽|🇺🇸|GET){4}$/u)
-    expect(random.string(3, ['👍🏽'])).toHaveLength(12)
-    const counts = countValues(30_000, () => random.string(1, 'abc'))
-    expect([...counts.keys()].sort()).toEqual(['a', 'b', 'c'])
-    for (const count of counts.values()) {
-      expect(count).toBeGreaterThan(9_500)
-      expect(count).toBeLessThan(10_500)
-    }
-    // the default alphabet has each printable ASCII character
-    const characters = new Set(random.string(5_000))
-    expect(characters.size).toBe(95)
-    expect([...characters].sort().join('')).toMatch(/^ .*~$/)
-    // raw values of 0 give the first character
-    expect(replay([]).string(3, 'abc')).toBe('aaa')
-    expect(replay([]).string(3)).toBe('   ')
-    expect(replay([]).string(2, ['GET', 'POST'])).toBe('GETGET')
-  })
-
-  test('string() rejects invalid arguments', () => {
-    const random = createRandomSource(RUN_SEED)
-    expect(() => random.string(-1)).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.string() expects a length of 0 or more, received -1.]`,
-    )
-    expect(() => random.string(1.5)).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.string() expects a length of 0 or more, received 1.5.]`,
-    )
-    // @ts-expect-error the length is required
-    expect(() => random.string()).toThrowErrorMatchingInlineSnapshot(
-      `[TypeError: random.string() expects a length, received undefined.]`,
-    )
-    expect(() => random.string(3, '')).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
-    )
-    expect(() => random.string(3, [])).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
-    )
-    expect(() => random.string(3, ['a', ''])).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.string() expects characters of the alphabet that are not empty, received an empty string at index 1.]`,
-    )
-    // @ts-expect-error the items of the alphabet are strings
-    expect(() => random.string(3, ['a', 1])).toThrowErrorMatchingInlineSnapshot(
-      `[TypeError: random.string() expects strings in the alphabet, received number at index 1.]`,
-    )
-    // @ts-expect-error the alphabet is a string or an array
-    expect(() => random.string(3, 5)).toThrowErrorMatchingInlineSnapshot(
-      `[TypeError: random.string() expects a string or an array of strings as the alphabet, received number.]`,
-    )
   })
 
   test('fork() does not depend on the values that the parent returned before', () => {
@@ -565,6 +483,257 @@ describe('createRandomSource', () => {
     expect(random().sample(['leader', 'follower', 'candidate'], 1)).toEqual(['leader'])
     expect(random().shuffle(['leader', 'follower'])).toEqual(['leader', 'follower'])
     expect(Array.from(random().bytes(4))).toEqual([0, 0, 0, 0])
+    expect(random().many('items', () => 'item')).toEqual([])
+  })
+
+  test('span() returns the result of the function', () => {
+    const random = createRandomSource(RUN_SEED)
+    const user = random.span('user', () => ({ id: random.uuid(), age: random.int(18, 99) }))
+    const plain = createRandomSource(RUN_SEED)
+    expect(user).toEqual({ id: plain.uuid(), age: plain.int(18, 99) })
+  })
+
+  test('span() and many() reject an async function', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.span('user', async () => random.uuid())).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.span("user") expects a function that is not async.]`,
+    )
+    expect(() =>
+      random.many('users', async () => random.uuid(), { min: 1 }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("users") expects a function that is not async.]`,
+    )
+  })
+
+  test('many() returns between min and max items with their index', () => {
+    const random = createRandomSource(RUN_SEED)
+    const lengths = new Set<number>()
+    for (let i = 0; i < 1000; i++) {
+      const items = random.many('items', (index) => index, { min: 2, max: 6 })
+      expect(items).toEqual(Array.from({ length: items.length }, (_, index) => index))
+      lengths.add(items.length)
+    }
+    expect([...lengths].sort()).toEqual([2, 3, 4, 5, 6])
+  })
+
+  test('many() returns the larger of min + 5 and 2 * min items on average', () => {
+    const random = createRandomSource(RUN_SEED)
+    const average = (options: { min?: number; max?: number }) => {
+      let total = 0
+      for (let i = 0; i < 20_000; i++) {
+        total += random.many('items', () => 'item', options).length
+      }
+      return total / 20_000
+    }
+    expect(average({})).toBeCloseTo(5, 0)
+    expect(average({ min: 1 })).toBeCloseTo(6, 0)
+    expect(average({ min: 10 })).toBeCloseTo(20, 0)
+    expect(average({ max: 20 })).toBeCloseTo(5, 0)
+    // at most the middle of `min` and `max`
+    expect(average({ max: 4 })).toBeCloseTo(2, 1)
+    expect(average({ max: 1 })).toBeCloseTo(0.5, 1)
+    expect(average({ min: 2, max: 6 })).toBeCloseTo(4, 1)
+    expect(average({ min: 3, max: 3 })).toBe(3)
+  })
+
+  test('many() rejects invalid options', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() =>
+      random.many('items', () => 1, { min: 3, max: 2 }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.many("items") expects integers with 0 <= min <= max, received 3 and 2.]`,
+    )
+  })
+
+  test('many() with `unique` returns only different items', () => {
+    const random = createRandomSource(RUN_SEED)
+    for (let i = 0; i < 1000; i++) {
+      const ids = random.many('ids', () => random.int(0, 9), { unique: true })
+      expect(new Set(ids).size).toBe(ids.length)
+    }
+    // a function returns the value that must be different
+    const users = random.many(
+      'users',
+      (index) => ({
+        id: index,
+        team: random.pick(['red', 'green', 'blue']),
+      }),
+      { min: 2, unique: (user) => user.team },
+    )
+    expect(users.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(users.map((user) => user.team)).size).toBe(users.length)
+    expect(users.map((user) => user.id)).toEqual(users.map((_, index) => index))
+  })
+
+  test('many() with `unique` reads 1 more item after a duplicate', () => {
+    const more = 2 ** 32 - 1
+    const one = Math.floor(2 ** 32 / 10)
+    // 0, then 0 again, then 1, and then the value that ends the array
+    const random = replay([more, 0, more, 0, more, one, 0])
+    const indexes: number[] = []
+    const ids = random.many(
+      'ids',
+      (index) => {
+        indexes.push(index)
+        return random.int(0, 9)
+      },
+      { unique: true },
+    )
+    expect(ids).toEqual([0, 1])
+    expect(indexes).toEqual([0, 1, 1])
+  })
+
+  test('many() with `unique` stops after too many duplicates', () => {
+    const random = createRandomSource(RUN_SEED)
+    let calls = 0
+    const ids = random.many(
+      'ids',
+      () => {
+        calls++
+        return 7
+      },
+      { unique: true },
+    )
+    expect(ids).toEqual([7])
+    // 1 item and 4 duplicates
+    expect(calls).toBe(5)
+    expect(() =>
+      random.many('ids', () => 7, { min: 2, unique: true }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: random.many("ids") needs 2 unique items, but 5 calls of the function returned only 1.]`,
+    )
+    expect(() =>
+      // @ts-expect-error the option is a boolean or a function
+      random.many('ids', () => 7, { unique: 'id' }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("ids") expects a boolean or a function as the "unique" option, received string.]`,
+    )
+  })
+
+  test('string() returns characters of the alphabet', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(random.string(12)).toMatch(/^[ -~]{12}$/)
+    expect(random.string(8, 'ab')).toMatch(/^[ab]{8}$/)
+    expect(random.string(0)).toBe('')
+    // a character with 2 code units stays whole
+    expect(random.string(4, '😀🎉')).toMatch(/^(?:😀|🎉){4}$/u)
+    // a string alphabet is split into code points, so a skin tone is a character of its own
+    expect(new Set(random.string(200, '👍🏽'))).toEqual(new Set(['👍', '🏽']))
+    // in an array, each item is one character
+    expect(random.string(4, ['👍🏽', '🇺🇸', 'GET'])).toMatch(/^(?:👍🏽|🇺🇸|GET){4}$/u)
+    expect(random.string(3, ['👍🏽'])).toHaveLength(12)
+    const counts = countValues(30_000, () => random.string(1, 'abc'))
+    expect([...counts.keys()].sort()).toEqual(['a', 'b', 'c'])
+    for (const count of counts.values()) {
+      expect(count).toBeGreaterThan(9_500)
+      expect(count).toBeLessThan(10_500)
+    }
+    // the default alphabet has each printable ASCII character
+    const characters = new Set(random.string(5_000))
+    expect(characters.size).toBe(95)
+    expect([...characters].sort().join('')).toMatch(/^ .*~$/)
+  })
+
+  test('string() with a range returns a string of random length', () => {
+    const random = createRandomSource(RUN_SEED)
+    const plain = createRandomSource(RUN_SEED)
+    const lengths = new Set<number>()
+    for (let i = 0; i < 1_000; i++) {
+      const text = random.string({ min: 1, max: 4 }, 'abc')
+      // the same values as `many` with `pick`
+      const items = plain.many('text', () => plain.pick(['a', 'b', 'c']), { min: 1, max: 4 })
+      expect(text).toBe(items.join(''))
+      lengths.add(text.length)
+    }
+    expect([...lengths].sort()).toEqual([1, 2, 3, 4])
+    // raw values of 0 give the shortest string of the first character
+    expect(replay([]).string({ min: 2 }, 'abc')).toBe('aa')
+    expect(replay([]).string(3, 'abc')).toBe('aaa')
+    expect(replay([]).string(3)).toBe('   ')
+    expect(replay([]).string(2, ['GET', 'POST'])).toBe('GETGET')
+  })
+
+  test('string() rejects invalid arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.string(-1)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects a length of 0 or more, received -1.]`,
+    )
+    expect(() => random.string(1.5)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects a length of 0 or more, received 1.5.]`,
+    )
+    // @ts-expect-error the length is required
+    expect(() => random.string()).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a length or an object with "min" or "max", received undefined.]`,
+    )
+    expect(() => random.string({ min: 3, max: 2 })).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects integers with 0 <= min <= max, received 3 and 2.]`,
+    )
+    expect(() => random.string(3, '')).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, [])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, ['a', ''])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects characters of the alphabet that are not empty, received an empty string at index 1.]`,
+    )
+    // @ts-expect-error the items of the alphabet are strings
+    expect(() => random.string(3, ['a', 1])).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects strings in the alphabet, received number at index 1.]`,
+    )
+    // @ts-expect-error the alphabet is a string or an array
+    expect(() => random.string(3, 5)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a string or an array of strings as the alphabet, received number.]`,
+    )
+  })
+
+  test('many() rejects arguments that are not the function and then the options', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() =>
+      // @ts-expect-error the function is the second argument
+      random.many('items', { max: 2 }, () => 1),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("items") expects a function as the second argument, received object.]`,
+    )
+    // @ts-expect-error the function is missing
+    expect(() => random.many('items')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("items") expects a function as the second argument, received undefined.]`,
+    )
+    // @ts-expect-error the options are an object
+    expect(() => random.many('items', () => 1, 3)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("items") expects an object with the options, received number.]`,
+    )
+  })
+
+  test('subset() returns items in their original order, and each count has the same chance', () => {
+    const random = createRandomSource(RUN_SEED)
+    const items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    const counts = countValues(55_000, () => {
+      const subset = random.subset(items)
+      expect(subset.every((item, index) => index === 0 || item > subset[index - 1])).toBe(true)
+      return subset.length
+    })
+    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    for (const count of counts.values()) {
+      expect(count).toBeGreaterThan(4_700)
+      expect(count).toBeLessThan(5_300)
+    }
+    expect(random.subset([])).toEqual([])
+    // raw values of 0 select no item
+    expect(replay([]).subset(items)).toEqual([])
+    // 1 rate, and then 1 decision for each item
+    const subset = createRandomSource(RUN_SEED).subset(items)
+    const plain = createRandomSource(RUN_SEED)
+    const rate = plain.float()
+    expect(subset).toEqual(items.filter(() => plain.bool(rate)))
+  })
+
+  test('many() rejects a call without a label', () => {
+    const random = createRandomSource(RUN_SEED)
+    // @ts-expect-error the label is missing
+    expect(() => random.many(() => 1)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many() expects a string label, received function.]`,
+    )
   })
 })
 
@@ -581,5 +750,13 @@ test('a label must be a string', () => {
   // @ts-expect-error null is not a label
   expect(() => random.fork(null)).toThrowErrorMatchingInlineSnapshot(
     `[TypeError: random.fork() expects a string label, received null.]`,
+  )
+  // @ts-expect-error a number is not a label
+  expect(() => random.span(5, () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.span() expects a string label, received number.]`,
+  )
+  // @ts-expect-error a boolean is not a label
+  expect(() => random.many(true, () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.many() expects a string label, received boolean.]`,
   )
 })

@@ -64,11 +64,14 @@ export interface RandomSource {
    */
   uuid: () => string
   /**
-   * Returns a string of `length` characters of the alphabet, which is printable ASCII by default.
-   * A string alphabet is split into code points. In an array, each item is one character.
+   * Returns a string of characters of the alphabet, which is printable ASCII by default.
+   *
+   * A string alphabet is split into code points. In an array, each item is one character. A number
+   * is the count of characters. With `min` or `max`, the count is random, and shrinking can remove
+   * any character.
    * @see {@link https://vitest.dev/api/random#string}
    */
-  string: (length: number, alphabet?: string | readonly string[]) => string
+  string: (length: number | RandomLengthOptions, alphabet?: string | readonly string[]) => string
   /**
    * Returns an independent random source. Its values depend only on this seed and the label,
    * not on the values that this random source returned before. Each label can be used one time:
@@ -76,6 +79,19 @@ export interface RandomSource {
    * @see {@link https://vitest.dev/api/random#fork}
    */
   fork: (label: string) => RandomSource
+  /**
+   * Calls `fn` and returns its result. The values that `fn` reads are one part of the input:
+   * shrinking removes or simplifies the part as a whole. `fn` must not be async.
+   * @see {@link https://vitest.dev/api/random#span}
+   */
+  span: <T>(label: string, fn: () => T) => T
+  /**
+   * Returns an array of the results of `fn`. Before each item, it reads one value that decides if
+   * the array gets one more item, so that shrinking can remove any item.
+   * The label names the array in the output of shrinking. `fn` must not be async.
+   * @see {@link https://vitest.dev/api/random#many}
+   */
+  many: <T>(label: string, fn: (index: number) => T, options?: RandomManyOptions<T>) => T[]
 }
 
 export interface RandomNumberOptions {
@@ -85,6 +101,28 @@ export interface RandomNumberOptions {
    * @default false
    */
   edgeCases?: boolean
+}
+
+export interface RandomLengthOptions {
+  /**
+   * The minimum length.
+   * @default 0
+   */
+  min?: number
+  /**
+   * The maximum length.
+   * @default Infinity
+   */
+  max?: number
+}
+
+export interface RandomManyOptions<T = unknown> extends RandomLengthOptions {
+  /**
+   * Returns only items that are different from each other. A function returns the value that
+   * must be different, for example the id of an item.
+   * @default false
+   */
+  unique?: boolean | ((item: T) => unknown)
 }
 
 const UINT32_RANGE = 2 ** 32
@@ -188,10 +226,24 @@ function assertLabel(label: unknown, method: string): void {
   }
 }
 
+// the values that other code reads during an `await` would join the part
+function assertNotAsync<T>(result: T, method: string): T {
+  if (
+    typeof result === 'object' &&
+    result !== null &&
+    'then' in result &&
+    typeof result.then === 'function'
+  ) {
+    Promise.resolve(result).catch(() => {})
+    throw new TypeError(`${method} expects a function that is not async.`)
+  }
+  return result
+}
+
 // Each method maps raw values of 0 to its simplest result (the number nearest to 0, `false`,
 // the first item, the same order), and smaller raw values to simpler results. Shrinking
 // depends on it.
-class SeededRandom implements RandomSource {
+export class SeededRandom implements RandomSource {
   readonly seed: string
   private s0: number
   private s1: number
@@ -434,21 +486,29 @@ class SeededRandom implements RandomSource {
     return uuid
   }
 
-  string = (length: number, alphabet?: string | readonly string[]): string => {
+  string = (
+    length: number | RandomLengthOptions,
+    alphabet?: string | readonly string[],
+  ): string => {
     const units = getUnits(alphabet)
-    if (typeof length !== 'number') {
+    if (typeof length === 'number') {
+      if (!Number.isSafeInteger(length) || length < 0) {
+        throw new RangeError(`random.string() expects a length of 0 or more, received ${length}.`)
+      }
+      let text = ''
+      for (let i = 0; i < length; i++) {
+        text += units[this.itemIndex(units.length)]
+      }
+      return text
+    }
+    if (typeof length !== 'object' || length === null) {
       throw new TypeError(
-        `random.string() expects a length, received ${length === null ? 'null' : typeof length}.`,
+        `random.string() expects a length or an object with "min" or "max", received ${length === null ? 'null' : typeof length}.`,
       )
     }
-    if (!Number.isSafeInteger(length) || length < 0) {
-      throw new RangeError(`random.string() expects a length of 0 or more, received ${length}.`)
-    }
-    let text = ''
-    for (let i = 0; i < length; i++) {
-      text += units[this.itemIndex(units.length)]
-    }
-    return text
+    const range = getLengthRange('random.string()', length)
+    const pickUnit = () => units[this.itemIndex(units.length)]
+    return this.readItems('random.string()', range, pickUnit, false).join('')
   }
 
   fork = (label: string): RandomSource => {
@@ -460,7 +520,77 @@ class SeededRandom implements RandomSource {
       )
     }
     this.forks.add(label)
-    return new SeededRandom(deriveSeed(['fork', this.seed, label]))
+    return this.createFork(label)
+  }
+
+  span = <T>(label: string, fn: () => T): T => {
+    assertLabel(label, 'span')
+    return this.withSpan(label, () => assertNotAsync(fn(), `random.span("${label}")`))
+  }
+
+  many = <T>(label: string, fn: (index: number) => T, options: RandomManyOptions<T> = {}): T[] => {
+    assertLabel(label, 'many')
+    const name = `random.many("${label}")`
+    if (typeof fn !== 'function') {
+      throw new TypeError(
+        `${name} expects a function as the second argument, received ${fn === null ? 'null' : typeof fn}.`,
+      )
+    }
+    if (typeof options !== 'object' || options === null) {
+      throw new TypeError(
+        `${name} expects an object with the options, received ${options === null ? 'null' : typeof options}.`,
+      )
+    }
+    const range = getLengthRange(name, options)
+    const unique = options.unique ?? false
+    if (typeof unique !== 'boolean' && typeof unique !== 'function') {
+      throw new TypeError(
+        `${name} expects a boolean or a function as the "unique" option, received ${unique === null ? 'null' : typeof unique}.`,
+      )
+    }
+    return this.withSpan(label, () => this.readItems(name, range, fn, unique))
+  }
+
+  private readItems<T>(
+    name: string,
+    { min, max, probability }: LengthRange,
+    fn: (index: number) => T,
+    unique: boolean | ((item: T) => unknown),
+  ): T[] {
+    const items: T[] = []
+    const keys = unique ? new Set<unknown>() : undefined
+    let duplicates = 0
+    let more = true
+    while (more && items.length < max) {
+      more = this.withSpan('item', () => {
+        // the value is read also below `min`, so that each item is one part
+        if (items.length < min) {
+          this.skip()
+        } else if (!this.readMore(probability)) {
+          return false
+        }
+        const item = assertNotAsync(fn(items.length), name)
+        if (keys) {
+          const key = typeof unique === 'function' ? unique(item) : item
+          if (keys.has(key)) {
+            // without a limit, a function with few different results never ends
+            if (++duplicates <= Math.max(3, 2 * items.length)) {
+              return true
+            }
+            if (items.length < min) {
+              throw new Error(
+                `${name} needs ${min} unique items, but ${items.length + duplicates} calls of the function returned only ${items.length}.`,
+              )
+            }
+            return false
+          }
+          keys.add(key)
+        }
+        items.push(item)
+        return true
+      })
+    }
+    return items
   }
 
   // A range of more than 2^32 values needs 2 raw values. The range can have more values than a
@@ -534,9 +664,21 @@ class SeededRandom implements RandomSource {
   }
 
   // A call with 1 possible result reads its raw values too, so that a call reads the same count
-  // of raw values for each range.
+  // of raw values for each range. A tape records 0 for them, so that the search does not change them.
   protected skip(): void {
     this.uint32()
+  }
+
+  protected readMore(probability: number): boolean {
+    return this.bool(probability)
+  }
+
+  protected withSpan<T>(_label: string, fn: () => T): T {
+    return fn()
+  }
+
+  protected createFork(label: string): SeededRandom {
+    return new SeededRandom(deriveSeed(['fork', this.seed, label]))
   }
 }
 
@@ -559,6 +701,30 @@ function integerAt(min: number, max: number, index: number): number {
   }
   const distance = Math.ceil(index / 2)
   return (index & 1) === 1 ? distance : -distance
+}
+
+interface LengthRange {
+  min: number
+  max: number
+  // the chance of one more item after `min`
+  probability: number
+}
+
+function getLengthRange(name: string, options: RandomLengthOptions): LengthRange {
+  const { min = 0, max = Number.POSITIVE_INFINITY } = options
+  if (
+    !Number.isSafeInteger(min) ||
+    min < 0 ||
+    !(Number.isSafeInteger(max) || max === Number.POSITIVE_INFINITY) ||
+    max < min
+  ) {
+    throw new RangeError(
+      `${name} expects integers with 0 <= min <= max, received ${min} and ${max}.`,
+    )
+  }
+  // the mean length that Hypothesis uses for its lists
+  const average = Math.min(Math.max(min + 5, 2 * min), (min + max) / 2)
+  return { min, max, probability: getMoreProbability(average - min, max - min) }
 }
 
 // the characters of `string`: the first one is the simplest result
@@ -597,6 +763,32 @@ function getUnits(alphabet: string | readonly string[] | undefined): readonly st
   }
   // split by code point, because a character such as an emoji can have 2 code units
   return Array.from(alphabet)
+}
+
+// The chance of one more item after `min`, so that `many` returns `extra` more items on average.
+// The count of these items is geometric, and `limit` cuts it.
+function getMoreProbability(extra: number, limit: number): number {
+  if (extra <= 0) {
+    return 0
+  }
+  if (limit === Number.POSITIVE_INFINITY) {
+    return extra / (extra + 1)
+  }
+  if (extra >= limit) {
+    return 1
+  }
+  // the average count for a chance `p` is `p + p^2 + ... + p^limit`, which grows with `p`
+  let low = 0
+  let high = 1
+  for (let i = 0; i < 52; i++) {
+    const p = (low + high) / 2
+    if ((p * (1 - p ** limit)) / (1 - p) < extra) {
+      low = p
+    } else {
+      high = p
+    }
+  }
+  return (low + high) / 2
 }
 
 function bigIntegerAt(min: bigint, max: bigint, index: bigint): bigint {

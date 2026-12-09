@@ -120,7 +120,12 @@ export type {
 } from '../runtime/runner/types'
 
 export type { CancelReason, VitestRunner as VitestTestRunner } from '../runtime/runner/types'
-export type { RandomNumberOptions, RandomSource } from '@vitest/utils/random-source'
+export type {
+  RandomLengthOptions,
+  RandomManyOptions,
+  RandomNumberOptions,
+  RandomSource,
+} from '@vitest/utils/random-source'
 export { TestRunner } from '../runtime/runners/test'
 export { assertType } from '../typecheck/assertType'
 

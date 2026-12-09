@@ -165,15 +165,12 @@ If a repeat calls `skip()`, Vitest skips only this repeat, and the next repeats 
 ```ts
 import { expect, test } from 'vitest'
 
-test('the queue keeps the order of messages', { repeats: 99 }, async ({ random }) => {
-  const queue = new Queue()
-  const messages = random.sample(['create', 'update', 'delete', 'archive'], 3)
-
-  for (const message of messages) {
-    await queue.push(message, { delay: random.int(0, 50) })
+test('toSorted puts numbers in order', { repeats: 99 }, ({ random }) => {
+  const numbers = random.many('numbers', () => random.int(-1000, 1000))
+  const sorted = numbers.toSorted((a, b) => a - b)
+  for (let i = 1; i < sorted.length; i++) {
+    expect(sorted[i - 1]).toBeLessThanOrEqual(sorted[i])
   }
-
-  expect(await queue.drain()).toEqual(messages)
 })
 ```
 
@@ -182,7 +179,7 @@ test('the queue keeps the order of messages', { repeats: 99 }, async ({ random }
 - **Type:** `string[]`
 - **Default:** `[]`
 
-Seeds that run before the [repeats](#repeats), for example seeds that failed before. Each seed has 16 hexadecimal digits, as Vitest prints it, and adds 1 run. A seed can be in the list only 1 time. See [Keep the Seeds That Failed](/guide/seeded-tests#keep-the-seeds-that-failed).
+Seeds that run before the [repeats](#repeats). Each seed has 16 hexadecimal digits, as Vitest prints it, and adds one run. A seed can be in the list only one time. An entry `<seed>:<tape>` runs the shrunk input that [shrinking](/guide/seeded-tests#shrink-a-failure) found for this seed. See [Keep the Seeds That Failed](/guide/seeded-tests#keep-the-seeds-that-failed).
 
 ```ts
 import { test } from 'vitest'
@@ -193,6 +190,29 @@ test('one leader per term', { repeats: 199, seeds: ['3fa2c9e1b07d5a44'] }, async
 ```
 
 The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` and without `repeats` runs its seeds and then 1 time with its own seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`. A tag cannot set `seeds`.
+
+### shrink <Version>5.2.0</Version> {#shrink}
+
+- **Type:** `boolean | number`
+- **Default:** the [`shrink`](/config/shrink) config option, which is `false`
+
+If the test fails with its seed, Vitest can shrink the input: it runs the test again with simpler random values, and shows a simpler input that fails in the same way. Shrinking is off by default. `true` turns it on for the test. See [Shrinking](/guide/seeded-tests#shrink-a-failure).
+
+```ts
+import { test } from 'vitest'
+
+test('one leader per term', { repeats: 200, shrink: true }, async ({ random }) => {
+  // ...
+})
+```
+
+`true` keeps the time limit of the config, or 10 seconds. A number is the time limit of shrinking for this test, in milliseconds. The [`--shrink <time>`](/config/shrink) and `--no-shrink` flags win over `true` and a number:
+
+```ts
+test('saves the order', { shrink: false }, async ({ random }) => {
+  // ...
+})
+```
 
 ### fakeTimers <Experimental /> <Version type="experimental">5.2.0</Version> {#faketimers}
 

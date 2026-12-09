@@ -779,6 +779,14 @@ export interface InlineConfig {
   seed?: number | string
 
   /**
+   * Shrinks the random values of a failed test to a simpler input that fails in the same way.
+   * `true` turns shrinking on with a time limit of 10 seconds for each failed test. A number is
+   * the time limit in milliseconds.
+   * @default false
+   */
+  shrink?: boolean | number
+
+  /**
    * Overrides Vite mode
    * @default 'test'
    */
@@ -1308,6 +1316,7 @@ export interface ResolvedConfig extends Omit<
   | 'cache'
   | 'sequence'
   | 'seed'
+  | 'shrink'
   | 'typecheck'
   | 'runner'
   | 'pool'
@@ -1336,6 +1345,18 @@ export interface ResolvedConfig extends Omit<
    * The seed of `context.random` for every test, from the `--replay-seed` flag.
    */
   replaySeed?: string
+  /**
+   * The time limit of shrinking in milliseconds, or `undefined` if shrinking is off.
+   */
+  shrink?: number
+  /**
+   * `true` if `--shrink <time>` or `--no-shrink` set `shrink`. Then it wins over the `shrink` option of a test.
+   */
+  shrinkFromCli: boolean
+  /**
+   * The random values of every test, from a `<seed>:<tape>` value of the `--replay-seed` flag.
+   */
+  replayTape?: string
   base?: string
   diff?: string | SerializedDiffOptions
   bail?: number
@@ -1570,6 +1591,7 @@ export interface ResolvedProjectEntry {
 type NonProjectOptions =
   | 'shard'
   | 'seed'
+  | 'shrink'
   | 'watch'
   | 'run'
   | 'cache'
