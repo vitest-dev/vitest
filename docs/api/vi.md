@@ -835,7 +835,7 @@ interface WhenOptions {
   onUnmatched?: 'throw' | 'passthrough' | ((...args: unknown[]) => unknown)
 }
 
-interface BehaviorOptions {
+interface WhenBehaviorOptions {
   times?: number
 }
 

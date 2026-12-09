@@ -43,7 +43,7 @@ interface Behavior<Arguments extends unknown[], Value> {
   actions: BehaviorAction<Value>[]
 }
 
-interface BehaviorOptions {
+export interface WhenBehaviorOptions {
   /**
    * How many times this behavior should apply before being exhausted.
    *
@@ -54,7 +54,7 @@ interface BehaviorOptions {
   times?: number | undefined
 }
 
-type OnceBehaviorOptions = Omit<BehaviorOptions, 'times'>
+type OnceBehaviorOptions = Omit<WhenBehaviorOptions, 'times'>
 
 /**
  * Fluent interface returned by {@linkcode When.calledWith} for defining behaviors on a specific set of arguments.
@@ -67,7 +67,7 @@ type OnceBehaviorOptions = Omit<BehaviorOptions, 'times'>
  *   .thenReturn(true)
  *   .thenReturnOnce(false)
  */
-type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
+export type WhenCalledWith<ReturnType, Fn extends Procedure> = When<Fn> & {
   /**
    * Schedules a synchronous return value for when the spy is called with the registered arguments.
    *
@@ -77,8 +77,8 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
    */
   thenReturn: (
     value: ReturnType,
-    options?: BehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+    options?: WhenBehaviorOptions | undefined,
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a resolved `Promise` return value for when the spy is called with the registered arguments.
@@ -89,8 +89,8 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
    */
   thenResolve: (
     value: Awaited<ReturnType>,
-    options?: BehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+    options?: WhenBehaviorOptions | undefined,
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a synchronous return value for a single call with the registered arguments, then removes the behavior.
@@ -102,7 +102,7 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
   thenReturnOnce: (
     value: ReturnType,
     options?: OnceBehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a resolved `Promise` return value for a single call with the registered arguments, then removes the behavior.
@@ -114,7 +114,7 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
   thenResolveOnce: (
     value: Awaited<ReturnType>,
     options?: OnceBehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a thrown error for when the spy is called with the registered arguments.
@@ -125,8 +125,8 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
    */
   thenThrow: (
     value: unknown,
-    options?: BehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+    options?: WhenBehaviorOptions | undefined,
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a rejected `Promise` for when the spy is called with the registered arguments.
@@ -137,8 +137,8 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
    */
   thenReject: (
     value: unknown,
-    options?: BehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+    options?: WhenBehaviorOptions | undefined,
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a thrown error for a single call with the registered arguments, then removes the behavior.
@@ -150,7 +150,7 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
   thenThrowOnce: (
     value: unknown,
     options?: OnceBehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+  ) => WhenCalledWith<ReturnType, Fn>
 
   /**
    * Schedules a rejected `Promise` for a single call with the registered arguments, then removes the behavior.
@@ -162,7 +162,7 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
   thenRejectOnce: (
     value: unknown,
     options?: OnceBehaviorOptions | undefined,
-  ) => CalledWithInstance<ReturnType, Fn>
+  ) => WhenCalledWith<ReturnType, Fn>
 }
 
 /**
@@ -175,14 +175,14 @@ type CalledWithInstance<ReturnType, Fn extends Procedure> = When<Fn> & {
  *   .calledWith('hello')
  *   .thenReturn('HELLO')
  */
-interface When<Fn extends Procedure> extends Disposable {
+export interface When<Fn extends Procedure> extends Disposable {
   /**
    * Defines behavior for a specific set of arguments.
    *
    * Multiple behaviors can be stacked for the same arguments. They are matched last-registered first (LIFO stack, last in first out), so earlier entries act as fallbacks once later ones are exhausted.
    *
    * @param args - The arguments to match against.
-   * @returns A {@linkcode CalledWithInstance} for chaining `then*` actions.
+   * @returns A {@linkcode WhenCalledWith} for chaining `then*` actions.
    *
    * @example
    * vi.when(spy)
@@ -196,7 +196,7 @@ interface When<Fn extends Procedure> extends Disposable {
    *   .thenReturn(true)
    *   .thenReturnOnce(false)
    */
-  calledWith: (...args: Parameters<Fn>) => CalledWithInstance<ReturnType<Fn>, Fn>
+  calledWith: (...args: Parameters<Fn>) => WhenCalledWith<ReturnType<Fn>, Fn>
   /**
    * Returns a diagnostic snapshot of the current state of all registered behaviors.
    *
@@ -233,7 +233,7 @@ interface When<Fn extends Procedure> extends Disposable {
 /**
  * Options for {@linkcode when|vi.when}.
  */
-interface WhenOptions<Fn extends Procedure = Procedure> {
+export interface WhenOptions<Fn extends Procedure = Procedure> {
   /**
    * Controls what happens when the spy is called with arguments that have no matching `calledWith` behavior.
    *
@@ -423,7 +423,7 @@ export function when<Fn extends Procedure>(
         })
       }
 
-      const calledWithInstance: CalledWithInstance<ScopedReturn, Fn> = markWhenChain({
+      const calledWithInstance: WhenCalledWith<ScopedReturn, Fn> = markWhenChain({
         ...output,
         thenThrow: (value, options) => {
           validateOptions(options)
@@ -579,7 +579,7 @@ function getSymbol(action: BehaviorAction<unknown>): string {
   return '✗'
 }
 
-function validateOptions(options: BehaviorOptions | undefined) {
+function validateOptions(options: WhenBehaviorOptions | undefined) {
   if (typeof options?.times === 'number' && options.times <= 0) {
     throw new RangeError('vi.when: `times` option must be greater than 0')
   }
