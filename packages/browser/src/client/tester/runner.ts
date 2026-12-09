@@ -354,7 +354,7 @@ function createBrowserRunner(
       const importpath = `${prefix}${filepath}?${query}`.replace(/\/+/g, '/')
       // start tracing before the test file is imported
       const trace = this.config.browser.trace
-      if (mode === 'collect' && trace !== 'off') {
+      if (mode === 'collect' && (trace === 'on' || trace === 'retain-on-failure')) {
         await this.commands.triggerCommand('__vitest_startTracing', [])
       }
       // static imports don't wait for mocks queued by a setup file
