@@ -2,6 +2,8 @@ import type { RandomTapeMismatch } from '@vitest/utils/random-tape'
 import type {
   File,
   TaskResultAttempt,
+  TaskResultDivergence,
+  TaskResultNextRun,
   TaskResultShrink,
   TaskShrinkCall,
   Test,
@@ -23,10 +25,11 @@ import { MAX_SHOWN_TAPE_LENGTH } from '../../../utils/random'
 import { countSameFailures, formatErrorAttempts, isSeedReplay } from '../../../utils/tasks'
 import { cliOptionsConfig } from '../../cli/cli-config'
 import { getShownError, groupTaskErrors } from './failures'
-import { F_DOT, F_DOWN_RIGHT } from './figures'
+import { F_DOT, F_DOWN_RIGHT, F_TREE_NODE_END, F_TREE_NODE_MIDDLE } from './figures'
 import { formatTime } from './utils'
 
 const MAX_SHOWN_SEEDS = 3
+const MAX_SHOWN_SOURCES = 3
 // the keys are aligned like the summary of the run, so a value starts at this column
 const VALUE_INDENT = ' '.repeat(13)
 
@@ -132,7 +135,7 @@ export function getSeedDetails(
   if (failed) {
     details.push({ key: 'Failed', value: failed })
   }
-  const notReproduced = formatNotReproduced(test, seeds)
+  const notReproduced = formatNotReproduced(test, seeds, vitest.config.root)
   if (notReproduced) {
     details.push({ key: 'Reproduced', value: notReproduced, warning: true })
   }
@@ -189,30 +192,65 @@ function formatFailedRuns(
   return `${count}: ${kept.length > 1 ? 'kept seeds' : 'kept seed'} ${formatSeedList(kept)}`
 }
 
-// a warning if a seed did not fail again in the same way
-function formatNotReproduced(test: Test, seeds: string[]): string | undefined {
+// A warning if a seed did not fail again in the same way. For the first of these seeds, it shows
+// where the runs of the seed took another path.
+function formatNotReproduced(test: Test, seeds: string[], root: string): string | undefined {
   const runs = seeds.map((seed) => getSeedRuns(test, seed))
   const unstable = seeds.filter((_, i) => !isReproduced(runs[i]))
   if (!unstable.length) {
     return undefined
   }
-  if (seeds.length > 1) {
-    const checked = runs.filter((seedRuns) => seedRuns.length > 1).length
-    return `no for ${unstable.length} of ${checked} seeds (${formatSeedList(unstable)}), so the test depends on more than its seeds`
+  const [verdict, ...errors] =
+    seeds.length > 1
+      ? [
+          `no for ${unstable.length} of ${runs.filter((seedRuns) => seedRuns.length > 1).length} seeds (${formatSeedList(unstable)}), so the test depends on more than its seeds`,
+        ]
+      : formatOtherRun(runs[0])
+  const findings: Finding[] = errors.map((text) => ({ text }))
+  for (const [i, seed] of seeds.entries()) {
+    const divergence = runs[i].find((attempt) => attempt.divergence)?.divergence
+    if (divergence) {
+      const children = formatDivergence(divergence, root)
+      findings.push(...(seeds.length > 1 ? [{ text: `seed ${seed}`, children }] : children))
+      break
+    }
   }
-  const [first, ...others] = runs[0]
+  return [verdict, ...formatTree(findings)].join('\n')
+}
+
+// a line of the tree under a warning, with more lines under its text
+interface Finding {
+  text: string
+  details?: string[]
+  children?: Finding[]
+}
+
+function formatTree(findings: Finding[]): string[] {
+  return findings.flatMap(({ text, details = [], children = [] }, i) => {
+    const last = i === findings.length - 1
+    const indent = last ? '    ' : '│   '
+    return [
+      `${last ? F_TREE_NODE_END : F_TREE_NODE_MIDDLE} ${text}`,
+      ...details.map((line) => `${indent}  ${line}`),
+      ...formatTree(children).map((line) => indent + line),
+    ]
+  })
+}
+
+// the first run of the seed that did not fail in the same way as the failed run
+function formatOtherRun([first, ...others]: TaskResultAttempt[]): string[] {
   const index = others.findIndex((run) => countSameFailures([first, run]) < 2)
   const other = others[index]
   const run = other.replay ? 'the replay' : `the ${ordinal(index + 1)} retry`
   if (other.state !== 'fail') {
     const outcome = other.state === 'skip' ? 'was skipped' : 'passed'
-    return `no, ${run} ${outcome}, so the test depends on more than its seed`
+    return [`no, ${run} ${outcome}, so the test depends on more than its seed`]
   }
   const error = other.errors?.[0]
   return [
     `no, ${run} failed with another error, so the test depends on more than its seed`,
     ...(error ? [`${error.name}: ${error.message}`.split('\n')[0]] : []),
-  ].join('\n')
+  ]
 }
 
 // the `Tapes` row of the summary: replays of `--replay-seed <seed>:<tape>` that passed, and tapes
@@ -295,6 +333,54 @@ function formatTapeMismatch({ forks, count }: RandomTapeMismatch): string[] {
   return lines
 }
 
+// the second replay is a run that the report does not show
+function formatDivergence({ sources, nextRun }: TaskResultDivergence, root: string): Finding[] {
+  if (!sources.length) {
+    return [{ text: 'the failed run and the replay read the same random values' }]
+  }
+  const differs = {
+    text: `the failed run and the replay made other random calls on ${formatSources(sources)}`,
+  }
+  return nextRun ? [differs, formatNextRun(nextRun, root)] : [differs]
+}
+
+function formatNextRun(
+  { counts: [replay, nextRun], same, calls }: TaskResultNextRun,
+  root: string,
+): Finding {
+  if (calls) {
+    const [replayCall, nextRunCall] = calls.map(({ text, location }) =>
+      location
+        ? `${text} (${relative(root, location.file)}:${location.line}:${location.column})`
+        : text,
+    )
+    return {
+      text: `the replay and a second replay differ at random call ${same + 1}:`,
+      details: [`replay         ${replayCall}`, `second replay  ${nextRunCall}`],
+    }
+  }
+  if (replay === same && nextRun === same) {
+    return {
+      text: same
+        ? `the replay and a second replay made the same ${formatCalls(same)}`
+        : 'the replay and a second replay made no random calls',
+    }
+  }
+  return {
+    text: `the replay and a second replay made the same first ${formatCalls(same)} (${replay} and ${nextRun} in total)`,
+  }
+}
+
+function formatSources(sources: string[][]): string {
+  const names = [...new Set(sources.map(formatSource))]
+  const shown = names.slice(0, MAX_SHOWN_SOURCES)
+  const more = names.length - shown.length
+  if (more > 0) {
+    return `${shown.join(', ')} and ${more} more`
+  }
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]
+}
+
 // the forks of Vitest have the names of the functions that read them
 function formatSource(path: readonly string[]): string {
   const last = path.at(-1)
@@ -305,6 +391,10 @@ function formatSource(path: readonly string[]): string {
     return 'the start time of fake timers'
   }
   return ['random', ...path.map((label) => `fork('${label}')`)].join('.')
+}
+
+function formatCalls(count: number): string {
+  return count === 1 ? '1 random call' : `${count} random calls`
 }
 
 function formatValues(count: number): string {
@@ -435,6 +525,17 @@ export function formatSeedDetails(details: SeedDetail[]): string {
 // the next lines of a value start under its first line
 export function indentSeedDetail(value: string): string {
   return value.replaceAll('\n', `\n${VALUE_INDENT}`)
+}
+
+// a warning is yellow, but the tree under it is not
+export function formatSeedWarning(value: string): string {
+  return value
+    .split('\n')
+    .map((line) => {
+      const branches = /^[│├└─ ]+/.exec(line)?.[0]
+      return branches ? c.dim(branches) + line.slice(branches.length) : c.yellow(line)
+    })
+    .join('\n')
 }
 
 // the error of an attempt is also an error of the test, as the same object or as a copy
