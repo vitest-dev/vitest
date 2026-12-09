@@ -56,6 +56,7 @@ import {
 import { getShownAnnotations, getShownError, groupTaskErrors } from './renderers/failures'
 import { F_CHECK, F_DOWN_RIGHT, F_POINTER } from './renderers/figures'
 import {
+  formatSeedWarning,
   getReplaySeed,
   getSearchDuration,
   getSeedDetails,
@@ -1552,7 +1553,7 @@ export abstract class BaseReporter implements Reporter {
     }
     const details = getSeedDetails(this.ctx, test, attempts, replaySeed)
     for (const { key, value, warning } of details) {
-      log(key, warning ? c.yellow(value) : key === 'Replay' ? c.dim(value) : value)
+      log(key, warning ? formatSeedWarning(value) : key === 'Replay' ? c.dim(value) : value)
     }
     this.error()
   }

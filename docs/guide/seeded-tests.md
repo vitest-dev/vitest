@@ -96,17 +96,17 @@ The replay does not change the result of the test. With [`retry`](/api/test#retr
 
 The replay happens in the same process, right after the failure, so it shares the state of the module with the failed run. Thus a failure that repeats does not prove that the replay command fails, because the command runs only this test.
 
-If the replay does not fail again in the same way, Vitest checks if it read the same random values as the failed run, and adds the result to the `Reproduced` line:
+If the replay does not fail again in the same way, Vitest checks if it read the same random values as the failed run, and adds the result under the `Reproduced` line:
 
 - `the failed run and the replay read the same random values`: the random values are not the cause. State from an earlier run, or time and I/O, made the failed run different.
 - `the failed run and the replay made other random calls on random.fork('network')`: Vitest runs the seed a third time, and compares the random calls of the replay and of this second replay:
 
 ```
  Reproduced  no, the replay passed, so the test depends on more than its seed
-             the failed run and the replay made other random calls on random and the fakes of vi.useFakeRandom()
-             the replay and a second replay differ at random call 1:
-             replay:        Math.random() → 0.9971224539990146 (src/balancer.test.ts:14:29)
-             second replay: random.int(0, 100) → 97 (src/balancer.test.ts:11:36)
+             ├── the failed run and the replay made other random calls on random and the fakes of vi.useFakeRandom()
+             └── the replay and a second replay differ at random call 1:
+                   replay         Math.random() → 0.9971224539990146 (src/balancer.test.ts:14:29)
+                   second replay  random.int(0, 100) → 97 (src/balancer.test.ts:11:36)
 ```
 
 - `differ at random call 1`: the 2 replays also took other paths. The next lines show the call of each run, with its place in the code. The cause is before these calls.

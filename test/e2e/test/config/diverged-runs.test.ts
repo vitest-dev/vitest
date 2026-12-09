@@ -19,9 +19,7 @@ function findTest(modules: TestModule[], name: string): TestCase {
 
 // the lines of the seed details, without the replay command
 function seedLines(stderr: string): string[] {
-  return stderr
-    .split('\n')
-    .filter((line) => /^ FAIL |^ +(Failed|Reproduced) {2}|^ {13}\S/.test(line))
+  return stderr.split('\n').filter((line) => /^ FAIL |^ +(Failed|Reproduced) {2}|^ {13}/.test(line))
 }
 
 const balancerTests = /* js */ `
@@ -60,10 +58,10 @@ test('a replay that does not fail again runs 1 more time, and the report shows t
     [
       " FAIL  balancer.test.js > routes the request to the eu region",
       " Reproduced  no, the replay passed, so the test depends on more than its seed",
-      "             the failed run and the replay made other random calls on random and the fakes of vi.useFakeRandom()",
-      "             the replay and a second replay differ at random call 1:",
-      "             replay:        Math.random() → 0.5661471814534468 (balancer.test.js:14:29)",
-      "             second replay: random.int(0, 100) → 12 (balancer.test.js:11:36)",
+      "             ├── the failed run and the replay made other random calls on random and the fakes of vi.useFakeRandom()",
+      "             └── the replay and a second replay differ at random call 1:",
+      "                   replay         Math.random() → 0.5661471814534468 (balancer.test.js:14:29)",
+      "                   second replay  random.int(0, 100) → 12 (balancer.test.js:11:36)",
     ]
   `)
 })
@@ -90,8 +88,8 @@ test('the report says if 1 run of the seed made more random calls than the other
     [
       " FAIL  upload.test.js > splits the file into 2 chunks",
       " Reproduced  no, the replay passed, so the test depends on more than its seed",
-      "             the failed run and the replay made other random calls on random",
-      "             the replay and a second replay made the same first 2 random calls (2 and 3 in total)",
+      "             ├── the failed run and the replay made other random calls on random",
+      "             └── the replay and a second replay made the same first 2 random calls (2 and 3 in total)",
     ]
   `)
 })
@@ -108,10 +106,11 @@ test('a block of seeds shows the first seed whose replay did not fail again', as
       " FAIL  balancer.test.js > routes the request to the eu region",
       "     Failed  2 of 3 runs",
       " Reproduced  no for 2 of 2 seeds (cbfb34275c0f5755, e976e28fb84e3bc2), so the test depends on more than its seeds",
-      "             cbfb34275c0f5755: the failed run and the replay made other random calls on random and the fakes of vi.useFakeRandom()",
-      "             the replay and a second replay differ at random call 1:",
-      "             replay:        Math.random() → 0.5661471814534468 (balancer.test.js:14:29)",
-      "             second replay: random.int(0, 100) → 12 (balancer.test.js:11:36)",
+      "             └── seed cbfb34275c0f5755",
+      "                 ├── the failed run and the replay made other random calls on random and the fakes of vi.useFakeRandom()",
+      "                 └── the replay and a second replay differ at random call 1:",
+      "                       replay         Math.random() → 0.5661471814534468 (balancer.test.js:14:29)",
+      "                       second replay  random.int(0, 100) → 12 (balancer.test.js:11:36)",
     ]
   `)
 })
@@ -150,7 +149,7 @@ test('a seed does not run 1 more time if a run of it failed with a timeout', asy
       " FAIL  queue.test.js > the queue gives the next job",
       "     Failed  1 of 2 runs",
       " Reproduced  no, the replay failed with another error, so the test depends on more than its seed",
-      "             TestTimeoutError: Test timed out in 100ms.",
+      "             └── TestTimeoutError: Test timed out in 100ms.",
       " FAIL  queue.test.js > the queue gives the next job",
       "     Failed  1 of 2 runs",
     ]
@@ -236,7 +235,7 @@ test('a replay that read the same random values as the failed run does not run 1
     [
       " FAIL  profile.test.js > the profile comes from the cache",
       " Reproduced  no, the replay passed, so the test depends on more than its seed",
-      "             the failed run and the replay read the same random values",
+      "             └── the failed run and the replay read the same random values",
     ]
   `)
 })
@@ -262,8 +261,8 @@ test('the report names the forks that read other values in the failed run', asyn
     [
       " FAIL  profile.test.js > the profile comes from the cache",
       " Reproduced  no, the replay passed, so the test depends on more than its seed",
-      "             the failed run and the replay made other random calls on random.fork('network')",
-      "             the replay and a second replay made no random calls",
+      "             ├── the failed run and the replay made other random calls on random.fork('network')",
+      "             └── the replay and a second replay made no random calls",
     ]
   `)
 })
