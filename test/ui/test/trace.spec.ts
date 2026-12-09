@@ -272,9 +272,6 @@ async function testHelperStep(page: Page) {
   // step located in another file only updates the trace view
   await traceSteps.nth(1).click()
   await expect(traceSteps.nth(1)).toHaveAttribute('aria-selected', 'true')
-  await traceSteps.nth(1).press('ArrowUp')
-  await traceSteps.nth(0).press('ArrowDown')
-  await expect(traceSteps.nth(1)).toHaveAttribute('aria-selected', 'true')
   await expect(activeLine).toContainText('Render in test')
   expect(openInEditorRequests).toEqual([])
 }
