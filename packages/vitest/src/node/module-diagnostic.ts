@@ -195,7 +195,7 @@ export async function collectSourceModulesLocations(
   const sourceImports = map.sources.reduce<Record<string, Map<string, SourceStaticImport>>>(
     (acc, sourceId, index) => {
       const source = map.sourcesContent?.[index]
-      if (source != null) {
+      if (sourceId != null && source != null) {
         acc[sourceId] = parseSourceImportsAndExports(source)
       }
       return acc

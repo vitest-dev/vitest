@@ -214,7 +214,7 @@ export function setupBrowserRpc(
   }
 
   function checkFileAccess(path: string) {
-    if (!isFileLoadingAllowed(vite.config, path)) {
+    if (!isFileLoadingAllowed(vite.environments.client.config, path)) {
       throw new Error(
         `Access denied to "${path}". See Vite config documentation for "server.fs": https://vitejs.dev/config/server-options.html#server-fs-strict.`,
       )
