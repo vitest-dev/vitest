@@ -1447,6 +1447,12 @@ importers:
         specifier: workspace:*
         version: link:../../../../packages/vitest
 
+  test/e2e/dts/mock-types:
+    devDependencies:
+      vitest:
+        specifier: workspace:*
+        version: link:../../../../packages/vitest
+
   test/e2e/dts/no-dispose:
     devDependencies:
       vitest:
