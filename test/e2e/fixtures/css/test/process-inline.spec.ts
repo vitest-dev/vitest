@@ -8,6 +8,7 @@ describe('processing inline css', () => {
     await import('../App.module.css?inline')
 
     const element = document.createElement('div')
+    document.body.append(element)
     element.className = 'main'
     const computed = window.getComputedStyle(element)
     expect(computed.display, 'css is not processed').toBe('block')
