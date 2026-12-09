@@ -115,7 +115,12 @@ function getName(callee: any): string | null {
   return null
 }
 
-function getProperties(callee: any): string[] {
+interface CalleeProperty {
+  name: string
+  arg?: any
+}
+
+function getProperties(callee: any): CalleeProperty[] {
   if (!callee) {
     return []
   }
@@ -123,7 +128,11 @@ function getProperties(callee: any): string[] {
     return []
   }
   if (callee.type === 'CallExpression') {
-    return getProperties(callee.callee)
+    const props = getProperties(callee.callee)
+    if (props.length > 0 && callee.callee?.type === 'MemberExpression') {
+      props[props.length - 1].arg = callee.arguments?.[0]
+    }
+    return props
   }
   if (callee.type === 'TaggedTemplateExpression') {
     return getProperties(callee.tag)
@@ -131,7 +140,7 @@ function getProperties(callee: any): string[] {
   if (callee.type === 'MemberExpression') {
     const props = getProperties(callee.object)
     if (callee.property?.name) {
-      props.push(callee.property.name)
+      props.push({ name: callee.property.name })
     }
     return props
   }
@@ -160,13 +169,19 @@ export function getTestCall(node: any, code: string): TestCall | undefined {
   // derive mode from the full chain (handles any order like .skip.concurrent or .concurrent.skip)
   let mode: TestCall['mode'] = 'run'
   for (const prop of properties) {
-    if (prop === 'skip' || prop === 'only' || prop === 'todo') {
-      mode = prop
-    } else if (prop === 'skipIf' || prop === 'runIf') {
-      mode = 'skip'
+    if (prop.name === 'skip' || prop.name === 'only' || prop.name === 'todo') {
+      mode = prop.name
+    } else if (prop.name === 'skipIf') {
+      if (prop.arg?.type === 'Literal' && !('regex' in prop.arg) && Boolean(prop.arg.value)) {
+        mode = 'skip'
+      }
+    } else if (prop.name === 'runIf') {
+      if (prop.arg?.type === 'Literal' && !('regex' in prop.arg) && !prop.arg.value) {
+        mode = 'skip'
+      }
     }
   }
-  let concurrent = properties.includes('concurrent') || undefined
+  let concurrent = properties.some((prop) => prop.name === 'concurrent') || undefined
 
   // .each or (0, __vite_ssr_exports_0__.test)()
   const start =
@@ -253,7 +268,8 @@ export function getTestCall(node: any, code: string): TestCall | undefined {
     end: node.end,
     name: message,
     type:
-      properties.includes('describe') || properties.includes('suite') || !isTestFunctionName(name)
+      properties.some((prop) => prop.name === 'describe' || prop.name === 'suite') ||
+      !isTestFunctionName(name)
         ? 'suite'
         : 'test',
     mode,

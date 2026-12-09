@@ -405,3 +405,81 @@ test('keeps one test module per file', async () => {
       ]
     `)
 })
+
+test('does not drop files using skipIf / runIf with non-skipping or dynamic conditions', async () => {
+  const { buildTree, stderr } = await runInlineTests(
+    {
+      'skip-if-false.test.js': `
+      import { describe, test } from 'vitest'
+      describe.skipIf(false)('suite', () => {
+        test('runs', { meta: { ran: true } }, () => {})
+      })
+    `,
+      'skip-if-dynamic.test.js': `
+      import { describe, test } from 'vitest'
+      const shouldSkip = false
+      describe.skipIf(shouldSkip)('suite', () => {
+        test('runs', { meta: { ran: true } }, () => {})
+      })
+    `,
+      'run-if-dynamic.test.js': `
+      import { test } from 'vitest'
+      const shouldRun = true
+      test.runIf(shouldRun)('runs', { meta: { ran: true } }, () => {})
+    `,
+      'skip-if-true.test.js': `
+      import { describe, test } from 'vitest'
+      describe.skipIf(true)('suite', () => {
+        test('skipped', { meta: { ran: true } }, () => {})
+      })
+    `,
+      'run-if-false.test.js': `
+      import { test } from 'vitest'
+      test.runIf(false)('skipped', { meta: { ran: true } }, () => {})
+    `,
+    },
+    {
+      experimental: { preParse: true },
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(buildTree((t) => ({ state: t.result().state, meta: t.meta() }))).toEqual({
+    'run-if-dynamic.test.js': {
+      runs: {
+        meta: { ran: true },
+        state: 'passed',
+      },
+    },
+    'run-if-false.test.js': {
+      skipped: {
+        meta: {},
+        state: 'skipped',
+      },
+    },
+    'skip-if-dynamic.test.js': {
+      suite: {
+        runs: {
+          meta: { ran: true },
+          state: 'passed',
+        },
+      },
+    },
+    'skip-if-false.test.js': {
+      suite: {
+        runs: {
+          meta: { ran: true },
+          state: 'passed',
+        },
+      },
+    },
+    'skip-if-true.test.js': {
+      suite: {
+        skipped: {
+          meta: {},
+          state: 'skipped',
+        },
+      },
+    },
+  })
+})
