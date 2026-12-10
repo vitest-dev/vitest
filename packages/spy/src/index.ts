@@ -605,22 +605,22 @@ function createMock({
       )
       const [contextIndex, contextPrototypeIndex] = registerContext(context, state, prototypeState)
 
+      const implementation: Procedure | Constructable =
+        (config.callOverrides && resolveCallOverride(config.callOverrides, args)) ||
+        ArrayPrototypeShift(config.onceMockImplementations) ||
+        config.mockImplementation ||
+        (prototypeConfig?.callOverrides &&
+          resolveCallOverride(prototypeConfig.callOverrides, args)) ||
+        (prototypeConfig && ArrayPrototypeShift(prototypeConfig.onceMockImplementations)) ||
+        prototypeConfig?.mockImplementation ||
+        original ||
+        noopImplementation
+
       let returnValue
       let thrownValue
       let didThrow = false
 
       try {
-        const implementation: Procedure | Constructable =
-          (config.callOverrides && resolveCallOverride(config.callOverrides, args)) ||
-          ArrayPrototypeShift(config.onceMockImplementations) ||
-          config.mockImplementation ||
-          (prototypeConfig?.callOverrides &&
-            resolveCallOverride(prototypeConfig.callOverrides, args)) ||
-          (prototypeConfig && ArrayPrototypeShift(prototypeConfig.onceMockImplementations)) ||
-          prototypeConfig?.mockImplementation ||
-          original ||
-          noopImplementation
-
         if (new.target) {
           // the prototype chain is already prepared when the implementation
           // is registered, but a consumed `mockImplementationOnce` can change
