@@ -211,6 +211,89 @@ test('a draw without an adapter returns its value, and an example replaces it', 
   expect(findTest(results, 'retries the request').meta().retries).toEqual([2, 5])
 })
 
+test('prints the value of a draw next to the other random values', async () => {
+  const { stderr } = await runSeededTests({
+    'refund.test.js': /* js */ `
+      import fc from 'fast-check'
+      import { expect, test } from 'vitest'
+
+      test('refunds below the limit are paid', { repeats: 30 }, ({ random }) => {
+        const amounts = random.draw('amounts', fc.array(fc.integer({ min: -100, max: 100 })))
+        const limit = random.int(0, 50)
+        expect(amounts.filter((amount) => amount >= -limit)).toEqual(amounts)
+      })
+    `,
+  })
+  expect(seedLines(stderr)).toMatchInlineSnapshot(`
+    "
+     FAIL  refund.test.js > refunds below the limit are paid
+         Failed  21 of 31 runs
+       Original  AssertionError: expected [ 4, -35, 51, 15 ] to deeply equal [ 4, -48, -35, -92, 51, -98, -41, 15 ]
+         Shrunk  to smaller random values in 27 tries (<time>)
+         Values  amounts → [-1]
+                 random.int(0, 50) → 0 (refund.test.js:7:30)
+           Keep  seeds: ['ff9f337a6fad037d:AQEAAwKJkZH2Ctna6pEPAQABCQEAAgEBAQEBAg']
+         Replay  vitest run refund.test.js -t '^refunds below the limit are paid$' --seed 0 --replay-seed ff9f337a6fad037d:AQEAAwKJkZH2Ctna6pEPAQABCQEAAgEBAQEBAg
+    "
+  `)
+})
+
+test('shrinks the draws of a hook, of a fixture and of concurrent tests', async () => {
+  const { results } = await runSeededTests({
+    'order.test.js': /* js */ `
+      import fc from 'fast-check'
+      import { beforeEach, describe, expect, test as base } from 'vitest'
+
+      const test = base.extend({
+        order: async ({ random }, use) => {
+          const order = fc.record({ quantity: fc.nat(50), price: fc.integer({ min: -5, max: 500 }) })
+          await use(random.draw('order', order))
+        },
+      })
+
+      let stock
+      beforeEach(({ random }) => {
+        stock = random.draw('stock', fc.nat(100))
+      })
+
+      test('the total of an order is not negative', { repeats: 30 }, ({ order }) => {
+        expect(order.quantity * order.price).toBeGreaterThanOrEqual(0)
+      })
+
+      test('the stock covers the order', { repeats: 30 }, ({ order }) => {
+        expect(order.quantity).toBeLessThanOrEqual(stock)
+      })
+
+      describe.concurrent('transfers', () => {
+        for (const account of ['savings', 'checking']) {
+          test(account, { repeats: 30 }, async ({ random }) => {
+            const balance = random.draw('balance', fc.nat(1000))
+            await new Promise((resolve) => setTimeout(resolve, 1))
+            const amount = random.draw('amount', fc.nat(1000))
+            expect(amount).toBeLessThanOrEqual(balance)
+          })
+        }
+      })
+    `,
+  })
+  const examples = Object.fromEntries(
+    results
+      .flatMap((module) => [...module.children.allTests()])
+      .map((testCase) => [
+        testCase.fullName,
+        testCase.attempts().find((attempt) => attempt.shrink)?.shrink?.example,
+      ]),
+  )
+  expect(examples).toMatchInlineSnapshot(`
+    {
+      "the stock covers the order": "{ stock: 0, order: { quantity: 1, price: 0 } }",
+      "the total of an order is not negative": "{ stock: 0, order: { quantity: 1, price: -1 } }",
+      "transfers > checking": "{ stock: 0, balance: 0, amount: 1 }",
+      "transfers > savings": "{ stock: 0, balance: 0, amount: 1 }",
+    }
+  `)
+})
+
 test('a setup file that runs for each test file of a worker registers a single adapter', async () => {
   const testFile = /* js */ `
     import { test } from 'vitest'

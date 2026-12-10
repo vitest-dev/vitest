@@ -51,6 +51,11 @@ export interface RandomTapeRecord extends RandomTapeStream {
    * `steps` has the steps of each of them.
    */
   draws: RandomDrawRange[]
+  /**
+   * The values of this fork that a `draw` whose adapter has `shrink` read, also if the draw is
+   * in another fork. Shrinking does not change them.
+   */
+  fixed: RandomDrawRange[]
 }
 
 export interface RandomDrawRange {
@@ -152,6 +157,7 @@ interface TapeState {
   // the steps of the draws to replay, and the draws of the run with the steps that they applied
   readonly inputSteps: readonly (readonly number[])[]
   readonly draws: RandomDrawRange[]
+  readonly fixed: RandomDrawRange[]
   readonly steps: number[][]
   takenSteps: number
   drawCount: number
@@ -301,6 +307,8 @@ export class RandomTape {
         length: state.read,
         spans: state.spans.slice(),
         draws: state.draws.slice(),
+        // a draw inside `generate` ends before the draw that called it
+        fixed: state.fixed.slice().sort((a, b) => a.start - b.start),
       }
       if (state.draws.length) {
         record.steps = state.steps.slice()
@@ -324,6 +332,7 @@ function createTapeState(
     spans: [],
     inputSteps,
     draws: [],
+    fixed: [],
     steps: [],
     takenSteps: 0,
     drawCount: 0,
@@ -594,6 +603,15 @@ class TapeRandom extends SeededRandom {
     }
     let generated: RandomGenerated<unknown> = generateRandomValue(adapter, source, this, label)
     draw.end = this.index
+    if (this.tape.record) {
+      if (draw.end > draw.start) {
+        state.fixed.push(draw)
+      }
+      // the span of the draw has the values that `generate` read from other forks
+      for (const link of this.tape.openSpan?.links ?? []) {
+        link.state.fixed.push({ start: link.start, end: link.end })
+      }
+    }
     for (const step of state.inputSteps[index] ?? []) {
       const candidate = getShrinkCandidate(adapter, source, generated, step, label)
       if (!candidate) {
