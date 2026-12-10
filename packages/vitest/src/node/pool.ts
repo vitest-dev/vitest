@@ -202,11 +202,14 @@ export function createPool(ctx: Vitest): ProcessPool {
           await pool.run(task, method)
         } catch (error) {
           // Intentionally cancelled
-          if (ctx.isCancelling && error instanceof Error && error.message === 'Cancelled') {
-            ctx.state.cancelFiles(task.context.files, task.project)
-          } else {
+          if (!ctx.isCancelling || !(error instanceof Error) || error.message !== 'Cancelled') {
             throw error
           }
+        }
+
+        // a worker with several files stops before the remaining ones when the run is cancelled
+        if (ctx.isCancelling) {
+          ctx.state.cancelFiles(task.context.files, task.project)
         }
       })
 
