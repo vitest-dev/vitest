@@ -22,6 +22,7 @@
     "magic-string": "^1.4.5",
     "magicast": "^0.5.5",
     "pathe": "catalog:",
+    "react": "^19.3.1",
     "sass-embedded": "^1.108.2",
     "unplugin-swc": "^2.0.0",
     "vite": "latest",

@@ -230,9 +230,17 @@ Global threshold for branches.
 
 Global threshold for statements.
 
+### coverage.thresholds.mcdc <Version>5.2.0</Version> {#coverage-thresholds-mcdc}
+
+- **Type:** `number`
+- **Available for providers:** `'istanbul'`
+- **CLI:** `--coverage.thresholds.mcdc=<number>`
+
+Global threshold for MC/DC conditions. Checked only when [`coverage.mcdc`](#coverage-mcdc) is enabled.
+
 ### coverage.thresholds.perFile
 
-- **Type:** `boolean | { 100?: boolean, lines?: number, functions?: number, branches?: number, statements?: number }`
+- **Type:** `boolean | { 100?: boolean, lines?: number, functions?: number, branches?: number, statements?: number, mcdc?: number }`
 - **Default:** `false`
 - **Available for providers:** `'v8' | 'istanbul'`
 - **CLI:** `--coverage.thresholds.perFile`, `--coverage.thresholds.perFile=false`
@@ -298,7 +306,7 @@ When `true`, each file is checked against the top-level thresholds instead of th
 - **Available for providers:** `'v8' | 'istanbul'`
 - **CLI:** `--coverage.thresholds.autoUpdate=<boolean>`
 
-Update all threshold values `lines`, `functions`, `branches` and `statements` to configuration file when current coverage is better than the configured thresholds.
+Update all threshold values `lines`, `functions`, `branches`, `statements` and `mcdc` to configuration file when current coverage is better than the configured thresholds.
 This option helps to maintain thresholds when coverage is improved.
 
 You can also pass a function for formatting the updated threshold values. The function receives the new threshold as the first argument and the previous threshold as the second:
@@ -328,11 +336,11 @@ You can also pass a function for formatting the updated threshold values. The fu
 - **CLI:** `--coverage.thresholds.100`, `--coverage.thresholds.100=false`
 
 Sets global thresholds to 100.
-Shortcut for `--coverage.thresholds.lines 100 --coverage.thresholds.functions 100 --coverage.thresholds.branches 100 --coverage.thresholds.statements 100`.
+Shortcut for `--coverage.thresholds.lines 100 --coverage.thresholds.functions 100 --coverage.thresholds.branches 100 --coverage.thresholds.statements 100 --coverage.thresholds.mcdc 100`.
 
 ### coverage.thresholds[glob-pattern]
 
-- **Type:** `{ statements?: number, functions?: number, branches?: number, lines?: number, perFile?: boolean | object }`
+- **Type:** `{ statements?: number, functions?: number, branches?: number, lines?: number, mcdc?: number, perFile?: boolean | object }`
 - **Default:** `undefined`
 - **Available for providers:** `'v8' | 'istanbul'`
 
@@ -407,6 +415,17 @@ Sets thresholds to 100 for files matching the glob pattern.
 Set to array of class method names to ignore for coverage.
 See [istanbul documentation](https://github.com/istanbuljs/nyc#ignoring-methods) for more information.
 
+## coverage.mcdc <Version>5.2.0</Version> {#coverage-mcdc}
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Available for providers:** `'istanbul'`
+- **CLI:** `--coverage.mcdc`, `--coverage.mcdc=false`
+
+Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. A condition is covered when the tests show that it alone changes the outcome of its expression. See [Modified Condition/Decision Coverage](/guide/coverage#modified-condition-decision-coverage) for more information.
+
+Reporters `text`, `text-summary`, `html`, `json`, `json-summary` and `lcov` show MC/DC.
+
 ## coverage.ignoreNode <Version>5.1.0</Version> {#coverage-ignorenode}
 
 - **Type:** `(node: Node, type: 'function' | 'statement' | 'branch') => boolean | 'ignore-this-and-nested-nodes' | void`
@@ -445,7 +464,8 @@ export default defineConfig({
   statements?: [number, number],
   functions?: [number, number],
   branches?: [number, number],
-  lines?: [number, number]
+  lines?: [number, number],
+  mcdc?: [number, number]
 }
 ```
 
@@ -456,14 +476,15 @@ export default defineConfig({
   statements: [50, 80],
   functions: [50, 80],
   branches: [50, 80],
-  lines: [50, 80]
+  lines: [50, 80],
+  mcdc: [50, 80]
 }
 ```
 
 - **Available for providers:** `'v8' | 'istanbul'`
 - **CLI:** `--coverage.watermarks.statements=50,80`, `--coverage.watermarks.branches=50,80`
 
-Watermarks for statements, lines, branches and functions. See [istanbul documentation](https://github.com/istanbuljs/nyc#high-and-low-watermarks) for more information.
+Watermarks for statements, lines, branches, functions and MC/DC. See [istanbul documentation](https://github.com/istanbuljs/nyc#high-and-low-watermarks) for more information.
 
 ## coverage.processingConcurrency
 
