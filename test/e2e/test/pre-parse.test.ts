@@ -405,3 +405,33 @@ test('keeps one test module per file', async () => {
       ]
     `)
 })
+
+test('does not drop files using skipIf or runIf with non-literal conditions', async () => {
+  const { results, stderr } = await runInlineTests(
+    {
+      'a.test.js': `
+      import { describe, test } from 'vitest'
+      const shouldSkip = false
+      describe.skipIf(shouldSkip)('conditional suite', () => {
+        test('runs', () => {})
+      })
+    `,
+      'b.test.js': `
+      import { test } from 'vitest'
+      const shouldRun = true
+      test.runIf(shouldRun)('conditional test', () => {})
+    `,
+    },
+    {
+      experimental: { preParse: true },
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(
+    results.map((testModule) => `${testModule.relativeModuleId}: ${testModule.state()}`).sort(),
+  ).toEqual([
+    'a.test.js: passed',
+    'b.test.js: passed',
+  ])
+})

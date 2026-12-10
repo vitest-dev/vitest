@@ -1602,8 +1602,8 @@ test('collects tests with skipIf modifier', async () => {
           "fullName": "skipIf tests > also conditional skip",
           "id": "1709388417_0_1",
           "location": "6:24",
-          "mode": "skip",
-          "state": "skipped",
+          "mode": "run",
+          "state": "pending",
         },
         "skips conditionally": {
           "errors": [],
