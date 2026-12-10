@@ -232,7 +232,7 @@ export class AffectedModulesResolver {
       return resolve(root, name)
     }
     const resolved = await project.vite.environments.__vitest__.pluginContainer
-      .resolveId(`vitest-environment-${name}`, undefined)
+      .resolveId(name[0] === '@' ? name : `vitest-environment-${name}`, undefined)
       .catch(() => null)
     return resolved ? cleanUrl(resolved.id) : resolve(root, name)
   }

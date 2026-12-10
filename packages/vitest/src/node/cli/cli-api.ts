@@ -410,5 +410,8 @@ function getEnvPackageName(env: VitestEnvironment) {
   if (env[0] === '.' || isAbsolute(env)) {
     return null
   }
+  if (env[0] === '@') {
+    return env
+  }
   return `vitest-environment-${env}`
 }

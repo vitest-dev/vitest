@@ -51,6 +51,7 @@
     "vite": "latest",
     "vitest": "workspace:*",
     "vitest-environment-custom": "file:./vitest-environment-custom",
+    "@vitest-test/scoped-env": "file:./@vitest-test/scoped-env",
     "vitest-package-exports": "^1.2.0",
     "vue": "catalog:"
   }

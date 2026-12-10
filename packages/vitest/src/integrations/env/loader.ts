@@ -65,7 +65,10 @@ async function loadNativeEnvironment(
   const packageId =
     name[0] === '.' || name[0] === '/'
       ? pathToFileURL(resolve(root, name)).toString()
-      : import.meta.resolve(`vitest-environment-${name}`, pathToFileURL(root).toString())
+      : import.meta.resolve(
+          name[0] === '@' ? name : `vitest-environment-${name}`,
+          pathToFileURL(root).toString(),
+        )
   const pkg = await traces.$(
     'vitest.runtime.environment.import',
     () => import(packageId) as Promise<{ default: Environment }>,
@@ -124,7 +127,11 @@ export async function loadEnvironment(
       ? resolve(root, name)
       : ((
           await traces.$('vitest.runtime.environment.resolve', () =>
-            rpc.resolve(`vitest-environment-${name}`, undefined, '__vitest__'),
+            rpc.resolve(
+              name[0] === '@' ? name : `vitest-environment-${name}`,
+              undefined,
+              '__vitest__',
+            ),
           )
         )?.id ?? resolve(root, name))
   const pkg = await traces.$(

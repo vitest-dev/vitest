@@ -62,7 +62,7 @@ export function detectCodeBlock(content: string): {
   envOptions?: Record<string, any>
   tags: string[]
 } {
-  const env = content.match(/@(?:vitest|jest)-environment\s+([\w-]+)\b/)?.[1]
+  const env = content.match(/@(?:vitest|jest)-environment\s+((?:@[\w-]+\/)?[\w.-]+)\b/)?.[1]
   let envOptionsJson = content.match(/@(?:vitest|jest)-environment-options\s+(.+)/)?.[1]
   if (envOptionsJson?.endsWith('*/')) {
     // Trim closing Docblock characters the above regex might have captured

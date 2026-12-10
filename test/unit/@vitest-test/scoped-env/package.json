@@ -1,0 +1,9 @@
+{
+  "name": "@vitest-test/scoped-env",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./index.ts"
+  },
+  "main": "index.ts"
+}
