@@ -133,6 +133,54 @@ test('pre-bundles vite module runner through vitest in browser mode', async () =
   expect(v.vite.config.optimizeDeps.exclude).not.toContain('vite/module-runner')
 })
 
+test.for([true, false])(
+  'configures optimizeDeps for installed framework packages (installed: %s)',
+  async (installed) => {
+    const fakePackage = (name: string) => ({
+      [`./node_modules/${name}/package.json`]: JSON.stringify({
+        name,
+        exports: { '.': './index.js', './package.json': './package.json' },
+      }),
+      [`./node_modules/${name}/index.js`]: '',
+    })
+    const { root } = useTmpFS(
+      installed
+        ? {
+            ...fakePackage('vitest-browser-svelte'),
+            ...fakePackage('vitest-browser-vue'),
+            ...fakePackage('@vue/test-utils'),
+          }
+        : {},
+    )
+    const v = await vitest({
+      root,
+      browser: {
+        enabled: true,
+        provider: preview(),
+        instances: [{ browser: 'chromium' }],
+      },
+    })
+
+    const { include = [], exclude = [] } = v.vite.config.optimizeDeps
+    expect({
+      include: include.filter((dep) => dep.includes('vue')),
+      exclude: exclude.filter((dep) => dep.includes('svelte')),
+    }).toEqual(
+      installed
+        ? {
+            include: [
+              'vitest-browser-vue',
+              'vitest-browser-vue > @vue/test-utils',
+              'vitest-browser-vue > @vue/test-utils > @vue/compiler-core',
+              '@vue/test-utils',
+            ],
+            exclude: ['vitest-browser-svelte'],
+          }
+        : { include: [], exclude: [] },
+    )
+  },
+)
+
 test('keeps the config of other browser-consumed environments in browser mode', async () => {
   const v = await vitest({
     browser: {
