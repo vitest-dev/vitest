@@ -1,4 +1,4 @@
-blockExoticSubdeps: true
+blockExoticSubdeps: false
 catalogMode: prefer
 
 catalogPrune: true
@@ -66,8 +66,8 @@ catalog:
   '@typescript/typescript6': ^6.0.2
   '@unocss/reset': ^66.13.0
   '@vitejs/plugin-vue': ^6.1.0
-  '@vitest/istanbul-lib-coverage': ^2.1.1
-  '@vitest/istanbul-lib-report': ^2.1.1
+  '@vitest/istanbul-lib-coverage': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@48509a9
+  '@vitest/istanbul-lib-report': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@48509a9
   '@vueuse/core': ^14.4.0
   acorn-walk: ^8.3.5
   ansivision: ^0.4.0
@@ -138,10 +138,6 @@ minimumReleaseAgeExclude:
   - '@rolldown/binding-openharmony-arm64@1.2.14'
   - '@rolldown/binding-win32-arm64-msvc@1.2.14'
   - '@rolldown/binding-win32-x64-msvc@1.2.14'
-  - '@vitest/istanbul-lib-coverage@2.1.1'
-  - '@vitest/istanbul-lib-instrument@2.1.1'
-  - '@vitest/istanbul-lib-report@2.1.1'
-  - '@vitest/istanbul-lib-source-maps@2.1.1'
   - react-dom@19.3.1
   - react-is@19.3.1
   - react@19.3.1
