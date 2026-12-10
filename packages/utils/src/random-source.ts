@@ -92,7 +92,58 @@ export interface RandomSource {
    * @see {@link https://vitest.dev/api/random#many}
    */
   many: <T>(label: string, fn: (index: number) => T, options?: RandomManyOptions<T>) => T[]
+  /**
+   * Returns a value from a generator of another library, for example an arbitrary of fast-check.
+   * The last adapter of `vi.addRandomAdapter()` that accepts `source` makes the value. If no
+   * adapter accepts it, `draw` returns `source`.
+   * @see {@link https://vitest.dev/api/random#draw}
+   */
+  draw: RandomDraw
 }
+
+export interface RandomDraw {
+  <T>(label: string, source: RandomDrawable<T>[keyof RandomDrawable<T>]): T
+  <T>(label: string, source: T): T
+}
+
+/**
+ * The generators that `random.draw()` accepts. A library adds the type of its generators, for
+ * example `fastCheck: fc.Arbitrary<T>`, so that `draw` returns `T`.
+ */
+// oxlint-disable-next-line no-unused-vars -- a library uses `T` in its type
+export interface RandomDrawable<T> {}
+
+/**
+ * Makes values for `random.draw()` from the generators of a library.
+ */
+export interface RandomAdapter<S, C = undefined> {
+  /**
+   * The name of the adapter in error messages.
+   */
+  label: string
+  /**
+   * Returns `true` for the generators of the library.
+   */
+  test: (value: unknown) => value is S
+  /**
+   * Makes a value. It gets its random values only from the methods of `random`, and it cannot be
+   * async.
+   */
+  generate: (source: S, random: RandomSource) => RandomGenerated<C>
+  /**
+   * Returns simpler candidates of a value, the best first. It calls no methods of `random`, and it
+   * cannot be async. With it, shrinking keeps the results of the `random` methods that `generate`
+   * calls, so `generate` can use a result as a seed. Without it, shrinking changes these results.
+   */
+  shrink?: (source: S, value: unknown, context: C) => Iterable<RandomGenerated<C>>
+}
+
+/**
+ * A value of an adapter, and the data that `shrink` needs for it.
+ */
+export type RandomGenerated<C> = undefined extends C
+  ? { value: unknown; context?: C }
+  : { value: unknown; context: C }
 
 export interface RandomNumberOptions {
   /**
@@ -218,17 +269,123 @@ export function forkVitestRandom(source: RandomSource, label: `vitest:${string}`
 }
 
 /**
- * Gives values to the outer `span` and `many` calls of a random source and its forks. `path`
- * has the labels of the forks. A call without a value calls `run`.
+ * Gives values to the outer `span`, `many` and `draw` calls of a random source and its forks.
+ * `path` has the labels of the forks. A call without a value calls `run`.
  * @internal
  */
 export interface RandomExampleLookup {
-  call: <T>(path: readonly string[], method: 'span' | 'many', label: string, run: () => T) => T
+  call: <T>(
+    path: readonly string[],
+    method: 'span' | 'many' | 'draw',
+    label: string,
+    run: () => T,
+  ) => T
+}
+
+const adapters: RandomAdapter<any, any>[] = []
+
+export function addRandomAdapter<S, C = undefined>(adapter: RandomAdapter<S, C>): void {
+  if (
+    typeof adapter !== 'object' ||
+    adapter === null ||
+    typeof adapter.label !== 'string' ||
+    typeof adapter.test !== 'function' ||
+    typeof adapter.generate !== 'function' ||
+    (adapter.shrink !== undefined && typeof adapter.shrink !== 'function')
+  ) {
+    throw new TypeError(
+      'vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".',
+    )
+  }
+  adapters.push(adapter)
+}
+
+// the last registered adapter wins, as with snapshot serializers
+function findRandomAdapter(source: unknown): RandomAdapter<unknown, unknown> | undefined {
+  for (let i = adapters.length - 1; i >= 0; i--) {
+    if (adapters[i].test(source)) {
+      return adapters[i]
+    }
+  }
+  return undefined
+}
+
+export function generateRandomValue(
+  adapter: RandomAdapter<unknown, unknown>,
+  source: unknown,
+  random: RandomSource,
+  label: string,
+): RandomGenerated<unknown> {
+  return checkGenerated(adapter.generate(source, random), adapter, 'generate', label)
 }
 
 /**
- * The outer `span` and `many` calls of `source` and of the forks that it creates from now on
- * take their values from the example.
+ * The candidate of `shrink` with this index, or `undefined` if `shrink` has fewer candidates.
+ */
+export function getShrinkCandidate(
+  adapter: RandomAdapter<unknown, unknown>,
+  source: unknown,
+  current: RandomGenerated<unknown>,
+  index: number,
+  label: string,
+): RandomGenerated<unknown> | undefined {
+  const candidates = checkNotAsync(
+    adapter.shrink?.(source, current.value, current.context) ?? [],
+    adapter,
+    'shrink',
+    label,
+  )
+  let i = 0
+  for (const candidate of candidates) {
+    if (i++ === index) {
+      return checkGenerated(candidate, adapter, 'shrink', label)
+    }
+  }
+  return undefined
+}
+
+function checkGenerated(
+  generated: unknown,
+  adapter: RandomAdapter<unknown, unknown>,
+  method: string,
+  label: string,
+): RandomGenerated<unknown> {
+  checkNotAsync(generated, adapter, method, label)
+  if (typeof generated !== 'object' || generated === null || !('value' in generated)) {
+    throw new TypeError(
+      `The random adapter "${adapter.label}" returned ${generated === null ? 'null' : typeof generated} from ${method}() in random.draw("${label}"). Return an object with a "value" property.`,
+    )
+  }
+  return generated
+}
+
+function checkNotAsync<T>(
+  result: T,
+  adapter: RandomAdapter<unknown, unknown>,
+  method: string,
+  label: string,
+): T {
+  if (isPromiseLike(result)) {
+    Promise.resolve(result).catch(() => {})
+    throw new TypeError(
+      `The random adapter "${adapter.label}" returned a promise from ${method}() in random.draw("${label}"). ${method}() cannot be async.`,
+    )
+  }
+  return result
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof value.then === 'function'
+  )
+}
+
+/**
+ * The outer `span`, `many` and `draw` calls of `source` and of the forks that it creates from now
+ * on take their values from the example.
  */
 export function setRandomExample(source: RandomSource, example: RandomExampleLookup): void {
   if (source instanceof SeededRandom) {
@@ -286,12 +443,7 @@ function assertLabel(label: unknown, method: string): void {
 
 // the values that other code reads during an `await` would join the part
 function assertNotAsync<T>(result: T, method: string): T {
-  if (
-    typeof result === 'object' &&
-    result !== null &&
-    'then' in result &&
-    typeof result.then === 'function'
-  ) {
+  if (isPromiseLike(result)) {
     Promise.resolve(result).catch(() => {})
     throw new TypeError(`${method} expects a function that is not async.`)
   }
@@ -585,6 +737,23 @@ export class SeededRandom implements RandomSource {
     }
     const run = () => this.withSpan(label, () => this.readItems(name, range, fn, unique))
     return this._example ? this._example.call(this.examplePath, 'many', label, run) : run()
+  }
+
+  draw: RandomDraw = (label: string, source: unknown): any => {
+    assertLabel(label, 'draw')
+    const run = () => {
+      const adapter = findRandomAdapter(source)
+      return adapter ? this.withSpan(label, () => this.drawValue(adapter, source, label)) : source
+    }
+    return this._example ? this._example.call(this.examplePath, 'draw', label, run) : run()
+  }
+
+  protected drawValue(
+    adapter: RandomAdapter<unknown, unknown>,
+    source: unknown,
+    label: string,
+  ): unknown {
+    return generateRandomValue(adapter, source, this, label).value
   }
 
   private readItems<T>(

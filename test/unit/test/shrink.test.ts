@@ -1,7 +1,7 @@
 import type { RandomSource } from '@vitest/utils/random-source'
 import type { RandomTapeRecord } from '@vitest/utils/random-tape'
 import type { ShrinkOptions } from '../../../packages/vitest/src/runtime/runner/shrink'
-import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
+import { addRandomAdapter, createRandomSource, deriveSeed } from '@vitest/utils/random-source'
 import { RandomTape } from '@vitest/utils/random-tape'
 import { describe, expect, test } from 'vitest'
 import {
@@ -9,6 +9,77 @@ import {
   countValues,
   shrinkTape,
 } from '../../../packages/vitest/src/runtime/runner/shrink'
+
+// The generators of another library, as the arbitraries of fast-check: a generator makes a value
+// with the random numbers of the library, from a seed, and the shrinker of the library gives its
+// simpler candidates.
+class SeededGenerator<T> {
+  constructor(
+    readonly generate: (library: RandomSource) => T,
+    readonly shrink: (value: T) => Iterable<T>,
+  ) {}
+}
+
+// the generators of a library that read the random source of the test, without a shrinker
+class PlainGenerator<T> {
+  constructor(readonly generate: (random: RandomSource) => T) {}
+}
+
+declare module '@vitest/utils/random-source' {
+  interface RandomDrawable<T> {
+    shrinkTestSeededGenerator: SeededGenerator<T>
+    shrinkTestPlainGenerator: PlainGenerator<T>
+  }
+}
+
+addRandomAdapter({
+  label: 'seeded generator',
+  test: (value): value is SeededGenerator<unknown> => value instanceof SeededGenerator,
+  generate: (generator, random) => {
+    const value = generator.generate(
+      createRandomSource(deriveSeed(['library', String(random.uint32())])),
+    )
+    return { value, context: value }
+  },
+  *shrink(generator, _value, value) {
+    for (const candidate of generator.shrink(value)) {
+      yield { value: candidate, context: candidate }
+    }
+  },
+})
+
+addRandomAdapter({
+  label: 'plain generator',
+  test: (value): value is PlainGenerator<unknown> => value instanceof PlainGenerator,
+  generate: (generator, random) => ({ value: generator.generate(random) }),
+})
+
+// an array of integers; a candidate has one item less, or one item nearer to 0
+function integerList(min: number, max: number) {
+  return new SeededGenerator(
+    (library) => Array.from({ length: library.int(0, 10) }, () => library.int(min, max)),
+    function* (items) {
+      for (let i = 0; i < items.length; i++) {
+        yield items.toSpliced(i, 1)
+      }
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i]
+        for (let distance = Math.abs(item); distance > 0; distance = Math.floor(distance / 2)) {
+          yield items.with(i, item - Math.sign(item) * distance)
+        }
+      }
+    },
+  )
+}
+
+// a value without simpler values
+const token = new SeededGenerator(
+  (library) => library.uuid(),
+  () => [],
+)
+
+// the same values as `random.many`
+const plainList = new PlainGenerator((random) => random.many('items', () => random.int(0, 1000)))
 
 // the first seed for which the check fails
 function findFailingSeed<T>(generate: (random: RandomSource) => T, check: (value: T) => boolean) {
@@ -389,6 +460,59 @@ describe('shrinkTape', () => {
     expect(new Set(slowReads).size).toBe(slowReads.length)
   })
 
+  test('shrinks a drawn value with the shrinker of its adapter', async () => {
+    const { initial, shrunk, result } = await shrink(
+      (random) => random.draw('amounts', integerList(-100, 100)),
+      (amounts) => amounts.every((amount) => amount >= -3),
+      { initialCheck: (amounts) => amounts.length < 3 || amounts.every((amount) => amount >= -3) },
+    )
+    expect(initial.length).toBeGreaterThan(2)
+    expect(shrunk).toEqual([-4])
+    expect(result.records[0].steps?.[0].length).toBeGreaterThan(0)
+  })
+
+  test('does not change the numbers of a draw whose adapter has a shrinker', async () => {
+    // the check fails for each input, so the search sets each other number to 0
+    const { initial, shrunk } = await shrink(
+      (random) => ({ token: random.draw('token', token), retries: random.int(0, 10) }),
+      () => false,
+      { initialCheck: ({ retries }) => retries === 0 },
+    )
+    expect(shrunk).toEqual({ token: initial.token, retries: 0 })
+  })
+
+  test('shrinks the values of draws and the other numbers in the same search', async () => {
+    const { shrunk } = await shrink(
+      (random) => ({
+        amounts: random.draw('amounts', integerList(-100, 100)),
+        retries: random.int(0, 10),
+      }),
+      ({ amounts, retries }) => retries < 6 || amounts.every((amount) => amount >= -3),
+    )
+    expect(shrunk).toEqual({ amounts: [-4], retries: 6 })
+  })
+
+  test('removes the items of many that have a draw, and shrinks the draws of the other items', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.many('orders', () => random.draw('amounts', integerList(-100, 100))),
+      (orders) => orders.every((amounts) => amounts.every((amount) => amount >= -3)),
+      {
+        initialCheck: (orders) =>
+          orders.length < 3 || orders.flat().every((amount) => amount >= -3),
+      },
+    )
+    expect(initial.length).toBeGreaterThan(2)
+    expect(shrunk).toEqual([[-4]])
+  })
+
+  test('a draw without a shrinker gets simpler values from the numbers that it reads', async () => {
+    const { shrunk } = await shrink(
+      (random) => random.draw('jobs', plainList),
+      (jobs) => jobs.every((job) => job <= 500),
+    )
+    expect(shrunk).toEqual([501])
+  })
+
   test('keeps the initial input if no smaller input fails', async () => {
     // only the raw value of the first seed fails
     const failing = createRandomSource(deriveSeed(['shrink', '0'])).uint32()
@@ -398,14 +522,14 @@ describe('shrinkTape', () => {
     )
     expect(result.shrunk).toBe(false)
     expect(result.records).toEqual([
-      { path: [], values: [expect.any(Number)], length: 1, spans: expect.any(Array) },
+      { path: [], values: [expect.any(Number)], length: 1, spans: expect.any(Array), draws: [] },
     ])
   })
 })
 
 describe('compareTapes', () => {
   const tape = (...streams: [string[], number[]][]): RandomTapeRecord[] =>
-    streams.map(([path, values]) => ({ path, values, length: values.length, spans: [] }))
+    streams.map(([path, values]) => ({ path, values, length: values.length, spans: [], draws: [] }))
 
   test('a tape with fewer values is smaller', () => {
     expect(compareTapes(tape([[], [9]]), tape([[], [1, 1]]))).toBeLessThan(0)
