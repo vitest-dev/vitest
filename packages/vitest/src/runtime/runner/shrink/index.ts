@@ -1,6 +1,7 @@
 import type { RandomDrawRange, RandomTapeRecord, RandomTapeStream } from '@vitest/utils/random-tape'
 import type { Change, Range, Segment } from './candidate'
 import type { Part } from './parts'
+import type { ForkDifference } from './records'
 import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
 import {
   buildValues,
@@ -14,7 +15,7 @@ import {
   shareStreamIndexes,
   zerosOutsideFixed,
 } from './candidate'
-import { getKey, getSums } from './key'
+import { getKey, getSums, replaceForks } from './key'
 import {
   changeParts,
   getNestedPairs,
@@ -23,6 +24,7 @@ import {
   getStopIndex,
   shareSpanLists,
 } from './parts'
+import { compareForks, readRun, withZeros } from './records'
 
 export interface ShrinkOptions {
   /**
@@ -73,8 +75,8 @@ interface Pass {
 interface PassState {
   pass: Pass
   input: RandomTapeRecord[] | undefined
-  // the steps of each fork in the input
-  counts: number[]
+  // the count of the steps of the forks of the input up to each fork
+  ends: number[]
   total: number
   done: Set<number>
   // the last step, where the next turn of the pass starts
@@ -93,7 +95,8 @@ export async function shrinkTape(
 ): Promise<ShrinkResult> {
   const maxRuns = options.maxRuns ?? Number.POSITIVE_INFINITY
   let maxStalledRuns = options.maxStalledRuns ?? MAX_STALLED_RUNS
-  let best = withZeros(initial)
+  let best = initial.map(withZeros)
+  let bestValues = countValues(best)
   let runs = 0
   let runsAtLastShrink = 0
   let shrunk = false
@@ -132,21 +135,22 @@ export async function shrinkTape(
     if (tried.has(key)) {
       return false
     }
-    const indexes = getStreamIndexes(best)
-    const changed = new Map<number, Change>()
+    const input = best
+    const indexes = getStreamIndexes(input)
+    // a fork without a change is the record of the input
+    const candidate: RandomTapeStream[] = input.slice()
     for (const change of changes) {
       const index = indexes.get(getPathKey(change.path))
-      if (index !== undefined && !changed.has(index)) {
-        changed.set(index, change)
+      if (index !== undefined && candidate[index] === input[index]) {
+        const stream = input[index]
+        const values = change.segments ? buildValues(change.record, change.segments) : stream.values
+        const steps = change.steps ?? stream.steps
+        candidate[index] = steps
+          ? { path: stream.path, values, steps }
+          : { path: stream.path, values }
       }
     }
-    const candidate = best.map((stream, index): RandomTapeStream => {
-      const change = changed.get(index)
-      const values = change?.segments ? buildValues(change.record, change.segments) : stream.values
-      const steps = change?.steps ?? stream.steps
-      return steps ? { path: stream.path, values, steps } : { path: stream.path, values }
-    })
-    shareStreamIndexes(best, candidate)
+    shareStreamIndexes(input, candidate)
     // the test does the same with the same values, so it would be slow again
     if (slowRuns.some((records) => readsSameValues(candidate, records))) {
       skippedSlowRun = true
@@ -155,30 +159,33 @@ export async function shrinkTape(
     tried.add(key)
     runs++
     const result = await run(candidate)
-    const records = withZeros(result.records)
-    missedSteps = missesSteps(candidate, records)
+    const { records, differences, sameForks } = readRun(input, candidate, result.records)
+    missedSteps = missesSteps(differences)
     // a run that reads more values than the input has, or that misses a step, is not a run of
     // this input
-    const same = result.same && !readsPastEnd(candidate, records) && !missedSteps
-    const smaller = same && (changesSteps || compareTapes(records, best) < 0)
+    const same = result.same && !readsPastEnd(differences) && !missedSteps
+    const smaller = same && (changesSteps || compareForks(differences) < 0)
     if (smaller) {
       // the next smaller input can take as many runs again
       maxStalledRuns = Math.max(maxStalledRuns, (runs - runsAtLastShrink) * 2)
-      for (const stream of records) {
-        const previous = findStream(best, stream.path)
-        if (previous) {
-          shareSpanLists(previous, stream)
+      for (const { previous, next } of differences) {
+        if (previous && next && previous !== next) {
+          shareSpanLists(previous, next)
         }
       }
+      if (sameForks) {
+        shareStreamIndexes(input, records)
+      }
       best = records
-      bestSums = getSums(best)
+      bestSums = replaceForks(bestSums, differences)
+      bestValues = countValues(best)
       shrunk = true
       runsAtLastShrink = runs
       tried.add(getKey(best, bestSums, []))
     } else if (result.slow) {
       slowRuns.push(records)
     }
-    options.onProgress?.({ runs, values: countValues(best) })
+    options.onProgress?.({ runs, values: bestValues })
     return smaller
   }
 
@@ -379,8 +386,8 @@ export async function shrinkTape(
   const nextStep = (state: PassState, randomOrder: boolean): number | undefined => {
     if (state.input !== best) {
       state.input = best
-      state.counts = best.map((stream) => state.pass.count(stream))
-      state.total = state.counts.reduce((sum, count) => sum + count, 0)
+      state.total = 0
+      state.ends = best.map((stream) => (state.total += state.pass.count(stream)))
       state.done.clear()
     }
     if (state.done.size >= state.total) {
@@ -397,13 +404,20 @@ export async function shrinkTape(
     return index
   }
 
-  const runStep = async ({ pass, counts }: PassState, index: number): Promise<void> => {
-    for (const [i, stream] of best.entries()) {
-      if (index < counts[i]) {
-        await pass.step(stream, index)
-        return
+  const runStep = async ({ pass, ends }: PassState, index: number): Promise<void> => {
+    // the first fork whose steps end after the step
+    let low = 0
+    let high = ends.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (ends[middle] > index) {
+        high = middle
+      } else {
+        low = middle + 1
       }
-      index -= counts[i]
+    }
+    if (low < ends.length) {
+      await pass.step(best[low], index - (low ? ends[low - 1] : 0))
     }
   }
 
@@ -413,7 +427,7 @@ export async function shrinkTape(
   const states: PassState[] = passes.map((pass) => ({
     pass,
     input: undefined,
-    counts: [],
+    ends: [],
     total: 0,
     done: new Set(),
     position: 0,
@@ -456,7 +470,7 @@ export async function shrinkTape(
   }
   // a fork that read no values has only the parts that read other forks, or draws that read no values
   return {
-    records: withoutZeros(best.filter((record) => record.length || record.draws.length)),
+    records: best.filter((record) => record.length || record.draws.length).map(withoutZeros),
     runs,
     shrunk,
     timedOut,
@@ -484,38 +498,18 @@ function getBlock(length: number, index: number): Range {
  * Shortlex order: fewer values first, then smaller values.
  */
 export function compareTapes(a: RandomTapeStream[], b: RandomTapeStream[]): number {
-  const sizeDifference = countValues(a) - countValues(b)
-  if (sizeDifference) {
-    return sizeDifference
-  }
-  // the first fork in the order of the paths that is not the same decides
-  let firstKey: string | undefined
-  let result = 0
-  const compare = (key: string, valuesA: number[], valuesB: number[]) => {
-    if (firstKey !== undefined && key >= firstKey) {
-      return
-    }
-    let difference = valuesA.length - valuesB.length
-    for (let i = 0; !difference && i < valuesA.length; i++) {
-      difference = valuesA[i] - valuesB[i]
-    }
-    if (difference) {
-      firstKey = key
-      result = difference
+  const indexes = getStreamIndexes(b)
+  const forks: { previous?: RandomTapeStream; next?: RandomTapeStream }[] = a.map((next) => {
+    const index = indexes.get(getPathKey(next.path))
+    return { previous: index === undefined ? undefined : b[index], next }
+  })
+  const paths = getStreamIndexes(a)
+  for (const previous of b) {
+    if (!paths.has(getPathKey(previous.path))) {
+      forks.push({ previous })
     }
   }
-  const indexesA = getStreamIndexes(a)
-  const indexesB = getStreamIndexes(b)
-  for (const [key, index] of indexesA) {
-    const other = indexesB.get(key)
-    compare(key, a[index].values, other === undefined ? [] : b[other].values)
-  }
-  for (const [key, index] of indexesB) {
-    if (!indexesA.has(key)) {
-      compare(key, [], b[index].values)
-    }
-  }
-  return result
+  return compareForks(forks)
 }
 
 // The largest `n` for which `test(n)` is true, if `test` is true for each count up to `n`.
@@ -551,37 +545,28 @@ export function countValues(streams: RandomTapeStream[]): number {
   return streams.reduce((sum, stream) => sum + (stream.length ?? stream.values.length), 0)
 }
 
-// A record leaves out the zeros at the end. The search needs them, because the count of reads is
-// a part of the size of an input, and a run must not read more values than its input has.
-function withZeros(records: RandomTapeRecord[]): RandomTapeRecord[] {
-  return records.map((record) =>
-    record.values.length < record.length
-      ? { ...record, values: [...record.values, ...zeros(record.length - record.values.length)] }
-      : record,
-  )
-}
-
-function withoutZeros(records: RandomTapeRecord[]): RandomTapeRecord[] {
-  return records.map((record) => {
-    let end = record.values.length
-    while (end > 0 && !record.values[end - 1]) {
-      end--
-    }
-    return end < record.values.length ? { ...record, values: record.values.slice(0, end) } : record
-  })
+function withoutZeros(record: RandomTapeRecord): RandomTapeRecord {
+  let end = record.values.length
+  while (end > 0 && !record.values[end - 1]) {
+    end--
+  }
+  return end < record.values.length ? { ...record, values: record.values.slice(0, end) } : record
 }
 
 // a draw applies the steps until a step has no candidate
-function missesSteps(candidate: RandomTapeStream[], records: RandomTapeRecord[]): boolean {
-  return records.some(({ path, steps = [] }) => {
-    const candidateSteps = findStream(candidate, path)?.steps ?? []
-    return steps.some((draw, i) => (candidateSteps[i]?.length ?? 0) > draw.length)
+function missesSteps(differences: ForkDifference[]): boolean {
+  return differences.some(({ stream, next }) => {
+    const candidateSteps = stream?.steps
+    return (
+      !!candidateSteps &&
+      !!next?.steps?.some((draw, i) => (candidateSteps[i]?.length ?? 0) > draw.length)
+    )
   })
 }
 
-function readsPastEnd(candidate: RandomTapeStream[], records: RandomTapeRecord[]): boolean {
-  return records.some(
-    ({ path, length }) => length > (findStream(candidate, path)?.values.length ?? 0),
+function readsPastEnd(differences: ForkDifference[]): boolean {
+  return differences.some(
+    ({ stream, next }) => !!next && next.length > (stream?.values.length ?? 0),
   )
 }
 
@@ -646,8 +631,4 @@ function readsSameValues(candidate: RandomTapeStream[], records: RandomTapeRecor
 
 function isFixed(fixed: RandomDrawRange[], index: number): boolean {
   return fixed.some((range) => range.start <= index && index < range.end)
-}
-
-function zeros(length: number): number[] {
-  return Array.from({ length }, () => 0)
 }

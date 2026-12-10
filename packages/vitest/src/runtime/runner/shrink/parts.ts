@@ -191,44 +191,61 @@ export function shareSpanLists(previous: RandomTapeRecord, next: RandomTapeRecor
 }
 
 function hasSameSpans(a: RandomTapeRecord, b: RandomTapeRecord): boolean {
+  return a.values.length === b.values.length && hasSameParts(a, b)
+}
+
+// the spans and the draws of the records are the same
+export function hasSameParts(a: RandomTapeRecord, b: RandomTapeRecord): boolean {
+  const spans = a.spans
+  const otherSpans = b.spans
   if (
-    a.values.length !== b.values.length ||
-    a.spans.length !== b.spans.length ||
+    spans.length !== otherSpans.length ||
     !hasSameRanges(a.draws, b.draws) ||
     !hasSameRanges(a.fixed, b.fixed)
   ) {
     return false
   }
-  return a.spans.every((span, i) => {
-    const other = b.spans[i]
-    return (
-      span.start === other.start &&
-      span.end === other.end &&
-      span.depth === other.depth &&
-      span.label === other.label &&
-      hasSameLinks(span.links, other.links)
-    )
-  })
+  for (let i = 0; i < spans.length; i++) {
+    const span = spans[i]
+    const other = otherSpans[i]
+    if (
+      span.start !== other.start ||
+      span.end !== other.end ||
+      span.depth !== other.depth ||
+      span.label !== other.label ||
+      !hasSameLinks(span.links, other.links)
+    ) {
+      return false
+    }
+  }
+  return true
 }
 
 function hasSameRanges(a: RandomDrawRange[], b: RandomDrawRange[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((range, i) => range.start === b[i].start && range.end === b[i].end)
-  )
+  if (a.length !== b.length) {
+    return false
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].start !== b[i].start || a[i].end !== b[i].end) {
+      return false
+    }
+  }
+  return true
 }
 
 function hasSameLinks(a: RandomSpanLink[] | undefined, b: RandomSpanLink[] | undefined): boolean {
   if (!a || !b) {
     return a === b
   }
-  return (
-    a.length === b.length &&
-    a.every(
-      (link, i) =>
-        link.start === b[i].start && link.end === b[i].end && samePath(link.path, b[i].path),
-    )
-  )
+  if (a.length !== b.length) {
+    return false
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].start !== b[i].start || a[i].end !== b[i].end || !samePath(a[i].path, b[i].path)) {
+      return false
+    }
+  }
+  return true
 }
 
 function size(range: Range): number {

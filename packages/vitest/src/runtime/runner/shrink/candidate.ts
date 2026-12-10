@@ -72,22 +72,32 @@ export function zerosOutsideFixed(record: RandomTapeRecord, start: number, end: 
 
 export function buildValues(record: RandomTapeRecord, segments: Segment[]): number[] {
   const { values } = record
-  const result: number[] = []
+  let result: number[] | undefined
   for (const segment of segments) {
     if ('zeros' in segment) {
+      result ??= []
       for (let i = 0; i < segment.zeros; i++) {
         result.push(0)
       }
     } else if ('value' in segment) {
+      result ??= []
       result.push(segment.value)
     } else {
+      const start = Math.max(segment.start, 0)
       const end = Math.min(segment.end, values.length)
-      for (let i = Math.max(segment.start, 0); i < end; i++) {
-        result.push(values[i])
+      // a copy of a long range is faster as one call
+      if (!result) {
+        result = values.slice(start, end)
+      } else if (end - start > 64) {
+        result = result.concat(values.slice(start, end))
+      } else {
+        for (let i = start; i < end; i++) {
+          result.push(values[i])
+        }
       }
     }
   }
-  return result
+  return result ?? []
 }
 
 export function countSegments(stream: RandomTapeStream, segments: Segment[]): number {
@@ -114,6 +124,11 @@ export function getPathKey(path: readonly string[]): string {
     pathKeys.set(path, key)
   }
   return key
+}
+
+// `to` is the path of the same fork as `from`
+export function sharePathKey(from: readonly string[], to: readonly string[]): void {
+  pathKeys.set(to, getPathKey(from))
 }
 
 const streamIndexes = new WeakMap<RandomTapeStream[], Map<string, number>>()
@@ -147,5 +162,13 @@ export function findStream<T extends RandomTapeStream>(
 }
 
 export function samePath(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((label, i) => label === b[i])
+  if (a.length !== b.length) {
+    return false
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false
+    }
+  }
+  return true
 }

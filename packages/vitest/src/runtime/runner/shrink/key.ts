@@ -48,7 +48,7 @@ interface StreamHash {
 
 const streamHashes = new WeakMap<RandomTapeStream, StreamHash>()
 
-function getStreamHash(stream: RandomTapeStream): StreamHash {
+function getStreamHash(stream: RandomTapeStream, previous?: RandomTapeStream): StreamHash {
   let hash = streamHashes.get(stream)
   if (!hash) {
     const { values } = stream
@@ -60,7 +60,24 @@ function getStreamHash(stream: RandomTapeStream): StreamHash {
     let a = 0
     let b = 0
     let c = 0
-    for (let i = 0; i < length; i++) {
+    // Most smaller inputs are the last input with one other value. The hashes up to the first
+    // other value are the hashes of `previous`.
+    let same = 0
+    const source = previous && streamHashes.get(previous)
+    if (previous && source) {
+      const previousValues = previous.values
+      const end = Math.min(length, previousValues.length)
+      while (same < end && values[same] === previousValues[same]) {
+        same++
+      }
+      prefix1.set(source.prefix1.subarray(0, same + 1))
+      prefix2.set(source.prefix2.subarray(0, same + 1))
+      prefix3.set(source.prefix3.subarray(0, same + 1))
+      a = prefix1[same]
+      b = prefix2[same]
+      c = prefix3[same]
+    }
+    for (let i = same; i < length; i++) {
       const value = values[i] >>> 0
       a = (a * B1 + (value % P1) + 1) % P1
       b = (b * B2 + (value % P2) + 1) % P2
@@ -239,6 +256,34 @@ export function getSums(streams: RandomTapeStream[]): Sums {
     sum1 = (sum1 + hash[0]) % P1
     sum2 = (sum2 + hash[1]) % P2
     sum3 = (sum3 + hash[2]) % P3
+  }
+  return [sum1, sum2, sum3]
+}
+
+// the sums of streams that have the fork `next` in the place of the fork `previous`
+export function replaceForks(
+  sums: Sums,
+  forks: { previous?: RandomTapeStream; next?: RandomTapeStream }[],
+): Sums {
+  let [sum1, sum2, sum3] = sums
+  for (const { previous, next } of forks) {
+    if (previous === next) {
+      continue
+    }
+    if (previous) {
+      const hash = getForkHash(previous)
+      sum1 = (sum1 + P1 - hash[0]) % P1
+      sum2 = (sum2 + P2 - hash[1]) % P2
+      sum3 = (sum3 + P3 - hash[2]) % P3
+    }
+    if (next) {
+      // the hashes of `next` start with the hashes of `previous`
+      getStreamHash(next, previous)
+      const hash = getForkHash(next)
+      sum1 = (sum1 + hash[0]) % P1
+      sum2 = (sum2 + hash[1]) % P2
+      sum3 = (sum3 + hash[2]) % P3
+    }
   }
   return [sum1, sum2, sum3]
 }
