@@ -146,21 +146,28 @@ function createBrowserRunner(
       if (!hasActiveTrace) {
         return
       }
-      await this.commands.triggerCommand('__vitest_markTrace', [
-        {
-          name: `onAfterRetryTask [${test.result?.state}]`,
-          stack: test.result?.errors?.[0].stack,
-        },
-      ])
-      const name = getTraceName(test, retry, repeats)
-      if (!this.traces.has(test.id)) {
-        this.traces.set(test.id, [])
+      const discard =
+        this.config.browser.trace === 'retain-on-failure' &&
+        test.result?.state === 'pass' &&
+        !test.fails
+      if (!discard) {
+        await this.commands.triggerCommand('__vitest_markTrace', [
+          {
+            name: `onAfterRetryTask [${test.result?.state}]`,
+            stack: test.result?.errors?.[0].stack,
+          },
+        ])
       }
-      const traces = this.traces.get(test.id)!
+      const name = getTraceName(test, retry, repeats)
       const { tracePath } = (await this.commands.triggerCommand('__vitest_stopChunkTrace', [
-        { name },
-      ])) as { tracePath: string }
-      traces.push(tracePath)
+        { name, discard },
+      ])) as { tracePath?: string }
+      if (tracePath) {
+        if (!this.traces.has(test.id)) {
+          this.traces.set(test.id, [])
+        }
+        this.traces.get(test.id)!.push(tracePath)
+      }
     }
 
     onAfterRunTask = async (task: Test) => {

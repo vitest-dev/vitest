@@ -54,12 +54,19 @@ export const startChunkTrace: BrowserCommand<[{ name: string; title: string }]> 
   throw new TypeError(`The ${provider.name} provider does not support tracing.`)
 }
 
-export const stopChunkTrace: BrowserCommand<[{ name: string }]> = async (context, { name }) => {
+export const stopChunkTrace: BrowserCommand<[{ name: string; discard?: boolean }]> = async (
+  context,
+  { name, discard },
+) => {
   if (isPlaywrightProvider(context.provider)) {
     const path = resolveTracesPath(context, name)
+    context.provider.pendingTraces.delete(path)
+    if (discard) {
+      await context.context.tracing.stopChunk()
+      return {}
+    }
     assertBrowserApiWrite(context.project, path)
     assertBrowserFileAccess(context.project, path)
-    context.provider.pendingTraces.delete(path)
     await context.context.tracing.stopChunk({ path })
     return { tracePath: path }
   }
