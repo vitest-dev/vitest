@@ -69,6 +69,17 @@ function seedLines(stderr: string): string {
   return lines.length ? `\n${lines.join('\n')}\n` : ''
 }
 
+// the `Tapes` row of the summary
+function tapesSummary(stdout: string): string[] {
+  const lines = stdout.split('\n')
+  const start = lines.findIndex((line) => /^ +Tapes {2}/.test(line))
+  if (start === -1) {
+    return []
+  }
+  const end = lines.findIndex((line, index) => index > start && !line.startsWith(' '.repeat(13)))
+  return lines.slice(start, end)
+}
+
 const refundTests = /* js */ `
 import fc from 'fast-check'
 import { expect, test } from 'vitest'
@@ -129,6 +140,28 @@ test('shrinks a drawn value with the shrinker of fast-check, and the tape replay
   expect(replayed.attempts().map((attempt) => attempt.shrink)).toEqual([undefined])
 })
 
+test('a replay tells that a draw cannot take each shrink step of the tape', async () => {
+  // the tape has 7 steps for an array of 7 amounts, and the array has 2 items at most now
+  const { stderr, stdout } = await runSeededTests(
+    {
+      'refund.test.js': refundTests.replace(
+        'fc.integer({ min: -100, max: 100 }))',
+        'fc.integer({ min: -100, max: 100 }), { maxLength: 2 })',
+      ),
+    },
+    { $cliOptions: { replaySeed: '2e37dd5036bfb756:AQEAAgKx6fDkBvKg4LUMAQABBwEDAgICAwM' } },
+  )
+  expect(stderr).toBe('')
+  expect(tapesSummary(stdout)).toMatchInlineSnapshot(`
+    [
+      "      Tapes  1 does not fit the code",
+      "             ↳ refund.test.js",
+      "               · every refund is paid: the draws of random took one shrink step, and the tape has 7",
+      "             the code changed after the search, so the tape does not test the original input",
+    ]
+  `)
+})
+
 test('an example sets the value of a draw without calling the adapter', async () => {
   const { stderr, results } = await runSeededTests({
     'refund.test.js': refundTests.replace(
@@ -176,4 +209,35 @@ test('a draw without an adapter returns its value, and an example replaces it', 
   })
   expect(stderr).toBe('')
   expect(findTest(results, 'retries the request').meta().retries).toEqual([2, 5])
+})
+
+test('a setup file that runs for each test file of a worker registers a single adapter', async () => {
+  const testFile = /* js */ `
+    import { test } from 'vitest'
+
+    test('retries the request', ({ random, task }) => {
+      const calls = globalThis.adapterCalls ?? 0
+      random.draw('retries', 5)
+      task.meta.adapterCalls = globalThis.adapterCalls - calls
+    })
+  `
+  const { stderr, results } = await runSeededTests(
+    {
+      // the adapter counts the calls of its `test` function
+      'setup.js': fastCheckAdapter.replace(
+        'test: (value) => value instanceof fc.Arbitrary',
+        'test: (value) => (globalThis.adapterCalls = (globalThis.adapterCalls ?? 0) + 1) && value instanceof fc.Arbitrary',
+      ),
+      'first.test.js': testFile,
+      'second.test.js': testFile,
+      'third.test.js': testFile,
+    },
+    { isolate: false, fileParallelism: false },
+  )
+  expect(stderr).toBe('')
+  expect(
+    results.flatMap((module) =>
+      [...module.children.allTests()].map((testCase) => testCase.meta().adapterCalls),
+    ),
+  ).toEqual([1, 1, 1])
 })

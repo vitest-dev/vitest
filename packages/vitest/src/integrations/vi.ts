@@ -498,6 +498,7 @@ export interface VitestUtils {
   /**
    * Registers an adapter, so that `random.draw()` can make values with the generators of another
    * library. If more than one adapter accepts a generator, the last registered adapter makes the value.
+   * An adapter replaces an earlier adapter with the same label.
    * @experimental
    * @see {@link https://vitest.dev/api/vi#vi-addrandomadapter}
    */

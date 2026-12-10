@@ -1465,6 +1465,7 @@ See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-se
 - With `shrink`, [shrinking](/guide/seeded-tests/shrinking) makes the value simpler only with the candidates of `shrink`. It does not change the results of the `random` methods that `generate` calls.
 - Without `shrink`, shrinking changes the results of the `random` methods that `generate` calls, as it does for the other calls in the test: `random.int()` returns numbers nearer to 0, `random.many()` returns fewer items, and so on. The value gets simpler only if `generate` builds it from these results.
 - If more than one adapter accepts a generator, the last registered adapter makes the value.
+- An adapter replaces an earlier adapter with the same `label`.
 
 The type of the result of `draw` comes from the `RandomDrawable` interface. Add the type of the generators of the library to it:
 
