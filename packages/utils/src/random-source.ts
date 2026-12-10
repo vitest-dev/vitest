@@ -118,7 +118,8 @@ export interface RandomDrawable<T> {}
  */
 export interface RandomAdapter<S, C = undefined> {
   /**
-   * The name of the adapter in error messages.
+   * The name of the adapter in error messages. An adapter replaces an earlier adapter with the
+   * same label.
    */
   label: string
   /**
@@ -297,6 +298,11 @@ export function addRandomAdapter<S, C = undefined>(adapter: RandomAdapter<S, C>)
       'vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".',
     )
   }
+  // a setup file registers its adapter again for each test file if the files share a worker
+  const index = adapters.findIndex((other) => other.label === adapter.label)
+  if (index !== -1) {
+    adapters.splice(index, 1)
+  }
   adapters.push(adapter)
 }
 
@@ -335,6 +341,16 @@ export function getShrinkCandidate(
     'shrink',
     label,
   )
+  if (typeof candidates[Symbol.iterator] !== 'function') {
+    if (typeof candidates === 'object' && Symbol.asyncIterator in candidates) {
+      throw new TypeError(
+        `The random adapter "${adapter.label}" returned an async iterable from shrink() in random.draw("${label}"). shrink() cannot be async.`,
+      )
+    }
+    throw new TypeError(
+      `The random adapter "${adapter.label}" returned ${typeof candidates} from shrink() in random.draw("${label}"). Return an iterable of objects with a "value" property.`,
+    )
+  }
   let i = 0
   for (const candidate of candidates) {
     if (i++ === index) {

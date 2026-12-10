@@ -334,6 +334,36 @@ describe('RandomTape', () => {
     expect(second).not.toBe(0)
   })
 
+  test('a replay rejects a shrinker that is async, or that returns a candidate without a value', () => {
+    class Delay {
+      constructor(readonly shrink: (value: number) => unknown) {}
+    }
+    addRandomAdapter({
+      label: 'delay',
+      test: (value): value is Delay => value instanceof Delay,
+      generate: (_, random) => ({ value: random.int(0, 1000) }),
+      // @ts-expect-error the shrinkers of the test return results that are not valid
+      shrink: (delay, value: number) => delay.shrink(value),
+    })
+    const replay = (shrink: (value: number) => unknown) => () => {
+      const tape = new RandomTape({ streams: [{ path: [], values: [7], steps: [[0]] }] })
+      return tape.createSource(RUN_SEED).draw('delay', new Delay(shrink))
+    }
+    expect(replay(async (value) => [{ value: value - 1 }])).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "delay" returned a promise from shrink() in random.draw("delay"). shrink() cannot be async.]`,
+    )
+    expect(
+      replay(async function* (value) {
+        yield { value: value - 1 }
+      }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "delay" returned an async iterable from shrink() in random.draw("delay"). shrink() cannot be async.]`,
+    )
+    expect(replay((value) => [value - 1])).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "delay" returned number from shrink() in random.draw("delay"). Return an object with a "value" property.]`,
+    )
+  })
+
   test('a span links the values that it read from other forks', () => {
     const tape = new RandomTape()
     const random = tape.createSource(RUN_SEED)
@@ -670,6 +700,47 @@ describe('RandomTape', () => {
     expect(recorded.getMismatch(3)).toBeUndefined()
   })
 
+  test('getMismatch() reports a fork whose draws take another count of steps than the tape has', () => {
+    class Timeout {}
+    addRandomAdapter({
+      label: 'timeout',
+      test: (value): value is Timeout => value instanceof Timeout,
+      generate: (_, random) => ({ value: random.int(10, 1000) }),
+      // 0 has no candidates
+      shrink: (_, value) => (value ? [{ value: 0 }, { value: Number(value) - 1 }] : []),
+    })
+    const replay = (steps: number[][], read: (random: RandomSource) => void) => {
+      const tape = new RandomTape({
+        streams: [
+          { path: [], values: [7], steps },
+          { path: ['network'], values: [3] },
+        ],
+      })
+      read(tape.createSource(RUN_SEED))
+      return tape.getMismatch(3)
+    }
+    const drawTimeouts = (random: RandomSource) => {
+      random.draw('timeout', new Timeout())
+      random.fork('network').uint32()
+    }
+    expect(replay([[1, 1, 0]], drawTimeouts)).toBeUndefined()
+    // the second step gives 0, so the third step has no candidate
+    expect(replay([[1, 0, 1]], drawTimeouts)).toEqual({
+      forks: [{ path: [], read: 1, recorded: 1, steps: { taken: 2, recorded: 3 } }],
+      count: 1,
+    })
+    // the test has no draw now
+    expect(
+      replay([[1, 1, 0]], (random) => {
+        random.uint32()
+        random.fork('network').uint32()
+      }),
+    ).toEqual({
+      forks: [{ path: [], read: 1, recorded: 1, steps: { taken: 0, recorded: 3 } }],
+      count: 1,
+    })
+  })
+
   test('encodeRandomTape() and decodeRandomTape() keep the values', () => {
     const streams = [
       { path: [], values: [0, 1, 127, 128, 2 ** 32 - 1], length: 7 },
@@ -701,6 +772,33 @@ describe('RandomTape', () => {
       { path: [], values: [7], length: 1, steps: [[]] },
     ])
     expect(decodeRandomTape('AQEAAQEHAQEBAA')).toBeNull()
+  })
+
+  test('decodeRandomTape() returns null for steps that are not valid', () => {
+    const encode = (...bytes: number[]) =>
+      btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
+    // version 1 and 2 streams: the root with the value 7, and the fork "a" with the value 8
+    const streams = [1, 2, 0, 1, 1, 7, 1, 1, 97, 1, 1, 8]
+    // 2 streams have steps: stream 0 has 1 draw with the step 3, stream 1 has 1 draw without steps
+    expect(decodeRandomTape(encode(...streams, 2, 0, 1, 1, 3, 1, 1, 0))).toEqual([
+      { path: [], values: [7], length: 1, steps: [[3]] },
+      { path: ['a'], values: [8], length: 1, steps: [[]] },
+    ])
+    const invalid = {
+      'no stream has steps': [0],
+      'more streams with steps than streams': [3, 0, 1, 0, 1, 1, 0, 1, 1, 0],
+      'a stream without draws': [1, 0, 0],
+      'stream 1 before stream 0': [2, 1, 1, 0, 0, 1, 0],
+      'stream 0 two times': [2, 0, 1, 0, 0, 1, 0],
+      'fewer steps than the count of steps': [1, 0, 1, 2, 3],
+      'bytes after the steps': [1, 0, 1, 0, 9],
+    }
+    for (const [name, steps] of Object.entries(invalid)) {
+      expect(decodeRandomTape(encode(...streams, ...steps)), name).toBeNull()
+    }
   })
 
   test('decodeRandomTape() returns null for text that is not a tape', () => {

@@ -1,3 +1,4 @@
+import type { RandomSource } from '@vitest/utils/random-source'
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import {
@@ -884,11 +885,50 @@ describe('draw', () => {
   })
 
   test('addRandomAdapter() rejects an object that is not an adapter', () => {
-    const adapter = { generate: () => ({ value: 1 }) }
-    // @ts-expect-error an adapter has a label and `test`
-    expect(() => addRandomAdapter(adapter)).toThrowErrorMatchingInlineSnapshot(
-      `[TypeError: vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".]`,
+    const adapter = {
+      label: 'dice',
+      test: (value: unknown): value is Die => value instanceof Die,
+      generate: (die: Die, random: RandomSource) => ({ value: random.int(1, die.sides) }),
+    }
+    const invalid = [
+      null,
+      { ...adapter, label: undefined },
+      { ...adapter, label: Die },
+      { ...adapter, test: undefined },
+      { ...adapter, generate: undefined },
+      { ...adapter, shrink: [] },
+    ]
+    for (const value of invalid) {
+      // @ts-expect-error the values are not adapters
+      expect(() => addRandomAdapter(value)).toThrow(
+        new TypeError(
+          'vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".',
+        ),
+      )
+    }
+  })
+
+  test('an adapter replaces the adapter with the same label', () => {
+    class Card {}
+    let tests = 0
+    // a setup file registers its adapter for each test file
+    for (const suit of ['hearts', 'spades']) {
+      addRandomAdapter({
+        label: 'cards',
+        test: (value): value is Card => {
+          tests++
+          return value instanceof Card
+        },
+        generate: (_, random) => ({ value: `${random.int(1, 10)} of ${suit}` }),
+      })
+    }
+    const random = createRandomSource(RUN_SEED)
+    expect(random.draw('card', new Card())).toBe(
+      `${createRandomSource(RUN_SEED).int(1, 10)} of spades`,
     )
+    tests = 0
+    expect(random.draw('retries', 5)).toBe(5)
+    expect(tests).toBe(1)
   })
 })
 
