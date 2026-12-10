@@ -1612,6 +1612,15 @@ it('toMatchObject', () => {
   // Set/Map matches against empty object shape
   expect(new Set()).toMatchObject({})
   expect(new Map()).toMatchObject({})
+
+  // RegExp property values are compared as values, not as objects with no keys (#12146)
+  expect({ m: 'abc' }).not.toMatchObject({ m: /zzz/ })
+  expect({ m: 5 }).not.toMatchObject({ m: /zzz/ })
+  expect(new Error('abc')).not.toMatchObject({ message: /zzz/ })
+  expect({ m: /abc/ }).not.toMatchObject({ m: /zzz/ })
+  expect({ m: /zzz/ }).toMatchObject({ m: /zzz/ })
+  expect(/zzz/).toMatchObject(/zzz/)
+  expect(/abc/).not.toMatchObject(/zzz/)
 })
 
 it('proxy equality', () => {
