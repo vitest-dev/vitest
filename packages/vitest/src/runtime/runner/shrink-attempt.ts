@@ -273,7 +273,7 @@ interface ValueLine {
 // The lines of the random values of the last run. Equal calls at the same place that follow each
 // other share a single line. A fake timer has a line only if the seed changed it. The run keeps at most
 // 10 lines that are the simplest values and 10 that are not, because a test can make many calls.
-// The value of an outer `span` or `many` shows its path in the `examples` option.
+// The value of an outer `span`, `many` or `draw` shows its path in the `examples` option.
 class FinalRunValues {
   count = 0
   private readonly kept: ValueLine[] = []
@@ -373,7 +373,7 @@ class FinalRunValues {
   }
 
   private addValue(call: RandomCall): ValueCall | undefined {
-    if (call.method !== 'span' && call.method !== 'many') {
+    if (call.method !== 'span' && call.method !== 'many' && call.method !== 'draw') {
       return undefined
     }
     const label = String(call.args[0])

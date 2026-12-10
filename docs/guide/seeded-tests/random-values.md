@@ -370,4 +370,4 @@ The random source covers the values that the test makes itself. For the random v
 
 - Code that calls `Math.random()` or `crypto.randomUUID()`: see [Fake Random Functions](/guide/seeded-tests/fake-random).
 - faker: give it a `randomizer` that reads from the random source. See [Reproducible Fake Data](/guide/recipes/reproducible-fake-data).
-- Generators of fast-check: use [`random.draw`](/api/random#draw).
+- Generators of fast-check: use [`random.draw`](/api/random#draw). See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed).

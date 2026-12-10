@@ -1,6 +1,11 @@
 import type { RandomSource } from '@vitest/utils/random-source'
 import type { RandomCall } from '@vitest/utils/random-tape'
-import { createRandomSource, getRandomStates, trackRandomStates } from '@vitest/utils/random-source'
+import {
+  addRandomAdapter,
+  createRandomSource,
+  getRandomStates,
+  trackRandomStates,
+} from '@vitest/utils/random-source'
 import {
   decodeRandomTape,
   encodeRandomTape,
@@ -10,6 +15,60 @@ import {
 import { describe, expect, test } from 'vitest'
 
 const RUN_SEED = '0000000000000000'
+
+// The generators of another library, as the arbitraries of fast-check: a generator makes a value,
+// and the shrinker of the library gives its simpler candidates.
+class Generator<T> {
+  constructor(
+    readonly generate: (random: RandomSource) => T,
+    readonly shrink: (value: T) => Iterable<T>,
+  ) {}
+}
+
+// the generators of a library without a shrinker
+class PlainGenerator<T> {
+  constructor(readonly generate: (random: RandomSource) => T) {}
+}
+
+declare module '@vitest/utils/random-source' {
+  interface RandomDrawable<T> {
+    tapeTestGenerator: Generator<T>
+    tapeTestPlainGenerator: PlainGenerator<T>
+  }
+}
+
+addRandomAdapter({
+  label: 'generator',
+  test: (value): value is Generator<unknown> => value instanceof Generator,
+  generate: (generator, random) => {
+    const value = generator.generate(random)
+    return { value, context: value }
+  },
+  *shrink(generator, _value, value) {
+    for (const candidate of generator.shrink(value)) {
+      yield { value: candidate, context: candidate }
+    }
+  },
+})
+
+addRandomAdapter({
+  label: 'plain generator',
+  test: (value): value is PlainGenerator<unknown> => value instanceof PlainGenerator,
+  generate: (generator, random) => ({ value: generator.generate(random) }),
+})
+
+// an integer from 0 to `max`; the candidates of a value are 0, and then the values that are nearer
+// to it, as in fast-check
+function natural(max: number) {
+  return new Generator(
+    (random) => random.int(0, max),
+    function* (value) {
+      for (let distance = value; distance > 0; distance = Math.floor(distance / 2)) {
+        yield value - distance
+      }
+    },
+  )
+}
 
 describe('RandomTape', () => {
   test('a recording source returns the values of the seed', () => {
@@ -54,8 +113,8 @@ describe('RandomTape', () => {
     random.fork('network').uint32()
     // a fork that read only zeros has a record, so that a replay gives it zeros again
     expect(tape.getRecords()).toEqual([
-      { path: ['network'], values: [], length: 1, spans: expect.any(Array) },
-      { path: [], values: [7, 0, 9], length: 4, spans: expect.any(Array) },
+      { path: ['network'], values: [], length: 1, spans: expect.any(Array), draws: [] },
+      { path: [], values: [7, 0, 9], length: 4, spans: expect.any(Array), draws: [] },
     ])
   })
 
@@ -170,6 +229,109 @@ describe('RandomTape', () => {
         },
       ]
     `)
+  })
+
+  test('a draw is 1 part, and the report shows its value instead of the calls inside it', () => {
+    const calls: RandomCall[] = []
+    const tape = new RandomTape({ onCall: (call) => calls.push(call) })
+    const random = tape.createSource(RUN_SEED)
+    const delay = random.draw('delay', natural(1000))
+    const retries = random.draw('retries', 5)
+    expect(delay).toBe(createRandomSource(RUN_SEED).int(0, 1000))
+    expect(retries).toBe(5)
+    expect(tape.getRecords()).toEqual([
+      {
+        path: [],
+        values: [createRandomSource(RUN_SEED).uint32()],
+        length: 1,
+        spans: [
+          { label: 'vitest:int', start: 0, end: 1, depth: 1 },
+          { label: 'delay', start: 0, end: 1, depth: 0 },
+        ],
+        draws: [{ start: 0, end: 1 }],
+        steps: [[]],
+      },
+    ])
+    expect(
+      calls.map(({ method, args, result, simplest }) => ({ method, args, result, simplest })),
+    ).toEqual([
+      { method: 'draw', args: ['delay'], result: delay, simplest: false },
+      { method: 'draw', args: ['retries'], result: 5, simplest: true },
+    ])
+  })
+
+  test('a replay applies the steps of a draw until a step has no candidate', () => {
+    const recording = new RandomTape()
+    const delay = recording.createSource(RUN_SEED).draw('delay', natural(1000))
+    const [record] = recording.getRecords()
+    const replay = (steps: number[][]) => {
+      const calls: RandomCall[] = []
+      const tape = new RandomTape({
+        streams: [{ ...record, steps }],
+        onCall: (call) => calls.push(call),
+      })
+      const value = tape.createSource(RUN_SEED).draw('delay', natural(1000))
+      return { value, steps: tape.getRecords()[0].steps, simplest: calls[0].simplest }
+    }
+    expect(replay([])).toEqual({ value: delay, steps: [[]], simplest: false })
+    expect(replay([[1]])).toEqual({
+      value: delay - Math.floor(delay / 2),
+      steps: [[1]],
+      simplest: false,
+    })
+    // 0 has no candidates
+    expect(replay([[0, 0, 3]])).toEqual({ value: 0, steps: [[0]], simplest: false })
+  })
+
+  test('each fork has the steps of its draws with a shrinker, in the order of these draws', () => {
+    const recording = new RandomTape()
+    const draw = (random: RandomSource) => [
+      random.draw('plain', new PlainGenerator((source) => source.int(0, 1000))),
+      random.draw('first', natural(1000)),
+      random.draw('second', natural(1000)),
+      random.fork('network').draw('delay', natural(1000)),
+    ]
+    const initial = draw(recording.createSource(RUN_SEED))
+    const records = recording.getRecords()
+    expect(records.map(({ path, draws, steps }) => ({ path, draws, steps }))).toEqual([
+      { path: ['network'], draws: [{ start: 0, end: 1 }], steps: [[]] },
+      {
+        path: [],
+        draws: [
+          { start: 1, end: 2 },
+          { start: 2, end: 3 },
+        ],
+        steps: [[], []],
+      },
+    ])
+    const replay = new RandomTape({
+      streams: records.map((record) => ({
+        ...record,
+        steps: record.path.length ? [[0]] : [[], [0]],
+      })),
+    })
+    expect(draw(replay.createSource(RUN_SEED))).toEqual([initial[0], initial[1], 0, 0])
+  })
+
+  test('a draw inside `generate` has its own steps, after the steps of the outer draw', () => {
+    const pair = new Generator(
+      (random) => [random.draw('first', natural(1000)), random.draw('second', natural(1000))],
+      function* ([first, second]) {
+        yield [second, first]
+      },
+    )
+    const recording = new RandomTape()
+    const [first, second] = recording.createSource(RUN_SEED).draw('pair', pair)
+    const [record] = recording.getRecords()
+    expect(record.draws).toEqual([
+      { start: 0, end: 2 },
+      { start: 0, end: 1 },
+      { start: 1, end: 2 },
+    ])
+    const replay = new RandomTape({ streams: [{ ...record, steps: [[0], [], [0]] }] })
+    expect(replay.createSource(RUN_SEED).draw('pair', pair)).toEqual([0, first])
+    expect(replay.getRecords()[0].steps).toEqual([[0], [], [0]])
+    expect(second).not.toBe(0)
   })
 
   test('a span links the values that it read from other forks', () => {
@@ -517,6 +679,28 @@ describe('RandomTape', () => {
     const text = encodeRandomTape(streams)
     expect(text).toMatch(/^[\w-]+$/)
     expect(decodeRandomTape(text)).toEqual(streams)
+  })
+
+  test('encodeRandomTape() and decodeRandomTape() keep the steps of the draws', () => {
+    const text = encodeRandomTape([
+      { path: [], values: [7], length: 1, steps: [[2, 0], [], [1]] },
+      { path: ['network'], values: [1], length: 1, steps: [[], []] },
+      { path: ['timers'], values: [], length: 2, steps: [[], [300]] },
+    ])
+    expect(decodeRandomTape(text)).toEqual([
+      { path: [], values: [7], length: 1, steps: [[2, 0], [], [1]] },
+      { path: ['network'], values: [1], length: 1 },
+      { path: ['timers'], values: [], length: 2, steps: [[], [300]] },
+    ])
+    // a tape without steps has the same text as a tape of a test without draws
+    expect(encodeRandomTape([{ path: [], values: [7], steps: [[]] }])).toBe('AQEAAQEH')
+    expect(decodeRandomTape('AQEAAQEH')).toEqual([{ path: [], values: [7], length: 1 }])
+    // the bytes of 1 stream with the value 7, then 1 list of steps: for stream 0, or for stream 1
+    // that the tape does not have
+    expect(decodeRandomTape('AQEAAQEHAQABAA')).toEqual([
+      { path: [], values: [7], length: 1, steps: [[]] },
+    ])
+    expect(decodeRandomTape('AQEAAQEHAQEBAA')).toBeNull()
   })
 
   test('decodeRandomTape() returns null for text that is not a tape', () => {

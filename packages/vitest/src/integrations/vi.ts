@@ -6,7 +6,7 @@ import type {
   MaybePartiallyMockedDeep,
   MockInstance,
 } from '@vitest/spy'
-import type { RandomSource } from '@vitest/utils/random-source'
+import type { RandomAdapter, RandomSource } from '@vitest/utils/random-source'
 import type { Disposable } from 'vitest/optional-runtime-types.js'
 import type { RuntimeOptions, SerializedConfig } from '../runtime/config'
 import type { VitestMocker } from '../runtime/moduleRunner/moduleMocker'
@@ -22,7 +22,7 @@ import {
   spyOn,
 } from '@vitest/spy'
 import { assertTypes, createSimpleStackTrace } from '@vitest/utils/helpers'
-import { createRandomSource } from '@vitest/utils/random-source'
+import { addRandomAdapter, createRandomSource } from '@vitest/utils/random-source'
 import { getSafeTimers } from '@vitest/utils/timers'
 import { hasOwnRandomFakes, isTimeRange } from '../runtime/runner/fakes'
 import {
@@ -496,6 +496,14 @@ export interface VitestUtils {
   createRandom: (label: string, ...labels: string[]) => RandomSource
 
   /**
+   * Registers an adapter, so that `random.draw()` can make values with the generators of another
+   * library. If more than one adapter accepts a generator, the last registered adapter makes the value.
+   * @experimental
+   * @see {@link https://vitest.dev/api/vi#vi-addrandomadapter}
+   */
+  addRandomAdapter: <S, C = undefined>(adapter: RandomAdapter<S, C>) => void
+
+  /**
    * Replaces `Math.random`, `crypto.getRandomValues`, `crypto.randomUUID` and the random functions of `node:crypto`
    * with functions that return values from the `seed` option, until [`vi.useRealRandom()`](https://vitest.dev/api/vi#vi-userealrandom) is called.
    * Each test gets its own values, so its values do not depend on other tests.
@@ -861,6 +869,8 @@ function createVitest(): VitestUtils {
       const config = state().config
       return createLabelRandom(config.seed, config.name ?? '', [label, ...labels])
     },
+
+    addRandomAdapter,
 
     useFakeRandom() {
       const task = getOwnRandomTask()

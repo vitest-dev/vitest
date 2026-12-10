@@ -43,6 +43,7 @@
     "other-dep": "file:./deps/vite-ssr-resolve/other-dep",
     "pathe": "catalog:",
     "playwright": "catalog:",
+    "pure-rand": "catalog:",
     "ssr-no-external-dep": "file:./deps/vite-ssr-resolve/ssr-no-external-dep",
     "test-dep-conditions": "file:./deps/test-dep-conditions",
     "test-dep-invalid": "link:./deps/dep-invalid",
