@@ -27,8 +27,17 @@ export function createLabelRandom(
     if (typeof label !== 'string') {
       throw new TypeError(`createRandom() expects string labels, received ${typeof label}.`)
     }
+    if (label.startsWith('vitest:')) {
+      throw new TypeError(
+        `createRandom() expects labels that do not start with "vitest:", received "${label}".`,
+      )
+    }
   }
-  return createRandomSource(deriveSeed(['label', seed, projectName, ...labels]))
+  return createRandomSource(getLabelSeed(seed, projectName, labels))
+}
+
+export function getLabelSeed(seed: string, projectName: string, labels: readonly string[]): string {
+  return deriveSeed(['label', seed, projectName, ...labels])
 }
 
 // The kept seeds run after the examples, and the next repeat uses the base seed, unless the kept

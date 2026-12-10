@@ -4,7 +4,7 @@ import type {
   RandomTapeRecord,
   RandomTapeStream,
 } from '@vitest/utils/random-tape'
-import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
+import { createRandomSource, deriveSeed, ITEM_LABEL } from '@vitest/utils/random-source'
 
 export interface ShrinkOptions {
   /**
@@ -715,7 +715,7 @@ function splice(values: number[], start: number, end: number, items: number[]): 
 // value after its last item. A raw 0 stops it. An array with fewer items ends with its stop: a
 // part of one value that read no other fork.
 function getStopIndex(stream: RandomTapeRecord, part: Part): number | undefined {
-  if (part.label !== 'item') {
+  if (part.label !== ITEM_LABEL) {
     return
   }
   const many = stream.spans.find(
@@ -724,7 +724,7 @@ function getStopIndex(stream: RandomTapeRecord, part: Part): number | undefined 
   const last =
     many &&
     stream.spans.find(
-      (span) => span.label === 'item' && span.depth === part.depth && span.end === many.end,
+      (span) => span.label === ITEM_LABEL && span.depth === part.depth && span.end === many.end,
     )
   if (last && (last.links || last.end - last.start > 1)) {
     return Math.min(many.end, stream.values.length)

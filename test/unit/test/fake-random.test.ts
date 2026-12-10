@@ -8,7 +8,7 @@ import nodeCrypto, {
 } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
-import { createRandomSource } from '@vitest/utils/random-source'
+import { createRandomSource, forkVitestRandom } from '@vitest/utils/random-source'
 import { RandomTape } from '@vitest/utils/random-tape'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { FakeRandom } from '../../../packages/vitest/src/integrations/mock/random'
@@ -24,7 +24,7 @@ afterEach(() => {
 
 test('returns the values of random.fork("vitest:globals")', ({ random }) => {
   vi.useFakeRandom()
-  const expected = createRandomSource(random.seed).fork('vitest:globals')
+  const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
 
   expect(Math.random()).toBe(expected.float())
   expect(crypto.randomUUID()).toBe(expected.uuid())
@@ -54,7 +54,7 @@ test('restores the real functions', () => {
 })
 
 test('a second call keeps the values of the test', ({ random }) => {
-  const expected = createRandomSource(random.seed).fork('vitest:globals')
+  const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
   vi.useFakeRandom()
   expect(Math.random()).toBe(expected.float())
   vi.useFakeRandom()
@@ -72,7 +72,7 @@ const tenantTest = test.extend({
 })
 
 tenantTest('a file fixture does not take the values of the test', ({ tenant, random }) => {
-  const expected = createRandomSource(random.seed).fork('vitest:globals')
+  const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
   expect(Math.random()).toBe(expected.float())
   expect(tenant).toMatch(/^[\da-f]{8}-[\da-f]{4}-4/)
 })
@@ -93,7 +93,7 @@ test('crypto throws the errors of the real functions', () => {
 
 test('replaces node:crypto imports', ({ random }) => {
   vi.useFakeRandom()
-  const expected = createRandomSource(random.seed).fork('vitest:globals')
+  const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
 
   expect(randomUUID()).toBe(expected.uuid())
   expect(nodeCrypto.randomUUID()).toBe(expected.uuid())
@@ -107,7 +107,7 @@ test('replaces node:crypto imports', ({ random }) => {
 
 test('replaces the callback versions of node:crypto', async ({ random }) => {
   vi.useFakeRandom()
-  const expected = createRandomSource(random.seed).fork('vitest:globals')
+  const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
 
   const [bytes, filled] = await Promise.all([
     new Promise<Buffer>((resolve, reject) => {
@@ -125,7 +125,7 @@ test('replaces the callback versions of node:crypto', async ({ random }) => {
 test('a tape records 1 call for each fake function, with its result', async () => {
   const calls: RandomCall[] = []
   const tape = new RandomTape({ onCall: (call) => calls.push(call) })
-  const source = tape.createSource('0000000000000000').fork('vitest:globals')
+  const source = forkVitestRandom(tape.createSource('0000000000000000'), 'vitest:globals')
   const fake = new FakeRandom(globalThis, () => source)
   fake.useFakeRandom()
   const results: unknown[] = []
@@ -220,7 +220,7 @@ describe.runIf(tracksCurrentTask)('concurrent tests', { concurrent: true }, () =
 
   test('each test reads its own values', async ({ expect, random }) => {
     vi.useFakeRandom()
-    const expected = createRandomSource(random.seed).fork('vitest:globals')
+    const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
     expect(Math.random()).toBe(expected.float())
     await wait(20)
     expect(Math.random()).toBe(expected.float())
@@ -229,7 +229,7 @@ describe.runIf(tracksCurrentTask)('concurrent tests', { concurrent: true }, () =
 
   test('reads its own values between the reads of the other test', async ({ expect, random }) => {
     vi.useFakeRandom()
-    const expected = createRandomSource(random.seed).fork('vitest:globals')
+    const expected = forkVitestRandom(createRandomSource(random.seed), 'vitest:globals')
     await wait(10)
     expect(Math.random()).toBe(expected.float())
     expect(crypto.randomUUID()).toBe(expected.uuid())

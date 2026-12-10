@@ -22,6 +22,7 @@ import {
   spyOn,
 } from '@vitest/spy'
 import { assertTypes, createSimpleStackTrace } from '@vitest/utils/helpers'
+import { createRandomSource } from '@vitest/utils/random-source'
 import { getSafeTimers } from '@vitest/utils/timers'
 import { hasOwnRandomFakes, isTimeRange } from '../runtime/runner/fakes'
 import {
@@ -32,7 +33,7 @@ import {
 import { getCurrentContext, tracksCurrentTask } from '../runtime/runner/test-state'
 import { getWorkerState, isChildProcess, resetModules } from '../runtime/utils'
 import { copyStackTrace } from '../utils/errors'
-import { createLabelRandom } from '../utils/random'
+import { createLabelRandom, getLabelSeed } from '../utils/random'
 import { parseSingleStack } from '../utils/source-map'
 import { FakeRandom } from './mock/random'
 import { FakeTimers } from './mock/timers'
@@ -497,7 +498,7 @@ export interface VitestUtils {
   /**
    * Replaces `Math.random`, `crypto.getRandomValues`, `crypto.randomUUID` and the random functions of `node:crypto`
    * with functions that return values from the `seed` option, until [`vi.useRealRandom()`](https://vitest.dev/api/vi#vi-userealrandom) is called.
-   * Each test gets the values of `context.random.fork('vitest:globals')`, so its values do not depend on other tests.
+   * Each test gets its own values, so its values do not depend on other tests.
    * In a concurrent test, the call changes the functions only for that test. On Node.js 22 and in browser mode,
    * the functions throw an error in concurrent tests.
    * @experimental
@@ -933,7 +934,9 @@ function getFakeRandomSource(): RandomSource | undefined {
 
 // the modules that load, and code that runs outside of a file, for example after the last file
 function getWorkerRandom(config: SerializedConfig): RandomSource {
-  return (_workerRandom ??= createLabelRandom(config.seed, config.name ?? '', ['vitest:globals']))
+  return (_workerRandom ??= createRandomSource(
+    getLabelSeed(config.seed, config.name ?? '', ['vitest:globals']),
+  ))
 }
 
 function getOwnRandomTask(): Test | Suite | undefined {

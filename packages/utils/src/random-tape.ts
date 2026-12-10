@@ -450,7 +450,7 @@ class TapeRandom extends SeededRandom {
     }
     const end = this.index
     if (end > start && tape.record) {
-      state.spans.push({ label: method, start, end, depth: state.depth })
+      state.spans.push({ label: `vitest:${method}`, start, end, depth: state.depth })
     }
     if (!tape.valueDepth) {
       if (tape.onCall && tape.callCount < tape.maxReportedCalls) {

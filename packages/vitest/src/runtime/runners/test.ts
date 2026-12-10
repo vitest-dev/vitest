@@ -18,6 +18,7 @@ import type {
 } from '../runner/types'
 import { getOwnState, GLOBAL_EXPECT, setOwnState, setState } from '@vitest/expect'
 import { processError } from '@vitest/utils/error'
+import { forkVitestRandom } from '@vitest/utils/random-source'
 import { normalize } from 'pathe'
 import { createExpect } from '../../integrations/chai/index'
 import { inject } from '../../integrations/inject'
@@ -274,7 +275,7 @@ export class TestRunner implements VitestTestRunner {
             ...timers,
             now: isTimeRange(now)
               ? getSeededStartTime(
-                  getGlobalsRandom(test, this.config.seed)!.fork('vitest:clock'),
+                  forkVitestRandom(getGlobalsRandom(test, this.config.seed)!, 'vitest:clock'),
                   toTimeRange(now),
                 )
               : now,

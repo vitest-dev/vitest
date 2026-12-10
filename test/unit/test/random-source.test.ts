@@ -3,6 +3,7 @@ import vm from 'node:vm'
 import {
   createRandomSource,
   deriveSeed,
+  forkVitestRandom,
   getRandomStates,
   trackRandomStates,
 } from '@vitest/utils/random-source'
@@ -846,5 +847,33 @@ test('a label cannot start with `$`', () => {
   )
   expect(() => random.fork('$network')).toThrowErrorMatchingInlineSnapshot(
     `[TypeError: random.fork() expects a label that does not start with "$", received "$network".]`,
+  )
+})
+
+test('a label cannot start with `vitest:`', () => {
+  const random = createRandomSource(RUN_SEED)
+  expect(() => random.span('vitest:item', () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.span() expects a label that does not start with "vitest:", received "vitest:item".]`,
+  )
+  expect(() => random.many('vitest:item', () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.many() expects a label that does not start with "vitest:", received "vitest:item".]`,
+  )
+  expect(() => random.fork('vitest:globals')).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.fork() expects a label that does not start with "vitest:", received "vitest:globals".]`,
+  )
+})
+
+test('forkVitestRandom creates a fork with a `vitest:` label', () => {
+  const random = createRandomSource(RUN_SEED)
+  trackRandomStates(random)
+  forkVitestRandom(random, 'vitest:globals').int(0, 9)
+  expect([...getRandomStates(random).keys()]).toMatchInlineSnapshot(`
+    [
+      "[]",
+      "["vitest:globals"]",
+    ]
+  `)
+  expect(() => forkVitestRandom(random, 'vitest:globals')).toThrowErrorMatchingInlineSnapshot(
+    `[Error: random.fork("vitest:globals") was already called on the random source with the seed 0000000000000000. Use a different label for each fork.]`,
   )
 })
