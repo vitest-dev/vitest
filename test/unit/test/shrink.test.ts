@@ -5,10 +5,22 @@ import { addRandomAdapter, createRandomSource, deriveSeed } from '@vitest/utils/
 import { RandomTape } from '@vitest/utils/random-tape'
 import { describe, expect, test } from 'vitest'
 import {
+  buildValues,
+  remove,
+  removeAndStop,
+  setValue,
+  zerosOutsideFixed,
+} from '../../../packages/vitest/src/runtime/runner/shrink/candidate'
+import {
   compareTapes,
   countValues,
   shrinkTape,
 } from '../../../packages/vitest/src/runtime/runner/shrink/index'
+import {
+  getKey,
+  getSums,
+  replaceForks,
+} from '../../../packages/vitest/src/runtime/runner/shrink/key'
 
 // The generators of another library, as the arbitraries of fast-check: a generator makes a value
 // with the random numbers of the library, from a seed, and the shrinker of the library gives its
@@ -724,5 +736,61 @@ describe('compareTapes', () => {
   test('a tape with the same count of values is smaller with smaller values', () => {
     expect(compareTapes(tape([[], [1, 2]]), tape([[], [1, 3]]))).toBeLessThan(0)
     expect(compareTapes(tape([[], [1, 2]]), tape([[], [1, 2]]))).toBe(0)
+  })
+})
+
+describe('getKey', () => {
+  // the record of 40 to 60 jobs, each with the value that continues the array and its own value
+  const recordJobs = (): RandomTapeRecord => {
+    const tape = new RandomTape()
+    const random = tape.createSource(deriveSeed(['shrink', 'key']))
+    random.many('jobs', () => random.int(0, 1000), { min: 40, max: 60 })
+    const [record] = tape.getRecords()
+    return record
+  }
+  const keyOf = (record: RandomTapeRecord) => getKey([record], getSums([record]), [])
+
+  test('the key of a change is the key of the input that the change gives', () => {
+    const record = recordJobs()
+    const end = record.values.length
+    const changes = [
+      remove(record, 0, 2),
+      remove(record, 30, 38),
+      remove(record, end - 4, end),
+      removeAndStop(record, 10, 14, 20),
+      setValue(record, 0, 7),
+      setValue(record, 41, 0),
+      setValue(record, end - 1, 3),
+      zerosOutsideFixed(record, 0, end),
+      zerosOutsideFixed(record, 16, 24),
+    ]
+    for (const segments of changes) {
+      const key = getKey([record], getSums([record]), [{ path: record.path, record, segments }])
+      expect(key).toBe(keyOf({ ...record, values: buildValues(record, segments) }))
+    }
+    const keys = changes.map((segments) =>
+      keyOf({ ...record, values: buildValues(record, segments) }),
+    )
+    expect(new Set(keys).size).toBe(changes.length)
+  })
+
+  test('an input with some other values has the sums of a new input with these values', () => {
+    const record = recordJobs()
+    const withValue = (index: number): RandomTapeRecord => ({
+      ...record,
+      values: record.values.with(index, record.values[index] + 1),
+    })
+    const end = record.values.length
+    // another value at the start, in the middle and at the end, and another count of values
+    const inputs = [
+      withValue(0),
+      withValue(41),
+      withValue(end - 1),
+      { ...record, values: record.values.slice(0, 50) },
+    ]
+    const sums = getSums([record])
+    for (const next of inputs) {
+      expect(replaceForks(sums, [{ previous: record, next }])).toEqual(getSums([{ ...next }]))
+    }
   })
 })
