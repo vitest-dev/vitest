@@ -69,7 +69,9 @@ export class TestRun {
 
   async log(log: UserConsoleLog): Promise<void> {
     this.vitest.state.updateUserLog(log)
-    await this.vitest.report('onUserConsoleLog', log)
+    await this.vitest.report('onUserConsoleLog', log).catch((error) => {
+      this.vitest.state.catchError(serializeValue(error), 'Unhandled Reporter Error')
+    })
   }
 
   async recordBenchmark(testId: string, benchmark: TestBenchmark): Promise<void> {
