@@ -87,13 +87,13 @@ describe('RandomTape', () => {
     random.string({ min: 2, max: 2 }, 'ab')
     expect(tape.getRecords()[0].spans.map(({ label, start, end }) => `${label} ${start}-${end}`))
       .toMatchInlineSnapshot(`
-      [
-        "string 0-3",
-        "item 3-5",
-        "item 5-7",
-        "string 3-7",
-      ]
-    `)
+        [
+          "vitest:string 0-3",
+          "vitest:item 3-5",
+          "vitest:item 5-7",
+          "vitest:string 3-7",
+        ]
+      `)
   })
 
   test('a subset is 1 part', () => {
@@ -102,7 +102,7 @@ describe('RandomTape', () => {
     random.subset(['leader', 'follower', 'candidate'])
     expect(
       tape.getRecords()[0].spans.map(({ label, start, end }) => `${label} ${start}-${end}`),
-    ).toEqual(['subset 0-5'])
+    ).toEqual(['vitest:subset 0-5'])
   })
 
   test('a duplicate item of a unique array is 1 part', () => {
@@ -113,16 +113,16 @@ describe('RandomTape', () => {
     expect(ids).toEqual([0, 1])
     expect(tape.getRecords()[0].spans.map(({ label, start, end }) => `${label} ${start}-${end}`))
       .toMatchInlineSnapshot(`
-      [
-        "int 1-2",
-        "item 0-2",
-        "int 3-4",
-        "item 2-4",
-        "int 5-6",
-        "item 4-6",
-        "ids 0-6",
-      ]
-    `)
+        [
+          "vitest:int 1-2",
+          "vitest:item 0-2",
+          "vitest:int 3-4",
+          "vitest:item 2-4",
+          "vitest:int 5-6",
+          "vitest:item 4-6",
+          "ids 0-6",
+        ]
+      `)
   })
 
   test('each call and each span is 1 part', () => {
@@ -135,13 +135,13 @@ describe('RandomTape', () => {
         {
           "depth": 1,
           "end": 1,
-          "label": "pick",
+          "label": "vitest:pick",
           "start": 0,
         },
         {
           "depth": 1,
           "end": 3,
-          "label": "float",
+          "label": "vitest:float",
           "start": 1,
         },
         {
@@ -153,13 +153,13 @@ describe('RandomTape', () => {
         {
           "depth": 2,
           "end": 8,
-          "label": "uuid",
+          "label": "vitest:uuid",
           "start": 4,
         },
         {
           "depth": 1,
           "end": 8,
-          "label": "item",
+          "label": "vitest:item",
           "start": 3,
         },
         {
@@ -188,7 +188,7 @@ describe('RandomTape', () => {
         {
           "depth": 1,
           "end": 2,
-          "label": "item",
+          "label": "vitest:item",
           "links": [
             {
               "end": 1,
@@ -203,7 +203,7 @@ describe('RandomTape', () => {
         {
           "depth": 1,
           "end": 4,
-          "label": "item",
+          "label": "vitest:item",
           "links": [
             {
               "end": 2,

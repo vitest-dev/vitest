@@ -16,6 +16,7 @@ import { ordinal } from '@vitest/utils/helpers'
 import {
   createRandomSource,
   deriveSeed,
+  forkVitestRandom,
   getRandomStates,
   isSeed,
   setRandomExample,
@@ -274,11 +275,14 @@ export function getGlobalsRandom(
   }
   if (task.type === 'test') {
     const attempt = getAttemptRandom(task)
-    return (attempt.globals ??= getBuiltinRandom(task, seed, attempt).fork('vitest:globals'))
+    return (attempt.globals ??= forkVitestRandom(
+      getBuiltinRandom(task, seed, attempt),
+      'vitest:globals',
+    ))
   }
   let random = taskGlobalsRandoms.get(task)
   if (!random) {
-    random = createRandomSource(getTaskKey(task, seed)).fork('vitest:globals')
+    random = forkVitestRandom(createRandomSource(getTaskKey(task, seed)), 'vitest:globals')
     taskGlobalsRandoms.set(task, random)
   }
   return random

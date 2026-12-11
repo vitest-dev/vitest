@@ -208,6 +208,15 @@ export function createRandomSource(seed: string): RandomSource {
   return new SeededRandom(seed)
 }
 
+export const ITEM_LABEL = 'vitest:item'
+
+/**
+ * A fork for Vitest itself. `random.fork()` does not accept a label that starts with `vitest:`.
+ */
+export function forkVitestRandom(source: RandomSource, label: `vitest:${string}`): RandomSource {
+  return source instanceof SeededRandom ? SeededRandom.addFork(source, label) : source.fork(label)
+}
+
 /**
  * Gives values to the outer `span` and `many` calls of a random source and its forks. `path`
  * has the labels of the forks. A call without a value calls `run`.
@@ -265,6 +274,12 @@ function assertLabel(label: unknown, method: string): void {
   if (label.startsWith('$')) {
     throw new TypeError(
       `random.${method}() expects a label that does not start with "$", received "${label}".`,
+    )
+  }
+  // Vitest uses these labels for its own forks and parts
+  if (label.startsWith('vitest:')) {
+    throw new TypeError(
+      `random.${method}() expects a label that does not start with "vitest:", received "${label}".`,
     )
   }
 }
@@ -539,24 +554,7 @@ export class SeededRandom implements RandomSource {
 
   fork = (label: string): RandomSource => {
     assertLabel(label, 'fork')
-    this.forks ??= new Set()
-    if (this.forks.has(label)) {
-      throw new Error(
-        `random.fork("${label}") was already called on the random source with the seed ${this.seed}. Use a different label for each fork.`,
-      )
-    }
-    this.forks.add(label)
-    const fork = this.createFork(getForkSeed(this.seed, label), label)
-    if (this.tracksForks) {
-      fork.tracksForks = true
-      this.generator.forks ??= new Map()
-      this.generator.forks.set(label, fork.generator)
-    }
-    if (this._example) {
-      fork._example = this._example
-      fork.examplePath = [...this.examplePath, label]
-    }
-    return fork
+    return SeededRandom.addFork(this, label)
   }
 
   span = <T>(label: string, fn: () => T): T => {
@@ -600,7 +598,7 @@ export class SeededRandom implements RandomSource {
     let duplicates = 0
     let more = true
     while (more && items.length < max) {
-      more = this.withSpan('item', () => {
+      more = this.withSpan(ITEM_LABEL, () => {
         // the value is read also below `min`, so that each item is one part
         if (items.length < min) {
           this.skip()
@@ -718,6 +716,27 @@ export class SeededRandom implements RandomSource {
   // `_label` is for a subclass that needs the path of the fork
   protected createFork(seed: string, _label: string): SeededRandom {
     return new SeededRandom(seed)
+  }
+
+  static addFork(source: SeededRandom, label: string): SeededRandom {
+    source.forks ??= new Set()
+    if (source.forks.has(label)) {
+      throw new Error(
+        `random.fork("${label}") was already called on the random source with the seed ${source.seed}. Use a different label for each fork.`,
+      )
+    }
+    source.forks.add(label)
+    const fork = source.createFork(getForkSeed(source.seed, label), label)
+    if (source.tracksForks) {
+      fork.tracksForks = true
+      source.generator.forks ??= new Map()
+      source.generator.forks.set(label, fork.generator)
+    }
+    if (source._example) {
+      fork._example = source._example
+      fork.examplePath = [...source.examplePath, label]
+    }
+    return fork
   }
 
   static trackForks(source: SeededRandom, track: boolean): void {

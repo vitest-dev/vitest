@@ -88,7 +88,7 @@ test('a tape shows the start time as 1 call with the date, and marks the earlies
 
   const recorded = recordStart()
   expect(recorded.calls).toEqual([`fakeTimers.now → ${recorded.time}`])
-  expect(recorded.spans).toEqual([{ label: 'fakeTimers.now', start: 0, end: 8, depth: 0 }])
+  expect(recorded.spans).toEqual([{ label: 'vitest:fakeTimers.now', start: 0, end: 8, depth: 0 }])
   expect(recordStart([0, 0, 0, 0, 2 ** 32 - 1, 0]).calls).toMatchInlineSnapshot(`
     [
       "fakeTimers.now → 2024-01-31T00:00:00.000Z",
