@@ -1,11 +1,18 @@
-import type { ManualMockedModule, MockedModule, ModuleMockContext } from '@vitest/mocker'
+import type {
+  ManualMockedModule,
+  MockedModule,
+  MockedModuleType,
+  ModuleMockContext,
+} from '@vitest/mocker'
 import type { EvaluatedModuleNode } from 'vite/module-runner'
+import type { MockFactory } from '../../types/mocker'
 import type { BareModuleMockerOptions } from './bareModuleMocker'
 import type { VitestModuleRunner } from './moduleRunner'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
 import vm from 'node:vm'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
+import { cleanUrl } from '@vitest/utils/helpers'
 import { distDir } from '../../paths'
 import { BareModuleMocker } from './bareModuleMocker'
 import { injectQuery } from './utils'
@@ -33,6 +40,12 @@ export class VitestMocker extends BareModuleMocker {
   private factoryContexts = new AsyncLocalStorage<FactoryContext[]>()
   private pendingFactories = new Map<string, PendingFactory>()
   private waitListeners = new Set<() => void>()
+  // modules imported before the first test file, like a custom runner, are reused by every file
+  private workerModules = new WeakSet<EvaluatedModuleNode>()
+  // modules imported by the current test file, directly or through a cached module
+  private fileModules = new WeakSet<EvaluatedModuleNode>()
+  // ids and urls of modules mocked by the current test file
+  private fileMocks = new Map<string, string>()
 
   constructor(
     public moduleRunner: VitestModuleRunner,
@@ -87,6 +100,85 @@ export class VitestMocker extends BareModuleMocker {
     if (node) {
       this.evaluatedModules.invalidateModule(node)
       node.mockedExports = undefined
+    }
+  }
+
+  public trackImport(node: EvaluatedModuleNode): void {
+    const modules = this.options.getCurrentTestFilepath() ? this.fileModules : this.workerModules
+    const queue = [node]
+    while (queue.length) {
+      const node = queue.pop()!
+      if (modules.has(node)) {
+        continue
+      }
+      modules.add(node)
+      // a module cached by a previous test file brings its dependencies with it
+      node.imports.forEach((id) => {
+        const dependency = this.evaluatedModules.getModuleById(id)
+        if (dependency) {
+          queue.push(dependency)
+        }
+      })
+    }
+  }
+
+  public mockPath(
+    originalId: string,
+    id: string,
+    url: string,
+    external: string | null,
+    mockType: MockedModuleType | undefined,
+    factory: MockFactory | undefined,
+  ): void {
+    super.mockPath(originalId, id, url, external, mockType, factory)
+    this.fileMocks.set(id, url)
+    // modules cached by previous test files don't exist in an isolated worker,
+    // so they have to be evaluated again with the mock
+    this.invalidateImporters(id, url, (node) => this.fileModules.has(node))
+  }
+
+  public reset(): void {
+    // modules that imported a mock of this test file should not leak it to the next test file
+    for (const [id, url] of this.fileMocks) {
+      this.invalidateImporters(id, url, () => false)
+    }
+    this.fileMocks.clear()
+    this.fileModules = new WeakSet()
+    super.reset()
+  }
+
+  private invalidateImporters(
+    id: string,
+    url: string,
+    isReused: (node: EvaluatedModuleNode) => boolean,
+  ): void {
+    // the original module, its mock placeholder and the "importActual" module share the file
+    const nodes = new Set(this.evaluatedModules.getModulesByFile(cleanUrl(id)))
+    const urlNode = this.evaluatedModules.getModuleByUrl(url)
+    if (urlNode) {
+      nodes.add(urlNode)
+    }
+    const queue = [...nodes].flatMap((node) => [...node.importers])
+    const visited = new Set<string>()
+    while (queue.length) {
+      const importerId = queue.pop()!
+      if (visited.has(importerId)) {
+        continue
+      }
+      visited.add(importerId)
+      const node = this.evaluatedModules.getModuleById(importerId)
+      if (!node) {
+        continue
+      }
+      if (node.evaluated && !this.workerModules.has(node) && !isReused(node)) {
+        // the code is kept: the module can be fetched concurrently,
+        // and mocks don't change its code, only what it imports
+        node.evaluated = false
+        node.promise = undefined
+        node.exports = undefined
+        node.imports.clear()
+      }
+      node.importers.forEach((importer) => queue.push(importer))
     }
   }
 
