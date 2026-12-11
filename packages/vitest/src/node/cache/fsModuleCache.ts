@@ -6,7 +6,6 @@ import type { ResolvedConfig } from '../types/config'
 import { hash } from 'node:crypto'
 import fs, { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
-import { parse, stringify } from 'flatted'
 import { basename, dirname, join, relative } from 'pathe'
 import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
@@ -64,7 +63,7 @@ export class FileSystemModuleCache {
   private rootCache: string
   private lockfile: Lockfile | undefined
 
-  private version = '1.0.0-beta.10'
+  private version = '1.0.0-beta.11'
   private fsCacheRoots = new WeakMap<ResolvedConfig, string | null>()
   private fsEnvironmentHashMap = new WeakMap<DevEnvironment, string>()
   private fsCacheKeyGenerators = new WeakMap<ResolvedConfig, Set<CacheKeyIdGenerator>>()
@@ -266,13 +265,13 @@ export class FileSystemModuleCache {
   }
 
   private toBase64(obj: unknown) {
-    const json = stringify(obj)
+    const json = JSON.stringify(obj)
     return Buffer.from(json).toString('base64')
   }
 
   private fromBase64(obj: string) {
     const json = Buffer.from(obj, 'base64').toString('utf-8')
-    return parse(json)
+    return JSON.parse(json)
   }
 
   invalidateCachePath(environment: DevEnvironment, id: string): void {
