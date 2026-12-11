@@ -23,6 +23,10 @@ Replacements for `Math.random()` and the random functions of `crypto`. Their val
 
 A random source with a label that is independent of the source that made it. A new random call in one fork does not change the values of another. See [Forks](/guide/seeded-tests/random-values#forks).
 
+### Fuzzing {#fuzzing}
+
+Running code with many generated inputs to find one that makes it fail. A seeded test with [`repeats`](/guide/seeded-tests/many-seeds) is a fuzz test: each repeat gets a new input from a new seed, and a failed input can run again with its seed.
+
 ### Kept seed {#kept-seed}
 
 A seed in the [`seeds`](/guide/seeded-tests/kept-seeds#seeds) option of a test. It runs on every run, before the runs with new seeds.
@@ -116,6 +120,10 @@ A fixed seed gives the same values on every run. That is what a snapshot of rand
 ### Should I keep an example or a seed? {#should-i-keep-an-example-or-a-seed}
 
 Keep what the `Keep` row shows. An example holds the values, so it tests the same input after the code changes. A seed holds random numbers, which can give other values after a change. See [An Example or a Seed](/guide/seeded-tests/kept-seeds#an-example-or-a-seed).
+
+### Is a seeded test a fuzz test? {#is-a-seeded-test-a-fuzz-test}
+
+Yes, when it has repeats: it runs the code with many generated inputs, which is what [fuzzing](#fuzzing) means. Vitest picks each seed at random, so a case that needs several exact values rarely comes up. See [Inputs That Seeds Rarely Reach](/guide/seeded-tests/limits-and-rules#inputs-that-seeds-rarely-reach).
 
 ### Can I use fast-check or faker with the seed of Vitest? {#can-i-use-fast-check-or-faker-with-the-seed-of-vitest}
 

@@ -31,6 +31,8 @@ export function enqueue(jobs) {
 
 The test fails if at least one repeat fails, and the report shows [how many seeds failed](/guide/seeded-tests/failed-seeds) and how to run one of them again.
 
+Running code with many generated inputs to find one that fails is also called _fuzzing_. A test with repeats is a fuzz test whose inputs come from seeds, so each failure that it finds can run again.
+
 ## What Runs for Each Repeat {#what-runs-for-each-repeat}
 
 Each repeat is a [full run of the test](/guide/lifecycle#within-each-test-file), with the hooks and fixtures that belong to a test. Hooks and fixtures of a wider scope run once for all repeats:

@@ -24,6 +24,19 @@ Only the values of the test change between [repeats](/guide/seeded-tests/many-se
 - Fake random values in `beforeAll` hooks and in fixtures of file and worker scope.
 - Fake random values that a module takes when it loads.
 
+### Inputs That Seeds Rarely Reach {#inputs-that-seeds-rarely-reach}
+
+Each [repeat](/guide/seeded-tests/many-seeds) gets a new seed at random, and Vitest does not use the results of earlier runs to choose the next one. A case that needs several exact values at once is then very rare. A parser with a separate path for files that start with `%PDF` gets that start from `random.bytes(4)` once in about 4 billion inputs, so no count of repeats reaches the path.
+
+Make such a case one of the choices of the input, as in [Build a Valid Value](/guide/seeded-tests/random-values#build-a-valid-value):
+
+```ts
+// half of the runs test a PDF header
+const header = random.bool() ? new TextEncoder().encode('%PDF') : random.bytes(4)
+```
+
+[`expect.sometimes`](/guide/seeded-tests/many-seeds#check-that-the-seeds-reach-a-case) tells you when the seeds never reach a case that you expect.
+
 ### Fake Random Functions {#fake-random-functions}
 
 The [fake functions](/guide/seeded-tests/fake-random) cannot make these values repeatable:
