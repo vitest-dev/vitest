@@ -16,8 +16,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { playwright } from '@vitest/browser-playwright'
-import { stringifyWithRefs } from '@vitest/utils/sparse-refs'
-import { parse, stringify } from 'flatted'
+import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { stringify } from 'flatted'
 import { dirname, resolve } from 'pathe'
 import { beforeEach, expect, test, TestRunner } from 'vitest'
 import { version } from 'vitest/package.json'
@@ -615,7 +615,7 @@ function getSerializedModuleGraph(ctx: Vitest) {
 }
 
 function getHtmlReportModuleGraph(ctx: Vitest) {
-  const metadata: HTMLReportMetadata = parse(
+  const metadata: HTMLReportMetadata = parseWithRefs(
     gunzipSync(readFileSync(resolve(ctx.config.root, '.vitest/ui/html.meta.json.gz'))).toString(),
   )
   return normalizeModuleGraphJson(ctx, metadata.moduleGraph)
