@@ -99,7 +99,6 @@ export interface BrowserRunnerState {
   viteConfig: {
     root: string
   }
-  providedContext: string
   type: 'tester' | 'orchestrator'
   disposeExceptionTracker: () => void
   getLastShrinkSearchRun?: (
