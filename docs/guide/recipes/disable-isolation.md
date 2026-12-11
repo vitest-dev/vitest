@@ -45,6 +45,7 @@ A test file is safe to deisolate when it does not:
 - call [`vi.stubGlobal`](/api/vi#vi-stubglobal) or [`vi.stubEnv`](/api/vi#vi-stubenv)
 - monkey-patch prototypes (`Date.prototype`, `Array.prototype`, …)
 - register listeners on `process` or other long-lived emitters
+- import a module whose top-level code must run only once (like `customElements.define`) and that depends on a module mocked with `vi.mock`; Vitest evaluates such a module again whenever its mocks change between files
 - mock modules with `vi.mock` in [Browser Mode](/guide/browser/) or with [`experimental.viteModuleRunner`](/config/experimental#experimental-vitemodulerunner) disabled
 
 If any of those apply, isolation is doing real work and should stay on.

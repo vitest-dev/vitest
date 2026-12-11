@@ -1,4 +1,5 @@
 import type { TestFsStructure } from '../../test-utils'
+import module from 'node:module'
 import { expect, test } from 'vitest'
 import { runInlineTests, StableTestFileOrderSorter } from '../../test-utils'
 
@@ -288,17 +289,17 @@ test('vi.doUnmock', async () => {
   },
 )
 
-test.for([true, false])(
-  'mocks do not apply to modules imported by a custom runner (isolate: %s)',
-  async (isolate) => {
-    const testFile = /* ts */ `
+test.for([{ isolate: true }, { isolate: false }, { pool: 'vmThreads' }] as const)(
+  'mocks apply to modules imported by a custom runner (%o)',
+  async (options) => {
+    const mockedTest = /* ts */ `
 import { expect, test, vi } from 'vitest'
 import { state } from './src/state.ts'
 
 vi.mock('./src/value.ts', () => ({ value: 'mocked' }))
 
-test('shares the module with the runner', () => {
-  expect(state).toEqual({ runner: 'loaded', value: 'real' })
+test('evaluates the module again with the mock', () => {
+  expect(state).toEqual({ runner: 'not loaded', value: 'mocked' })
 })
 `
     const { stderr, testTree } = await runInlineTests(
@@ -306,11 +307,19 @@ test('shares the module with the runner', () => {
         ...sources,
         'src/state.ts': `import { value } from './value.ts'\nexport const state = { runner: 'not loaded', value }`,
         'runner.ts': `import { state } from './src/state.ts'\nstate.runner = 'loaded'\nexport { TestRunner as default } from 'vitest'`,
-        '1-first.test.ts': testFile,
-        '2-second.test.ts': testFile,
+        '1-mocked.test.ts': mockedTest,
+        '2-mocked.test.ts': mockedTest,
+        '3-real.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { state } from './src/state.ts'
+
+test('does not leak the mock', () => {
+  expect(state.value).toBe('real')
+})
+`,
       },
       {
-        isolate,
+        ...options,
         maxWorkers: 1,
         runner: './runner.ts',
         sequence: { sequencer: StableTestFileOrderSorter },
@@ -320,16 +329,65 @@ test('shares the module with the runner', () => {
     expect(stderr).toBe('')
     expect(testTree()).toMatchInlineSnapshot(`
       {
-        "1-first.test.ts": {
-          "shares the module with the runner": "passed",
+        "1-mocked.test.ts": {
+          "evaluates the module again with the mock": "passed",
         },
-        "2-second.test.ts": {
-          "shares the module with the runner": "passed",
+        "2-mocked.test.ts": {
+          "evaluates the module again with the mock": "passed",
+        },
+        "3-real.test.ts": {
+          "does not leak the mock": "passed",
         },
       }
     `)
   },
 )
+
+test.for([true, false])('mocks apply in every reused worker (isolate: %s)', async (isolate) => {
+  const structure: TestFsStructure = {}
+  for (let i = 1; i <= 6; i++) {
+    // every mocked file has its own value, so a stale mock from the previous file fails too
+    const value = i % 2 ? 'real' : `mocked-${i}`
+    const mock = i % 2 ? '' : `vi.mock('./src/value.ts', () => ({ value: '${value}' }))`
+    structure[`${i}-${value}.test.ts`] = /* ts */ `
+import { expect, test, vi } from 'vitest'
+import { getValue } from './src/source.ts'
+${mock}
+
+test('${value}', () => {
+  expect(getValue()).toBe('${value}')
+})
+`
+  }
+  const { stderr, testTree } = await runInlineTests(
+    { ...sources, ...structure },
+    { isolate, maxWorkers: 2 },
+  )
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "1-real.test.ts": {
+        "real": "passed",
+      },
+      "2-mocked-2.test.ts": {
+        "mocked-2": "passed",
+      },
+      "3-real.test.ts": {
+        "real": "passed",
+      },
+      "4-mocked-4.test.ts": {
+        "mocked-4": "passed",
+      },
+      "5-real.test.ts": {
+        "real": "passed",
+      },
+      "6-mocked-6.test.ts": {
+        "mocked-6": "passed",
+      },
+    }
+  `)
+})
 
 test('mocks registered while cached modules are fetched concurrently', async () => {
   const count = 30
@@ -409,3 +467,65 @@ test('concurrent', async () => {
     }
   `)
 })
+
+test.runIf(module.registerHooks)(
+  'mocks do not apply to cached modules without the module runner',
+  async () => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'src/value.js': `export const value = 'real'`,
+        'src/cached.js': `export { value } from './value.js'`,
+        'src/leaked.js': `export { value } from './value.js'`,
+        '1-real.test.js': `
+import { expect, test } from 'vitest'
+import { value } from './src/cached.js'
+
+test('real', () => {
+  expect(value).toBe('real')
+})
+`,
+        '2-mocked.test.js': `
+import { expect, test, vi } from 'vitest'
+import { value as cached } from './src/cached.js'
+import { value as leaked } from './src/leaked.js'
+
+vi.mock('./src/value.js', () => ({ value: 'mocked' }))
+
+test('does not apply to modules cached by the previous file', () => {
+  expect(cached).toBe('real')
+  expect(leaked).toBe('mocked')
+})
+`,
+        '3-real.test.js': `
+import { expect, test } from 'vitest'
+import { value } from './src/leaked.js'
+
+test('leaks to the next file', () => {
+  expect(value).toBe('mocked')
+})
+`,
+      },
+      {
+        isolate: false,
+        maxWorkers: 1,
+        sequence: { sequencer: StableTestFileOrderSorter },
+        experimental: { viteModuleRunner: false },
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-real.test.js": {
+          "real": "passed",
+        },
+        "2-mocked.test.js": {
+          "does not apply to modules cached by the previous file": "passed",
+        },
+        "3-real.test.js": {
+          "leaks to the next file": "passed",
+        },
+      }
+    `)
+  },
+)
