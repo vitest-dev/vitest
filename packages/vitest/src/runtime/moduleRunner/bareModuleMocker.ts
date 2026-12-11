@@ -206,7 +206,7 @@ export class BareModuleMocker implements TestModuleMocker {
           this.unmockPath(id)
         }
         if (mock.action === 'mock') {
-          this.mockPath(mock.id, id, url, external, mock.type, mock.factory)
+          this.mockPath(mock.id, id, url, external, mock.type, mock.factory, mock.importer)
         }
       }
     }
@@ -293,6 +293,7 @@ export class BareModuleMocker implements TestModuleMocker {
     external: string | null,
     mockType: MockedModuleType | undefined,
     factory: MockFactory | undefined,
+    _importer?: string,
   ): void {
     const registry = this.getMockerRegistry()
 

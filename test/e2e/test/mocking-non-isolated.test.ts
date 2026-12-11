@@ -529,3 +529,251 @@ test('leaks to the next file', () => {
     `)
   },
 )
+
+test.for([true, false])(
+  'automocks and `__mocks__` files from setup files are reused (isolate: %s)',
+  async (isolate) => {
+    const testFile = /* ts */ `
+import { expect, test, vi } from 'vitest'
+import { log } from './src/logger.ts'
+import { spied } from './src/spied.ts'
+import { read } from './src/source.ts'
+
+test('reuses the mocks', () => {
+  expect(read()).toEqual([undefined, 'spied', 'mocked'])
+  expect(log).toHaveBeenCalledTimes(1)
+  expect(spied).toHaveBeenCalledTimes(1)
+  expect(globalThis.sourceEvaluations).toBe(1)
+  vi.mocked(log).mockReturnValue('leaked')
+  vi.mocked(spied).mockReturnValue('leaked')
+})
+`
+    const { stderr, testTree } = await run(
+      isolate,
+      {
+        'src/logger.ts': `export function log(value: string) { return value }`,
+        'src/spied.ts': `export function spied(value: string) { return value }`,
+        'src/dep.ts': `export function getDep() { return 'real' }`,
+        'src/__mocks__/dep.ts': `import { vi } from 'vitest'\nexport const getDep = vi.fn().mockReturnValue('mocked')`,
+        'src/source.ts': /* ts */ `
+import { getDep } from './dep.ts'
+import { log } from './logger.ts'
+import { spied } from './spied.ts'
+globalThis.sourceEvaluations = (globalThis.sourceEvaluations ?? 0) + 1
+export const read = () => [log('log'), spied('spied'), getDep()]
+`,
+        'setup.ts': /* ts */ `
+import { vi } from 'vitest'
+vi.mock('./src/logger.ts')
+vi.mock('./src/spied.ts', { spy: true })
+vi.mock('./src/dep.ts')
+`,
+        '1-first.test.ts': testFile,
+        '2-second.test.ts': testFile,
+        '3-third.test.ts': testFile,
+      },
+      ['./setup.ts'],
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-first.test.ts": {
+          "reuses the mocks": "passed",
+        },
+        "2-second.test.ts": {
+          "reuses the mocks": "passed",
+        },
+        "3-third.test.ts": {
+          "reuses the mocks": "passed",
+        },
+      }
+    `)
+  },
+)
+
+test.for([true, false])(
+  'a test file can override and unmock a reused setup mock (isolate: %s)',
+  async (isolate) => {
+    const automockTest = /* ts */ `
+import { expect, test } from 'vitest'
+import { read } from './src/source.ts'
+
+test('automock', () => {
+  expect(read()).toBe(undefined)
+})
+`
+    const { stderr, testTree } = await run(
+      isolate,
+      {
+        'src/logger.ts': `export function log(value: string) { return value }`,
+        'src/source.ts': `import { log } from './logger.ts'\nexport const read = () => log('real')`,
+        'setup.ts': `import { vi } from 'vitest'\nvi.mock('./src/logger.ts')`,
+        '1-automock.test.ts': automockTest,
+        '2-override.test.ts': /* ts */ `
+import { expect, test, vi } from 'vitest'
+import { read } from './src/source.ts'
+
+vi.mock('./src/logger.ts', () => ({ log: () => 'override' }))
+
+test('override', () => {
+  expect(read()).toBe('override')
+})
+`,
+        '3-automock.test.ts': automockTest,
+        '4-unmock.test.ts': /* ts */ `
+import { expect, test, vi } from 'vitest'
+import { read } from './src/source.ts'
+
+vi.unmock('./src/logger.ts')
+
+test('unmock', () => {
+  expect(read()).toBe('real')
+})
+`,
+        '5-automock.test.ts': automockTest,
+      },
+      ['./setup.ts'],
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-automock.test.ts": {
+          "automock": "passed",
+        },
+        "2-override.test.ts": {
+          "override": "passed",
+        },
+        "3-automock.test.ts": {
+          "automock": "passed",
+        },
+        "4-unmock.test.ts": {
+          "unmock": "passed",
+        },
+        "5-automock.test.ts": {
+          "automock": "passed",
+        },
+      }
+    `)
+  },
+)
+
+test.for([true, false])(
+  'a setup factory mock is recreated for every file and restored after an unmock (isolate: %s)',
+  async (isolate) => {
+    const { stderr, testTree } = await run(
+      isolate,
+      {
+        'src/logger.ts': `export function log(value: string) { return value }`,
+        'src/source.ts': `import { log } from './logger.ts'\nexport const read = () => log('real')`,
+        'setup.ts': `import { vi } from 'vitest'\nvi.mock('./src/logger.ts', () => ({ log: vi.fn(() => 'factory') }))`,
+        '1-factory.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { log } from './src/logger.ts'
+import { read } from './src/source.ts'
+
+test('factory', () => {
+  globalThis.firstLog = log
+  expect(read()).toBe('factory')
+})
+`,
+        '2-factory.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { log } from './src/logger.ts'
+import { read } from './src/source.ts'
+
+test('factory is recreated', () => {
+  expect(globalThis.firstLog === undefined || globalThis.firstLog !== log).toBe(true)
+  expect(read()).toBe('factory')
+})
+`,
+        '3-unmock.test.ts': /* ts */ `
+import { expect, test, vi } from 'vitest'
+import { read } from './src/source.ts'
+
+vi.unmock('./src/logger.ts')
+
+test('unmock', () => {
+  expect(read()).toBe('real')
+})
+`,
+        '4-factory.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { log } from './src/logger.ts'
+import { read } from './src/source.ts'
+
+test('factory is restored', () => {
+  expect(globalThis.firstLog === undefined || globalThis.firstLog !== log).toBe(true)
+  expect(read()).toBe('factory')
+})
+`,
+      },
+      ['./setup.ts'],
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-factory.test.ts": {
+          "factory": "passed",
+        },
+        "2-factory.test.ts": {
+          "factory is recreated": "passed",
+        },
+        "3-unmock.test.ts": {
+          "unmock": "passed",
+        },
+        "4-factory.test.ts": {
+          "factory is restored": "passed",
+        },
+      }
+    `)
+  },
+)
+
+test.for([true, false])(
+  'a setup mock is removed when the setup file does not register it again (isolate: %s)',
+  async (isolate) => {
+    const testFile = (expected: string) => /* ts */ `
+import { expect, test } from 'vitest'
+import { read } from './src/source.ts'
+
+test('${expected}', () => {
+  expect(read()).toBe(${expected === 'mocked' ? 'undefined' : `'real'`})
+})
+`
+    const { stderr, testTree } = await run(
+      isolate,
+      {
+        'src/logger.ts': `export function log(value: string) { return value }`,
+        'src/source.ts': `import { log } from './logger.ts'\nexport const read = () => log('real')`,
+        'setup.ts': /* ts */ `
+import { expect, vi } from 'vitest'
+if (!expect.getState().testPath?.includes('real')) {
+  vi.doMock('./src/logger.ts')
+}
+`,
+        '1-mocked.test.ts': testFile('mocked'),
+        '2-real.test.ts': testFile('real'),
+        '3-mocked.test.ts': testFile('mocked'),
+      },
+      ['./setup.ts'],
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "1-mocked.test.ts": {
+          "mocked": "passed",
+        },
+        "2-real.test.ts": {
+          "real": "passed",
+        },
+        "3-mocked.test.ts": {
+          "mocked": "passed",
+        },
+      }
+    `)
+  },
+)

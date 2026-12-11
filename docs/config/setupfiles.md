@@ -22,7 +22,7 @@ Editing a setup file will automatically trigger a rerun of all tests.
 If you have a heavy process running in the background, you can use `process.env.VITEST_POOL_ID` (integer-like string) inside to distinguish between workers and spread the workload.
 
 :::warning
-If [isolation](/config/isolate) is disabled, imported modules are cached, but the setup file itself is executed again before each test file, meaning that you are accessing the same global object before each test file. Make sure you are not doing the same thing more than necessary. Modules mocked with `vi.mock` in a setup file get a new mock for every test file.
+If [isolation](/config/isolate) is disabled, imported modules are cached, but the setup file itself is executed again before each test file, meaning that you are accessing the same global object before each test file. Make sure you are not doing the same thing more than necessary. A `vi.mock` call with a factory creates a new mock for every test file. Automocked modules and `__mocks__` files are created once per worker instead, and the spies of automocked modules are reset after every test file.
 
 For example, you may rely on a global variable:
 
