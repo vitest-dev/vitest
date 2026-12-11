@@ -382,6 +382,8 @@ export interface MockInstance<T extends Procedure | Constructable = Procedure> e
   mockRejectedValueOnce(error: unknown): this
   /** @internal */
   _isMockFunction: true
+  /** @internal */
+  _setCallOverride(override: MockCallOverride): () => void
 }
 /* oxlint-enable typescript/method-signature-style */
 
@@ -503,11 +505,14 @@ export type Mocked<T> = {
       : T[P]
 } & T
 
+type MockCallOverride = (...args: any[]) => Procedure | undefined
+
 export interface MockConfig {
   mockImplementation: Procedure | Constructable | undefined
   mockOriginal: Procedure | Constructable | undefined
   mockName: string
   onceMockImplementations: Array<Procedure | Constructable>
+  callOverrides: MockCallOverride[] | undefined
 }
 
 export interface MockInstanceOption {
