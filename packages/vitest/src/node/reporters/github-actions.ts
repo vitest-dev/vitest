@@ -163,7 +163,7 @@ export class GithubActionsReporter implements Reporter {
         }
 
         const title = getFullName(task, ' > ')
-        // identical errors, and seeds that fail at the same place, share 1 annotation
+        // identical errors, and seeds that fail at the same place, share a single annotation
         for (const group of groupTaskErrors([task])) {
           const attempts = group.sources.map(({ attempt }) => attempt)
           const replaySeed = task.type === 'test' ? getReplaySeed(task, attempts) : undefined
@@ -373,7 +373,7 @@ function collectSummaryData(testModules: ReadonlyArray<TestModule>, vitest: Vite
         }
       }
 
-      // 1 entry for each place where the test failed, with a link to the place
+      // one entry for each place where the test failed, with a link to the place
       const blocks = test.task.result?.state === 'fail' ? getTestSeedBlocks(vitest, test.task) : []
       for (const { errorIndex, details } of blocks) {
         const replay = details.find(({ key }) => key === 'Replay')
@@ -454,7 +454,7 @@ function mdLink(text: string, url: string | null): string {
 function mdCode(text: string): string {
   const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
   const fence = '`'.repeat(longest + 1)
-  // markdown removes 1 space at each end, which keeps a backtick at an end apart from the fence
+  // markdown removes one space at each end, which keeps a backtick at an end apart from the fence
   const padded = text.startsWith('`') || text.endsWith('`') ? ` ${text} ` : text
   return `${fence}${padded}${fence}`
 }

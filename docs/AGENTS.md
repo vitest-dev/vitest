@@ -16,7 +16,7 @@ Guidance for working on the VitePress site in `docs/`. The root `AGENTS.md` appl
 ## Conventions
 
 - New docs pages are not auto-discovered: add a sidebar entry in `docs/.vitepress/config.ts` (the `/config`, `/guide`, `/guide/recipes`, and `/api` sidebars are hand-maintained arrays)
-- A recipe in `docs/guide/recipes` needs a `description` in its frontmatter: 1 sentence that says what the recipe is for. The recipes index page lists every recipe file with it, in the order of the `/guide/recipes` sidebar
+- A recipe in `docs/guide/recipes` needs a `description` in its frontmatter: one sentence that says what the recipe is for. The recipes index page lists every recipe file with it, in the order of the `/guide/recipes` sidebar
 - Mark the version an API appeared in with `<Version>X.Y.Z</Version>` in the heading (the component renders the trailing `+` itself) plus an explicit `{#anchor}`
 - Experimental APIs use `<Version type="experimental">X.Y.Z</Version>` with `<Experimental />`; deprecated APIs use `<Deprecated />`
 - Config pages use frontmatter `title: <name> | Config`, `outline: deep`, and a `- **Type:** / - **Default:** / - **CLI:**` list

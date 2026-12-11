@@ -160,7 +160,7 @@ This can be useful for debugging flaky tests.
 
 Each repeat gets its own seed for [`context.random`](/api/random) and [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), so a test that uses them runs with other values each time. If a repeat that relied on randomness fails, Vitest prints the seed and a command that runs the test with this seed. See [Seeded Tests](/guide/seeded-tests/).
 
-If a repeat calls `skip()`, Vitest skips only this repeat, and the next repeats run. The test is skipped only if all of its repeats are skipped.
+If a repeat calls `skip()`, Vitest skips only that repeat, and the next repeats run. The test is skipped only if all of its repeats are skipped.
 
 ```ts
 import { expect, test } from 'vitest'
@@ -174,7 +174,7 @@ test('toSorted puts numbers in order', { repeats: 99 }, ({ random }) => {
 })
 ```
 
-### seeds <Experimental /> <Version type="experimental">5.2.0</Version> {#seeds}
+### seeds <Version>5.2.0</Version> {#seeds}
 
 - **Type:** `string[]`
 - **Default:** `[]`
@@ -189,7 +189,7 @@ test('one leader per term', { repeats: 199, seeds: ['3fa2c9e1b07d5a44'] }, async
 })
 ```
 
-The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` and without `repeats` runs its seeds and then 1 time with its own seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`. A tag cannot set `seeds`.
+The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` that has no `repeats` runs its seeds first and then one more time with a random seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`, but a tag cannot set `seeds`.
 
 ### examples <Version>5.2.0</Version> {#examples}
 
@@ -294,7 +294,7 @@ test('saves the order', { shrink: false }, async ({ random }) => {
 })
 ```
 
-### fakeTimers <Experimental /> <Version type="experimental">5.2.0</Version> {#faketimers}
+### fakeTimers <Version>5.2.0</Version> {#faketimers}
 
 - **Type:** `boolean | FakeTimersConfig`
 
@@ -302,8 +302,9 @@ Runs the test with [fake timers](/guide/mocking/timers). Vitest calls [`vi.useFa
 
 ```ts
 import { expect, test, vi } from 'vitest'
+import { debounce } from './debounce.js'
 
-test('a debounced search runs 1 time', { fakeTimers: true }, () => {
+test('a debounced search runs once', { fakeTimers: true }, () => {
   const search = vi.fn()
   const debounced = debounce(search, 300)
   debounced()
@@ -338,32 +339,57 @@ test('a subscription renews in the next month', {
 
 The first and the last day of a month, midnight, and the last millisecond of a day are more likely than other times, because they are [edge cases](/api/random#int). The time is the same on every machine, but local dates also depend on the [time zone](/guide/common-errors#time-zone-does-not-change-in-worker-threads).
 
+With `tickMode: 'nextTimerAsync'`, the clock goes to the next timer by itself while the test waits for a promise, as it does after [`vi.setTimerTickMode('nextTimerAsync')`](/api/vi#vi-settimertickmode). The default is `'manual'`:
+
+```ts
+test('a timeout of 1 second moves the clock by 1 second', {
+  fakeTimers: { tickMode: 'nextTimerAsync' },
+}, async () => {
+  const start = Date.now()
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  expect(Date.now() - start).toBe(1000)
+})
+```
+
 - `beforeAll` and `afterAll` hooks run with real timers. Fixtures of file and worker scope that the test uses also start with real timers.
 - The test fails if the timers are already fake when it starts, or if a fixture of file or worker scope throws before the fake clock starts. Then the test, its hooks, its retries and its repeats do not run.
 - A [concurrent](#concurrent) test cannot use the option, because concurrent tests share the timers.
-- [`vi.useFakeTimers()`](/api/vi#vi-usefaketimers) does not accept a `now` range.
 
 `false` turns off the option that the test gets from its suite or from a [tag](/guide/test-tags).
 
-### fakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#fakerandom}
+### fakeRandom <Version>5.2.0</Version> {#fakerandom}
 
 - **Type:** `boolean`
 
 `true` runs the test with the fake functions of [`vi.useFakeRandom()`](/api/vi#vi-usefakerandom), so `Math.random` and the random functions of `crypto` return values from the [seed](/config/seed) of the test. The `aroundEach`, `beforeEach` and `afterEach` hooks and the fixtures of the test also get the fake functions. After them, Vitest restores the functions that the test started with:
 
-```ts
-import { expect, test } from 'vitest'
-import { dealHands } from './cards.js'
+::: code-group
 
-test('deals every card one time', { repeats: 20, fakeRandom: true }, () => {
-  const hands = dealHands(4)
-  expect(new Set(hands.flat()).size).toBe(52)
+```ts [src/cards.test.ts]
+import { expect, test } from 'vitest'
+import { shuffleDeck } from './cards.js'
+
+test('a shuffled deck has every card', { repeats: 20, fakeRandom: true }, () => {
+  expect(new Set(shuffleDeck()).size).toBe(52)
 })
 ```
 
+```js [src/cards.js]
+export function shuffleDeck() {
+  const deck = Array.from({ length: 52 }, (_, card) => card)
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[deck[i], deck[j]] = [deck[j], deck[i]]
+  }
+  return deck
+}
+```
+
+:::
+
 `false` runs the test with the real functions. Use it for a test in a project with [`fakeRandom.enableGlobally`](/config/fakerandom#fakerandom-enableglobally).
 
-On Node.js 24 and later, the option of a [concurrent](#concurrent) test doesn't change the functions for the other tests that run at the same time. On Node.js 22 and in browser mode, a concurrent test cannot set `true`.
+On Node.js 24 and later, the option of a [concurrent](#concurrent) test doesn't change the functions for the other tests that run at the same time. On Node.js 22 and in browser mode, a concurrent test cannot set `true`. See [Concurrent Tests](/guide/test-context#concurrent-tests).
 
 A library that kept a reference to a random function when it loaded still calls that function. To replace the functions before your modules load, set `fakeRandom.enableGlobally`.
 

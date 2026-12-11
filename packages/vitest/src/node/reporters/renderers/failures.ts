@@ -91,7 +91,7 @@ interface ErrorSource {
   error: TestError
 }
 
-// Seeds of a test with repeats that fail at the same place are 1 failure. The runs of 1 seed
+// Seeds of a test with repeats that fail at the same place are a single failure. The runs of a single seed
 // stay apart when their errors differ: then the seed does not reproduce the failure.
 function isSameFailureWithOtherSeed(
   failure: { error: TestError; sources: ErrorSource[] },

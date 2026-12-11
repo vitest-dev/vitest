@@ -109,7 +109,6 @@ export interface AsyncLeak {
 
 /**
  * A seed of a failed attempt that used `context.random` or `vi.useFakeRandom()`.
- * @experimental
  */
 export interface FailedSeed {
   /** The seed, 16 hexadecimal digits. */
@@ -122,7 +121,7 @@ export interface FailedSeed {
   runs: number
   /** The runs that failed with the same error as the first run. */
   reproducedRuns: number
-  /** A command that runs the test 1 time with this seed. */
+  /** A command that runs the test once with this seed. */
   command: string
   /** The tape of the shrunk input, or of the entry in `seeds`. */
   tape?: string

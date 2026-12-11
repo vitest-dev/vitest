@@ -561,13 +561,11 @@ export interface InlineConfig {
   /**
    * Will call `vi.useRealRandom()` before each test
    * @default false
-   * @experimental
    */
   restoreRandom?: boolean
 
   /**
    * Options for `vi.useFakeRandom()`
-   * @experimental
    */
   fakeRandom?: {
     /**
@@ -774,7 +772,6 @@ export interface InlineConfig {
    * Any string is a valid seed. A number is converted to a string.
    * `'random'` generates a new seed, which is also the default.
    * @default a new random seed on every run
-   * @experimental
    */
   seed?: number | string
 

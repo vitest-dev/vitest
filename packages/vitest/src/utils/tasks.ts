@@ -463,7 +463,7 @@ function formatRepeatAttempts(task: Test, attempts: (TaskResultAttempt | undefin
   return [...groups]
     .flatMap(([retryIndex, group]) => {
       const repeatIndexes = [...new Set(group.map((attempt) => attempt.repeatIndex))]
-      // 1 run can fail with the same error more than 1 time, for example with `expect.soft`
+      // a single run can fail with the same error more than once, for example with `expect.soft`
       const count = new Set(group).size === 1 && group.length > 1 ? `${group.length} times in ` : ''
       return formatRepeatRuns(task, retryIndex, repeatIndexes).map((run) => ({
         ...run,
@@ -554,7 +554,7 @@ function formatRanges(numbers: number[]): string {
   return more ? `${text} and ${more} more` : text
 }
 
-// the label of 1 attempt, as in the error output of the terminal
+// the label of a single attempt, as in the error output of the terminal
 export function formatAttemptLabel(task: Task, retryIndex: number, repeatIndex: number): string {
   if (task.type !== 'test' || !task.result?.repeats) {
     return formatRetry(task, retryIndex)

@@ -5,7 +5,7 @@ export interface CurrentContext {
   task: Test | Suite | undefined
   // the random values of a file or worker fixture
   fixtureRandom?: FixtureRandom
-  // hooks of 1 task that run at the same time
+  // hooks of a single task that run at the same time
   parallelHooks?: boolean
 }
 
