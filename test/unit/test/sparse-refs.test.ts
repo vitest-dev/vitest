@@ -1,0 +1,194 @@
+import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { describe, expect, test } from 'vitest'
+
+function roundTrip(value: unknown, options?: Parameters<typeof stringifyWithRefs>[1]) {
+  const text = stringifyWithRefs(value, options)
+  return { text, value: parseWithRefs(text) }
+}
+
+describe('stringifyWithRefs', () => {
+  test('tree is plain JSON', () => {
+    const value = { a: [1, 'x', null, true], b: { c: {} } }
+    const result = roundTrip(value)
+    expect(result.text).toMatchInlineSnapshot(`"[{"a":[1,"x",null,true],"b":{"c":{}}}]"`)
+    expect(result.value).toEqual(value)
+  })
+
+  test('root values', () => {
+    expect(roundTrip(1)).toMatchInlineSnapshot(`
+      {
+        "text": "[1]",
+        "value": 1,
+      }
+    `)
+    expect(roundTrip('x').value).toBe('x')
+    expect(roundTrip(null).value).toBe(null)
+    expect(roundTrip(undefined)).toMatchInlineSnapshot(`
+      {
+        "text": "[]",
+        "value": undefined,
+      }
+    `)
+    expect(roundTrip(Number.NaN).value).toBe(Number.NaN)
+    expect(roundTrip(10n).value).toBe(10n)
+    expect(roundTrip(new Date(0)).value).toEqual(new Date(0))
+  })
+
+  test('cycles', () => {
+    const file: any = { name: 'file', tasks: [] }
+    file.file = file
+    const test1: any = { name: 'test', file, suite: file }
+    file.tasks.push(test1)
+    const result = roundTrip(file)
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"name":"file","tasks":[{"name":"test","file":0,"suite":0}],"file":0},[0,1,"",1,2,"tasks",0],[2,"file",1,2,"suite",1,1,"file",1],[]]"`,
+    )
+    const decoded: any = result.value
+    expect(decoded.file).toBe(decoded)
+    expect(decoded.tasks[0].file).toBe(decoded)
+    expect(decoded.tasks[0].suite).toBe(decoded)
+  })
+
+  test('shared references', () => {
+    const shared = { x: 1 }
+    const result = roundTrip([shared, { nested: [shared] }, shared])
+    expect(result.text).toMatchInlineSnapshot(
+      `"[[{"x":1},{"nested":[0]},0],[0,1,"",1,1,0,1,2,1,"nested"],[3,0,2,1,2,2],[]]"`,
+    )
+    const decoded: any = result.value
+    expect(decoded[1].nested[0]).toBe(decoded[0])
+    expect(decoded[2]).toBe(decoded[0])
+  })
+
+  test('primitives that JSON loses', () => {
+    const value = {
+      undefined,
+      array: [undefined, Number.NaN, Infinity, -Infinity, -0, 2n ** 64n],
+    }
+    const result = roundTrip(value)
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"array":[null,null,null,null,0,0]},[0,1,"",1,1,"array"],[1,"undefined",-1,2,0,-1,2,1,-2,2,2,-3,2,3,-4,2,4,-5,2,5,"18446744073709551616"],[]]"`,
+    )
+    expect(result.value).toEqual(value)
+    expect('undefined' in result.value).toBe(true)
+    expect(Object.is(result.value.array[4], -0)).toBe(true)
+    expect(value.array[5]).toBe(2n ** 64n)
+  })
+
+  test('builtins', () => {
+    const shared = { x: 1 }
+    const set = new Set<unknown>([1, shared])
+    set.add(set)
+    const map = new Map<unknown, unknown>([[shared, set]])
+    const value = { date: new Date(0), invalid: new Date(Number.NaN), regexp: /a\/b/gi, set, map }
+    const result = roundTrip(value)
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"date":[0],"invalid":[null],"regexp":["a\\\\/b","gi"],"set":[1,{"x":1},0],"map":[0,0]},[0,1,"",1,1,"date",1,1,"invalid",1,1,"regexp",1,1,"set",5,1,1,1,1,"map"],[3,0,-2,5,2,5,7,0,6,7,1,5],[1,"date","Date",2,1,"invalid","Date",3,1,"regexp","RegExp",4,1,"set","Set",5,1,"map","Map",7]]"`,
+    )
+    const decoded: any = result.value
+    expect(decoded).toEqual(value)
+    expect(decoded.invalid.getTime()).toBe(Number.NaN)
+    expect(decoded.set.has(decoded.set)).toBe(true)
+    expect(decoded.map.get([...decoded.set][1])).toBe(decoded.set)
+    expect(value.set).toBe(set)
+  })
+
+  test('Error', () => {
+    const cause = new TypeError('cause')
+    const error = Object.assign(new Error('boom', { cause }), { code: 'E_BOOM' })
+    error.stack = 'stack'
+    cause.stack = 'cause stack'
+    const custom = new (class CustomError extends Error {
+      override name = 'CustomError'
+    })('custom')
+    custom.stack = 'custom stack'
+    const result = roundTrip({ error, again: error, custom })
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"error":{"name":"Error","message":"boom","stack":"stack","code":"E_BOOM","cause":{"name":"TypeError","message":"cause","stack":"cause stack"}},"again":0,"custom":{"name":"CustomError","message":"custom","stack":"custom stack"}},[0,1,"",1,1,"error",2,1,"cause",1,1,"custom"],[1,"again",2],[1,"error","Error",2,2,"cause","Error",3,1,"custom","Error",4]]"`,
+    )
+    const decoded: any = result.value
+    expect(decoded.error).toBeInstanceOf(Error)
+    expect(decoded.again).toBe(decoded.error)
+    expect(decoded.error.message).toBe('boom')
+    expect(decoded.error.stack).toBe('stack')
+    expect(decoded.error.code).toBe('E_BOOM')
+    expect(Object.keys(decoded.error)).toEqual(['code'])
+    expect(decoded.error.cause).toBeInstanceOf(TypeError)
+    expect(decoded.error.cause.message).toBe('cause')
+    expect(decoded.custom.name).toBe('CustomError')
+    expect(decoded.custom).toBeInstanceOf(Error)
+  })
+
+  test('functions and symbols are dropped', () => {
+    const result = roundTrip({ a: () => {}, b: [Symbol('b')] })
+    expect(result.text).toMatchInlineSnapshot(`"[{"b":[null]}]"`)
+  })
+
+  test('toJSON', () => {
+    const inner = { x: 1 }
+    const value = {
+      plain: { toJSON: () => ({ inner, again: inner }) },
+      instance: new (class Point {
+        toJSON() {
+          return 'point'
+        }
+      })(),
+    }
+    const result = roundTrip(value)
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"plain":{"inner":{"x":1},"again":0},"instance":"point"},[0,2,"","plain",1,1,"inner"],[1,"again",2],[]]"`,
+    )
+    expect(result.value.plain.again).toBe(result.value.plain.inner)
+    expect(typeof value.plain.toJSON).toBe('function')
+  })
+
+  test('class instances keep own properties', () => {
+    class Point {
+      constructor(public x: number) {}
+    }
+    expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
+  })
+
+  test('restores the input', () => {
+    const shared = { x: 1 }
+    const date = new Date(0)
+    const value = { a: shared, b: shared, c: [shared], date, big: 1n }
+    stringifyWithRefs(value)
+    expect(value).toEqual({ a: shared, b: shared, c: [shared], date, big: 1n })
+    expect(value.b).toBe(shared)
+    expect(value.date).toBe(date)
+  })
+
+  test('frozen container', () => {
+    const shared = { x: 1 }
+    const frozen = Object.freeze({ a: shared, b: shared, set: new Set([1]) })
+    const result = roundTrip({ frozen, again: shared })
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"frozen":{"a":{"x":1},"b":0,"set":[1]},"again":0},[0,1,"",1,1,"frozen",2,1,"a",2,1,"set"],[2,"b",3,1,"again",3],[2,"set","Set",4]]"`,
+    )
+    const decoded: any = result.value
+    expect(decoded.frozen.b).toBe(decoded.frozen.a)
+    expect(decoded.again).toBe(decoded.frozen.a)
+    expect(decoded.frozen.set).toEqual(new Set([1]))
+  })
+
+  test('accessor property', () => {
+    const shared = { x: 1 }
+    const value = {
+      a: shared,
+      get b() {
+        return shared
+      },
+    }
+    const decoded: any = roundTrip(value).value
+    expect(decoded.b).toBe(decoded.a)
+    expect(value.b).toBe(shared)
+  })
+
+  test('opaque objects are written by JSON.stringify as is', () => {
+    const shared = { x: 1 }
+    const opaque = { a: shared, b: shared, c: undefined }
+    const result = roundTrip([opaque, shared], { opaque: new Set([opaque]) })
+    expect(result.text).toMatchInlineSnapshot(`"[[{"a":{"x":1},"b":{"x":1}},{"x":1}]]"`)
+  })
+})
