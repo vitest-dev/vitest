@@ -815,9 +815,6 @@ importers:
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
-      flatted:
-        specifier: 'catalog:'
-        version: 3.5.1
       pathe:
         specifier: 'catalog:'
         version: 2.0.3
@@ -1073,9 +1070,6 @@ importers:
       cac:
         specifier: 'catalog:'
         version: 6.7.14(patch_hash=b7b8e200ef45329524610394d295f90ff31a3cc1ef49af8e40f176b137c28199)
-      flatted:
-        specifier: 'catalog:'
-        version: 3.5.1
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
