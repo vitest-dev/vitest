@@ -1,0 +1,21 @@
+[41m[1m FAIL [22m[49m src/words.test.ts[2m > [22msplit undoes join
+[31m[1mAssertionError[22m: expected [ '' ] to deeply equal [][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [][39m
+[31m+ [[39m
+[31m+   "",[39m
+[31m+ ][39m
+
+[36m [2m❯[22m src/words.test.ts:[2m7:38[22m[39m
+    [90m  5|[39m     random[33m.[39m[34mpick[39m([[32m'red'[39m[33m,[39m [32m'green'[39m[33m,[39m [32m'blue'[39m])[33m,[39m
+    [90m  6|[39m   )
+    [90m  7|[39m   [34mexpect[39m(words[33m.[39m[34mjoin[39m([32m','[39m)[33m.[39m[34msplit[39m([32m','[39m))[33m.[39m[34mtoEqual[39m(words)
+    [90m   |[39m                                      [31m^[39m
+    [90m  8|[39m })
+    [90m  9|[39m
+
+[2m     Failed [22m 20 of 100 runs
+[2m     Replay [22m [2mvitest run src/words.test.ts -t '^split undoes join$' --seed 0 --replay-seed 4e1e394504584f79[22m

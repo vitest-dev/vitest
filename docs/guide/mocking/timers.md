@@ -4,6 +4,8 @@ When we test code that involves timeouts or intervals, instead of having our tes
 
 See the [`vi.useFakeTimers` API section](/api/vi#vi-usefaketimers) for a more in depth detailed API description.
 
+To use fake timers only while a single test runs, set the [`fakeTimers`](/api/test#faketimers) test option. It can also start the clock at a time from the seed of the test. See [Fake Time](/guide/seeded-tests/fake-time).
+
 ## Example
 
 ```js
