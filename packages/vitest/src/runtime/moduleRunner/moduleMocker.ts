@@ -40,8 +40,6 @@ export class VitestMocker extends BareModuleMocker {
   private factoryContexts = new AsyncLocalStorage<FactoryContext[]>()
   private pendingFactories = new Map<string, PendingFactory>()
   private waitListeners = new Set<() => void>()
-  // modules imported before the first test file, like a custom runner, are reused by every file
-  private workerModules = new WeakSet<EvaluatedModuleNode>()
   // modules imported by the current test file, directly or through a cached module
   private fileModules = new WeakSet<EvaluatedModuleNode>()
   // ids and urls of modules mocked by the current test file
@@ -104,14 +102,17 @@ export class VitestMocker extends BareModuleMocker {
   }
 
   public trackImport(node: EvaluatedModuleNode): void {
-    const modules = this.options.getCurrentTestFilepath() ? this.fileModules : this.workerModules
+    // modules imported before the test file, like a custom runner, still get its mocks
+    if (!this.options.getCurrentTestFilepath()) {
+      return
+    }
     const queue = [node]
     while (queue.length) {
       const node = queue.pop()!
-      if (modules.has(node)) {
+      if (this.fileModules.has(node)) {
         continue
       }
-      modules.add(node)
+      this.fileModules.add(node)
       // a module cached by a previous test file brings its dependencies with it
       node.imports.forEach((id) => {
         const dependency = this.evaluatedModules.getModuleById(id)
@@ -134,23 +135,23 @@ export class VitestMocker extends BareModuleMocker {
     this.fileMocks.set(id, url)
     // modules cached by previous test files don't exist in an isolated worker,
     // so they have to be evaluated again with the mock
-    this.invalidateImporters(id, url, (node) => this.fileModules.has(node))
+    this.resetImporters(id, url, (node) => this.fileModules.has(node))
   }
 
   public reset(): void {
     // modules that imported a mock of this test file should not leak it to the next test file
     for (const [id, url] of this.fileMocks) {
-      this.invalidateImporters(id, url, () => false)
+      this.resetImporters(id, url, () => false)
     }
     this.fileMocks.clear()
     this.fileModules = new WeakSet()
     super.reset()
   }
 
-  private invalidateImporters(
+  private resetImporters(
     id: string,
     url: string,
-    isReused: (node: EvaluatedModuleNode) => boolean,
+    isUsedByFile: (node: EvaluatedModuleNode) => boolean,
   ): void {
     // the original module, its mock placeholder and the "importActual" module share the file
     const nodes = new Set(this.evaluatedModules.getModulesByFile(cleanUrl(id)))
@@ -170,7 +171,7 @@ export class VitestMocker extends BareModuleMocker {
       if (!node) {
         continue
       }
-      if (node.evaluated && !this.workerModules.has(node) && !isReused(node)) {
+      if (node.evaluated && !isUsedByFile(node)) {
         // the code is kept: the module can be fetched concurrently,
         // and mocks don't change its code, only what it imports
         node.evaluated = false
