@@ -1385,6 +1385,17 @@ test('mock is never imported', () => {
   vi.doMock('./dep-f', () => ({ dep: () => scope.name }))
 })
     `,
+        './dep-g.ts': `export const dep = () => 'real'`,
+        './setup.ts': `import { vi } from 'vitest'\nvi.mock('./dep-g')`,
+        './g-setup-automock.test.ts': `
+import { expect, test, vi } from 'vitest'
+import { dep } from './dep-g'
+${trackScope('setup file automock')}
+test('mocked', () => {
+  vi.mocked(dep).mockImplementation(() => scope.name)
+  expect(dep()).toBe('setup file automock')
+})
+    `,
         './z-released.test.ts': `
 import v8 from 'node:v8'
 import vm from 'node:vm'
@@ -1395,7 +1406,7 @@ const gc = vm.runInNewContext('gc')
 v8.setFlagsFromString('--no-expose-gc')
 
 test('mock factories of previous files are released', async () => {
-  expect(globalThis.scopes).toHaveLength(6)
+  expect(globalThis.scopes).toHaveLength(7)
   let retained = []
   for (let attempt = 0; attempt < 10; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -1412,6 +1423,7 @@ test('mock factories of previous files are released', async () => {
       {
         pool,
         isolate: false,
+        setupFiles: ['./setup.ts'],
         sequence: { sequencer: StableTestFileOrderSorter },
       },
     )
@@ -1436,6 +1448,9 @@ test('mock factories of previous files are released', async () => {
         },
         "f-unused-do-mock.test.ts": {
           "mock is never imported": "passed",
+        },
+        "g-setup-automock.test.ts": {
+          "mocked": "passed",
         },
         "z-released.test.ts": {
           "mock factories of previous files are released": "passed",

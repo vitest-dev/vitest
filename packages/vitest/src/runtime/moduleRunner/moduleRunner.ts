@@ -82,6 +82,9 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         get moduleDirectories() {
           return options.getWorkerState().config.deps.moduleDirectories || []
         },
+        get setupFiles() {
+          return options.getWorkerState().config.setupFiles
+        },
         getCurrentTestFilepath() {
           return options.getWorkerState().filepath
         },

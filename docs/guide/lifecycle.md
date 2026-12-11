@@ -102,7 +102,7 @@ Before each test file runs, [setup files](/config/setupfiles) are executed.
 
 **Important notes:**
 
-- If [isolation](/config/isolate) is disabled, setup files still rerun before each test file to trigger side effects, but imported modules are cached; modules mocked with `vi.mock` in a setup file still get a new mock for every test file
+- If [isolation](/config/isolate) is disabled, setup files still rerun before each test file to trigger side effects, but imported modules are cached; `vi.mock` calls with a factory still create a new mock for every test file, while automocks and `__mocks__` files are created once per worker
 - Editing a setup file triggers a rerun of all tests in watch mode
 
 ```ts [setupFile.ts]
