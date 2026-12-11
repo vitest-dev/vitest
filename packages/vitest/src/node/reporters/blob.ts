@@ -49,7 +49,8 @@ export class BlobReporter implements Reporter {
 
     const files = testModules.map((testModule) => testModule.task)
     const errors = [...unhandledErrors]
-    const coverage = this.coverage
+    // coverage is large plain data, which JSON.parse reads much faster than flatted
+    const coverage = this.coverage === undefined ? undefined : JSON.stringify(this.coverage)
 
     const environmentModules: MergeReportEnvironmentModules = {}
     this.ctx.projects.forEach((project) => {
@@ -132,7 +133,7 @@ export async function readBlobs(
       )
     }
     const content = await readFile(fullPath, 'utf-8')
-    const [version, files, errors, coverage, executionTime, environmentModules, seed, cliArgs] =
+    const [version, files, errors, coverageJson, executionTime, environmentModules, seed, cliArgs] =
       parse(content) as MergeReport
     if (!version) {
       throw new TypeError(
@@ -143,7 +144,7 @@ export async function readBlobs(
       version,
       files,
       errors,
-      coverage,
+      coverageJson,
       file: filename,
       executionTime,
       environmentModules,
@@ -201,7 +202,9 @@ export async function readBlobs(
       return time1 - time2
     })
   const errors = blobs.flatMap((blob) => blob.errors)
-  const coverages = blobs.map((blob) => blob.coverage)
+  const coverages = blobs.map((blob) =>
+    blob.coverageJson == null ? blob.coverageJson : JSON.parse(blob.coverageJson),
+  )
   const executionTimes = blobs.map((blob) => blob.executionTime)
   // the replay command of a failed seed needs the run that tested the file
   const runByFileId = new Map<string, BlobRun>()
@@ -244,7 +247,7 @@ export type MergeReport = [
   vitestVersion: string,
   files: File[],
   errors: unknown[],
-  coverage: unknown,
+  coverageJson: string | undefined,
   executionTime: number,
   environmentModules: MergeReportEnvironmentModules,
   seed: string,
