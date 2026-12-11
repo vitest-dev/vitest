@@ -17,7 +17,7 @@ import { closeInspector } from './inspector'
 import { collectTests, startTests } from './runner/run'
 import { resolveTestRunner } from './runners'
 import { setupGlobalEnv } from './setup-node'
-import { getWorkerState, resetModules } from './utils'
+import { getWorkerState } from './utils'
 
 // browser shouldn't call this!
 export async function run(
@@ -66,11 +66,6 @@ export async function run(
       for (const file of files) {
         if (isCancelled) {
           break
-        }
-
-        if (config.isolate) {
-          moduleRunner.mocker?.reset()
-          resetModules(workerState.evaluatedModules, true)
         }
 
         workerState.filepath = file.filepath
