@@ -39,7 +39,6 @@
     otelCarrier: { __VITEST_OTEL_CARRIER__ },
     provider: { __VITEST_PROVIDER__ },
     method: { __VITEST_METHOD__ },
-    providedContext: { __VITEST_PROVIDED_CONTEXT__ },
   };
   window.VITEST_API_TOKEN = { __VITEST_API_TOKEN__ };
 
