@@ -27,7 +27,7 @@
     "@shikijs/vitepress-twoslash": "^4.6.0",
     "@unocss/reset": "catalog:",
     "@vite-pwa/assets-generator": "^2.0.0",
-    "@vite-pwa/vitepress": "^1.1.0",
+    "@vite-pwa/vitepress": "^2.0.6",
     "@vitejs/plugin-vue": "catalog:",
     "@voidzero-dev/vitepress-theme": "^5.1.0",
     "https-localhost": "^4.7.2",
