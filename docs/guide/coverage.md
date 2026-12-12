@@ -134,6 +134,65 @@ globalThis.__VITEST_COVERAGE__[filename] = coverage // [!code ++]
   <Box>Coverage report</Box>
 </div>
 
+## Modified Condition/Decision Coverage <Version>5.2.0</Version> {#modified-condition-decision-coverage}
+
+Branch coverage can reach 100% even when tests don't show that each part of a logical expression matters. Take this function:
+
+```ts
+function canEnter(isMember: boolean, hasTicket: boolean) {
+  return isMember || hasTicket
+}
+
+test('entry', () => {
+  expect(canEnter(true, false)).toBe(true)
+  expect(canEnter(false, false)).toBe(false)
+})
+```
+
+Every branch is covered, but no test shows that `hasTicket` affects the result: if `|| hasTicket` was removed from the expression, the tests would still pass.
+
+Modified condition/decision coverage (MC/DC) counts the conditions of `&&` and `||` expressions, here `isMember` and `hasTicket`. A condition is covered when two tests differ in that condition only and get a different result. Conditions that are not evaluated because of short-circuiting, like `hasTicket` when `isMember` is `true`, don't count as differences. Here `isMember` is covered, but `hasTicket` needs a test like `canEnter(false, true)`.
+
+| #   | `isMember` | `hasTicket`   | Result  | Tested by                |
+| --- | ---------- | ------------- | ------- | ------------------------ |
+| 1   | `true`     | not evaluated | `true`  | `canEnter(true, false)`  |
+| 2   | `false`    | `false`       | `false` | `canEnter(false, false)` |
+| 3   | `false`    | `true`        | `true`  | ❌ missing               |
+
+| Condition   | Branch coverage: evaluated? | MC/DC: pair where only this condition differs and the result changes |
+| ----------- | --------------------------- | -------------------------------------------------------------------- |
+| `isMember`  | ✅ in #1 and #2             | ✅ #1 ↔ #2                                                           |
+| `hasTicket` | ✅ in #2                    | ❌ needs #2 ↔ #3                                                     |
+| **Total**   | **100%**                    | **50%**                                                              |
+
+MC/DC is supported by the Istanbul provider. Enable it with [`coverage.mcdc`](/config/coverage#coverage-mcdc):
+
+```ts [vitest.config.ts]
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    coverage: {
+      provider: 'istanbul',
+      mcdc: true,
+    },
+  },
+})
+```
+
+The coverage reports then show the share of covered conditions in a `MC/DC` column:
+
+```
+-----------|---------|----------|---------|---------|---------|-------------------
+File       | % Stmts | % Branch | % Funcs | % Lines | % MC/DC | Uncovered Line #s
+-----------|---------|----------|---------|---------|---------|-------------------
+All files  |     100 |      100 |     100 |     100 |      50 |
+ entry.ts  |     100 |      100 |     100 |     100 |      50 |
+-----------|---------|----------|---------|---------|---------|-------------------
+```
+
+The HTML report underlines the conditions that are not covered, and their tooltip lists the test cases that are missing.
+
 ## Coverage Setup
 
 ::: tip
