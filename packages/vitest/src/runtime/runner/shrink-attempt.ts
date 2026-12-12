@@ -28,7 +28,7 @@ import { abortContextSignal, resetContextSignal } from './context'
 import { TestRunAbortError } from './errors'
 import { runTestAttempt, updateTask } from './run'
 import { startSeedAttempt } from './seed'
-import { countValues, shrinkTape } from './shrink'
+import { countValues, shrinkTape } from './shrink/index'
 import { setShrinkSearchRun } from './test-state'
 
 const now = globalThis.performance
