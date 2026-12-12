@@ -49,13 +49,20 @@ const __vitest_worker_response__ = true
 const memoryUsage = process.memoryUsage.bind(process)
 let reportMemory = false
 let memoryLimit: number | null = null
+// The previous file's GC left at most half of memoryLimit free.
+let lowHeadroomAfterGc = false
 
 async function getUsedMemory(): Promise<number | undefined> {
   if (!reportMemory) {
     return undefined
   }
   const usedMemory = memoryUsage().heapUsed
-  if (!memoryLimit || usedMemory < memoryLimit) {
+  const previousGcLeftLowHeadroom = lowHeadroomAfterGc
+  lowHeadroomAfterGc = false
+  // If the previous GC left at most half the limit free and the heap is over it
+  // again, skip the GC so the pool recycles the worker instead of collecting
+  // after every file.
+  if (!memoryLimit || usedMemory < memoryLimit || previousGcLeftLowHeadroom) {
     return usedMemory
   }
   // The finished file's context may still be on the heap.
@@ -64,7 +71,9 @@ async function getUsedMemory(): Promise<number | undefined> {
   } catch {
     return usedMemory
   }
-  return memoryUsage().heapUsed
+  const heapUsed = memoryUsage().heapUsed
+  lowHeadroomAfterGc = heapUsed * 2 >= memoryLimit
+  return heapUsed
 }
 
 // An eager memory measurement runs a full GC of this isolate without exposing
@@ -137,6 +146,7 @@ export function init(worker: Options): void {
         process.env.VITEST_WORKER_ID = String(message.workerId)
         reportMemory = message.options.reportMemory
         memoryLimit = message.options.memoryLimit ?? null
+        lowHeadroomAfterGc = false
         poolId = message.poolId
 
         if (message.context.config.disableColors) {

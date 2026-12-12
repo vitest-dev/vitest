@@ -860,6 +860,38 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s recycles a worker when live heap stays near vmMemoryLimit',
+  async (pool) => {
+    const testFile = `
+      import { expect, test } from 'vitest'
+
+      test('runs at most 3 files per worker', () => {
+        // \`process\` is shared by every file on a worker
+        const position = (process.filesOnWorker = (process.filesOnWorker ?? 0) + 1)
+        // normally 2 files per worker, or 3 if V8 collects garbage before the heap check
+        expect(position).toBeLessThanOrEqual(3)
+        if (position === 1) {
+          // kept live for the worker's lifetime (over half of vmMemoryLimit after GC)
+          process.retained = new Array(15_000_000).fill(0)
+        }
+        globalThis.garbage = new Array(20_000_000).fill(0)
+      })
+    `
+    const { stderr, exitCode } = await runInlineTests(
+      Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${i}.test.js`, testFile])),
+      {
+        pool,
+        maxWorkers: 1,
+        vmMemoryLimit: '200MB',
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+  },
+)
+
 test('vmThreads collects garbage in several workers at once', async () => {
   const testFile = `
     import { expect, test } from 'vitest'
