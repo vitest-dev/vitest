@@ -25,6 +25,17 @@ export class VitestTransport implements ModuleRunnerTransport {
     private callstacks: WeakMap<EvaluatedModuleNode, string[]>,
   ) {}
 
+  async resolveId(id: string, importer?: string): Promise<ResolveFunctionResult | null> {
+    try {
+      return await this.options.resolveId(id, importer)
+    } catch (cause) {
+      if (cause instanceof EnvironmentTeardownError) {
+        throw this.createTeardownError('resolve', cause, id, importer)
+      }
+      throw cause
+    }
+  }
+
   async invoke(event: any): Promise<{ result: any } | { error: any }> {
     if (event.type !== 'custom') {
       return { error: new Error(`Vitest Module Runner doesn't support Vite HMR events.`) }
@@ -47,22 +58,31 @@ export class VitestTransport implements ModuleRunnerTransport {
     } catch (cause) {
       if (cause instanceof EnvironmentTeardownError) {
         const [id, importer] = data as Parameters<FetchFunction>
-        let message =
-          `Cannot load '${id}'${importer ? ` imported from ${importer}` : ''} after the environment was torn down. ` +
-          `This is not a bug in Vitest.`
-
-        const moduleNode = importer ? this.evaluatedModules.getModuleById(importer) : undefined
-        const callstack = moduleNode ? this.callstacks.get(moduleNode) : undefined
-        if (callstack) {
-          message += ` The last recorded callstack:\n- ${[...callstack, importer, id].reverse().join('\n- ')}`
-        }
-        const error = new EnvironmentTeardownError(message)
-        if (cause.stack) {
-          error.stack = cause.stack.replace(cause.message, error.message)
-        }
-        return { error }
+        return { error: this.createTeardownError('load', cause, id, importer) }
       }
       return { error: cause }
     }
+  }
+
+  private createTeardownError(
+    action: 'load' | 'resolve',
+    cause: EnvironmentTeardownError,
+    id: string,
+    importer: string | undefined,
+  ): EnvironmentTeardownError {
+    let message =
+      `Cannot ${action} '${id}'${importer ? ` imported from ${importer}` : ''} after the environment was torn down. ` +
+      `This is not a bug in Vitest.`
+
+    const moduleNode = importer ? this.evaluatedModules.getModuleById(importer) : undefined
+    const callstack = moduleNode ? this.callstacks.get(moduleNode) : undefined
+    if (callstack) {
+      message += ` The last recorded callstack:\n- ${[...callstack, importer, id].reverse().join('\n- ')}`
+    }
+    const error = new EnvironmentTeardownError(message)
+    if (cause.stack) {
+      error.stack = cause.stack.replace(cause.message, error.message)
+    }
+    return error
   }
 }

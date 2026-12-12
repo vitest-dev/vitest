@@ -809,9 +809,7 @@ export class Vitest {
     logs.sort((log1, log2) => log1.time - log2.time)
 
     for (const log of logs) {
-      await this._testRun.log(log).catch((error) => {
-        this.state.catchError(serializeValue(error), 'Unhandled Reporter Error')
-      })
+      await this._testRun.log(log)
     }
 
     await this._testRun.updated(packs, events).catch((error) => {

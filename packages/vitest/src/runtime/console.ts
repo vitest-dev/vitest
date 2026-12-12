@@ -5,7 +5,7 @@ import { Writable } from 'node:stream'
 import { getSafeTimers } from '@vitest/utils/timers'
 import c from 'tinyrainbow'
 import { getCurrentTask, isShrinkSearchRun } from './runner/test-state'
-import { EnvironmentTeardownError, getWorkerState } from './utils'
+import { getWorkerState } from './utils'
 
 const RealDate = globalThis.Date
 
@@ -128,22 +128,15 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
   ) {
     const timer = timers.get(key)!
     const time = type === 'stderr' ? timer.stderrTime : timer.stdoutTime
-    state()
-      .rpc.onUserConsoleLog({
-        type,
-        content: content || '<empty line>',
-        taskId: timer.taskId,
-        time: time || RealDate.now(),
-        size,
-        origin,
-        ...timer.attempt,
-      })
-      .catch((error) => {
-        // the log is already sent, the worker only closed before the reporter answered
-        if (!(error instanceof EnvironmentTeardownError)) {
-          throw error
-        }
-      })
+    state().rpc.onUserConsoleLog({
+      type,
+      content: content || '<empty line>',
+      taskId: timer.taskId,
+      time: time || RealDate.now(),
+      size,
+      origin,
+      ...timer.attempt,
+    })
   }
 
   const stdout = new Writable({
