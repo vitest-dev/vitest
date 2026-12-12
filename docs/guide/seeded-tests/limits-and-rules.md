@@ -146,7 +146,7 @@ Shrinking itself follows these rules:
 Shrinking cannot change these values:
 
 - The values of `beforeAll` hooks, of fixtures of file and worker scope, and of [`vi.createRandom`](/api/vi#vi-createrandom). They come from the run seed.
-- The values of a library with its own generator, which gets only a seed from `random`. For fast-check, use [`random.draw`](/api/random#draw). faker can [read its numbers from `random`](/guide/recipes/reproducible-fake-data#a-faker-fixture).
+- The values of a library with its own generator, which gets only a seed from `random`. For fast-check, use [`random.draw`](/guide/recipes/property-based-seed). faker can [read its numbers from `random`](/guide/recipes/reproducible-fake-data#a-faker-fixture).
 
 ### Kept Examples and Seeds {#kept-examples-and-seeds}
 

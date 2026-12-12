@@ -1,6 +1,8 @@
+import type { RandomSource } from '@vitest/utils/random-source'
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import {
+  addRandomAdapter,
   createRandomSource,
   deriveSeed,
   forkVitestRandom,
@@ -813,6 +815,123 @@ describe('createRandomSource', () => {
   })
 })
 
+describe('draw', () => {
+  // the generator of another library
+  class Die {
+    constructor(readonly sides: number) {}
+  }
+
+  addRandomAdapter({
+    label: 'dice',
+    test: (value): value is Die => value instanceof Die,
+    generate: (die, random) => ({ value: random.int(1, die.sides) }),
+  })
+
+  test('returns the value of the adapter that accepts the source', () => {
+    const random = createRandomSource(RUN_SEED)
+    const plain = createRandomSource(RUN_SEED)
+    expect(random.draw('roll', new Die(6))).toBe(plain.int(1, 6))
+    expect(random.draw('roll', new Die(20))).toBe(plain.int(1, 20))
+  })
+
+  test('returns a source that no adapter accepts, and reads no numbers', () => {
+    const random = createRandomSource(RUN_SEED)
+    const options = { retries: 3 }
+    expect(random.draw('retries', 5)).toBe(5)
+    expect(random.draw('options', options)).toBe(options)
+    expect(random.uint32()).toBe(createRandomSource(RUN_SEED).uint32())
+  })
+
+  test('the last registered adapter that accepts the source makes the value', () => {
+    class Coin {}
+    addRandomAdapter({
+      label: 'coin',
+      test: (value): value is Coin => value instanceof Coin,
+      generate: () => ({ value: 'heads' }),
+    })
+    addRandomAdapter({
+      label: 'fair coin',
+      test: (value): value is Coin => value instanceof Coin,
+      generate: (_, random) => ({ value: random.bool() ? 'heads' : 'tails' }),
+    })
+    const random = createRandomSource(RUN_SEED)
+    const plain = createRandomSource(RUN_SEED)
+    expect(random.draw('toss', new Coin())).toBe(plain.bool() ? 'heads' : 'tails')
+    expect(random.draw('roll', new Die(6))).toBe(plain.int(1, 6))
+  })
+
+  test('rejects an adapter that returns a promise or no value', () => {
+    class Delayed {}
+    class Empty {}
+    addRandomAdapter({
+      label: 'delayed',
+      test: (value): value is Delayed => value instanceof Delayed,
+      // @ts-expect-error `generate` cannot be async
+      generate: async () => ({ value: 1 }),
+    })
+    addRandomAdapter({
+      label: 'empty',
+      test: (value): value is Empty => value instanceof Empty,
+      // @ts-expect-error `generate` returns an object with a value
+      generate: () => undefined,
+    })
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.draw('delay', new Delayed())).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "delayed" returned a promise from generate() in random.draw("delay"). generate() cannot be async.]`,
+    )
+    expect(() => random.draw('nothing', new Empty())).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "empty" returned undefined from generate() in random.draw("nothing"). Return an object with a "value" property.]`,
+    )
+  })
+
+  test('addRandomAdapter() rejects an object that is not an adapter', () => {
+    const adapter = {
+      label: 'dice',
+      test: (value: unknown): value is Die => value instanceof Die,
+      generate: (die: Die, random: RandomSource) => ({ value: random.int(1, die.sides) }),
+    }
+    const invalid = [
+      null,
+      { ...adapter, label: undefined },
+      { ...adapter, label: Die },
+      { ...adapter, test: undefined },
+      { ...adapter, generate: undefined },
+      { ...adapter, shrink: [] },
+    ]
+    for (const value of invalid) {
+      // @ts-expect-error the values are not adapters
+      expect(() => addRandomAdapter(value)).toThrow(
+        new TypeError(
+          'vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".',
+        ),
+      )
+    }
+  })
+
+  test('an adapter replaces the adapter with the same label', () => {
+    class Card {}
+    let tests = 0
+    // a setup file registers its adapter for each test file
+    for (const suit of ['hearts', 'spades']) {
+      addRandomAdapter({
+        label: 'cards',
+        test: (value): value is Card => {
+          tests++
+          return value instanceof Card
+        },
+        generate: (_, random) => ({ value: `${random.int(1, 10)} of ${suit}` }),
+      })
+    }
+    const random = createRandomSource(RUN_SEED)
+    expect(random.draw('card', new Card())).toBe(
+      `${createRandomSource(RUN_SEED).int(1, 10)} of spades`,
+    )
+    tests = 0
+    expect(random.draw('retries', 5)).toBe(5)
+    expect(tests).toBe(1)
+  })
+})
+
 test('a label must be a string', () => {
   const random = createRandomSource(RUN_SEED)
   // @ts-expect-error a number is not a label
@@ -835,6 +954,10 @@ test('a label must be a string', () => {
   expect(() => random.many(true, () => 0)).toThrowErrorMatchingInlineSnapshot(
     `[TypeError: random.many() expects a string label, received boolean.]`,
   )
+  // @ts-expect-error a value without a label
+  expect(() => random.draw(5)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.draw() expects a string label, received number.]`,
+  )
 })
 
 test('a label cannot start with `$`', () => {
@@ -848,6 +971,9 @@ test('a label cannot start with `$`', () => {
   expect(() => random.fork('$network')).toThrowErrorMatchingInlineSnapshot(
     `[TypeError: random.fork() expects a label that does not start with "$", received "$network".]`,
   )
+  expect(() => random.draw('$retries', 5)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.draw() expects a label that does not start with "$", received "$retries".]`,
+  )
 })
 
 test('a label cannot start with `vitest:`', () => {
@@ -860,6 +986,9 @@ test('a label cannot start with `vitest:`', () => {
   )
   expect(() => random.fork('vitest:globals')).toThrowErrorMatchingInlineSnapshot(
     `[TypeError: random.fork() expects a label that does not start with "vitest:", received "vitest:globals".]`,
+  )
+  expect(() => random.draw('vitest:item', 5)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.draw() expects a label that does not start with "vitest:", received "vitest:item".]`,
   )
 })
 

@@ -122,3 +122,62 @@ test('the late errors of the runs of smaller inputs are 1 error in the browser',
     instances.map(() => ['the queue keeps every job', 'the empty queue sent a late report', 99]),
   )
 })
+
+test('shrinks a drawn value with the shrinker of fast-check in the browser', async () => {
+  // the same seed fails in Node.js, see test/e2e/test/config/random-draw.test.ts
+  const replaySeed = '2e37dd5036bfb756'
+  const { results } = await runInlineBrowserTests(
+    {
+      'setup.js': /* js */ `
+        import fc from 'fast-check'
+        import { xoroshiro128plus } from 'pure-rand/generator/xoroshiro128plus'
+        import { vi } from 'vitest'
+
+        vi.addRandomAdapter({
+          label: 'fast-check',
+          test: (value) => value instanceof fc.Arbitrary,
+          generate: (arbitrary, random) => {
+            const run = random.int(0, 99)
+            const generated = arbitrary.generate(
+              new fc.Random(xoroshiro128plus(random.uint32())),
+              2 + Math.floor(Math.log10(run + 1)),
+            )
+            return { value: generated.value, context: generated }
+          },
+          shrink: (arbitrary, _value, generated) =>
+            arbitrary
+              .shrink(generated.value_, generated.context)
+              .map((value) => ({ value: value.value, context: value })),
+        })
+      `,
+      'refund.test.js': /* js */ `
+        import fc from 'fast-check'
+        import { expect, test } from 'vitest'
+
+        // a refund above 3 needs a manager, so the automatic refunds skip it
+        function refund(amounts) {
+          return amounts.filter((amount) => amount >= -3)
+        }
+
+        test('every refund is paid', ({ random }) => {
+          const amounts = random.draw('amounts', fc.array(fc.integer({ min: -100, max: 100 })))
+          expect(refund(amounts)).toEqual(amounts)
+        })
+      `,
+    },
+    { seed: 0, setupFiles: ['./setup.js'], $cliOptions: { replaySeed, shrink: true } },
+  )
+  expect(results).toHaveLength(instances.length)
+  for (const module of results) {
+    const [testCase] = module.children.allTests()
+    expect(testCase.result().errors?.map((error) => error.message)).toEqual([
+      'expected [] to deeply equal [ -4 ]',
+    ])
+    expect(testCase.attempts()[0].shrink).toMatchObject({
+      shrunk: true,
+      reproduced: true,
+      tape: 'AQEAAgKx6fDkBvKg4LUMAQABBwEDAgICAwM',
+      example: '{ amounts: [-4] }',
+    })
+  }
+})

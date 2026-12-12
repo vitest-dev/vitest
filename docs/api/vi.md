@@ -1453,10 +1453,16 @@ interface RandomAdapter<S, C = undefined> {
   label: string
   // returns `true` for the generators of the library
   test: (value: unknown) => value is S
-  // makes a value. It reads numbers only from `random`
-  generate: (source: S, random: RandomSource) => { value: unknown; context?: C }
+  // makes a value. It gets its random values only from the methods of `random`
+  generate: (source: S, random: RandomSource) => RandomGenerated<C>
   // returns simpler candidates of a value, the best first
-  shrink?: (source: S, value: unknown, context: C) => Iterable<{ value: unknown; context?: C }>
+  shrink?: (source: S, value: unknown, context: C) => Iterable<RandomGenerated<C>>
+}
+
+// `context` can be left out if `C` accepts `undefined`
+interface RandomGenerated<C> {
+  value: unknown
+  context: C
 }
 ```
 
@@ -1478,10 +1484,14 @@ vi.addRandomAdapter({
 })
 ```
 
+See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed) for the full adapter of fast-check.
+
 - `generate` and `shrink` cannot be async, and they must return the same result for the same input. A [replay](/guide/seeded-tests/failed-seeds#replay-a-seed) calls them again.
 - `context` is the data that `shrink` needs for a value. It goes from `generate`, or from a candidate, to the next `shrink` call.
-- Without `shrink`, [shrinking](/guide/seeded-tests/shrinking) changes only the numbers that `generate` reads.
+- With `shrink`, [shrinking](/guide/seeded-tests/shrinking) makes the value simpler only with the candidates of `shrink`. It does not change the results of the `random` methods that `generate` calls.
+- Without `shrink`, shrinking changes the results of the `random` methods that `generate` calls, as it does for the other calls in the test: `random.int()` returns numbers nearer to 0, `random.many()` returns fewer items, and so on. The value gets simpler only if `generate` builds it from these results.
 - If more than one adapter accepts a generator, the last registered adapter makes the value.
+- An adapter replaces an earlier adapter with the same `label`.
 
 The type of the result of `draw` comes from the `RandomDrawable` interface. Add the type of the generators of the library to it:
 

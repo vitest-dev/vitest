@@ -293,7 +293,7 @@ export interface TaskResultShrink {
   duration: number
   /**
    * At most 10 random values of the shrunk input in the order of the calls: the value of each
-   * outer `span` and `many`, each other call, the call of each fake random function, and each fake
+   * outer `span`, `many` and `draw`, each other call, the call of each fake random function, and each fake
    * timer that the seed changed. Above 10, the values that are not the simplest ones come first.
    */
   calls: TaskShrinkCall[]
@@ -302,7 +302,7 @@ export interface TaskResultShrink {
   /** Whether the last run of the shrunk input failed in the same way. */
   reproduced: boolean
   /**
-   * The values of the outer `span` and `many` calls of the shrunk input as the text of an
+   * The values of the outer `span`, `many` and `draw` calls of the shrunk input as the text of an
    * entry of the `examples` option, if the test read every random value in them and each value
    * has a literal. A long entry has more lines.
    */

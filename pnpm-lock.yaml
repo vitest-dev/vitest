@@ -123,6 +123,9 @@ catalogs:
     playwright:
       specifier: ^1.65.1
       version: 1.65.1
+    pure-rand:
+      specifier: ^8.4.2
+      version: 8.4.2
     semver:
       specifier: ^7.8.6
       version: 7.8.6
@@ -1161,12 +1164,18 @@ importers:
       '@vitest/cjs-lib':
         specifier: link:./cjs-lib
         version: link:cjs-lib
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       pathe:
         specifier: 'catalog:'
         version: 2.0.3
       playwright:
         specifier: 'catalog:'
         version: 1.65.1
+      pure-rand:
+        specifier: 'catalog:'
+        version: 8.4.2
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -1362,6 +1371,9 @@ importers:
       playwright:
         specifier: 'catalog:'
         version: 1.65.1
+      pure-rand:
+        specifier: 'catalog:'
+        version: 8.4.2
       ssr-no-external-dep:
         specifier: file:./deps/vite-ssr-resolve/ssr-no-external-dep
         version: file:test/e2e/deps/vite-ssr-resolve/ssr-no-external-dep
@@ -7102,6 +7114,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   globalthis@1.0.4:
     resolution: {integrity: sha512-DpLKbNU4WylpxJykQujfCcwYWiV/Jhm50Goo0wrVILAv5jOr9d+H+UR3PhSCD2rCCEIg0uc+G+muBTwD54JhDQ==}

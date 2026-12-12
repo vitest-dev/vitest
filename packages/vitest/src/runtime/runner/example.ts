@@ -2,8 +2,8 @@ import type { RandomExampleLookup } from '@vitest/utils/random-source'
 import { formatExamplePath } from '../../utils/example-literal'
 
 /**
- * The values of one example for the outer `span` and `many` calls of a random source and its
- * forks. A call with a key returns the value and reads no numbers. The values of a fork are in an
+ * The values of one example for the outer `span`, `many` and `draw` calls of a random source and
+ * its forks. A call with a key returns the value and reads no numbers. The values of a fork are in an
  * object with the label of the fork, and the values of a label that runs more than once are in
  * an array with the key `$label`, one value for each call.
  */
@@ -11,12 +11,17 @@ export class RandomExample implements RandomExampleLookup {
   // the paths of the keys that the calls read, and the first call that read each key
   private readonly uses = new Map<string, { fork: boolean; call: string }>()
   private readonly calls = new Map<string, number>()
-  // the open calls of `span` and `many` on all sources
+  // the open calls of `span`, `many` and `draw` on all sources
   private depth = 0
 
   constructor(private readonly values: Record<string, unknown>) {}
 
-  call<T>(path: readonly string[], method: 'span' | 'many', label: string, run: () => T): T {
+  call<T>(
+    path: readonly string[],
+    method: 'span' | 'many' | 'draw',
+    label: string,
+    run: () => T,
+  ): T {
     if (!this.depth) {
       const found = this.find(path, method, label)
       if (found) {

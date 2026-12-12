@@ -1,4 +1,4 @@
-import { createRandomSource, setRandomExample } from '@vitest/utils/random-source'
+import { addRandomAdapter, createRandomSource, setRandomExample } from '@vitest/utils/random-source'
 import { describe, expect, test } from 'vitest'
 import { RandomExample } from '../../../packages/vitest/src/runtime/runner/example'
 
@@ -19,6 +19,27 @@ describe('RandomExample', () => {
     expect({ user, jobs }).toEqual({ user: { name: 'Alice' }, jobs: [501] })
     expect(random.uint32()).toBe(createRandomSource(RUN_SEED).uint32())
     expect(example.getUnusedKeys()).toEqual([])
+  })
+
+  test('an outer draw with a key returns the value and does not call the adapter', () => {
+    class Amounts {}
+    let generated = 0
+    addRandomAdapter({
+      label: 'amounts',
+      test: (value): value is Amounts => value instanceof Amounts,
+      generate: (_, random) => {
+        generated++
+        return { value: random.many('amounts', () => random.int(-100, 100)) }
+      },
+    })
+    const { random, example } = createExampleSource({ amounts: [-4], retries: 2 })
+    expect(random.draw('amounts', new Amounts())).toEqual([-4])
+    expect(random.draw('retries', 5)).toBe(2)
+    expect(random.draw('timeout', 100)).toBe(100)
+    expect(generated).toBe(0)
+    expect(random.uint32()).toBe(createRandomSource(RUN_SEED).uint32())
+    expect(example.getUnusedKeys()).toEqual([])
+    expect(example.getCallPaths()).toEqual(['amounts', 'retries', 'timeout'])
   })
 
   test('a call without a key runs its function', () => {

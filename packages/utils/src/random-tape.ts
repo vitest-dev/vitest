@@ -1,5 +1,7 @@
-import type { RandomSource } from './random-source'
-import { SeededRandom } from './random-source'
+import type { RandomAdapter, RandomGenerated, RandomSource } from './random-source'
+import { generateRandomValue, getShrinkCandidate, SeededRandom } from './random-source'
+
+export { decodeRandomTape, encodeRandomTape } from './random-tape-encoding'
 
 /**
  * A part of the input: the values that one method call or one `span` read.
@@ -34,17 +36,35 @@ export interface RandomTapeStream {
    * The count of values that the run read, with the zeros at the end.
    */
   length?: number
+  /**
+   * The steps of the shrinker of each `draw` whose adapter has `shrink`, in the order of these
+   * draws: the index of the chosen candidate at each step.
+   */
+  steps?: (readonly number[])[]
 }
 
 export interface RandomTapeRecord extends RandomTapeStream {
   length: number
   spans: RandomSpan[]
+  /**
+   * The values that each `draw` whose adapter has `shrink` read, in the order of these draws.
+   * `steps` has the steps of each of them.
+   */
+  draws: RandomDrawRange[]
+}
+
+export interface RandomDrawRange {
+  start: number
+  end: number
 }
 
 export interface RandomTapeMismatch {
-  /** The first forks that read another count of values than the tape has for them. */
+  /**
+   * The first forks that read another count of values, or whose draws took another count of
+   * steps, than the tape has for them.
+   */
   forks: RandomForkMismatch[]
-  /** The count of all forks that read another count of values than the tape has for them. */
+  /** The count of all forks that do not fit the tape. */
   count: number
 }
 
@@ -55,10 +75,15 @@ export interface RandomForkMismatch {
   read: number
   /** The count of random values that the tape has for the fork. */
   recorded: number
+  /**
+   * The steps of the shrinkers that the draws of the fork took, if the tape has another count
+   * of steps for the fork.
+   */
+  steps?: { taken: number; recorded: number }
 }
 
 /**
- * A method call, or the value of `span` or `many`. The calls inside `span` and `many` are not
+ * A method call, or the value of `span`, `many` or `draw`. The calls inside them are not
  * reported, because the value shows their result.
  */
 export interface RandomCall {
@@ -124,6 +149,12 @@ interface TapeState {
   readonly values: number[]
   readonly length: number
   readonly spans: RandomSpan[]
+  // the steps of the draws to replay, and the draws of the run with the steps that they applied
+  readonly inputSteps: readonly (readonly number[])[]
+  readonly draws: RandomDrawRange[]
+  readonly steps: number[][]
+  takenSteps: number
+  drawCount: number
   read: number
   depth: number
 }
@@ -138,15 +169,16 @@ export class RandomTape {
   readonly record: boolean
   readonly onCall: ((call: RandomCall) => void) | undefined
   readonly maxReportedCalls: number
-  // the open calls of `span` and `many` in all forks
+  // the open calls of `span`, `many` and `draw` in all forks
   valueDepth = 0
   // the innermost `span` or item of `many` while the tape records
   openSpan: OpenSpan | undefined
   // the open method calls in all forks; the calls inside a call are not separate parts
   calls = 0
   reads = 0
-  nonZeroReads = 0
-  /** The values that the run read outside of an outer `span` or `many`. */
+  // the values other than 0 and the steps of draws: a call that adds none has the simplest result
+  changes = 0
+  /** The values that the run read outside of an outer `span`, `many` or `draw`. */
   readsOutsideValues = 0
   callCount = 0
   private readonly states = new Map<string, TapeState>()
@@ -161,8 +193,8 @@ export class RandomTape {
     this.onCall = options.onCall
     this.maxReportedCalls = options.maxReportedCalls ?? Number.POSITIVE_INFINITY
     this.maxExtraReads = options.maxExtraReads ?? Number.POSITIVE_INFINITY
-    for (const { path, values, length = values.length } of options.streams ?? []) {
-      this.states.set(JSON.stringify(path), createTapeState(path, values.slice(), length))
+    for (const { path, values, length = values.length, steps = [] } of options.streams ?? []) {
+      this.states.set(JSON.stringify(path), createTapeState(path, values.slice(), length, steps))
     }
   }
 
@@ -182,7 +214,7 @@ export class RandomTape {
     const key = JSON.stringify(path)
     let state = this.states.get(key)
     if (!state) {
-      state = createTapeState(path, [], 0)
+      state = createTapeState(path, [], 0, [])
       this.states.set(key, state)
     }
     return state
@@ -198,8 +230,9 @@ export class RandomTape {
   }
 
   /**
-   * In replay mode, the forks that read another count of values than the tape has: the code
-   * changed after the tape was recorded. It keeps at most `maxForks` forks, and counts all.
+   * In replay mode, the forks that read another count of values than the tape has, or whose
+   * draws took another count of steps: the code changed after the tape was recorded. It keeps at
+   * most `maxForks` forks, and counts all.
    */
   getMismatch(maxForks: number): RandomTapeMismatch | undefined {
     if (!this.replay) {
@@ -208,11 +241,20 @@ export class RandomTape {
     const forks: RandomForkMismatch[] = []
     let count = 0
     for (const state of this.states.values()) {
-      if (state.read === state.length) {
+      const recordedSteps = state.inputSteps.reduce((sum, steps) => sum + steps.length, 0)
+      if (state.read === state.length && state.takenSteps === recordedSteps) {
         continue
       }
       if (forks.length < maxForks) {
-        forks.push({ path: [...state.path], read: state.read, recorded: state.length })
+        const fork: RandomForkMismatch = {
+          path: [...state.path],
+          read: state.read,
+          recorded: state.length,
+        }
+        if (state.takenSteps !== recordedSteps) {
+          fork.steps = { taken: state.takenSteps, recorded: recordedSteps }
+        }
+        forks.push(fork)
       }
       count++
     }
@@ -243,8 +285,8 @@ export class RandomTape {
     const keys = [...this.states.keys()].sort()
     for (const key of keys) {
       const state = this.states.get(key)!
-      // a fork can have only spans that read other forks
-      if (!state.read && !state.spans.length) {
+      // a fork can have only spans that read other forks, or draws that read no values
+      if (!state.read && !state.spans.length && !state.draws.length) {
         continue
       }
       const values = state.values.slice(0, state.read)
@@ -253,19 +295,41 @@ export class RandomTape {
         end--
       }
       values.length = end
-      records.push({
+      const record: RandomTapeRecord = {
         path: [...state.path],
         values,
         length: state.read,
         spans: state.spans.slice(),
-      })
+        draws: state.draws.slice(),
+      }
+      if (state.draws.length) {
+        record.steps = state.steps.slice()
+      }
+      records.push(record)
     }
     return records
   }
 }
 
-function createTapeState(path: readonly string[], values: number[], length: number): TapeState {
-  return { path, values, length, spans: [], read: 0, depth: 0 }
+function createTapeState(
+  path: readonly string[],
+  values: number[],
+  length: number,
+  inputSteps: readonly (readonly number[])[],
+): TapeState {
+  return {
+    path,
+    values,
+    length,
+    spans: [],
+    inputSteps,
+    draws: [],
+    steps: [],
+    takenSteps: 0,
+    drawCount: 0,
+    read: 0,
+    depth: 0,
+  }
 }
 
 // The code of a span is synchronous, so its values in one fork are next to each other. A span reads
@@ -339,6 +403,7 @@ class TapeRandom extends SeededRandom {
       string: this.string,
       span: this.span,
       many: this.many,
+      draw: this.draw,
     }
     this.base = base
     // a read inside another method is not a separate part, so it reads directly
@@ -361,6 +426,8 @@ class TapeRandom extends SeededRandom {
       this.callWithValue('many', options === undefined ? [label] : [label, options], () =>
         base.many(label, fn, options),
       )
+    this.draw = (label: string, source: unknown): any =>
+      this.callWithValue('draw', [label], () => base.draw(label, source))
   }
 
   private read = (): number => this.readValue(false)
@@ -404,7 +471,7 @@ class TapeRandom extends SeededRandom {
     }
     tape.reads++
     if (value) {
-      tape.nonZeroReads++
+      tape.changes++
     }
     if (!tape.valueDepth) {
       tape.readsOutsideValues++
@@ -438,7 +505,7 @@ class TapeRandom extends SeededRandom {
     }
     const state = this.state
     const start = this.index
-    const nonZeroReads = tape.nonZeroReads
+    const changes = tape.changes
     tape.calls++
     state.depth++
     let result: T
@@ -454,7 +521,7 @@ class TapeRandom extends SeededRandom {
     }
     if (!tape.valueDepth) {
       if (tape.onCall && tape.callCount < tape.maxReportedCalls) {
-        this.report(method, args ?? getArgs(a, b, c), result, nonZeroReads, describe)
+        this.report(method, args ?? getArgs(a, b, c), result, changes, describe)
       } else {
         tape.callCount++
       }
@@ -462,10 +529,10 @@ class TapeRandom extends SeededRandom {
     return result
   }
 
-  // the value of the outer `span` or `many` is reported instead of the calls inside it
+  // the value of the outer `span`, `many` or `draw` is reported instead of the calls inside it
   private callWithValue<T>(method: string, args: readonly unknown[], run: () => T): T {
     const tape = this.tape
-    const nonZeroReads = tape.nonZeroReads
+    const changes = tape.changes
     tape.valueDepth++
     let result: T
     try {
@@ -474,7 +541,7 @@ class TapeRandom extends SeededRandom {
       tape.valueDepth--
     }
     if (!tape.valueDepth) {
-      this.report(method, args, result, nonZeroReads)
+      this.report(method, args, result, changes)
     }
     return result
   }
@@ -483,7 +550,7 @@ class TapeRandom extends SeededRandom {
     method: string,
     args: readonly unknown[],
     result: T,
-    nonZeroReads: number,
+    changes: number,
     describe?: (result: T) => string,
   ) {
     const tape = this.tape
@@ -497,13 +564,47 @@ class TapeRandom extends SeededRandom {
       method,
       args,
       result,
-      simplest: tape.nonZeroReads === nonZeroReads,
+      simplest: tape.changes === changes,
       reads: tape.reads,
     }
     if (describe) {
       call.description = describe(result)
     }
     onCall(call)
+  }
+
+  // The value of a draw is the value of `generate` after the steps of the tape. A step without a
+  // candidate ends the steps, so a replay still runs after a change of the code.
+  protected override drawValue(
+    adapter: RandomAdapter<unknown, unknown>,
+    source: unknown,
+    label: string,
+  ): unknown {
+    if (!adapter.shrink) {
+      return super.drawValue(adapter, source, label)
+    }
+    const state = this.state
+    const index = state.drawCount++
+    const draw: RandomDrawRange = { start: this.index, end: this.index }
+    const steps: number[] = []
+    // the draws inside `generate` come after this one
+    if (this.tape.record) {
+      state.draws[index] = draw
+      state.steps[index] = steps
+    }
+    let generated: RandomGenerated<unknown> = generateRandomValue(adapter, source, this, label)
+    draw.end = this.index
+    for (const step of state.inputSteps[index] ?? []) {
+      const candidate = getShrinkCandidate(adapter, source, generated, step, label)
+      if (!candidate) {
+        break
+      }
+      generated = candidate
+      steps.push(step)
+    }
+    state.takenSteps += steps.length
+    this.tape.changes += steps.length
+    return generated.value
   }
 
   // the values that decide the length of `many` are not shown as calls
@@ -556,114 +657,4 @@ class TapeRandom extends SeededRandom {
   protected override createFork(seed: string, label: string): SeededRandom {
     return new TapeRandom(seed, this.tape, [...this.path, label])
   }
-}
-
-const TAPE_VERSION = 1
-
-let encoder: TextEncoder | undefined
-
-export function encodeRandomTape(streams: readonly RandomTapeStream[]): string {
-  const bytes: number[] = [TAPE_VERSION]
-  writeVarint(bytes, streams.length)
-  for (const { path, values, length = values.length } of streams) {
-    writeVarint(bytes, path.length)
-    for (const label of path) {
-      const encoded = (encoder ??= new TextEncoder()).encode(label)
-      writeVarint(bytes, encoded.length)
-      bytes.push(...encoded)
-    }
-    writeVarint(bytes, length)
-    writeVarint(bytes, values.length)
-    for (const value of values) {
-      writeVarint(bytes, value)
-    }
-  }
-  let binary = ''
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte)
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-// `null` if the text is not a valid tape
-export function decodeRandomTape(text: string): RandomTapeStream[] | null {
-  if (!/^[\w-]+$/.test(text)) {
-    return null
-  }
-  let binary: string
-  try {
-    binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'))
-  } catch {
-    return null
-  }
-  let offset = 0
-  // -1 if the text ends in the middle of the value, or the value has more than 32 bits
-  const readVarint = (): number => {
-    let value = 0
-    let factor = 1
-    for (let i = 0; i < 5 && offset < binary.length; i++) {
-      const byte = binary.charCodeAt(offset++)
-      value += (byte & 0x7f) * factor
-      if (byte < 0x80) {
-        return value > 0xffff_ffff ? -1 : value
-      }
-      factor *= 128
-    }
-    return -1
-  }
-  if (readVarint() !== TAPE_VERSION) {
-    return null
-  }
-  const decoder = new TextDecoder('utf-8', { fatal: true })
-  const streams: RandomTapeStream[] = []
-  const streamCount = readVarint()
-  if (streamCount < 0) {
-    return null
-  }
-  for (let i = 0; i < streamCount; i++) {
-    const path: string[] = []
-    const labelCount = readVarint()
-    if (labelCount < 0) {
-      return null
-    }
-    for (let j = 0; j < labelCount; j++) {
-      const length = readVarint()
-      if (length < 0 || offset + length > binary.length) {
-        return null
-      }
-      const bytes = Uint8Array.from(binary.slice(offset, offset + length), (char) =>
-        char.charCodeAt(0),
-      )
-      offset += length
-      try {
-        path.push(decoder.decode(bytes))
-      } catch {
-        return null
-      }
-    }
-    const length = readVarint()
-    const valueCount = readVarint()
-    if (length < 0 || valueCount < 0 || valueCount > length) {
-      return null
-    }
-    const values: number[] = []
-    for (let j = 0; j < valueCount; j++) {
-      const value = readVarint()
-      if (value < 0) {
-        return null
-      }
-      values.push(value)
-    }
-    streams.push({ path, values, length })
-  }
-  return offset === binary.length ? streams : null
-}
-
-// 7 bits in each byte; the high bit marks that more bytes follow
-function writeVarint(bytes: number[], value: number): void {
-  while (value > 0x7f) {
-    bytes.push((value & 0x7f) | 0x80)
-    value = Math.floor(value / 128)
-  }
-  bytes.push(value)
 }
