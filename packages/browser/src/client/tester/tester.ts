@@ -1,7 +1,7 @@
 import type { BrowserRPC, IframeReceivedEvent } from '@vitest/browser/client'
 import type { FileSpecification } from 'vitest/internal/browser'
+import { parse as parseContext } from '@ungap/structured-clone/json'
 import { channel, client, onCancel, registerPageMarkHandler } from '@vitest/browser/client'
-import { parse } from 'flatted'
 import { page, server, userEvent } from 'vitest/browser'
 import {
   collectTests,
@@ -89,7 +89,7 @@ channel.addEventListener('message', async (e) => {
       case 'execute': {
         const { method, files, context, concurrencyId, workerId } = data
         const state = getWorkerState()
-        const parsedContext = parse(context)
+        const parsedContext = parseContext(context)
 
         state.ctx.concurrencyId = concurrencyId
         state.ctx.workerId = workerId
