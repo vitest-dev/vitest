@@ -29,14 +29,13 @@ import type {
 import { existsSync, promises as fs } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { noop } from '@vitest/utils/helpers'
+import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
 import { createBirpc } from 'birpc'
-import { parse, stringify } from 'flatted'
 import { WebSocketServer } from 'ws'
 import { API_PATH } from '../constants'
 import { isFileServingAllowed } from '../node/vite'
 import { getTestFileEnvironment } from '../utils/environments'
 import { getModuleGraph } from '../utils/graph'
-import { stringifyReplace } from '../utils/serialization'
 import { isValidApiRequest } from './check'
 
 export function setup(ctx: Vitest, _server?: ViteDevServer): void {
@@ -234,8 +233,8 @@ export function setup(ctx: Vitest, _server?: ViteDevServer): void {
           'onTaskUpdate',
           'onTestRemoved',
         ],
-        serialize: (data: any) => stringify(data, stringifyReplace),
-        deserialize: parse,
+        serialize: (data: any) => stringifyWithRefs(data),
+        deserialize: parseWithRefs,
         timeout: -1,
       },
     )

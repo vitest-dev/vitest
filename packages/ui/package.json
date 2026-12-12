@@ -57,7 +57,6 @@
   "dependencies": {
     "@vitest/utils": "workspace:*",
     "fflate": "^0.8.3",
-    "flatted": "catalog:",
     "pathe": "catalog:",
     "sirv": "catalog:",
     "tinyrainbow": "catalog:"
