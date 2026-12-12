@@ -11,7 +11,7 @@ import type { HTMLReportMetadata } from '../client/composables/client/static'
 import { existsSync, promises as fs, readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { gzip, constants as zlibConstants } from 'node:zlib'
-import { stringify } from 'flatted'
+import { stringifyWithRefs } from '@vitest/utils/sparse-refs'
 import { dirname, relative, resolve } from 'pathe'
 import c from 'tinyrainbow'
 import { getSharedModuleGraphByProject } from '../../vitest/src/utils/graph'
@@ -43,7 +43,7 @@ export default class HTMLReporter implements Reporter {
       await inlineAttachments(result.files)
     }
 
-    const rawData = stringify(result)
+    const rawData = stringifyWithRefs(result)
     const data = await gzipAsync(rawData, {
       level: zlibConstants.Z_BEST_COMPRESSION,
     })
