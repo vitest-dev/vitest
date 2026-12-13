@@ -15,8 +15,7 @@ import type {
 } from 'vitest/node'
 import type { FactoryExportResolver } from './mocks'
 import { createReadStream, readFileSync } from 'node:fs'
-import module, { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { MockerRegistry } from '@vitest/mocker'
 import { interceptorPlugin, manualMockPlugin } from '@vitest/mocker/node'
 import { distClientRoot as uiClientRoot } from '@vitest/ui'
@@ -591,14 +590,7 @@ function resolveBrowserOptimizeDeps(
   }
 
   const isPackageExists = (pkg: string) => {
-    if (!module.findPackageJSON) {
-      return harness.packageInstaller.isPackageExists(pkg, { paths: [root] })
-    }
-    try {
-      return !!module.findPackageJSON(pkg, pathToFileURL(`${root}/`))
-    } catch {
-      return false
-    }
+    return harness.packageInstaller.isPackageExists(pkg, root)
   }
 
   if (isPackageExists('vitest-browser-svelte')) {
