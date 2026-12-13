@@ -235,9 +235,16 @@ export function parseCLI(
   }
   arrayArgs[0] = '/index.js'
   arrayArgs.unshift('node')
-  let { args, options } = createCLI(config).parse(arrayArgs, {
+  const cli = createCLI(config)
+  let { args, options } = cli.parse(arrayArgs, {
     run: false,
   })
+  const command = cli.matchedCommand
+  if (command) {
+    command.checkUnknownOptions()
+    command.checkOptionValue()
+    command.checkRequiredArgs()
+  }
   if (arrayArgs[2] === 'watch' || arrayArgs[2] === 'dev') {
     options.watch = true
   }

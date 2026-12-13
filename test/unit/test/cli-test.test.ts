@@ -631,6 +631,25 @@ test('public parseCLI works correctly', () => {
   })
 })
 
+test('public parseCLI validates options and required arguments like the CLI', () => {
+  expect(() => parseCLI('vitest --not-a-real-option')).toThrow('Unknown option `--notA-realOption`')
+  expect(() => parseCLI('vitest --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest run --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest init')).toThrow(
+    'missing required args for command `init <project>`',
+  )
+
+  expect(
+    parseCLI('vitest --not-a-real-option', { allowUnknownOptions: true }).options,
+  ).toMatchObject({
+    'notA-realOption': true,
+  })
+  expect(parseCLI('vitest --pool=forks').options).toMatchObject({ pool: 'forks' })
+  expect(parseCLI('vitest init browser').filter).toEqual(['browser'])
+  expect(parseCLI('vitest init --help --typo').options).toMatchObject({ help: true })
+  expect(parseCLI('vitest --version --pool').options).toMatchObject({ version: true })
+})
+
 test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (command) => {
   for (const flag of ['--sinceLastRun', '--since-last-run']) {
     expect(getCLIOptions(`${command} ${flag}`)).toEqual({ sinceLastRun: true })
