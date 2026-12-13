@@ -631,6 +631,18 @@ test('public parseCLI works correctly', () => {
   })
 })
 
+test('public parseCLI validates arguments like the CLI', () => {
+  expect(() => parseCLI('vitest --not-a-real-option')).toThrowErrorMatchingInlineSnapshot(
+    `[CACError: Unknown option \`--notA-realOption\`]`,
+  )
+  expect(() => parseCLI('vitest --pool')).toThrowErrorMatchingInlineSnapshot(
+    `[CACError: option \`--pool <pool>\` value is missing]`,
+  )
+  expect(() => parseCLI('vitest init')).toThrowErrorMatchingInlineSnapshot(
+    `[CACError: missing required args for command \`init <project>\`]`,
+  )
+})
+
 test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (command) => {
   for (const flag of ['--sinceLastRun', '--since-last-run']) {
     expect(getCLIOptions(`${command} ${flag}`)).toEqual({ sinceLastRun: true })
