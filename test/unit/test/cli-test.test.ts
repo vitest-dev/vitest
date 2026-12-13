@@ -679,3 +679,38 @@ test('execArgv can be passed', async () => {
     execArgv: ['--cpu-prof', '--cpu-prof-dir=./cpu'],
   })
 })
+
+test('public parseCLI validates options and required arguments', () => {
+  expect(() => parseCLI('vitest --not-a-real-option')).toThrow('Unknown option `--notA-realOption`')
+  expect(() => parseCLI('vitest --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest run --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest init')).toThrow(
+    'missing required args for command `init <project>`',
+  )
+  expect(parseCLI('vitest --not-a-real-option', { allowUnknownOptions: true })).toEqual({
+    filter: [],
+    options: {
+      'notA-realOption': true,
+      '--': [],
+      color: true,
+    },
+  })
+  expect(parseCLI('vitest --help')).toEqual({
+    filter: [],
+    options: {
+      help: true,
+      h: true,
+      '--': [],
+      color: true,
+    },
+  })
+  expect(parseCLI('vitest --version')).toEqual({
+    filter: [],
+    options: {
+      version: true,
+      v: true,
+      '--': [],
+      color: true,
+    },
+  })
+})
