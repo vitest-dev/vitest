@@ -158,6 +158,19 @@ function toReplacement(value: object): [BuiltinType, object] | undefined {
   }
 }
 
+function setOwn(object: Container, key: string, value: unknown): void {
+  if (key === '__proto__') {
+    Object.defineProperty(object, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+  } else {
+    object[key] = value
+  }
+}
+
 function isObject(value: unknown): value is Container {
   return typeof value === 'object' && value !== null
 }
@@ -171,29 +184,17 @@ function isObject(value: unknown): value is Container {
  * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
  */
 export function stringifyStructured(value: unknown): string {
-  const holder: Container = { '': value }
-  const ids = new Map<unknown, number>([[holder, 0]])
+  const ids = new Map<unknown, number>()
   const parentOf = [-1]
   const keyOf: Key[] = ['']
   const patches: [container: number, key: Key, value: Key][] = []
   const builtins: [container: number, key: Key, type: BuiltinType, replacement: number][] = []
-  const substitutes = new Map<Container, Map<string, unknown>>()
-
-  function substitute(container: Container, key: Key, next: unknown) {
-    let map = substitutes.get(container)
-    if (!map) {
-      map = new Map()
-      substitutes.set(container, map)
-    }
-    map.set(String(key), next)
-  }
-
-  function visit(container: Container, containerId: number, key: Key) {
-    const value = container[key]
+  // returns the value to write: the input itself where nothing inside it changes, otherwise a copy
+  function visit(value: unknown, containerId: number, key: Key): unknown {
     switch (typeof value) {
       case 'undefined':
         patches.push([containerId, key, UNDEFINED])
-        return
+        return value
       case 'number':
         if (!Number.isFinite(value)) {
           patches.push([
@@ -204,24 +205,22 @@ export function stringifyStructured(value: unknown): string {
         } else if (Object.is(value, -0)) {
           patches.push([containerId, key, NEGATIVE_ZERO])
         }
-        return
+        return value
       case 'bigint':
         patches.push([containerId, key, value.toString()])
-        substitute(container, key, 0)
-        return
+        return 0
       case 'object':
         break
       default:
-        return
+        return value
     }
     if (!isObject(value)) {
-      return
+      return value
     }
     const seen = ids.get(value)
     if (seen !== undefined) {
       patches.push([containerId, key, seen])
-      substitute(container, key, 0)
-      return
+      return 0
     }
     let node: Container = value
     let builtin: BuiltinType | undefined
@@ -236,14 +235,13 @@ export function stringifyStructured(value: unknown): string {
     } else if (typeof value.toJSON === 'function') {
       const next: unknown = value.toJSON(String(key))
       if (!isObject(next)) {
-        return
+        return next
       }
       const nextSeen = ids.get(next)
       if (nextSeen !== undefined) {
         ids.set(value, nextSeen)
         patches.push([containerId, key, nextSeen])
-        substitute(container, key, 0)
-        return
+        return 0
       }
       node = next
     }
@@ -255,32 +253,39 @@ export function stringifyStructured(value: unknown): string {
     if (builtin) {
       builtins.push([containerId, key, builtin, id])
     }
-    if (node !== value) {
-      substitute(container, key, node)
-    }
     if (Array.isArray(node)) {
+      let copy: unknown[] | undefined
       for (let i = 0; i < node.length; i++) {
-        visit(node, id, i)
+        const child = node[i]
+        const next = visit(child, id, i)
+        if (copy) {
+          copy[i] = next
+        } else if (next !== child) {
+          copy = node.slice(0, i)
+          copy[i] = next
+        }
       }
-    } else {
-      const keys = Object.keys(node)
-      for (let i = 0; i < keys.length; i++) {
-        visit(node, id, keys[i])
+      return copy ?? node
+    }
+    const keys = Object.keys(node)
+    let copy: Container | undefined
+    for (let i = 0; i < keys.length; i++) {
+      const child = node[keys[i]]
+      const next = visit(child, id, keys[i])
+      if (!copy && next !== child) {
+        copy = {}
+        for (let j = 0; j < i; j++) {
+          setOwn(copy, keys[j], node[keys[j]])
+        }
+      }
+      if (copy) {
+        setOwn(copy, keys[i], next)
       }
     }
+    return copy ?? node
   }
 
-  visit(holder, 0, '')
-  let tree: string | undefined
-  if (substitutes.size === 0) {
-    tree = JSON.stringify(value)
-  } else {
-    const root = substitutes.get(holder)?.get('') ?? value
-    tree = JSON.stringify(root, function (this: Container, key, value) {
-      const map = substitutes.get(this)
-      return map?.has(key) ? map.get(key) : value
-    })
-  }
+  const tree = JSON.stringify(visit(value, 0, ''))
   if (tree === undefined) {
     return '[]'
   }

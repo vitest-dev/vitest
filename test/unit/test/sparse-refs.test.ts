@@ -175,6 +175,23 @@ describe('stringifyStructured', () => {
     expect(value.date).toBe(date)
   })
 
+  test('never writes to the input', () => {
+    const sets: PropertyKey[] = []
+    const shared = { x: 1 }
+    const value = new Proxy(
+      { a: shared, b: shared, date: new Date(0), big: 1n },
+      {
+        set(target, key, next) {
+          sets.push(key)
+          return Reflect.set(target, key, next)
+        },
+      },
+    )
+    const decoded: any = roundTrip(value).value
+    expect(sets).toEqual([])
+    expect(decoded.b).toBe(decoded.a)
+  })
+
   test('frozen container', () => {
     const shared = { x: 1 }
     const frozen = Object.freeze({ a: shared, b: shared, set: new Set([1]) })
