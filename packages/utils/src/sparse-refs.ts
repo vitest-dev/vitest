@@ -13,6 +13,13 @@ type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
 type Builtin = [container: number, key: Key, type: BuiltinType, replacement: number]
+interface EncodeState {
+  ids: Map<unknown, number>
+  parentOf: number[]
+  keyOf: Key[]
+  patches: Patch[]
+  builtins: Builtin[]
+}
 export type EncodedStructured = [tree?: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]]
 
 const UNDEFINED = -1
@@ -59,124 +66,126 @@ export function stringifyStructured(value: unknown): string {
  * Unchanged parts of the input are reused, so write it before the input changes.
  */
 export function encodeStructured(value: unknown): EncodedStructured {
-  const ids = new Map<unknown, number>()
-  const parentOf = [-1]
-  const keyOf: Key[] = ['']
-  const patches: Patch[] = []
-  const builtins: Builtin[] = []
-  // returns the value to write: the input itself where nothing inside it changes, otherwise a copy
-  function visit(value: unknown, containerId: number, key: Key): unknown {
-    switch (typeof value) {
-      case 'undefined':
-        patches.push([containerId, key, UNDEFINED])
-        return value
-      case 'number':
-        if (!Number.isFinite(value)) {
-          patches.push([
-            containerId,
-            key,
-            Number.isNaN(value) ? NAN : value > 0 ? POSITIVE_INFINITY : NEGATIVE_INFINITY,
-          ])
-        } else if (Object.is(value, -0)) {
-          patches.push([containerId, key, NEGATIVE_ZERO])
-        }
-        return value
-      case 'bigint':
-        patches.push([containerId, key, value.toString()])
-        return 0
-      case 'object':
-        break
-      default:
-        return value
-    }
-    if (!isObject(value)) {
+  const state: EncodeState = {
+    ids: new Map(),
+    parentOf: [-1],
+    keyOf: [''],
+    patches: [],
+    builtins: [],
+  }
+  const tree = encodeVisit(state, value, 0, '')
+  if (tree === undefined || typeof tree === 'function' || typeof tree === 'symbol') {
+    return []
+  }
+  if (state.patches.length === 0 && state.builtins.length === 0) {
+    return [tree]
+  }
+  const [anchors, p, b] = encodeSideLists(state)
+  return [tree, anchors, p, b]
+}
+
+// returns the value to write: the input itself where nothing inside it changes, otherwise a copy
+function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
+  switch (typeof value) {
+    case 'undefined':
+      state.patches.push([containerId, key, UNDEFINED])
       return value
+    case 'number':
+      if (!Number.isFinite(value)) {
+        state.patches.push([
+          containerId,
+          key,
+          Number.isNaN(value) ? NAN : value > 0 ? POSITIVE_INFINITY : NEGATIVE_INFINITY,
+        ])
+      } else if (Object.is(value, -0)) {
+        state.patches.push([containerId, key, NEGATIVE_ZERO])
+      }
+      return value
+    case 'bigint':
+      state.patches.push([containerId, key, value.toString()])
+      return 0
+    case 'object':
+      break
+    default:
+      return value
+  }
+  if (!isObject(value)) {
+    return value
+  }
+  const seen = state.ids.get(value)
+  if (seen !== undefined) {
+    state.patches.push([containerId, key, seen])
+    return 0
+  }
+  let node: Container = value
+  let builtin: BuiltinType | undefined
+  const prototype = Object.getPrototypeOf(value)
+  const replacement =
+    prototype !== Object.prototype && prototype !== null && !Array.isArray(value)
+      ? encodeBuiltin(value)
+      : undefined
+  if (replacement && isObject(replacement[1])) {
+    node = replacement[1]
+    builtin = replacement[0]
+  } else if (typeof value.toJSON === 'function') {
+    const next: unknown = value.toJSON(String(key))
+    if (!isObject(next)) {
+      return next
     }
-    const seen = ids.get(value)
-    if (seen !== undefined) {
-      patches.push([containerId, key, seen])
+    const nextSeen = state.ids.get(next)
+    if (nextSeen !== undefined) {
+      state.ids.set(value, nextSeen)
+      state.patches.push([containerId, key, nextSeen])
       return 0
     }
-    let node: Container = value
-    let builtin: BuiltinType | undefined
-    const prototype = Object.getPrototypeOf(value)
-    const replacement =
-      prototype !== Object.prototype && prototype !== null && !Array.isArray(value)
-        ? encodeBuiltin(value)
-        : undefined
-    if (replacement && isObject(replacement[1])) {
-      node = replacement[1]
-      builtin = replacement[0]
-    } else if (typeof value.toJSON === 'function') {
-      const next: unknown = value.toJSON(String(key))
-      if (!isObject(next)) {
-        return next
-      }
-      const nextSeen = ids.get(next)
-      if (nextSeen !== undefined) {
-        ids.set(value, nextSeen)
-        patches.push([containerId, key, nextSeen])
-        return 0
-      }
-      node = next
-    }
-    const id = parentOf.length
-    ids.set(value, id)
-    ids.set(node, id)
-    parentOf.push(containerId)
-    keyOf.push(key)
-    if (builtin) {
-      builtins.push([containerId, key, builtin, id])
-    }
-    if (Array.isArray(node)) {
-      let copy: unknown[] | undefined
-      for (let i = 0; i < node.length; i++) {
-        const child = node[i]
-        const next = visit(child, id, i)
-        if (copy) {
-          copy[i] = next
-        } else if (next !== child) {
-          copy = node.slice(0, i)
-          copy[i] = next
-        }
-      }
-      return copy ?? node
-    }
-    const keys = Object.keys(node)
-    let copy: Container | undefined
-    for (let i = 0; i < keys.length; i++) {
-      const child = node[keys[i]]
-      const next = visit(child, id, keys[i])
-      if (!copy && next !== child) {
-        copy = {}
-        for (let j = 0; j < i; j++) {
-          setOwn(copy, keys[j], node[keys[j]])
-        }
-      }
+    node = next
+  }
+  const id = state.parentOf.length
+  state.ids.set(value, id)
+  state.ids.set(node, id)
+  state.parentOf.push(containerId)
+  state.keyOf.push(key)
+  if (builtin) {
+    state.builtins.push([containerId, key, builtin, id])
+  }
+  if (Array.isArray(node)) {
+    let copy: unknown[] | undefined
+    for (let i = 0; i < node.length; i++) {
+      const child = node[i]
+      const next = encodeVisit(state, child, id, i)
       if (copy) {
-        setOwn(copy, keys[i], next)
+        copy[i] = next
+      } else if (next !== child) {
+        copy = node.slice(0, i)
+        copy[i] = next
       }
     }
     return copy ?? node
   }
-
-  const tree = visit(value, 0, '')
-  if (tree === undefined || typeof tree === 'function' || typeof tree === 'symbol') {
-    return []
+  const keys = Object.keys(node)
+  let copy: Container | undefined
+  for (let i = 0; i < keys.length; i++) {
+    const child = node[keys[i]]
+    const next = encodeVisit(state, child, id, keys[i])
+    if (!copy && next !== child) {
+      copy = {}
+      for (let j = 0; j < i; j++) {
+        setOwn(copy, keys[j], node[keys[j]])
+      }
+    }
+    if (copy) {
+      setOwn(copy, keys[i], next)
+    }
   }
-  if (patches.length === 0 && builtins.length === 0) {
-    return [tree]
-  }
-  const [anchors, p, b] = encodeSideLists(parentOf, keyOf, patches, builtins)
-  return [tree, anchors, p, b]
+  return copy ?? node
 }
 
-function encodeSideLists(
-  parentOf: number[],
-  keyOf: Key[],
-  patches: Patch[],
-  builtins: Builtin[],
-): [anchors: Key[], patches: Key[], builtins: Key[]] {
+function encodeSideLists({
+  parentOf,
+  keyOf,
+  patches,
+  builtins,
+}: EncodeState): [anchors: Key[], patches: Key[], builtins: Key[]] {
   // ids are in visit order, so an anchor's ancestors are numbered before it
   const isAnchor = new Uint8Array(parentOf.length)
   isAnchor[0] = 1
