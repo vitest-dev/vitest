@@ -38,6 +38,7 @@ const ERROR_CONSTRUCTORS = [
 ]
 const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause', 'errors'])
 
+const CANNOT_MUTATE = Symbol('cannot mutate')
 const objectToString = Object.prototype.toString
 
 export function parseStructured(text: string): any {
@@ -179,6 +180,19 @@ function isObject(value: unknown): value is Container {
  * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
  */
 export function stringifyStructured(value: unknown): string {
+  try {
+    return encode(value, true)
+  } catch (error) {
+    if (error === CANNOT_MUTATE) {
+      return encode(value, false)
+    }
+    throw error
+  }
+}
+
+// `mutate` writes substitutes into the input and restores them right after `JSON.stringify`,
+// which is faster than a replacer, but code run by the walk (getters, `toJSON`, Proxy traps) sees them
+function encode(value: unknown, mutate: boolean): string {
   const holder: Container = { '': value }
   const ids = new Map<unknown, number>([[holder, 0]])
   const parentOf = [-1]
@@ -186,8 +200,22 @@ export function stringifyStructured(value: unknown): string {
   const patches: [container: number, key: Key, value: Key][] = []
   const builtins: [container: number, key: Key, type: BuiltinType, replacement: number][] = []
   const substitutes = new Map<Container, Map<string, unknown>>()
+  const restores: [Container, Key, unknown][] = []
 
   function substitute(container: Container, key: Key, next: unknown) {
+    if (mutate) {
+      if (Object.getOwnPropertyDescriptor(container, key)?.writable !== true) {
+        throw CANNOT_MUTATE
+      }
+      restores.push([container, key, container[key]])
+      try {
+        container[key] = next
+      } catch {
+        // typed arrays reject values of another type
+        throw CANNOT_MUTATE
+      }
+      return
+    }
     let map = substitutes.get(container)
     if (!map) {
       map = new Map()
@@ -278,16 +306,23 @@ export function stringifyStructured(value: unknown): string {
     }
   }
 
-  visit(holder, 0, '')
   let tree: string | undefined
-  if (substitutes.size === 0) {
-    tree = JSON.stringify(value)
-  } else {
-    const root = substitutes.get(holder)?.get('') ?? value
-    tree = JSON.stringify(root, function (this: Container, key, value) {
-      const map = substitutes.get(this)
-      return map?.has(key) ? map.get(key) : value
-    })
+  try {
+    visit(holder, 0, '')
+    if (mutate || substitutes.size === 0) {
+      tree = JSON.stringify(holder[''])
+    } else {
+      const root = substitutes.get(holder)?.get('') ?? value
+      tree = JSON.stringify(root, function (this: Container, key, value) {
+        const map = substitutes.get(this)
+        return map?.has(key) ? map.get(key) : value
+      })
+    }
+  } finally {
+    for (let i = restores.length - 1; i >= 0; i--) {
+      const [container, key, original] = restores[i]
+      container[key] = original
+    }
   }
   if (tree === undefined) {
     return '[]'
