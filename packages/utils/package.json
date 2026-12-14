@@ -76,6 +76,11 @@
       "types": "./dist/source-map/node.d.ts",
       "default": "./dist/source-map/node.js"
     },
+    "./sparse-refs": {
+      "__vitest_source__": "./src/sparse-refs.ts",
+      "types": "./dist/sparse-refs.d.ts",
+      "default": "./dist/sparse-refs.js"
+    },
     "./serialize": {
       "__vitest_source__": "./src/serialize.ts",
       "types": "./dist/serialize.d.ts",
