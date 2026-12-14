@@ -37,27 +37,7 @@ const ERROR_CONSTRUCTORS = [
 ]
 const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause'])
 
-const CANNOT_MUTATE = Symbol('cannot mutate')
 const objectToString = Object.prototype.toString
-
-/**
- * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties).
- *
- * It differs from `structuredClone` on purpose in two ways:
- * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
- */
-export function stringifyStructured(value: unknown): string {
-  try {
-    return encode(value, true)
-  } catch (error) {
-    if (error === CANNOT_MUTATE) {
-      return encode(value, false)
-    }
-    throw error
-  }
-}
 
 export function parseStructured(text: string): any {
   return reviveStructured(JSON.parse(text))
@@ -182,39 +162,30 @@ function isObject(value: unknown): value is Container {
   return typeof value === 'object' && value !== null
 }
 
-// `mutate` writes substitutes into the input and restores it afterwards,
-// otherwise `JSON.stringify` gets a replacer that looks them up
-function encode(value: unknown, mutate: boolean): string {
+/**
+ * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
+ * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
+ * (name, message, stack, cause and own properties).
+ *
+ * It differs from `structuredClone` on purpose in two ways:
+ * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
+ */
+export function stringifyStructured(value: unknown): string {
   const holder: Container = { '': value }
   const ids = new Map<unknown, number>([[holder, 0]])
   const parentOf = [-1]
   const keyOf: Key[] = ['']
   const patches: [container: number, key: Key, value: Key][] = []
   const builtins: [container: number, key: Key, type: BuiltinType, replacement: number][] = []
-  const restores: [Container, Key, unknown][] = []
   const substitutes = new Map<Container, Map<string, unknown>>()
 
   function substitute(container: Container, key: Key, next: unknown) {
-    if (mutate) {
-      const descriptor = Object.getOwnPropertyDescriptor(container, key)
-      if (descriptor?.writable !== true) {
-        throw CANNOT_MUTATE
-      }
-      restores.push([container, key, container[key]])
-      try {
-        container[key] = next
-      } catch {
-        // typed arrays reject values of another type
-        throw CANNOT_MUTATE
-      }
-    } else {
-      let map = substitutes.get(container)
-      if (!map) {
-        map = new Map()
-        substitutes.set(container, map)
-      }
-      map.set(String(key), next)
+    let map = substitutes.get(container)
+    if (!map) {
+      map = new Map()
+      substitutes.set(container, map)
     }
+    map.set(String(key), next)
   }
 
   function visit(container: Container, containerId: number, key: Key) {
@@ -286,74 +257,67 @@ function encode(value: unknown, mutate: boolean): string {
     }
   }
 
-  try {
-    visit(holder, 0, '')
-    let tree: string | undefined
-    if (mutate || substitutes.size === 0) {
-      tree = JSON.stringify(holder[''])
-    } else {
-      const root = substitutes.get(holder)?.get('') ?? holder['']
-      tree = JSON.stringify(root, function (this: Container, key, value) {
-        const map = substitutes.get(this)
-        return map?.has(key) ? map.get(key) : value
-      })
-    }
-    if (tree === undefined) {
-      return '[]'
-    }
-    if (patches.length === 0 && builtins.length === 0) {
-      return `[${tree}]`
-    }
-    // ids are in visit order, so an anchor's ancestors are numbered before it
-    const isAnchor = new Uint8Array(parentOf.length)
-    isAnchor[0] = 1
-    for (const [container, , target] of patches) {
-      isAnchor[container] = 1
-      if (typeof target === 'number' && target >= 0) {
-        isAnchor[target] = 1
-      }
-    }
-    for (const [container, , , replacement] of builtins) {
-      isAnchor[container] = 1
-      isAnchor[replacement] = 1
-    }
-    const anchorOf = new Int32Array(parentOf.length)
-    const anchors: Key[] = []
-    const path: Key[] = []
-    let count = 1
-    for (let id = 1; id < parentOf.length; id++) {
-      if (!isAnchor[id]) {
-        continue
-      }
-      path.length = 0
-      let p = id
-      do {
-        path.push(keyOf[p])
-        p = parentOf[p]
-      } while (!isAnchor[p])
-      anchors.push(anchorOf[p], path.length)
-      for (let i = path.length - 1; i >= 0; i--) {
-        anchors.push(path[i])
-      }
-      anchorOf[id] = count++
-    }
-    const p: Key[] = []
-    for (const [container, key, target] of patches) {
-      p.push(
-        anchorOf[container],
-        key,
-        typeof target === 'number' && target >= 0 ? anchorOf[target] : target,
-      )
-    }
-    const b: Key[] = []
-    for (const [container, key, type, replacement] of builtins) {
-      b.push(anchorOf[container], key, type, anchorOf[replacement])
-    }
-    return `[${tree},${JSON.stringify(anchors)},${JSON.stringify(p)},${JSON.stringify(b)}]`
-  } finally {
-    for (let i = restores.length - 1; i >= 0; i--) {
-      const [container, key, original] = restores[i]
-      container[key] = original
+  visit(holder, 0, '')
+  let tree: string | undefined
+  if (substitutes.size === 0) {
+    tree = JSON.stringify(value)
+  } else {
+    const root = substitutes.get(holder)?.get('') ?? value
+    tree = JSON.stringify(root, function (this: Container, key, value) {
+      const map = substitutes.get(this)
+      return map?.has(key) ? map.get(key) : value
+    })
+  }
+  if (tree === undefined) {
+    return '[]'
+  }
+  if (patches.length === 0 && builtins.length === 0) {
+    return `[${tree}]`
+  }
+  // ids are in visit order, so an anchor's ancestors are numbered before it
+  const isAnchor = new Uint8Array(parentOf.length)
+  isAnchor[0] = 1
+  for (const [container, , target] of patches) {
+    isAnchor[container] = 1
+    if (typeof target === 'number' && target >= 0) {
+      isAnchor[target] = 1
     }
   }
+  for (const [container, , , replacement] of builtins) {
+    isAnchor[container] = 1
+    isAnchor[replacement] = 1
+  }
+  const anchorOf = new Int32Array(parentOf.length)
+  const anchors: Key[] = []
+  const path: Key[] = []
+  let count = 1
+  for (let id = 1; id < parentOf.length; id++) {
+    if (!isAnchor[id]) {
+      continue
+    }
+    path.length = 0
+    let p = id
+    do {
+      path.push(keyOf[p])
+      p = parentOf[p]
+    } while (!isAnchor[p])
+    anchors.push(anchorOf[p], path.length)
+    for (let i = path.length - 1; i >= 0; i--) {
+      anchors.push(path[i])
+    }
+    anchorOf[id] = count++
+  }
+  const p: Key[] = []
+  for (const [container, key, target] of patches) {
+    p.push(
+      anchorOf[container],
+      key,
+      typeof target === 'number' && target >= 0 ? anchorOf[target] : target,
+    )
+  }
+  const b: Key[] = []
+  for (const [container, key, type, replacement] of builtins) {
+    b.push(anchorOf[container], key, type, anchorOf[replacement])
+  }
+  return `[${tree},${JSON.stringify(anchors)},${JSON.stringify(p)},${JSON.stringify(b)}]`
 }
