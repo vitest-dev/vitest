@@ -29,7 +29,7 @@ import type {
 import { existsSync, promises as fs } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { noop } from '@vitest/utils/helpers'
-import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { createBirpc } from 'birpc'
 import { WebSocketServer } from 'ws'
 import { API_PATH } from '../constants'
@@ -233,8 +233,8 @@ export function setup(ctx: Vitest, _server?: ViteDevServer): void {
           'onTaskUpdate',
           'onTestRemoved',
         ],
-        serialize: (data: any) => stringifyWithRefs(data),
-        deserialize: parseWithRefs,
+        serialize: (data: any) => stringifyStructured(data),
+        deserialize: parseStructured,
         timeout: -1,
       },
     )

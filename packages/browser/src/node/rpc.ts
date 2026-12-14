@@ -19,8 +19,8 @@ import type { ParentBrowserProject } from './projectParent'
 import type { BrowserServerState } from './state'
 import { existsSync, promises as fs } from 'node:fs'
 import { evaluateSnapshotFile } from '@vitest/snapshot/environment'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
-import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
 import { createBirpc } from 'birpc'
 import { dirname, resolve } from 'pathe'
 import {
@@ -494,8 +494,8 @@ export function setupBrowserRpc(
         post: (msg) => ws.send(msg),
         on: (fn) => ws.on('message', fn),
         eventNames: ['onCancel', 'cdpEvent'],
-        serialize: (data: any) => stringifyWithRefs(data),
-        deserialize: (data) => parseWithRefs(data),
+        serialize: (data: any) => stringifyStructured(data),
+        deserialize: (data) => parseStructured(data),
         timeout: -1, // createTesters can take a long time
       },
     )
