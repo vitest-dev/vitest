@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { existsSync, rmSync } from 'node:fs'
 import { playwright } from '@vitest/browser-playwright'
 import { resolve } from 'pathe'
@@ -280,9 +281,7 @@ test('reruns a previously filtered file after resetting the filename pattern', a
   )
 
   await ctx!.changeFilenamePattern('foo')
-  const changed = new Promise<void>((resolve) => {
-    ctx!.vite.watcher.once('change', () => resolve())
-  })
+  const changed = once(ctx!.vite.watcher, 'change')
   fs.editFile('bar.test.js', (content) => content.replace('initial', 'filtered'))
   await changed
   await expect.poll(() => ctx!.watcher.changedTests.size).toBe(0)
