@@ -1639,6 +1639,7 @@ export class Vitest {
 
       this.snapshot.clear()
       let files = Array.from(this.watcher.changedTests)
+      this.watcher.changedTests.clear()
 
       if (this.filenamePattern) {
         const filteredFiles = await this.globTestSpecifications(this.filenamePattern)
@@ -1649,8 +1650,6 @@ export class Vitest {
           return
         }
       }
-
-      this.watcher.changedTests.clear()
 
       const triggerLabel = relative(this.config.root, triggerId)
       // get file specifications and filter them if needed

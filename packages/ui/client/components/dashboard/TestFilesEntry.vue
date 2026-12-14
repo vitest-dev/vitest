@@ -73,9 +73,7 @@ import ErrorEntry from './ErrorEntry.vue'
     <div class="bg-red500/10 text-red500 px-3 py-2 max-w-xl m-2 rounded">
       <h3 class="text-center mb-2">Unhandled Errors</h3>
       <p class="text-sm font-thin mb-2" data-testid="unhandled-errors">
-        Vitest caught {{ unhandledErrors.length }} error{{
-          unhandledErrors.length > 1 ? 's' : ''
-        }}
+        Vitest caught {{ unhandledErrors.length }} error{{ unhandledErrors.length > 1 ? 's' : '' }}
         during the test run.<br />
         This might cause false positive tests. Resolve unhandled errors to make sure your tests are
         not affected.
