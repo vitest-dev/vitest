@@ -11,6 +11,8 @@
 type Key = string | number
 type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
+type Patch = [container: number, key: Key, value: Key]
+type Builtin = [container: number, key: Key, type: BuiltinType, replacement: number]
 export type EncodedStructured = [tree?: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]]
 
 const UNDEFINED = -1
@@ -60,8 +62,8 @@ export function encodeStructured(value: unknown): EncodedStructured {
   const ids = new Map<unknown, number>()
   const parentOf = [-1]
   const keyOf: Key[] = ['']
-  const patches: [container: number, key: Key, value: Key][] = []
-  const builtins: [container: number, key: Key, type: BuiltinType, replacement: number][] = []
+  const patches: Patch[] = []
+  const builtins: Builtin[] = []
   // returns the value to write: the input itself where nothing inside it changes, otherwise a copy
   function visit(value: unknown, containerId: number, key: Key): unknown {
     switch (typeof value) {
@@ -165,6 +167,16 @@ export function encodeStructured(value: unknown): EncodedStructured {
   if (patches.length === 0 && builtins.length === 0) {
     return [tree]
   }
+  const [anchors, p, b] = encodeSideLists(parentOf, keyOf, patches, builtins)
+  return [tree, anchors, p, b]
+}
+
+function encodeSideLists(
+  parentOf: number[],
+  keyOf: Key[],
+  patches: Patch[],
+  builtins: Builtin[],
+): [anchors: Key[], patches: Key[], builtins: Key[]] {
   // ids are in visit order, so an anchor's ancestors are numbered before it
   const isAnchor = new Uint8Array(parentOf.length)
   isAnchor[0] = 1
@@ -210,7 +222,7 @@ export function encodeStructured(value: unknown): EncodedStructured {
   for (const [container, key, type, replacement] of builtins) {
     b.push(anchorOf[container], key, type, anchorOf[replacement])
   }
-  return [tree, anchors, p, b]
+  return [anchors, p, b]
 }
 
 export function parseStructured(text: string): any {
