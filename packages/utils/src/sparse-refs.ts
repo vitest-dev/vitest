@@ -39,142 +39,6 @@ const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause'])
 
 const objectToString = Object.prototype.toString
 
-export function parseStructured(text: string): any {
-  return reviveStructured(JSON.parse(text))
-}
-
-export function reviveStructured(
-  parsed: [tree: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]],
-): any {
-  const [tree, a, p, b] = parsed
-  if (!a || !p || !b) {
-    return tree
-  }
-  const holder: Container = { '': tree }
-  const anchors: any[] = [holder]
-  for (let i = 0; i < a.length;) {
-    let o = anchors[a[i++] as number]
-    const n = a[i++] as number
-    for (let j = 0; j < n; j++) {
-      o = o[a[i++]]
-    }
-    anchors.push(o)
-  }
-  // primitives first, because builtins are built from their replacements
-  for (let i = 0; i < p.length; i += 3) {
-    const value = p[i + 2]
-    if (typeof value === 'string') {
-      anchors[p[i] as number][p[i + 1]] = BigInt(value)
-    } else if (value < 0) {
-      anchors[p[i] as number][p[i + 1]] = CODES[value]
-    }
-  }
-  const built = new Map<number, any>()
-  for (let i = 0; i < b.length; i += 4) {
-    const object = createBuiltin(b[i + 2] as BuiltinType, anchors[b[i + 3] as number])
-    built.set(b[i + 3] as number, object)
-    anchors[b[i] as number][b[i + 1]] = object
-  }
-  for (let i = 0; i < p.length; i += 3) {
-    const value = p[i + 2]
-    if (typeof value === 'number' && value >= 0) {
-      anchors[p[i] as number][p[i + 1]] = built.get(value) ?? anchors[value]
-    }
-  }
-  // containers are filled last, when their contents are complete
-  for (let i = 0; i < b.length; i += 4) {
-    fillBuiltin(b[i + 2] as BuiltinType, built.get(b[i + 3] as number), anchors[b[i + 3] as number])
-  }
-  return holder['']
-}
-
-function createBuiltin(type: BuiltinType, replacement: any): unknown {
-  switch (type) {
-    case 'Date':
-      return new Date(replacement[0])
-    case 'RegExp':
-      return new RegExp(replacement[0], replacement[1])
-    case 'Map':
-      return new Map()
-    case 'Set':
-      return new Set()
-    case 'Error': {
-      const name = ERROR_CONSTRUCTORS.includes(replacement.name) ? replacement.name : 'Error'
-      return new (globalThis as any)[name]()
-    }
-  }
-}
-
-function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
-  if (type === 'Map') {
-    for (let i = 0; i < replacement.length; i += 2) {
-      object.set(replacement[i], replacement[i + 1])
-    }
-  } else if (type === 'Set') {
-    for (let i = 0; i < replacement.length; i++) {
-      object.add(replacement[i])
-    }
-  } else if (type === 'Error') {
-    for (const key in replacement) {
-      if (key === 'name' && replacement.name === object.name) {
-        continue
-      }
-      Object.defineProperty(object, key, {
-        value: replacement[key],
-        writable: true,
-        configurable: true,
-        enumerable: !ERROR_HIDDEN_KEYS.has(key),
-      })
-    }
-  }
-}
-
-function toReplacement(value: object): [BuiltinType, object] | undefined {
-  switch (objectToString.call(value)) {
-    case '[object Date]':
-      return ['Date', [(value as Date).getTime()]]
-    case '[object RegExp]':
-      return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
-    case '[object Map]': {
-      const entries: unknown[] = []
-      for (const [k, v] of value as Map<unknown, unknown>) {
-        entries.push(k, v)
-      }
-      return ['Map', entries]
-    }
-    case '[object Set]':
-      return ['Set', [...(value as Set<unknown>)]]
-    case '[object Error]': {
-      const error = value as Error
-      const replacement = Object.assign(
-        { name: error.name, message: error.message, stack: error.stack },
-        error,
-      )
-      if ('cause' in error) {
-        replacement.cause = error.cause
-      }
-      return ['Error', replacement]
-    }
-  }
-}
-
-function setOwn(object: Container, key: string, value: unknown): void {
-  if (key === '__proto__') {
-    Object.defineProperty(object, key, {
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    })
-  } else {
-    object[key] = value
-  }
-}
-
-function isObject(value: unknown): value is Container {
-  return typeof value === 'object' && value !== null
-}
-
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
  * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
@@ -338,4 +202,140 @@ export function stringifyStructured(value: unknown): string {
     b.push(anchorOf[container], key, type, anchorOf[replacement])
   }
   return `[${tree},${JSON.stringify(anchors)},${JSON.stringify(p)},${JSON.stringify(b)}]`
+}
+
+function toReplacement(value: object): [BuiltinType, object] | undefined {
+  switch (objectToString.call(value)) {
+    case '[object Date]':
+      return ['Date', [(value as Date).getTime()]]
+    case '[object RegExp]':
+      return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
+    case '[object Map]': {
+      const entries: unknown[] = []
+      for (const [k, v] of value as Map<unknown, unknown>) {
+        entries.push(k, v)
+      }
+      return ['Map', entries]
+    }
+    case '[object Set]':
+      return ['Set', [...(value as Set<unknown>)]]
+    case '[object Error]': {
+      const error = value as Error
+      const replacement = Object.assign(
+        { name: error.name, message: error.message, stack: error.stack },
+        error,
+      )
+      if ('cause' in error) {
+        replacement.cause = error.cause
+      }
+      return ['Error', replacement]
+    }
+  }
+}
+
+function setOwn(object: Container, key: string, value: unknown): void {
+  if (key === '__proto__') {
+    Object.defineProperty(object, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+  } else {
+    object[key] = value
+  }
+}
+
+function isObject(value: unknown): value is Container {
+  return typeof value === 'object' && value !== null
+}
+
+export function parseStructured(text: string): any {
+  return reviveStructured(JSON.parse(text))
+}
+
+export function reviveStructured(
+  parsed: [tree: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]],
+): any {
+  const [tree, a, p, b] = parsed
+  if (!a || !p || !b) {
+    return tree
+  }
+  const holder: Container = { '': tree }
+  const anchors: any[] = [holder]
+  for (let i = 0; i < a.length;) {
+    let o = anchors[a[i++] as number]
+    const n = a[i++] as number
+    for (let j = 0; j < n; j++) {
+      o = o[a[i++]]
+    }
+    anchors.push(o)
+  }
+  // primitives first, because builtins are built from their replacements
+  for (let i = 0; i < p.length; i += 3) {
+    const value = p[i + 2]
+    if (typeof value === 'string') {
+      anchors[p[i] as number][p[i + 1]] = BigInt(value)
+    } else if (value < 0) {
+      anchors[p[i] as number][p[i + 1]] = CODES[value]
+    }
+  }
+  const built = new Map<number, any>()
+  for (let i = 0; i < b.length; i += 4) {
+    const object = createBuiltin(b[i + 2] as BuiltinType, anchors[b[i + 3] as number])
+    built.set(b[i + 3] as number, object)
+    anchors[b[i] as number][b[i + 1]] = object
+  }
+  for (let i = 0; i < p.length; i += 3) {
+    const value = p[i + 2]
+    if (typeof value === 'number' && value >= 0) {
+      anchors[p[i] as number][p[i + 1]] = built.get(value) ?? anchors[value]
+    }
+  }
+  // containers are filled last, when their contents are complete
+  for (let i = 0; i < b.length; i += 4) {
+    fillBuiltin(b[i + 2] as BuiltinType, built.get(b[i + 3] as number), anchors[b[i + 3] as number])
+  }
+  return holder['']
+}
+
+function createBuiltin(type: BuiltinType, replacement: any): unknown {
+  switch (type) {
+    case 'Date':
+      return new Date(replacement[0])
+    case 'RegExp':
+      return new RegExp(replacement[0], replacement[1])
+    case 'Map':
+      return new Map()
+    case 'Set':
+      return new Set()
+    case 'Error': {
+      const name = ERROR_CONSTRUCTORS.includes(replacement.name) ? replacement.name : 'Error'
+      return new (globalThis as any)[name]()
+    }
+  }
+}
+
+function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
+  if (type === 'Map') {
+    for (let i = 0; i < replacement.length; i += 2) {
+      object.set(replacement[i], replacement[i + 1])
+    }
+  } else if (type === 'Set') {
+    for (let i = 0; i < replacement.length; i++) {
+      object.add(replacement[i])
+    }
+  } else if (type === 'Error') {
+    for (const key in replacement) {
+      if (key === 'name' && replacement.name === object.name) {
+        continue
+      }
+      Object.defineProperty(object, key, {
+        value: replacement[key],
+        writable: true,
+        configurable: true,
+        enumerable: !ERROR_HIDDEN_KEYS.has(key),
+      })
+    }
+  }
 }
