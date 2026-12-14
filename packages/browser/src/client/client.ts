@@ -4,7 +4,7 @@ import type { CancelReason } from 'vitest'
 import type { MarkOptions } from 'vitest/browser'
 import type { WebSocketBrowserEvents, WebSocketBrowserHandlers } from '../types'
 import type { IframeOrchestrator } from './orchestrator'
-import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { createBirpc } from 'birpc'
 import { getBrowserState } from './utils'
 
@@ -125,8 +125,8 @@ function createClient() {
     {
       post: (msg) => ctx.ws.send(msg),
       on: (fn) => (onMessage = fn),
-      serialize: (e) => stringifyWithRefs(e),
-      deserialize: (e) => parseWithRefs(e),
+      serialize: (e) => stringifyStructured(e),
+      deserialize: (e) => parseStructured(e),
       timeout: -1, // createTesters can take a while
     },
   )
