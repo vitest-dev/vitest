@@ -100,7 +100,7 @@ export function encodeStructured(value: unknown): EncodedStructured {
     const prototype = Object.getPrototypeOf(value)
     const replacement =
       prototype !== Object.prototype && prototype !== null && !Array.isArray(value)
-        ? toReplacement(value)
+        ? encodeBuiltin(value)
         : undefined
     if (replacement && isObject(replacement[1])) {
       node = replacement[1]
@@ -213,52 +213,6 @@ export function encodeStructured(value: unknown): EncodedStructured {
   return [tree, anchors, p, b]
 }
 
-function toReplacement(value: object): [BuiltinType, object] | undefined {
-  switch (objectToString.call(value)) {
-    case '[object Date]':
-      return ['Date', [(value as Date).getTime()]]
-    case '[object RegExp]':
-      return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
-    case '[object Map]': {
-      const entries: unknown[] = []
-      for (const [k, v] of value as Map<unknown, unknown>) {
-        entries.push(k, v)
-      }
-      return ['Map', entries]
-    }
-    case '[object Set]':
-      return ['Set', [...(value as Set<unknown>)]]
-    case '[object Error]': {
-      const error = value as Error
-      const replacement = Object.assign(
-        { name: error.name, message: error.message, stack: error.stack },
-        error,
-      )
-      if ('cause' in error) {
-        replacement.cause = error.cause
-      }
-      return ['Error', replacement]
-    }
-  }
-}
-
-function setOwn(object: Container, key: string, value: unknown): void {
-  if (key === '__proto__') {
-    Object.defineProperty(object, key, {
-      value,
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    })
-  } else {
-    object[key] = value
-  }
-}
-
-function isObject(value: unknown): value is Container {
-  return typeof value === 'object' && value !== null
-}
-
 export function parseStructured(text: string): any {
   return reviveStructured(JSON.parse(text))
 }
@@ -306,6 +260,35 @@ export function reviveStructured(parsed: EncodedStructured): any {
   return holder['']
 }
 
+function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
+  switch (objectToString.call(value)) {
+    case '[object Date]':
+      return ['Date', [(value as Date).getTime()]]
+    case '[object RegExp]':
+      return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
+    case '[object Map]': {
+      const entries: unknown[] = []
+      for (const [k, v] of value as Map<unknown, unknown>) {
+        entries.push(k, v)
+      }
+      return ['Map', entries]
+    }
+    case '[object Set]':
+      return ['Set', [...(value as Set<unknown>)]]
+    case '[object Error]': {
+      const error = value as Error
+      const replacement = Object.assign(
+        { name: error.name, message: error.message, stack: error.stack },
+        error,
+      )
+      if ('cause' in error) {
+        replacement.cause = error.cause
+      }
+      return ['Error', replacement]
+    }
+  }
+}
+
 function createBuiltin(type: BuiltinType, replacement: any): unknown {
   switch (type) {
     case 'Date':
@@ -345,4 +328,21 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
       })
     }
   }
+}
+
+function setOwn(object: Container, key: string, value: unknown): void {
+  if (key === '__proto__') {
+    Object.defineProperty(object, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+  } else {
+    object[key] = value
+  }
+}
+
+function isObject(value: unknown): value is Container {
+  return typeof value === 'object' && value !== null
 }
