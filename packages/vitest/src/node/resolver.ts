@@ -252,7 +252,7 @@ async function _shouldExternalize(
     return id
   }
 
-  // the environment imports this bundle natively, so an inlined copy would be a second happy-dom
+  // Let Node.js load the bundle so tests and the environment use the same DOM classes.
   if (id.includes(`/deps_${preBundleEnvironmentName}/`)) {
     return id
   }
