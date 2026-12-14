@@ -1229,7 +1229,7 @@ test('onTestRunEnd(testModules) are preserved from different test run roots', as
 })
 
 async function writeBlob(content: MergeReport, filename: string): Promise<void> {
-  const report = JSON.stringify([version, encodeStructured(content), null])
+  const report = JSON.stringify({ version, report: encodeStructured(content) })
 
   const dir = dirname(filename)
   if (!existsSync(dir)) {

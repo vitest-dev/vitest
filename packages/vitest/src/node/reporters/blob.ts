@@ -80,7 +80,11 @@ export class BlobReporter implements Reporter {
       this.ctx.getSeed(),
       this.ctx._cliArgs,
     ] satisfies MergeReport)
-    const content = JSON.stringify([this.ctx.version, report, coverage ?? null] satisfies BlobFile)
+    const content = JSON.stringify({
+      version: this.ctx.version,
+      report,
+      coverage,
+    } satisfies BlobContent)
 
     let outputFile = this.options.outputFile ?? getOutputFile(this.ctx.config, 'blob')
 
@@ -132,7 +136,7 @@ export async function readBlobs(
       )
     }
     const content = await readFile(fullPath, 'utf-8')
-    const parsed: BlobFile = JSON.parse(content)
+    const parsed: BlobContent = JSON.parse(content)
     const version = getBlobVersion(parsed)
     if (!version) {
       throw new TypeError(
@@ -163,7 +167,7 @@ export async function readBlobs(
   }
 
   const blobs = encodedBlobs.map(({ file, parsed }) => {
-    const [, report, coverage] = parsed
+    const { report, coverage } = parsed
     const [files, errors, executionTime, environmentModules, seed, cliArgs]: MergeReport =
       reviveStructured(report)
     return {
@@ -255,15 +259,19 @@ export type MergeReport = [
   cliArgs: string[],
 ]
 
-// coverage stays out of the encoded report, because it is large plain data
-type BlobFile = [vitestVersion: string, report: EncodedStructured, coverage: unknown]
+interface BlobContent {
+  version: string
+  report: EncodedStructured
+  coverage: unknown
+}
 
 function getBlobVersion(parsed: unknown): string | undefined {
-  if (!Array.isArray(parsed)) {
-    return
-  }
   // older blobs are encoded with flatted, which stores the version as the second entry
-  const version = typeof parsed[0] === 'string' ? parsed[0] : parsed[1]
+  const version = Array.isArray(parsed)
+    ? parsed[1]
+    : typeof parsed === 'object' && parsed !== null && 'version' in parsed
+      ? parsed.version
+      : undefined
   return typeof version === 'string' ? version : undefined
 }
 
