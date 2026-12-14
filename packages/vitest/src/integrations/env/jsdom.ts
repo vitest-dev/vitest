@@ -306,8 +306,10 @@ interface CompatUtils {
 // public way to read them, so this reaches into its generated bindings
 function createBlobImplGetter(window: DOMWindow): (blob: Blob) => any {
   const _require = createRequire(import.meta.url)
-  // jsdom 28.1 moved the generated bindings; jsdom has no "exports" map, so both subpaths resolve
+  // jsdom 31.3 moved implForWrapper to webidl2js-api.js; jsdom 28.1 moved generated bindings to lib/generated/idl.
+  // jsdom has no "exports" map, so all three subpaths resolve.
   for (const id of [
+    'jsdom/lib/generated/idl/webidl2js-api.js',
     'jsdom/lib/generated/idl/utils.js',
     'jsdom/lib/jsdom/living/generated/utils.js',
   ]) {
