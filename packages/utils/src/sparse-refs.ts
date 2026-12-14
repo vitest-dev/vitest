@@ -28,6 +28,7 @@ const CODES: Record<number, unknown> = {
 
 const ERROR_CONSTRUCTORS = [
   'Error',
+  'AggregateError',
   'EvalError',
   'RangeError',
   'ReferenceError',
@@ -35,7 +36,7 @@ const ERROR_CONSTRUCTORS = [
   'TypeError',
   'URIError',
 ]
-const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause'])
+const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause', 'errors'])
 
 const objectToString = Object.prototype.toString
 
@@ -100,7 +101,9 @@ function createBuiltin(type: BuiltinType, replacement: any): unknown {
       return new Set()
     case 'Error': {
       const name = ERROR_CONSTRUCTORS.includes(replacement.name) ? replacement.name : 'Error'
-      return new (globalThis as any)[name]()
+      return name === 'AggregateError'
+        ? new AggregateError([], replacement.message)
+        : new (globalThis as any)[name]()
     }
   }
 }
@@ -144,12 +147,17 @@ function toReplacement(value: object): [BuiltinType, object] | undefined {
     }
     case '[object Set]':
       return ['Set', [...(value as Set<unknown>)]]
-    case '[object Error]': {
+    case '[object Error]':
+    case '[object DOMException]': {
       const error = value as Error
-      const replacement = Object.assign(
-        { name: error.name, message: error.message, stack: error.stack },
-        error,
-      )
+      const replacement: Record<string, unknown> = {
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+      }
+      for (const key of Object.getOwnPropertyNames(error)) {
+        replacement[key] = Reflect.get(error, key)
+      }
       if ('cause' in error) {
         replacement.cause = error.cause
       }
@@ -165,7 +173,7 @@ function isObject(value: unknown): value is Container {
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
  * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties).
+ * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`).
  *
  * It differs from `structuredClone` on purpose in two ways:
  * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.

@@ -104,7 +104,7 @@ describe('stringifyStructured', () => {
     custom.stack = 'custom stack'
     const result = roundTrip({ error, again: error, custom })
     expect(result.text).toMatchInlineSnapshot(
-      `"[{"error":{"name":"Error","message":"boom","stack":"stack","code":"E_BOOM","cause":{"name":"TypeError","message":"cause","stack":"cause stack"}},"again":0,"custom":{"name":"CustomError","message":"custom","stack":"custom stack"}},[0,1,"",1,1,"error",2,1,"cause",1,1,"custom"],[1,"again",2],[1,"error","Error",2,2,"cause","Error",3,1,"custom","Error",4]]"`,
+      `"[{"error":{"name":"Error","message":"boom","stack":"stack","cause":{"name":"TypeError","message":"cause","stack":"cause stack"},"code":"E_BOOM"},"again":0,"custom":{"name":"CustomError","message":"custom","stack":"custom stack"}},[0,1,"",1,1,"error",2,1,"cause",1,1,"custom"],[1,"again",2],[1,"error","Error",2,2,"cause","Error",3,1,"custom","Error",4]]"`,
     )
     const decoded: any = result.value
     expect(decoded.error).toBeInstanceOf(Error)
@@ -117,6 +117,22 @@ describe('stringifyStructured', () => {
     expect(decoded.error.cause.message).toBe('cause')
     expect(decoded.custom.name).toBe('CustomError')
     expect(decoded.custom).toBeInstanceOf(Error)
+  })
+
+  test('AggregateError, DOMException and non-enumerable error properties', () => {
+    const aggregate = new AggregateError([new TypeError('inner')], 'many')
+    const dom = new DOMException('aborted', 'AbortError')
+    const hidden = Object.defineProperty(new Error('hidden'), 'detail', { value: 1 })
+    const decoded: any = roundTrip({ aggregate, dom, hidden }).value
+    expect(decoded.aggregate).toBeInstanceOf(AggregateError)
+    expect(decoded.aggregate.message).toBe('many')
+    expect(decoded.aggregate.errors).toEqual([new TypeError('inner')])
+    expect(decoded.aggregate.errors[0]).toBeInstanceOf(TypeError)
+    expect(decoded.dom).toBeInstanceOf(Error)
+    expect(decoded.dom.name).toBe('AbortError')
+    expect(decoded.dom.message).toBe('aborted')
+    expect(decoded.dom.stack).toBe(dom.stack)
+    expect(decoded.hidden.detail).toBe(1)
   })
 
   test('functions and symbols are dropped', () => {
