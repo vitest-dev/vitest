@@ -11,6 +11,7 @@
 type Key = string | number
 type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
+export type EncodedStructured = [tree?: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]]
 
 const UNDEFINED = -1
 const NAN = -2
@@ -48,6 +49,14 @@ const objectToString = Object.prototype.toString
  * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
  */
 export function stringifyStructured(value: unknown): string {
+  return JSON.stringify(encodeStructured(value))
+}
+
+/**
+ * Returns the JSON value that `stringifyStructured` writes, to embed it in a larger JSON value.
+ * Unchanged parts of the input are reused, so write it before the input changes.
+ */
+export function encodeStructured(value: unknown): EncodedStructured {
   const ids = new Map<unknown, number>()
   const parentOf = [-1]
   const keyOf: Key[] = ['']
@@ -149,12 +158,12 @@ export function stringifyStructured(value: unknown): string {
     return copy ?? node
   }
 
-  const tree = JSON.stringify(visit(value, 0, ''))
-  if (tree === undefined) {
-    return '[]'
+  const tree = visit(value, 0, '')
+  if (tree === undefined || typeof tree === 'function' || typeof tree === 'symbol') {
+    return []
   }
   if (patches.length === 0 && builtins.length === 0) {
-    return `[${tree}]`
+    return [tree]
   }
   // ids are in visit order, so an anchor's ancestors are numbered before it
   const isAnchor = new Uint8Array(parentOf.length)
@@ -201,7 +210,7 @@ export function stringifyStructured(value: unknown): string {
   for (const [container, key, type, replacement] of builtins) {
     b.push(anchorOf[container], key, type, anchorOf[replacement])
   }
-  return `[${tree},${JSON.stringify(anchors)},${JSON.stringify(p)},${JSON.stringify(b)}]`
+  return [tree, anchors, p, b]
 }
 
 function toReplacement(value: object): [BuiltinType, object] | undefined {
@@ -254,9 +263,7 @@ export function parseStructured(text: string): any {
   return reviveStructured(JSON.parse(text))
 }
 
-export function reviveStructured(
-  parsed: [tree: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]],
-): any {
+export function reviveStructured(parsed: EncodedStructured): any {
   const [tree, a, p, b] = parsed
   if (!a || !p || !b) {
     return tree

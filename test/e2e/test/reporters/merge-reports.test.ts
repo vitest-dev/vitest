@@ -16,7 +16,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { playwright } from '@vitest/browser-playwright'
-import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
+import { encodeStructured, parseStructured } from '@vitest/utils/serialize'
 import { stringify } from 'flatted'
 import { dirname, resolve } from 'pathe'
 import { beforeEach, expect, test, TestRunner } from 'vitest'
@@ -1229,7 +1229,7 @@ test('onTestRunEnd(testModules) are preserved from different test run roots', as
 })
 
 async function writeBlob(content: MergeReport, filename: string): Promise<void> {
-  const report = `[${JSON.stringify(version)},${stringifyStructured(content)},null]`
+  const report = JSON.stringify([version, encodeStructured(content), null])
 
   const dir = dirname(filename)
   if (!existsSync(dir)) {

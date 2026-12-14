@@ -1,10 +1,53 @@
-import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
+import { encodeStructured, parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { describe, expect, test } from 'vitest'
 
 function roundTrip(value: unknown) {
   const text = stringifyStructured(value)
   return { text, value: parseStructured(text) }
 }
+
+describe('encodeStructured', () => {
+  test('is the JSON value stringifyStructured writes', () => {
+    const shared = { x: 1 }
+    const value = { a: shared, b: shared, big: 1n }
+    expect(encodeStructured(value)).toMatchInlineSnapshot(`
+      [
+        {
+          "a": {
+            "x": 1,
+          },
+          "b": 0,
+          "big": 0,
+        },
+        [
+          0,
+          1,
+          "",
+          1,
+          1,
+          "a",
+        ],
+        [
+          1,
+          "b",
+          2,
+          1,
+          "big",
+          "1",
+        ],
+        [],
+      ]
+    `)
+    expect(JSON.stringify(encodeStructured(value))).toBe(stringifyStructured(value))
+  })
+
+  test('no tree', () => {
+    expect(encodeStructured(undefined)).toEqual([])
+    expect(encodeStructured(() => {})).toEqual([])
+    expect(encodeStructured({ toJSON: () => undefined })).toEqual([])
+    expect(parseStructured(stringifyStructured(undefined))).toBe(undefined)
+  })
+})
 
 describe('stringifyStructured', () => {
   test('tree is plain JSON', () => {

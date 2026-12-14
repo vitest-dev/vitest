@@ -148,4 +148,10 @@ function normalizeErrorMessage(message: string) {
   )
 }
 
-export { parseStructured, reviveStructured, stringifyStructured } from './sparse-refs'
+export type { EncodedStructured } from './sparse-refs'
+export {
+  encodeStructured,
+  parseStructured,
+  reviveStructured,
+  stringifyStructured,
+} from './sparse-refs'

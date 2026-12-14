@@ -1,4 +1,5 @@
 import type { SerializedError } from '@vitest/utils'
+import type { EncodedStructured } from '@vitest/utils/serialize'
 import type { DevEnvironment, EnvironmentModuleNode } from 'vite'
 import type { File } from '../../runtime/runner/types'
 import type { Vitest } from '../core'
@@ -8,7 +9,7 @@ import type { TestModule } from './reported-tasks'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { sanitizeFilePath } from '@vitest/utils/helpers'
-import { reviveStructured, stringifyStructured } from '@vitest/utils/serialize'
+import { encodeStructured, reviveStructured } from '@vitest/utils/serialize'
 import { dirname, resolve } from 'pathe'
 import { getOutputFile } from '../../utils/config-helpers'
 
@@ -71,7 +72,7 @@ export class BlobReporter implements Reporter {
       environmentModules[project.name] = serializedProject
     })
 
-    const report = stringifyStructured([
+    const report = encodeStructured([
       files,
       errors,
       executionTime,
@@ -79,7 +80,7 @@ export class BlobReporter implements Reporter {
       this.ctx.getSeed(),
       this.ctx._cliArgs,
     ] satisfies MergeReport)
-    const content = `[${JSON.stringify(this.ctx.version)},${report},${JSON.stringify(coverage ?? null)}]`
+    const content = JSON.stringify([this.ctx.version, report, coverage ?? null] satisfies BlobFile)
 
     let outputFile = this.options.outputFile ?? getOutputFile(this.ctx.config, 'blob')
 
@@ -255,11 +256,7 @@ export type MergeReport = [
 ]
 
 // coverage stays out of the encoded report, because it is large plain data
-type BlobFile = [
-  vitestVersion: string,
-  report: Parameters<typeof reviveStructured>[0],
-  coverage: unknown,
-]
+type BlobFile = [vitestVersion: string, report: EncodedStructured, coverage: unknown]
 
 function getBlobVersion(parsed: unknown): string | undefined {
   if (!Array.isArray(parsed)) {
