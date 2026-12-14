@@ -282,7 +282,7 @@ test('total and merged execution times are shown', async () => {
     file.collectFetchDuration = 2000 * index
 
     await writeBlob(
-      [version, [file], [], undefined, 1500 * index, {}, null],
+      [[file], [], 1500 * index, {}, null],
       resolve(`./fixtures/reporters/merge-reports/.vitest/blob/blob-${index}-2.json`),
     )
   }
@@ -1229,7 +1229,7 @@ test('onTestRunEnd(testModules) are preserved from different test run roots', as
 })
 
 async function writeBlob(content: MergeReport, filename: string): Promise<void> {
-  const report = stringifyStructured(content)
+  const report = `[${JSON.stringify(version)},${stringifyStructured(content)},null]`
 
   const dir = dirname(filename)
   if (!existsSync(dir)) {

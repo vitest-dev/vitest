@@ -40,11 +40,6 @@ const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause'])
 const CANNOT_MUTATE = Symbol('cannot mutate')
 const objectToString = Object.prototype.toString
 
-interface Options {
-  /** objects written by `JSON.stringify` without looking for references or builtins inside them */
-  opaque?: ReadonlySet<unknown>
-}
-
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
  * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
@@ -53,12 +48,12 @@ interface Options {
  * It differs from `structuredClone` on purpose in two ways:
  * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
  */
-export function stringifyStructured(value: unknown, options: Options = {}): string {
+export function stringifyStructured(value: unknown): string {
   try {
-    return encode(value, true, options)
+    return encode(value, true)
   } catch (error) {
     if (error === CANNOT_MUTATE) {
-      return encode(value, false, options)
+      return encode(value, false)
     }
     throw error
   }
@@ -189,7 +184,7 @@ function isObject(value: unknown): value is Container {
 
 // `mutate` writes substitutes into the input and restores it afterwards,
 // otherwise `JSON.stringify` gets a replacer that looks them up
-function encode(value: unknown, mutate: boolean, { opaque }: Options): string {
+function encode(value: unknown, mutate: boolean): string {
   const holder: Container = { '': value }
   const ids = new Map<unknown, number>([[holder, 0]])
   const parentOf = [-1]
@@ -248,7 +243,7 @@ function encode(value: unknown, mutate: boolean, { opaque }: Options): string {
       default:
         return
     }
-    if (!isObject(value) || opaque?.has(value)) {
+    if (!isObject(value)) {
       return
     }
     const seen = ids.get(value)

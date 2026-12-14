@@ -71,20 +71,15 @@ export class BlobReporter implements Reporter {
       environmentModules[project.name] = serializedProject
     })
 
-    const content = stringifyStructured(
-      [
-        this.ctx.version,
-        files,
-        errors,
-        coverage,
-        executionTime,
-        environmentModules,
-        this.ctx.getSeed(),
-        this.ctx._cliArgs,
-      ] satisfies MergeReport,
-      // coverage is plain data, so finding references in it only costs time
-      { opaque: new Set([coverage]) },
-    )
+    const report = stringifyStructured([
+      files,
+      errors,
+      executionTime,
+      environmentModules,
+      this.ctx.getSeed(),
+      this.ctx._cliArgs,
+    ] satisfies MergeReport)
+    const content = `[${JSON.stringify(this.ctx.version)},${report},${JSON.stringify(coverage ?? null)}]`
 
     let outputFile = this.options.outputFile ?? getOutputFile(this.ctx.config, 'blob')
 
@@ -136,7 +131,7 @@ export async function readBlobs(
       )
     }
     const content = await readFile(fullPath, 'utf-8')
-    const parsed: EncodedMergeReport = JSON.parse(content)
+    const parsed: BlobFile = JSON.parse(content)
     const version = getBlobVersion(parsed)
     if (!version) {
       throw new TypeError(
@@ -167,18 +162,10 @@ export async function readBlobs(
   }
 
   const blobs = encodedBlobs.map(({ file, parsed }) => {
-    const [
-      version,
-      files,
-      errors,
-      coverage,
-      executionTime,
-      environmentModules,
-      seed,
-      cliArgs,
-    ]: MergeReport = reviveStructured(parsed)
+    const [, report, coverage] = parsed
+    const [files, errors, executionTime, environmentModules, seed, cliArgs]: MergeReport =
+      reviveStructured(report)
     return {
-      version,
       files,
       errors,
       coverage,
@@ -259,20 +246,19 @@ export interface MergedBlobs {
 }
 
 export type MergeReport = [
-  vitestVersion: string,
   files: File[],
   errors: unknown[],
-  coverage: unknown,
   executionTime: number,
   environmentModules: MergeReportEnvironmentModules,
   seed: string,
   cliArgs: string[],
 ]
 
-type EncodedMergeReport = [
-  tree: unknown,
-  anchors?: (string | number)[],
-  holes?: (string | number)[],
+// coverage stays out of the encoded report, because it is large plain data
+type BlobFile = [
+  vitestVersion: string,
+  report: Parameters<typeof reviveStructured>[0],
+  coverage: unknown,
 ]
 
 function getBlobVersion(parsed: unknown): string | undefined {
@@ -280,7 +266,7 @@ function getBlobVersion(parsed: unknown): string | undefined {
     return
   }
   // older blobs are encoded with flatted, which stores the version as the second entry
-  const version = typeof parsed[1] === 'string' ? parsed[1] : parsed[0]?.[0]
+  const version = typeof parsed[0] === 'string' ? parsed[0] : parsed[1]
   return typeof version === 'string' ? version : undefined
 }
 

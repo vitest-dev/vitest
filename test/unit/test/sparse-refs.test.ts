@@ -1,8 +1,8 @@
 import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { describe, expect, test } from 'vitest'
 
-function roundTrip(value: unknown, options?: Parameters<typeof stringifyStructured>[1]) {
-  const text = stringifyStructured(value, options)
+function roundTrip(value: unknown) {
+  const text = stringifyStructured(value)
   return { text, value: parseStructured(text) }
 }
 
@@ -183,12 +183,5 @@ describe('stringifyStructured', () => {
     const decoded: any = roundTrip(value).value
     expect(decoded.b).toBe(decoded.a)
     expect(value.b).toBe(shared)
-  })
-
-  test('opaque objects are written by JSON.stringify as is', () => {
-    const shared = { x: 1 }
-    const opaque = { a: shared, b: shared, c: undefined }
-    const result = roundTrip([opaque, shared], { opaque: new Set([opaque]) })
-    expect(result.text).toMatchInlineSnapshot(`"[[{"a":{"x":1},"b":{"x":1}},{"x":1}]]"`)
   })
 })
