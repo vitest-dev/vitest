@@ -149,7 +149,7 @@ describe('stringifyStructured', () => {
     expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
   })
 
-  test('restores the input', () => {
+  test('leaves the input unchanged', () => {
     const shared = { x: 1 }
     const date = new Date(0)
     const value = { a: shared, b: shared, c: [shared], date, big: 1n }
@@ -183,5 +183,18 @@ describe('stringifyStructured', () => {
     const decoded: any = roundTrip(value).value
     expect(decoded.b).toBe(decoded.a)
     expect(value.b).toBe(shared)
+  })
+
+  test('getter reading a repeated reference', () => {
+    const shared = { x: 1 }
+    const value: any = {
+      a: shared,
+      c: shared,
+      get b() {
+        return value.c
+      },
+    }
+    const decoded: any = roundTrip(value).value
+    expect(decoded.b).toBe(decoded.a)
   })
 })
