@@ -16,7 +16,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { playwright } from '@vitest/browser-playwright'
-import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { stringify } from 'flatted'
 import { dirname, resolve } from 'pathe'
 import { beforeEach, expect, test, TestRunner } from 'vitest'
@@ -615,7 +615,7 @@ function getSerializedModuleGraph(ctx: Vitest) {
 }
 
 function getHtmlReportModuleGraph(ctx: Vitest) {
-  const metadata: HTMLReportMetadata = parseWithRefs(
+  const metadata: HTMLReportMetadata = parseStructured(
     gunzipSync(readFileSync(resolve(ctx.config.root, '.vitest/ui/html.meta.json.gz'))).toString(),
   )
   return normalizeModuleGraphJson(ctx, metadata.moduleGraph)
@@ -1229,7 +1229,7 @@ test('onTestRunEnd(testModules) are preserved from different test run roots', as
 })
 
 async function writeBlob(content: MergeReport, filename: string): Promise<void> {
-  const report = stringifyWithRefs(content)
+  const report = stringifyStructured(content)
 
   const dir = dirname(filename)
   if (!existsSync(dir)) {

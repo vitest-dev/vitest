@@ -1,12 +1,12 @@
-import { parseWithRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { describe, expect, test } from 'vitest'
 
-function roundTrip(value: unknown, options?: Parameters<typeof stringifyWithRefs>[1]) {
-  const text = stringifyWithRefs(value, options)
-  return { text, value: parseWithRefs(text) }
+function roundTrip(value: unknown, options?: Parameters<typeof stringifyStructured>[1]) {
+  const text = stringifyStructured(value, options)
+  return { text, value: parseStructured(text) }
 }
 
-describe('stringifyWithRefs', () => {
+describe('stringifyStructured', () => {
   test('tree is plain JSON', () => {
     const value = { a: [1, 'x', null, true], b: { c: {} } }
     const result = roundTrip(value)
@@ -153,7 +153,7 @@ describe('stringifyWithRefs', () => {
     const shared = { x: 1 }
     const date = new Date(0)
     const value = { a: shared, b: shared, c: [shared], date, big: 1n }
-    stringifyWithRefs(value)
+    stringifyStructured(value)
     expect(value).toEqual({ a: shared, b: shared, c: [shared], date, big: 1n })
     expect(value.b).toBe(shared)
     expect(value.date).toBe(date)

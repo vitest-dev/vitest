@@ -8,7 +8,7 @@ import type { TestModule } from './reported-tasks'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { sanitizeFilePath } from '@vitest/utils/helpers'
-import { reviveRefs, stringifyWithRefs } from '@vitest/utils/sparse-refs'
+import { reviveStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { dirname, resolve } from 'pathe'
 import { getOutputFile } from '../../utils/config-helpers'
 
@@ -71,7 +71,7 @@ export class BlobReporter implements Reporter {
       environmentModules[project.name] = serializedProject
     })
 
-    const content = stringifyWithRefs(
+    const content = stringifyStructured(
       [
         this.ctx.version,
         files,
@@ -176,7 +176,7 @@ export async function readBlobs(
       environmentModules,
       seed,
       cliArgs,
-    ]: MergeReport = reviveRefs(parsed)
+    ]: MergeReport = reviveStructured(parsed)
     return {
       version,
       files,

@@ -4,7 +4,7 @@ import type {
   TestFailureReport,
 } from '../../../../vitest/src/types/general'
 import type { VitestClient, VitestClientRpc } from './ws'
-import { parseWithRefs } from '@vitest/utils/sparse-refs'
+import { parseStructured } from '@vitest/utils/serialize'
 import { decompressSync, strFromU8 } from 'fflate'
 import { reactive } from 'vue'
 import { StateManager } from './state'
@@ -99,9 +99,9 @@ export function createStaticClient(): VitestClient {
     // for .gz files, causing the browser to auto-decompress before we process the raw gzip data.
     if (content.length >= 2 && content[0] === 0x1f && content[1] === 0x8b) {
       const decompressed = strFromU8(decompressSync(content))
-      metadata = parseWithRefs(decompressed)
+      metadata = parseStructured(decompressed)
     } else {
-      metadata = parseWithRefs(strFromU8(content))
+      metadata = parseStructured(strFromU8(content))
     }
     ctx.rpc = deserializeReportMetadata(metadata)
     ctx.ws.dispatchEvent(new Event('open'))

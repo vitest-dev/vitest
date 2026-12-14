@@ -1,8 +1,3 @@
-// JSON with references and the structured clone types Vitest needs to send:
-// cycles, shared objects, `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`,
-// `Date`, `RegExp`, `Map`, `Set` and `Error` (name, message, stack, cause and own properties).
-// Other values follow `JSON.stringify`: functions are dropped and `toJSON` is called.
-//
 // Encoded text is `[tree]`, or `[tree, anchors, patches, builtins]` when a patch is needed.
 // - tree: plain JSON of the value. An object seen a second time and a `BigInt` are written as `0`,
 //   and a builtin is written as its replacement (a `Set` as the array of its values, for example).
@@ -50,7 +45,15 @@ interface Options {
   opaque?: ReadonlySet<unknown>
 }
 
-export function stringifyWithRefs(value: unknown, options: Options = {}): string {
+/**
+ * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
+ * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
+ * (name, message, stack, cause and own properties).
+ *
+ * It differs from `structuredClone` on purpose in two ways:
+ * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
+ */
+export function stringifyStructured(value: unknown, options: Options = {}): string {
   try {
     return encode(value, true, options)
   } catch (error) {
@@ -61,11 +64,11 @@ export function stringifyWithRefs(value: unknown, options: Options = {}): string
   }
 }
 
-export function parseWithRefs(text: string): any {
-  return reviveRefs(JSON.parse(text))
+export function parseStructured(text: string): any {
+  return reviveStructured(JSON.parse(text))
 }
 
-export function reviveRefs(
+export function reviveStructured(
   parsed: [tree: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]],
 ): any {
   const [tree, a, p, b] = parsed

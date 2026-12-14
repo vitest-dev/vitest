@@ -24,7 +24,6 @@ const entries = {
   display: 'src/display.ts',
   resolver: 'src/resolver.ts',
   serialize: 'src/serialize.ts',
-  'sparse-refs': 'src/sparse-refs.ts',
   'random-source': 'src/random-source.ts',
   'random-tape': 'src/random-tape.ts',
 }

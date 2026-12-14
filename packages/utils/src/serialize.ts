@@ -147,3 +147,5 @@ function normalizeErrorMessage(message: string) {
       .replace(/getByTestId('__vitest_\d+__')/g, 'page')
   )
 }
+
+export { parseStructured, reviveStructured, stringifyStructured } from './sparse-refs'
