@@ -1,6 +1,6 @@
 import type { VMModule, VMSourceTextModule, VMSyntheticModule } from './types'
 import vm from 'node:vm'
-import { initSync, parse } from 'es-module-lexer'
+import { parse } from 'es-module-lexer'
 
 export function interopCommonJsModule(
   interopDefault: boolean | undefined,
@@ -59,17 +59,11 @@ export const SourceTextModule: typeof VMSourceTextModule = (vm as any).SourceTex
 export const supportsSyncEsmEvaluate: boolean =
   typeof SourceTextModule?.prototype.hasAsyncGraph === 'function'
 
-let lexerInitialized = false
-
 // Returns true when `source` contains ESM syntax: static import/export
 // statements or `import.meta` (dynamic import is allowed in CJS and does not
 // count). Returns false when the lexer cannot parse the source at all —
 // native ESM would fail on it as well, so the CJS error should surface.
 export function hasEsmSyntax(source: string): boolean {
-  if (!lexerInitialized) {
-    initSync()
-    lexerInitialized = true
-  }
   try {
     return parse(source)[3]
   } catch {

@@ -5,6 +5,7 @@ import { parse } from 'flatted'
 import { page, server, userEvent } from 'vitest/browser'
 import {
   collectTests,
+  getLastShrinkSearchRun,
   setupCommonEnv,
   setupEnv,
   SpyModule,
@@ -28,7 +29,7 @@ const debug =
     ? (...args: unknown[]) => client.rpc.debug?.(...args.map(String))
     : undefined
 
-const otelConfig = getConfig().experimental.openTelemetry
+const otelConfig = getConfig().openTelemetry
 const traces = new Traces({
   enabled: !!(otelConfig?.enabled && otelConfig?.browserSdkPath),
   sdkPath: `/@fs/${otelConfig?.browserSdkPath}`,
@@ -275,6 +276,7 @@ async function prepare(options: PrepareOptions) {
   const { config, state } = preparedData
 
   setupEnv(config.env, state.metaEnv)
+  getBrowserState().getLastShrinkSearchRun = getLastShrinkSearchRun
 
   await Promise.all([
     setupCommonEnv(config),

@@ -129,8 +129,7 @@ function isValidVitestVersion(version: string) {
     <p>
       If you're using Vitest
       <input v-model="checkedVersion" class="checked-input" type="text" placeholder="0.0.0" />, it
-      is <strong :style="{ color: checkedResult.color }">{{ checkedResult.text }}</strong
-      >.
+      is <strong :style="{ color: checkedResult.color }">{{ checkedResult.text }}</strong>.
     </p>
   </div>
 </template>

@@ -60,7 +60,7 @@ export function ModuleRunnerTransform(): VitePlugin {
     configEnvironment: {
       order: 'post',
       handler(name, config) {
-        if (name === '__vitest__' || name === preBundleEnvironmentName) {
+        if (name === preBundleEnvironmentName) {
           return
         }
         // In browser mode the `client` environment (and any other environment
@@ -71,9 +71,11 @@ export function ModuleRunnerTransform(): VitePlugin {
           return
         }
 
-        const optimizerOptions =
-          name === '__vitest_vm__' ? undefined : testConfig?.deps?.optimizer?.[name]
-        config.optimizeDeps = resolveOptimizerConfig(optimizerOptions, config.optimizeDeps)
+        if (name !== '__vitest__') {
+          const optimizerOptions =
+            name === '__vitest_vm__' ? undefined : testConfig?.deps?.optimizer?.[name]
+          config.optimizeDeps = resolveOptimizerConfig(optimizerOptions, config.optimizeDeps)
+        }
 
         if (name === '__vitest_vm__') {
           return

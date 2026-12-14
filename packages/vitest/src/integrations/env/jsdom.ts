@@ -228,6 +228,15 @@ export default <Environment>{
     const clearWindowErrors = catchWindowErrors(global)
     const utils = createCompatUtils(dom.window)
 
+    for (const key of ['Request', 'URL']) {
+      const descriptor = Object.getOwnPropertyDescriptor(global, key)
+      if (descriptor && !keys.has(key)) {
+        originals.set(key, descriptor)
+      } else {
+        keys.add(key)
+      }
+    }
+
     global.jsdom = dom
     global.Request = createCompatRequest(utils)
     global.URL = createJSDOMCompatURL(utils)

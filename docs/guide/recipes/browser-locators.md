@@ -1,5 +1,6 @@
 ---
 title: Extending Browser Locators | Recipes
+description: "Add your own locators for the parts of your app, with `locators.extend`."
 ---
 
 # Domain Locators

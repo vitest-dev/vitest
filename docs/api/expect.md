@@ -1031,7 +1031,7 @@ The same as [`toMatchSnapshot`](#tomatchsnapshot), but expects the same value as
 
 The same as [`toMatchInlineSnapshot`](#tomatchinlinesnapshot), but expects the same value as [`toThrow`](#tothrow).
 
-## toMatchAriaSnapshot <Version type="experimental">4.1.4</Version> <Experimental /> {#tomatcharisnapshot}
+## toMatchAriaSnapshot <Version>4.1.4</Version> {#tomatcharisnapshot}
 
 - **Type:** `() => void`
 
@@ -1051,7 +1051,7 @@ test('navigation accessibility', () => {
 })
 ```
 
-## toMatchAriaInlineSnapshot <Version type="experimental">4.1.4</Version> <Experimental /> {#tomatchariainlinesnapshot}
+## toMatchAriaInlineSnapshot <Version>4.1.4</Version> {#tomatchariainlinesnapshot}
 
 - **Type:** `(snapshot?: string) => void`
 
@@ -1950,10 +1950,6 @@ test('all assertions are called', async () => {
 })
 ```
 
-::: warning
-When using `assertions` with async concurrent tests, `expect` from the local [Test Context](/guide/test-context) must be used to ensure the right test is detected.
-:::
-
 ## expect.hasAssertions
 
 - **Type:** `() => void`
@@ -1992,6 +1988,46 @@ test('callback was called', async () => {
   await select(3)
 })
 ```
+
+## expect.sometimes <Version>5.2.0</Version> {#expect-sometimes}
+
+- **Type:** `(condition: boolean, label: string) => void`
+
+Marks a case that the repeats of a test must reach. In a test with [`repeats`](/api/test#repeats), Vitest fails the test if `condition` is `false` in every call with this `label` in all repeats. Use it to check that the [seeds](/guide/seeded-tests/) are testing the cases that you expect, for example a lost message:
+
+```ts
+import type { RandomSource } from 'vitest'
+import { expect } from 'vitest'
+
+export class SimulatedNetwork implements Network {
+  private queue: Message[] = []
+
+  constructor(private random: RandomSource) {}
+
+  send(message: Message): void {
+    const lost = this.random.bool(0.01)
+    expect.sometimes(lost, 'a lost message')
+    if (!lost) {
+      this.queue.push(message)
+    }
+  }
+}
+```
+
+A test that passes with every seed can still check less than you expect, for example if a bug in the simulation makes a fault impossible. If no repeat loses a message, the test fails at the first call with this label:
+
+<<< ../guide/seeded-tests/snippets/never-reached.ansi [Output]
+
+Then make the case more likely, or add repeats.
+
+- The calls with the same label count together, also from other places in the code. The error shows the first call.
+- Without `repeats`, or with [`--replay-seed`](/guide/cli#replay-seed), Vitest does not check the labels. The runs of [`seeds`](/api/test#seeds) and [`examples`](/api/test#examples) alone do not turn on the check. In a test with `repeats`, they count like the other repeats.
+- Vitest knows a label only after a call with it. If no run calls `expect.sometimes` with a label, for example because the code returns before the call, Vitest does not report the label.
+- The second run of a failed seed and the retries count. The [replay run](/guide/seeded-tests/debugging#a-failure-that-does-not-repeat) of a seed and [shrinking](/guide/seeded-tests/shrinking) runs do not count, because they are not reported.
+
+::: warning
+On Node.js 22 and in browser mode, use `expect` from the local [Test Context](/guide/test-context) in [concurrent tests](/api/test#test-concurrent), so that Vitest counts the call for the correct test. See [Concurrent Tests](/guide/test-context#concurrent-tests).
+:::
 
 ## expect.unreachable
 

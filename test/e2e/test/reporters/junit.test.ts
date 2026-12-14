@@ -8,6 +8,13 @@ import { getDuration } from '../../../../packages/vitest/src/node/reporters/juni
 
 const root = resolve(import.meta.dirname, '../../fixtures/reporters')
 
+// the test an unhandled error names depends on the Node version, see current-test-context.test.ts
+function stripErrorTestName(xml: string) {
+  return xml
+    .replace(/^The last test to run before this error was .*\n(- .*\n){2}/gm, '')
+    .replace(/^This error was thrown by the (test|suite) .*\n/gm, '')
+}
+
 function readJunitReport(reportRoot: string) {
   return readFileSync(resolve(reportRoot, '.vitest/junit/output.xml'), 'utf-8')
 }
@@ -110,7 +117,7 @@ test('time', async () => {
 
 test('format error', async () => {
   const { ctx } = await runVitest({ reporters: 'junit', root }, ['error.test.ts'])
-  expect(stabilizeReport(readJunitReport(ctx!.config.root))).toMatchSnapshot()
+  expect(stripErrorTestName(stabilizeReport(readJunitReport(ctx!.config.root)))).toMatchSnapshot()
 })
 
 test('strips ANSI sequences from the failure message attribute', async () => {
@@ -131,6 +138,10 @@ test('strips ANSI sequences from the failure message attribute', async () => {
     "<?xml version="1.0" encoding="UTF-8" ?>
     <testsuites name="vitest tests" tests="1" failures="1" errors="0" time="...">
         <testsuite name="ansi.test.ts" timestamp="..." hostname="..." tests="1" failures="1" errors="0" skipped="0" time="...">
+            <properties>
+                <property name="vitest.runSeed" value="...">
+                </property>
+            </properties>
             <testcase classname="ansi.test.ts" name="ansi" time="...">
                 <failure message="&lt;body&gt;" type="Error">
     Error: &lt;body&gt;
@@ -183,6 +194,10 @@ test('prints report to stdout when stdout option is set', async () => {
     "<?xml version="1.0" encoding="UTF-8" ?>
     <testsuites name="vitest tests" tests="1" failures="0" errors="0" time="...">
         <testsuite name="ok.test.ts" timestamp="..." hostname="..." tests="1" failures="0" errors="0" skipped="0" time="...">
+            <properties>
+                <property name="vitest.runSeed" value="...">
+                </property>
+            </properties>
             <testcase classname="ok.test.ts" name="ok" time="...">
             </testcase>
         </testsuite>
@@ -192,7 +207,9 @@ test('prints report to stdout when stdout option is set', async () => {
 })
 
 function stabilizeReport(report: string) {
-  let normalized = report.replaceAll(/(timestamp|hostname|time)=".*?"/g, '$1="..."')
+  let normalized = report
+    .replaceAll(/(timestamp|hostname|time)=".*?"/g, '$1="..."')
+    .replaceAll(/(name="vitest\.runSeed" value)=".*?"/g, '$1="..."')
   // rolldown's source map for the inline async IIFE on error.test.ts:16 anchors
   // one column later than rollup's; align to rollup so the snapshot stays bundler-agnostic.
   if (rolldownVersion) {
@@ -202,7 +219,9 @@ function stabilizeReport(report: string) {
 }
 
 function stabilizeReportWOTime(report: string) {
-  return report.replaceAll(/(timestamp|hostname)=".*?"/g, '$1="..."')
+  return report
+    .replaceAll(/(timestamp|hostname)=".*?"/g, '$1="..."')
+    .replaceAll(/(name="vitest\.runSeed" value)=".*?"/g, '$1="..."')
 }
 
 function matchJunitTime(xml: string, regex: RegExp) {
@@ -266,6 +285,10 @@ test('suiteNameTemplate string uses {title} (first top-level describe)', async (
     "<?xml version="1.0" encoding="UTF-8" ?>
     <testsuites name="vitest tests" tests="4" failures="0" errors="0" time="...">
         <testsuite name="MyModule" timestamp="..." hostname="..." tests="4" failures="0" errors="0" skipped="0" time="...">
+            <properties>
+                <property name="vitest.runSeed" value="...">
+                </property>
+            </properties>
             <testcase classname="sample.test.ts" name="MyModule &gt; feature A &gt; works correctly" time="...">
             </testcase>
             <testcase classname="sample.test.ts" name="MyModule &gt; feature A &gt; handles edge case" time="...">
@@ -309,6 +332,10 @@ test('titleTemplate {title} gives leaf test name only', async () => {
     "<?xml version="1.0" encoding="UTF-8" ?>
     <testsuites name="vitest tests" tests="4" failures="0" errors="0" time="...">
         <testsuite name="sample.test.ts" timestamp="..." hostname="..." tests="4" failures="0" errors="0" skipped="0" time="...">
+            <properties>
+                <property name="vitest.runSeed" value="...">
+                </property>
+            </properties>
             <testcase classname="sample.test.ts" name="works correctly" time="...">
             </testcase>
             <testcase classname="sample.test.ts" name="handles edge case" time="...">
@@ -411,7 +438,7 @@ test('emits one <testcase> per unhandled error and titles them by error.type', a
     reporters: 'junit',
     root: './fixtures/reporters/unhandled-errors-multi',
   })
-  expect(stabilizeReport(readJunitReport(ctx!.config.root))).toMatchSnapshot()
+  expect(stripErrorTestName(stabilizeReport(readJunitReport(ctx!.config.root)))).toMatchSnapshot()
 })
 
 test('resolves unhandled errors to the owning project in a multi-project workspace', async () => {
@@ -419,5 +446,5 @@ test('resolves unhandled errors to the owning project in a multi-project workspa
     reporters: [['junit', { addFileAttribute: true }]],
     root: './fixtures/reporters/unhandled-errors-multi-project',
   })
-  expect(stabilizeReport(readJunitReport(ctx!.config.root))).toMatchSnapshot()
+  expect(stripErrorTestName(stabilizeReport(readJunitReport(ctx!.config.root)))).toMatchSnapshot()
 })

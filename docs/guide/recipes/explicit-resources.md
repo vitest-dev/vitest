@@ -1,5 +1,6 @@
 ---
 title: Auto-Cleanup with `using` | Recipes
+description: "Restore spies and mocks automatically at the end of a block with the `using` keyword."
 ---
 
 # Auto-Cleanup with `using`

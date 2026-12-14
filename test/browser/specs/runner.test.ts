@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { beforeAll, describe, expect, onTestFailed, test } from 'vitest'
 import { buildTestTree } from '../../test-utils'
-import { instances, provider, runBrowserTests } from './utils'
+import { instances, provider, runBrowserTests, runInlineBrowserTests } from './utils'
 
 function noop() {}
 
@@ -280,6 +280,55 @@ test('disableConsoleIntercept', async () => {
   expect(result.stderr).toBe('')
   expect(result.stdout).not.toContain('logging to stdout')
   expect(result.stdout).not.toContain('hello from console.log')
+})
+
+test('console logs have the attempt that printed them', async () => {
+  const logs: string[] = []
+  const { stderr, testTree } = await runInlineBrowserTests(
+    {
+      'basic.test.ts': `
+      import { beforeAll, expect, test } from 'vitest'
+
+      beforeAll(() => {
+        console.log('beforeAll')
+      })
+
+      let runs = 0
+      test('repeats', { repeats: 1, retry: 1 }, () => {
+        console.log('test')
+        expect(++runs % 2).toBe(0)
+      })
+    `,
+    },
+    {
+      browser: { instances: [instances[0]] },
+      reporters: [
+        {
+          onUserConsoleLog(log) {
+            logs.push(`${log.repeatIndex}/${log.retryIndex} ${log.content.trim()}`)
+          },
+        },
+      ],
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "repeats": "passed",
+      },
+    }
+  `)
+  expect(logs).toMatchInlineSnapshot(`
+    [
+      "undefined/undefined beforeAll",
+      "0/0 test",
+      "0/1 test",
+      "1/0 test",
+      "1/1 test",
+    ]
+  `)
 })
 
 test(`stack trace points to correct file in every browser when failed`, async () => {

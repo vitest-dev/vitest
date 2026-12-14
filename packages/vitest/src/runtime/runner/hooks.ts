@@ -18,7 +18,7 @@ import type {
 } from './types'
 import { assertTypes } from '@vitest/utils/helpers'
 import { abortContextSignal, abortIfTimeout, withTimeout } from './context'
-import { configureProps, withFixtures } from './fixture'
+import { configureProps, setFixtureFn, withFixtures } from './fixture'
 import { getCurrentSuite, getRunner } from './suite'
 import { getCurrentTest } from './test-state'
 import { getChainableContext } from './utils/chain'
@@ -156,25 +156,28 @@ export function beforeEach<ExtraContext = object>(
   assertTypes(fn, '"beforeEach" callback', ['function'])
   const stackTraceError = new Error('STACK_TRACE_ERROR')
 
-  const wrapper: BeforeEachListener<ExtraContext> = (context, suite) => {
+  const wrapper: BeforeEachListener = (context, suite) => {
     const fixtureResolver = withFixtures(fn, { suite })
     return fixtureResolver(context)
   }
 
-  return getCurrentSuite<ExtraContext>().on(
+  return getCurrentSuite().on(
     'beforeEach',
-    Object.assign(
-      withTimeout(
-        wrapper,
-        timeout ?? getDefaultHookTimeout(),
-        true,
-        stackTraceError,
-        abortIfTimeout,
+    setFixtureFn(
+      Object.assign(
+        withTimeout(
+          wrapper,
+          timeout ?? getDefaultHookTimeout(),
+          true,
+          stackTraceError,
+          abortIfTimeout,
+        ),
+        {
+          [CLEANUP_TIMEOUT_KEY]: timeout,
+          [CLEANUP_STACK_TRACE_KEY]: stackTraceError,
+        },
       ),
-      {
-        [CLEANUP_TIMEOUT_KEY]: timeout,
-        [CLEANUP_STACK_TRACE_KEY]: stackTraceError,
-      },
+      fn,
     ),
   )
 }
@@ -201,19 +204,22 @@ export function afterEach<ExtraContext = object>(
   timeout?: number,
 ): void {
   assertTypes(fn, '"afterEach" callback', ['function'])
-  const wrapper: AfterEachListener<ExtraContext> = (context, suite) => {
+  const wrapper: AfterEachListener = (context, suite) => {
     const fixtureResolver = withFixtures(fn, { suite })
     return fixtureResolver(context)
   }
 
-  return getCurrentSuite<ExtraContext>().on(
+  return getCurrentSuite().on(
     'afterEach',
-    withTimeout(
-      wrapper,
-      timeout ?? getDefaultHookTimeout(),
-      true,
-      new Error('STACK_TRACE_ERROR'),
-      abortIfTimeout,
+    setFixtureFn(
+      withTimeout(
+        wrapper,
+        timeout ?? getDefaultHookTimeout(),
+        true,
+        new Error('STACK_TRACE_ERROR'),
+        abortIfTimeout,
+      ),
+      fn,
     ),
   )
 }
@@ -380,20 +386,25 @@ export function aroundEach<ExtraContext = object>(
   const stackTraceError = new Error('STACK_TRACE_ERROR')
   const resolvedTimeout = timeout ?? getDefaultHookTimeout()
 
-  const wrapper: AroundEachListener<ExtraContext> = (runTest, context, suite) => {
+  const wrapper: AroundEachListener = (runTest, context, suite) => {
     const innerFn = (ctx: any) => fn(runTest, ctx, suite)
     configureProps(innerFn, { index: 1, original: fn })
 
     const fixtureResolver = withFixtures(innerFn, { suite })
     return fixtureResolver(context)
   }
+  const fixturesFn = () => {}
+  configureProps(fixturesFn, { index: 1, original: fn })
 
-  return getCurrentSuite<ExtraContext>().on(
+  return getCurrentSuite().on(
     'aroundEach',
-    Object.assign(wrapper, {
-      [AROUND_TIMEOUT_KEY]: resolvedTimeout,
-      [AROUND_STACK_TRACE_KEY]: stackTraceError,
-    }),
+    setFixtureFn(
+      Object.assign(wrapper, {
+        [AROUND_TIMEOUT_KEY]: resolvedTimeout,
+        [AROUND_STACK_TRACE_KEY]: stackTraceError,
+      }),
+      fixturesFn,
+    ),
   )
 }
 

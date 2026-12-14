@@ -153,7 +153,7 @@ interface SequenceOptions {
   setupFiles?: SequenceSetupFiles
   /**
    * Seed for the random number generator.
-   * @default Date.now()
+   * @deprecated Use the top-level `seed` option. If `seed` is not set, Vitest uses this value as `seed`.
    */
   seed?: number
   /**
@@ -559,6 +559,24 @@ export interface InlineConfig {
   unstubGlobals?: boolean
 
   /**
+   * Will call `vi.useRealRandom()` before each test
+   * @default false
+   */
+  restoreRandom?: boolean
+
+  /**
+   * Options for `vi.useFakeRandom()`
+   */
+  fakeRandom?: {
+    /**
+     * Will call `vi.useFakeRandom()` before Vitest imports the setup files and the test file,
+     * and again before each test if the random functions are real
+     * @default false
+     */
+    enableGlobally?: boolean
+  }
+
+  /**
    * Will restore all env stubs to their original values before each test
    * @default false
    */
@@ -745,6 +763,25 @@ export interface InlineConfig {
    * Options for configuring the order of running tests.
    */
   sequence?: SequenceOptions
+
+  /**
+   * The seed for the order of shuffled files and tests, and for `context.random`.
+   * Each test gets its own random values from this seed, the project, the file
+   * and the full name of the test.
+   *
+   * Any string is a valid seed. A number is converted to a string.
+   * `'random'` generates a new seed, which is also the default.
+   * @default a new random seed on every run
+   */
+  seed?: number | string
+
+  /**
+   * Shrinks the random values of a failed test to a simpler input that fails in the same way.
+   * `true` turns shrinking on with a time limit of 10 seconds for each failed test. A number is
+   * the time limit in milliseconds.
+   * @default false
+   */
+  shrink?: boolean | number
 
   /**
    * Overrides Vite mode
@@ -944,19 +981,32 @@ export interface InlineConfig {
   attachmentsDir?: string
 
   /**
+   * {@link https://vitest.dev/guide/open-telemetry}
+   *
+   * @default { enabled: false }
+   */
+  openTelemetry?: {
+    enabled: boolean
+    /**
+     * Path to a module that starts an OpenTelemetry SDK for Node.js and exports it by default.
+     */
+    sdkPath?: string
+    /**
+     * Path to a module that starts an OpenTelemetry SDK for the browser and exports it by default.
+     */
+    browserSdkPath?: string
+  }
+
+  /**
    * Experimental features
    *
    * @experimental
    */
   experimental?: {
     /**
-     * {@link https://vitest.dev/guide/open-telemetry}
+     * @deprecated Use the top-level `openTelemetry` option instead.
      */
-    openTelemetry?: {
-      enabled: boolean
-      sdkPath?: string
-      browserSdkPath?: string
-    }
+    openTelemetry?: InlineConfig['openTelemetry']
     /**
      * Configure import duration collection and display.
      *
@@ -1273,6 +1323,8 @@ export interface ResolvedConfig extends Omit<
   | 'shard'
   | 'cache'
   | 'sequence'
+  | 'seed'
+  | 'shrink'
   | 'typecheck'
   | 'runner'
   | 'pool'
@@ -1288,9 +1340,31 @@ export interface ResolvedConfig extends Omit<
   | 'reporter'
   | 'ui'
   | 'inspector'
+  | 'openTelemetry'
 > {
   name: ProjectName['label']
   color?: ProjectName['color']
+  openTelemetry?: InlineConfig['openTelemetry']
+  /**
+   * The seed of the run: the `seed` option, or a random seed.
+   */
+  seed: string
+  /**
+   * The seed of `context.random` for every test, from the `--replay-seed` flag.
+   */
+  replaySeed?: string
+  /**
+   * The time limit of shrinking in milliseconds, or `undefined` if shrinking is off.
+   */
+  shrink?: number
+  /**
+   * `true` if `--shrink <time>` or `--no-shrink` set `shrink`. Then it wins over the `shrink` option of a test.
+   */
+  shrinkFromCli: boolean
+  /**
+   * The random values of every test, from a `<seed>:<tape>` value of the `--replay-seed` flag.
+   */
+  replayTape?: string
   base?: string
   diff?: string | SerializedDiffOptions
   bail?: number
@@ -1355,7 +1429,10 @@ export interface ResolvedConfig extends Omit<
     setupFiles: SequenceSetupFiles
     shuffle?: boolean
     concurrent?: boolean
-    seed: number
+    /**
+     * @deprecated Vitest does not read this value. Use the top-level `seed`.
+     */
+    seed?: number
     groupOrder: number
   }
 
@@ -1521,6 +1598,8 @@ export interface ResolvedProjectEntry {
 
 type NonProjectOptions =
   | 'shard'
+  | 'seed'
+  | 'shrink'
   | 'watch'
   | 'run'
   | 'cache'

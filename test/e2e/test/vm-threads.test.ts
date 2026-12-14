@@ -9,6 +9,7 @@ import {
   runVitestCli,
   StableTestFileOrderSorter,
   useFS,
+  useTmpFS,
 } from '../../test-utils'
 
 test('importing files in restricted fs works correctly', async () => {
@@ -64,6 +65,45 @@ test.for(['vmThreads', 'vmForks'] as const)(
 
     expect(stderr).toBe('')
     expect(exitCode).toBe(0)
+  },
+)
+
+// https://github.com/vitest-dev/vitest/issues/12209
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s supports import() inside runtime-generated functions',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'dep.js': `export const answer = 42`,
+        'run.js': `
+          const AsyncFunction = (async function () {}).constructor
+          export const runSync = new Function('specifier', 'return import(specifier)')
+          export const runAsync = new AsyncFunction('specifier', 'return await import(specifier)')
+        `,
+        'basic.test.js': `
+          import { expect, test } from 'vitest'
+          import { runAsync, runSync } from './run.js'
+
+          test.for(['runSync', 'runAsync'])('%s', async (name) => {
+            const run = name === 'runSync' ? runSync : runAsync
+            expect((await run('node:path')).posix.basename('/a/b')).toBe('b')
+            expect((await run('./dep.js')).answer).toBe(42)
+            expect((await run(new URL('./dep.js', import.meta.url).href)).answer).toBe(42)
+          })
+        `,
+      },
+      { pool },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.js": {
+          "runAsync": "passed",
+          "runSync": "passed",
+        },
+      }
+    `)
   },
 )
 
@@ -967,6 +1007,29 @@ test('prewarm follows __mocks__ redirects and setup file mocks', async () => {
   `)
 })
 
+test('prewarm registers files that the server did not see yet under their url', async () => {
+  const { root } = useTmpFS({
+    'dep.js': `export const dep = 'dep'`,
+    'basic.test.js': `
+      import { test } from 'vitest'
+      import { dep } from './dep.js'
+
+      test('stub', () => dep)
+    `,
+  })
+
+  const ctx = await createVitest('test', { root, watch: false, reporters: [] })
+  onTestFinished(() => ctx.close())
+  const project = ctx.getRootProject()
+  const testFile = resolve(root, 'basic.test.js')
+  await createMethodsRPC(project).prewarmModuleGraph('ssr', [testFile])
+
+  const transformed = [...project.vite.environments.ssr.moduleGraph.idToModuleMap.values()]
+    .filter((mod) => mod.transformResult && mod.file?.startsWith(resolve(root)))
+    .map((mod) => mod.url)
+  expect(transformed.sort()).toEqual(['/basic.test.js', '/dep.js'])
+})
+
 // Node 25+ exposes `localStorage` and `sessionStorage` as accessors with a
 // setter, so reading the lazy global must not make it read-only
 test.for(['vmThreads', 'vmForks'] as const)(
@@ -992,5 +1055,52 @@ test.for(['vmThreads', 'vmForks'] as const)(
 
     expect(stderr).not.toContain('Cannot')
     expect(exitCode).toBe(0)
+  },
+)
+
+test.for(['vmThreads', 'vmForks'] as const)(
+  'setup file mocks still apply in a threads project running next to a %s project',
+  async (pool) => {
+    const files: Record<string, string> = {
+      'setup.js': `
+        import { vi } from 'vitest'
+        vi.mock('./src/dep.js', () => ({ value: () => 'mocked' }))
+      `,
+      'src/dep.js': `export const value = () => 'real'`,
+      'src/other.js': ``,
+    }
+    for (let i = 0; i < 4; i++) {
+      files[`src/shared-${i}.test.js`] = `
+        import { expect, test } from 'vitest'
+        import { value } from './dep.js'
+        test('sees the setup mock', () => {
+          expect(value()).toBe('mocked')
+        })
+      `
+      files[`src/isolated-${i}.vm.test.js`] = `
+        import { expect, test, vi } from 'vitest'
+        import { value } from './dep.js'
+        vi.mock('./other.js', () => ({}))
+        test('sees the setup mock', () => {
+          expect(value()).toBe('mocked')
+        })
+      `
+    }
+    files['vitest.config.js'] = `
+      export default {
+        test: {
+          environment: 'jsdom',
+          setupFiles: ['./setup.js'],
+          projects: [
+            { extends: true, test: { name: 'vm', include: ['src/*.vm.test.js'], pool: '${pool}', sequence: { groupOrder: 0 } } },
+            { extends: true, test: { name: 'shared', include: ['src/shared-*.test.js'], pool: 'threads', isolate: false, sequence: { groupOrder: 1 } } },
+          ],
+        },
+      }
+    `
+    const { stderr, testTree } = await runInlineTests(files, { maxWorkers: 1 })
+
+    expect(stderr).toBe('')
+    expect(Object.keys(testTree()).length).toBe(8)
   },
 )

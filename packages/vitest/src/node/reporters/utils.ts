@@ -1,4 +1,4 @@
-import type { ModuleRunner } from 'vite/module-runner'
+import type { TestModuleRunner } from '../../runtime/moduleRunner/testModuleRunner'
 import type { Vitest } from '../core'
 import type { ResolvedConfig } from '../types/config'
 import type { Reporter } from '../types/reporter'
@@ -17,7 +17,7 @@ import { ReportersMap } from './index'
 
 async function loadCustomReporterModule<C extends Reporter>(
   path: string,
-  runner: ModuleRunner,
+  runner: TestModuleRunner,
 ): Promise<new (options?: unknown) => C> {
   let customReporterModule: { default: new () => C }
   try {

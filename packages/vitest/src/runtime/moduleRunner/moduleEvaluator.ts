@@ -28,8 +28,9 @@ const isWindows = process.platform === 'win32'
 // Compiled scripts of inlined modules, shared across vm contexts: vm pools
 // evaluate every module again in each fresh context, but the compiled script
 // holds no per-context state (Vite rewrites dynamic imports to
-// `__vite_ssr_dynamic_import__`, so no per-context import callback is baked
-// in) — only its evaluation has to happen per context. Keyed by module id
+// `__vite_ssr_dynamic_import__`, and the callback for the remaining ones, like
+// `import()` inside `new Function`, is static) — only its evaluation has to
+// happen per context. Keyed by module id
 // (`mock:` ids stay distinct from their originals) and Vite environment: one
 // worker can run files of different environments, which transform the same id
 // differently.
@@ -38,6 +39,7 @@ const vmInlineScriptCache = new Map<string, vm.Script>()
 function getVmInlineScript(
   environment: string,
   id: string,
+  url: string,
   wrappedCode: string,
   options: vm.ScriptOptions,
 ): vm.Script {
@@ -45,6 +47,8 @@ function getVmInlineScript(
   let script = vmInlineScriptCache.get(key)
   if (!script) {
     script = new vm.Script(wrappedCode, options)
+    // @ts-expect-error the referencer of dynamic imports from this script
+    script.identifier = url
     vmInlineScriptCache.set(key, script)
   }
   return script
@@ -84,6 +88,8 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     Reflect: typeof Reflect
   }
 
+  private globalObject: unknown
+
   private debug = new ModuleDebug()
   private _otel: Traces
   private _evaluatedModules?: VitestEvaluatedModules
@@ -105,12 +111,14 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     }
     if (vmOptions) {
       this.primitives = vm.runInContext('({ Object, Proxy, Reflect })', vmOptions.context)
+      this.globalObject = vm.runInContext('globalThis', vmOptions.context)
     } else {
       this.primitives = {
         Object,
         Proxy,
         Reflect,
       }
+      this.globalObject = globalThis
     }
     this.getterTracker = options.getterTracker
   }
@@ -389,14 +397,16 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
 
     span.setAttribute('vitest.module.arguments', argumentsList)
 
-    // add 'use strict' since ESM enables it by default
-    const codeDefinition = `'use strict';async (${argumentsList.join(',')})=>{{`
-    const wrappedCode = `${codeDefinition}${code}\n}}`
+    // add 'use strict' since ESM enables it by default.
+    // V8 compiles a function in parentheses eagerly, so the module code is parsed once
+    const codeDefinition = `'use strict';(async function(${argumentsList.join(',')}){{`
+    const wrappedCode = `${codeDefinition}${code}\n}})`
     const options = {
       // use original id for auto spy module (vi.mock(..., { spy: true }))
       filename: module.id.startsWith('mock:') ? module.id.slice(5) : module.id,
       lineOffset: 0,
       columnOffset: -codeDefinition.length,
+      importModuleDynamically: this.vm?.externalModulesExecutor.scriptImportModuleDynamically,
     }
 
     // this will always be 1 element because it's cached after load
@@ -423,12 +433,14 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         ? getVmInlineScript(
             this.options.getEnvironmentName?.() ?? '',
             module.id,
+            meta.url,
             wrappedCode,
             options,
           ).runInContext(this.vm.context)
         : vm.runInThisContext(wrappedCode, options)
 
-      await initModule(...argumentsValues)
+      // top-level `this` is the global object, as in a script
+      await initModule.call(this.globalObject, ...argumentsValues)
     } catch (error: unknown) {
       if (!injectCjsGlobals) {
         throw enhanceMissingCjsGlobalsError(error)

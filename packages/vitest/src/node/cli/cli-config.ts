@@ -14,6 +14,8 @@ export type CLIOption<Value> = {
   transform?: (value: unknown) => unknown
   array?: boolean
   normalize?: boolean
+  // keep the value as a string: a number with 16 digits loses precision
+  string?: boolean
 } & (NestedOption<Value> extends never // require subcommands for nested options
   ? object
   : { subcommands: CLIOptions<NestedOption<Value>> | null }) &
@@ -553,8 +555,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description: 'Make tests run in parallel (default: `false`)',
       },
       seed: {
-        description:
-          'Set the randomization seed. This option will have no effect if `--sequence.shuffle` is falsy. Visit ["Random Seed" page](https://en.wikipedia.org/wiki/Random_seed) for more information',
+        description: 'Deprecated alias of `--seed`',
         argument: '<seed>',
       },
       hooks: {
@@ -568,6 +569,32 @@ export const cliOptionsConfig: VitestCLIOptions = {
         argument: '<order>',
       },
       groupOrder: null,
+    },
+  },
+  seed: {
+    description:
+      'Seed for the order of shuffled files and tests, and for `context.random`. Accepts any string. `random` generates a new seed (default: a new random seed on every run)',
+    argument: '<seed>',
+    string: true,
+  },
+  replaySeed: {
+    description:
+      'Runs the selected tests once with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the shrunk input of a failed test',
+    argument: '<seed>',
+    string: true,
+  },
+  shrink: {
+    description:
+      'Shrinks the random values of a failed test to a simpler input that fails in the same way. The value is the time limit of shrinking for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn shrinking off also for tests that turn it on (default: `false`)',
+    argument: '[time]',
+    transform(value) {
+      if (value === 'true' || value === 'yes' || value === true) {
+        return true
+      }
+      if (value === 'false' || value === 'no' || value === false) {
+        return false
+      }
+      return value
     },
   },
   inspect: {
@@ -849,6 +876,24 @@ export const cliOptionsConfig: VitestCLIOptions = {
       'The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)',
     argument: '<dir>',
   },
+  openTelemetry: {
+    description: 'Collect OpenTelemetry traces (default: `false`)',
+    argument: '', // allow boolean
+    transform: transformNestedBoolean,
+    subcommands: {
+      enabled: {
+        description: 'Collect OpenTelemetry traces (default: `false`)',
+      },
+      sdkPath: {
+        description: 'Path to a module that exports a started OpenTelemetry SDK for Node.js',
+        argument: '<path>',
+      },
+      browserSdkPath: {
+        description: 'Path to a module that exports a started OpenTelemetry SDK for the browser',
+        argument: '<path>',
+      },
+    },
+  },
 
   // CLI only options
   run: {
@@ -1032,6 +1077,8 @@ export const cliOptionsConfig: VitestCLIOptions = {
   mockReset: null,
   forceRerunTriggers: null,
   unstubGlobals: null,
+  restoreRandom: null,
+  fakeRandom: null,
   uiBase: null,
   benchmark: null,
   include: null,

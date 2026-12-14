@@ -1,5 +1,6 @@
 ---
 title: Waiting for Async Conditions | Recipes
+description: "Wait for a condition without `setTimeout`, with `expect.poll`, `vi.waitFor` and `vi.waitUntil`."
 ---
 
 # Waiting for Async Conditions

@@ -36,6 +36,10 @@ pnpx vitest init browser
 bunx vitest init browser
 ```
 
+```bash [vlt]
+vlx vitest init browser
+```
+
 :::
 
 ### Manual Installation
@@ -60,6 +64,10 @@ pnpm add -D vitest @vitest/browser-preview
 
 ```bash [bun]
 bun add -D vitest @vitest/browser-preview
+```
+
+```bash [vlt]
+vlt install -D vitest @vitest/browser-preview
 ```
 
 :::
@@ -91,6 +99,10 @@ pnpm add -D vitest @vitest/browser-playwright
 bun add -D vitest @vitest/browser-playwright
 ```
 
+```bash [vlt]
+vlt install -D vitest @vitest/browser-playwright
+```
+
 == WebdriverIO
 
 [WebdriverIO](https://npmx.dev/package/webdriverio) allows you to run tests locally using the WebDriver protocol.
@@ -111,6 +123,10 @@ pnpm add -D vitest @vitest/browser-webdriverio
 
 ```bash [bun]
 bun add -D vitest @vitest/browser-webdriverio
+```
+
+```bash [vlt]
+vlt install -D vitest @vitest/browser-webdriverio
 ```
 
 :::

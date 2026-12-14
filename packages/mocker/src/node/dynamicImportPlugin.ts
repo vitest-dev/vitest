@@ -1,7 +1,7 @@
-import type { ImportSpecifier } from 'es-module-lexer'
+import type { Import } from 'es-module-lexer'
 import type { SourceMap } from 'magic-string'
 import type { Environment, Plugin } from 'vite'
-import { initSync, parse } from 'es-module-lexer'
+import { parse } from 'es-module-lexer'
 import MagicString from 'magic-string'
 
 const regexDynamicImport = /import\s*\(/
@@ -48,8 +48,7 @@ export function injectDynamicImport(
     return
   }
 
-  initSync()
-  let imports: readonly ImportSpecifier[]
+  let imports: readonly Import[]
   try {
     imports = parse(code, id)[0]
   } catch (err) {
@@ -58,14 +57,32 @@ export function injectDynamicImport(
   }
 
   const globalThisAccessor = options.globalThisAccessor || '"__vitest_mocker__"'
+  const wrapper = `globalThis[${globalThisAccessor}].wrapDynamicImport`
   const s = new MagicString(code)
-  for (const { d, ss, se } of imports) {
-    // -1 is a static import, -2 is `import.meta`
-    if (d < 0) {
+  // the last import goes first, so the options of a computed import
+  // are copied after the imports in them are wrapped
+  for (const entry of imports.toReversed()) {
+    if (entry.type !== 'dynamic') {
       continue
     }
-    s.appendLeft(ss, `globalThis[${globalThisAccessor}].wrapDynamicImport(async () => `)
-    s.appendRight(se, ')')
+    const { importStart, importEnd, start, end } = entry
+    // a string or a template literal without expressions
+    if (entry.specifier !== undefined && !entry.glob) {
+      s.appendLeft(importStart, `${wrapper}(async () => `)
+      // the `)` stays with this import if the options of an outer import follow it
+      s.appendLeft(importEnd, ')')
+      continue
+    }
+    // the mocker resolves a computed specifier before the import,
+    // because Vite cannot rewrite it to the URL that a mock is registered with
+    const head = code.slice(importStart, start)
+    const importOptions = s.slice(end, importEnd - 1)
+    s.update(
+      importStart,
+      start,
+      `${wrapper}(async (__vi_specifier__) => ${head}__vi_specifier__${importOptions}), `,
+    )
+    s.overwrite(end, importEnd, `, ${JSON.stringify(id)})`)
   }
 
   if (!s.hasChanged()) {

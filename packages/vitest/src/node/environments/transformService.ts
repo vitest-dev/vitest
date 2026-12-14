@@ -227,6 +227,9 @@ export class ModuleTransformService {
       moduleGraphModule,
       options,
     )
+    if ('code' in result) {
+      this.fsCache.recordTransform(cachePath)
+    }
     const imports = this.getCachedImports(environment, moduleGraphModule)
     const map = moduleGraphModule.transformResult?.map
     const mappings = map && !('version' in map) && map.mappings === ''
@@ -421,6 +424,8 @@ export class ModuleTransformService {
       moduleGraphModule.importedModules.add(moduleNode)
     }
 
+    this.fsCache.recordRead(cachePath)
+
     return {
       cached: true as const,
       file: cachedModule.file,
@@ -447,6 +452,10 @@ export class ModuleTransformService {
         const stale =
           !moduleNode ||
           moduleNode.id !== id ||
+          // Vite keeps an import that did not resolve as written
+          (url[0] !== '/' &&
+            ((await environment.pluginContainer.resolveId(url, cachedModule.id).catch(() => null))
+              ?.id ?? id) !== id) ||
           // the resolver trusts /@fs/ urls without checking that the file exists
           (url.startsWith('/@fs/') && moduleNode.file != null && !existsSync(moduleNode.file))
         if (stale) {

@@ -8,6 +8,7 @@ describe('don\'t process css by default', () => {
     await import('../App.css')
 
     const element = document.createElement('div')
+    document.body.append(element)
     element.className = 'main'
     const computed = window.getComputedStyle(element)
     expect(computed.display).toBe('block')
@@ -25,6 +26,7 @@ describe('don\'t process css by default', () => {
     expect(styles.module).toBe('_module_cdbed7')
     expect(styles.someRandomValue).toBe('_someRandomValue_cdbed7')
     const element = document.createElement('div')
+    document.body.append(element)
     element.className = '_module_cdbed7'
     const computed = window.getComputedStyle(element)
     expect(computed.display).toBe('block')

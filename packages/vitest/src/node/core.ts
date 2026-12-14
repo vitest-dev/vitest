@@ -1,10 +1,15 @@
 import type { Awaitable } from '@vitest/utils'
 import type { Writable } from 'node:stream'
 import type { ResolvedConfig as ResolvedViteConfig, ViteDevServer } from 'vite'
-import type { ModuleRunner } from 'vite/module-runner'
 import type { SerializedCoverageConfig, SerializedRootConfig } from '../runtime/config'
-import type { CancelReason, File } from '../runtime/runner/types'
-import type { ArgumentsType, ProvidedContext, UserConsoleLog } from '../types/general'
+import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
+import type { CancelReason, File, Test } from '../runtime/runner/types'
+import type {
+  ArgumentsType,
+  ProvidedContext,
+  TestFailureReport,
+  UserConsoleLog,
+} from '../types/general'
 import type { SourceModuleDiagnostic, SourceModuleLocations } from '../types/module-locations'
 import type { PluginHarness } from './config/pluginHarness'
 import type { Logger } from './logger'
@@ -53,10 +58,10 @@ import { TestProject } from './project'
 import { attachProjectsFromEntries, resolveAndAttachProjects } from './projects/resolveProjects'
 import { BlobReporter, readBlobs } from './reporters/blob'
 import { HangingProcessReporter } from './reporters/hanging-process'
+import { getRunSeeds, getTestFailureReport } from './reporters/renderers/seeds'
 import { createReport } from './reporters/report'
 import { createReporters } from './reporters/utils'
 import { VitestResolver } from './resolver'
-import { RandomSequencer } from './sequencers/RandomSequencer'
 import { VitestSpecifications } from './specifications'
 import { StateManager } from './state'
 import { populateProjectsTags } from './tags'
@@ -76,6 +81,11 @@ export interface VitestOptions {
    * @internal
    */
   cliFilters?: string[]
+  /**
+   * Arguments of the `vitest` command, for the replay command of a failed seed.
+   * @internal
+   */
+  cliArgs?: string[]
 }
 
 export class Vitest {
@@ -156,7 +166,12 @@ export class Vitest {
   /** @internal */ configOverride: Partial<ResolvedConfig> = {}
   /** @internal */ filenamePattern?: string[]
   /** @internal */ _sourceFilterResult?: { affected: number; total: number; failed: number }
-  /** @internal */ _failedFilterResult?: { selected: number; total: number }
+  /** @internal */ _failedFilterResult?: {
+    selected: number
+    total: number
+    otherSeeds: [seed: string, files: number][]
+  }
+  /** @internal */ _cliArgs: string[] = []
   /** @internal */ runningPromise?: Promise<TestRunResult>
   /** @internal */ closingPromise?: Promise<void>
   /** @internal */ cancelPromise?: Promise<void | void[]>
@@ -172,7 +187,7 @@ export class Vitest {
   /** @internal */ _browserSessions = new BrowserSessions()
   /** @internal */ _browserCacheStale = false
   /** @internal */ reporters: Reporter[] = []
-  /** @internal */ runner!: ModuleRunner
+  /** @internal */ runner!: TestModuleRunner
   /** @internal */ _testRun: TestRun
   /** @internal */ _resolver!: VitestResolver
   /** @internal */ _transformService!: ModuleTransformService
@@ -257,10 +272,9 @@ export class Vitest {
       onUnhandledError: resolved.onUnhandledError,
     })
     this.cache = new VitestCache(this)
-    const otelSdkPath = this.config.experimental.openTelemetry?.sdkPath
     this._traces = new Traces({
-      enabled: !!this.config.experimental.openTelemetry?.enabled,
-      sdkPath: otelSdkPath,
+      enabled: !!this.config.openTelemetry?.enabled,
+      sdkPath: this.config.openTelemetry?.sdkPath,
       watchMode: this.config.watch,
     })
     this.snapshot = new SnapshotManager({ ...resolved.snapshotOptions })
@@ -307,6 +321,8 @@ export class Vitest {
     // reused harness keep incrementing them
     this._harness._browserLastPort = defaultBrowserPort
     this._harness._prewarmedBrowsers = 0
+    // a restart keeps the seed, so a failure stays the same
+    this._harness._lastSeed = this.config.seed
     // harness mimics `vitest` access like in `node/create.ts`
     this._harness.setVitest(undefined)
     const config = await resolveConfig(
@@ -713,12 +729,12 @@ export class Vitest {
         )
       }
 
-      const { files, errors, coverages, executionTimes } = await readBlobs(
+      this.state.blobs = await readBlobs(
         this.version,
         directory || this.config.mergeReports,
         this.projects,
       )
-      this.state.blobs = { files, errors, coverages, executionTimes }
+      const { files, errors, coverages } = this.state.blobs
 
       await this.report('onInit', this)
 
@@ -756,15 +772,20 @@ export class Vitest {
   }
 
   /**
-   * Returns the seed, if tests are running in a random order.
+   * Returns the seed of the run: the `seed` option, or a random seed.
    */
-  public getSeed(): number | null {
-    // Tests can be shuffled per project, so check projects as well.
-    const randomized =
-      this.config.sequence.sequencer === RandomSequencer ||
-      !!this.config.sequence.shuffle ||
-      this.projects.some((p) => !!p.config.sequence.shuffle)
-    return randomized ? this.config.sequence.seed : null
+  public getSeed(): string {
+    return this.config.seed
+  }
+
+  /** @internal */
+  public _getTestFailureReport(test: Test): TestFailureReport {
+    return getTestFailureReport(this, test)
+  }
+
+  /** @internal */
+  public _getRunSeeds(): string[] {
+    return getRunSeeds(this)
   }
 
   /** @internal */
@@ -788,9 +809,7 @@ export class Vitest {
     logs.sort((log1, log2) => log1.time - log2.time)
 
     for (const log of logs) {
-      await this._testRun.log(log).catch((error) => {
-        this.state.catchError(serializeValue(error), 'Unhandled Reporter Error')
-      })
+      await this._testRun.log(log)
     }
 
     await this._testRun.updated(packs, events).catch((error) => {
@@ -1112,6 +1131,7 @@ export class Vitest {
       })().finally(() => {
         this.runningPromise = undefined
         this.isFirstRun = false
+        this.cache._modules.resetRunStats()
 
         // all subsequent runs will treat this as a fresh run
         this.config.changed = false

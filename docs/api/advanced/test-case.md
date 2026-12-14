@@ -231,6 +231,8 @@ interface TestResultPassed {
 Note that the test with `passed` state can still have errors attached - this can happen if `retry` was triggered at least once. Use [`attempts()`](#attempts) to see which run produced each error.
 :::
 
+The errors of a [replay](#attempts) of a failed seed are not in `errors`. They are only in the attempt of the replay, so each failed run has its errors once in `errors`.
+
 ## diagnostic
 
 ```ts
@@ -284,7 +286,7 @@ interface TestDiagnostic {
 function attempts(): ReadonlyArray<TestAttempt>
 ```
 
-Results of every run of the test, in execution order. A test runs more than once when [`retry`](/config/retry) or [`repeats`](/api/test#repeats) is configured, and each run produces one entry. Unlike `result()`, which only reports the final outcome and merges errors from all runs, each attempt keeps its own state, errors and timing.
+Results of every run of the test, in execution order. A test runs more than once when [`retry`](/config/retry) or [`repeats`](/api/test#repeats) is configured, and each run produces one entry. Unlike `result()`, which only reports the final outcome and merges errors from all runs except the replays of failed seeds, each attempt keeps its own state, errors and timing.
 
 ```ts
 interface TestAttempt {
@@ -313,6 +315,28 @@ interface TestAttempt {
    * The zero-based repeat index.
    */
   readonly repeatIndex: number
+  /**
+   * Whether the attempt is the second run of a failed seed. It is not a
+   * retry, although it has a `retryIndex` of 1. Its errors are only in this
+   * attempt, not in `result().errors`.
+   */
+  readonly replay: boolean
+  /**
+   * The seed of `context.random` as 16 hexadecimal digits, if the attempt
+   * used it or the functions of `vi.useFakeRandom()`.
+   */
+  readonly seed: string | undefined
+  /**
+   * The zero-based index of the entry in the `examples` option, if the
+   * attempt ran an example. The examples run before the other repeats, and an
+   * example has no seed.
+   */
+  readonly example: number | undefined
+  /**
+   * The result of shrinking: the simplest random input that fails in the same way.
+   * The errors of every run of the seed are the errors of that input.
+   */
+  readonly shrink: TestAttemptShrink | undefined
 }
 ```
 
@@ -326,6 +350,111 @@ For example, a test with `retry: 2` that passes on its third run returns:
 ]
 ```
 
+With [`repeats`](/api/test#repeats), each repeat gets its own seed. Without `retry`, a failed repeat that used its seed runs one more time to check that it fails with the same error. This replay has `replay: true` and `retryIndex: 1`, but it does not count in `diagnostic().retryCount`. Its errors are only in its attempt, not in [`result().errors`](#result):
+
+```ts
+[
+  { state: 'passed', retryIndex: 0, repeatIndex: 0, seed: 'aae92fc53aaa1d2e' },
+  { state: 'failed', retryIndex: 0, repeatIndex: 1, seed: '3fa2c9e1b07d5a44' },
+  { state: 'failed', retryIndex: 1, repeatIndex: 1, replay: true, seed: '3fa2c9e1b07d5a44' },
+  { state: 'passed', retryIndex: 0, repeatIndex: 2, seed: '5fd3dabb6d1efc9f' },
+]
+```
+
+After [shrinking](/guide/seeded-tests/shrinking), the last run of the failed seed has `shrink`, and the runs of the seed have the errors of the shrunk input:
+
+```ts
+[
+  {
+    state: 'failed',
+    retryIndex: 0,
+    repeatIndex: 0,
+    seed: '4b22ec81796e2c5c',
+    errors: [/* expected [] to deeply equal [ 501 ] */],
+  },
+  // the second run of the failed seed
+  {
+    state: 'failed',
+    retryIndex: 1,
+    repeatIndex: 0,
+    replay: true,
+    seed: '4b22ec81796e2c5c',
+    errors: [/* expected [] to deeply equal [ 501 ] */],
+    shrink: {
+      tape: 'AQEAAwKr1arVAtHf-sAH',
+      shrunk: true,
+      timedOut: false,
+      originalError: 'AssertionError: expected [ 142, 500, 432 ] to deeply equal [ 142, 891, 914, 546, 714, 500, 432 ]',
+      values: 3,
+      initialValues: 15,
+      runs: 163,
+      duration: 412,
+      calls: [{ text: 'jobs → [ 501 ]' }],
+      callCount: 1,
+      reproduced: true,
+      example: '{ jobs: [501] }',
+    },
+  },
+]
+```
+
+```ts
+interface TestAttemptShrink {
+  /**
+   * `'timeout'` if shrinking did not run, because the test timed out:
+   * each shrinking run can take the full timeout.
+   */
+  skipped?: 'timeout'
+  /**
+   * The random values of the shrunk input. Replay it with
+   * `--replay-seed <seed>:<tape>`, or keep it as `'<seed>:<tape>'` in
+   * `seeds`. Only an attempt that shrunk has it.
+   */
+  tape?: string
+  /** Whether shrinking found a simpler input that fails in the same way. */
+  shrunk: boolean
+  /** Shrinking stopped at the time limit, so a simpler input can exist. */
+  timedOut: boolean
+  /** The run was cancelled during shrinking, so a simpler input can exist. */
+  cancelled?: boolean
+  /** The first line of the first error of the failed attempt. */
+  originalError?: string
+  /** The count of random values of the shrunk input. */
+  values: number
+  /** The count of random values of the failed attempt. */
+  initialValues: number
+  /** The count of shrinking runs. */
+  runs: number
+  /** How long shrinking took, in milliseconds. */
+  duration: number
+  /**
+   * At most 10 random values of the shrunk input in the order of the calls:
+   * the value of each outer `span` and `many`, each other call, the call of
+   * each fake random function, and each fake timer that the seed changed.
+   * Above 10, the values that are not the simplest ones come first.
+   */
+  calls: {
+    /** The call with its arguments and its result. */
+    text: string
+    /** The place of a call without a label in the code. */
+    location?: { file: string; line: number; column: number }
+    /** The count of equal calls that follow each other at the same place. */
+    count?: number
+  }[]
+  /** The count of lines of the random values of the shrunk input. */
+  callCount: number
+  /** Whether the last run of the shrunk input failed in the same way. */
+  reproduced: boolean
+  /**
+   * The values of the outer `span` and `many` calls of the shrunk input as
+   * the text of an entry of the `examples` option, if the test read every
+   * random value in them and each value has a literal. A long entry has more
+   * lines.
+   */
+  example?: string
+}
+```
+
 ::: info
 `attempts()` returns an empty array if the test has not run yet.
 :::
@@ -337,6 +466,8 @@ function annotations(): ReadonlyArray<TestAnnotation>
 ```
 
 [Test annotations](/guide/test-annotations) added via the [`task.annotate`](/guide/test-context#annotate) API during the test execution.
+
+Each annotation has the `retryIndex` and `repeatIndex` of the [attempt](#attempts) that added it. The output of a failed test shows only the annotations of the attempts with the shown error.
 
 ## artifacts <Version type="experimental">4.0.11</Version> <Experimental /> {#artifacts}
 
@@ -361,3 +492,38 @@ function logs(): ReadonlyArray<UserConsoleLog>
 ```
 
 Console logs recorded during the test execution.
+
+```ts
+interface UserConsoleLog {
+  /**
+   * The printed text.
+   */
+  content: string
+  /**
+   * The stack trace of the console call. Set only when `printConsoleTrace` is enabled.
+   */
+  origin?: string
+  /**
+   * Whether the log comes from browser mode.
+   */
+  browser?: boolean
+  type: 'stdout' | 'stderr'
+  /**
+   * The id of the task that printed the log.
+   */
+  taskId?: string
+  /**
+   * Time in milliseconds when the log was printed.
+   */
+  time: number
+  size: number
+  /**
+   * The zero-based retry index of the attempt that printed the log.
+   */
+  retryIndex?: number
+  /**
+   * The zero-based repeat index of the attempt that printed the log.
+   */
+  repeatIndex?: number
+}
+```

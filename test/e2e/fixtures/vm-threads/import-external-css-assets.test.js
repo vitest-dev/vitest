@@ -14,6 +14,7 @@ import file3 from './src/external/assets/file3.svg'
 describe('import external css', () => {
   test('when importing empty.css, element doesn\'t change style', () => {
     const el = document.createElement('div')
+    document.body.append(el)
     el.classList.add('test1')
     expect(el.classList.contains('test1')).toBe(true)
     expect(window.getComputedStyle(el).color).toBe('rgb(0, 0, 0)')
@@ -21,6 +22,7 @@ describe('import external css', () => {
 
   test('when importing processed.css, element changes style', () => {
     const el = document.createElement('div')
+    document.body.append(el)
     el.classList.add('test2')
     expect(el.classList.contains('test2')).toBe(true)
     expect(window.getComputedStyle(el).color).toBe('rgb(0, 128, 0)')
@@ -28,6 +30,7 @@ describe('import external css', () => {
 
   test('when importing processed.module.css, element changes style', () => {
     const el = document.createElement('div')
+    document.body.append(el)
     el.classList.add(processedModule.test3)
     expect(el.classList.contains(processedModule.test3)).toBe(true)
     expect(window.getComputedStyle(el).color).toBe('rgb(255, 255, 0)')

@@ -12,6 +12,7 @@ import { extname, normalize } from 'pathe'
 import { CommonjsExecutor } from './vm/commonjs-executor'
 import { EsmExecutor } from './vm/esm-executor'
 import {
+  activeImportModuleDynamically,
   createRequireAsyncModuleError,
   hasEsmSyntax,
   setActiveVmExecutor,
@@ -222,6 +223,10 @@ export class ExternalModulesExecutor {
       }
     }
   }
+
+  // scripts are marked with an `identifier`, so they work as a referencer
+  public readonly scriptImportModuleDynamically =
+    activeImportModuleDynamically as unknown as vm.DynamicModuleLoader<vm.Script>
 
   // dynamic import can be used in both ESM and CJS, so we have it in the executor
   public importModuleDynamically = async (

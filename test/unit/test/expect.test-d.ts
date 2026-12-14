@@ -152,25 +152,23 @@ test('expect.* allows asymmetrict mattchers with different types', async () => {
 
   // expect.arrayContaining
   // https://github.com/jestjs/jest/issues/13812#issue-1555843276
-  {
-    expect([1, 2, 3]).toEqual(expect.arrayContaining(['a']))
-    expect([1, 2, 3]).toEqual<number[]>(expect.arrayContaining(['a']))
-    await (expect(Promise.resolve([1, 2, 3])).resolves.toEqual<number[]>(
-      expect.arrayContaining(['a']),
-    ) satisfies Promise<void>)
+  expect([1, 2, 3]).toEqual(expect.arrayContaining(['a']))
+  expect([1, 2, 3]).toEqual<number[]>(expect.arrayContaining(['a']))
+  await (expect(Promise.resolve([1, 2, 3])).resolves.toEqual<number[]>(
+    expect.arrayContaining(['a']),
+  ) satisfies Promise<void>)
 
-    expect([1, 2, 3]).toEqual(expect.arrayContaining([expect.any(Number)]))
-    expect([1, 2, 3]).toEqual<number[]>(expect.arrayContaining([expect.any(Number)]))
-    await (expect(Promise.resolve([1, 2, 3])).resolves.toEqual<number[]>(
-      expect.arrayContaining([expect.any(Number)]),
-    ) satisfies Promise<void>)
+  expect([1, 2, 3]).toEqual(expect.arrayContaining([expect.any(Number)]))
+  expect([1, 2, 3]).toEqual<number[]>(expect.arrayContaining([expect.any(Number)]))
+  await (expect(Promise.resolve([1, 2, 3])).resolves.toEqual<number[]>(
+    expect.arrayContaining([expect.any(Number)]),
+  ) satisfies Promise<void>)
 
-    expect([1, 2, 3]).toEqual(expect.arrayContaining([expect.anything()]))
-    expect([1, 2, 3]).toEqual<number[]>(expect.arrayContaining([expect.anything()]))
-    await (expect(Promise.resolve([1, 2, 3])).resolves.toEqual<number[]>(
-      expect.arrayContaining([expect.anything()]),
-    ) satisfies Promise<void>)
-  }
+  expect([1, 2, 3]).toEqual(expect.arrayContaining([expect.anything()]))
+  expect([1, 2, 3]).toEqual<number[]>(expect.arrayContaining([expect.anything()]))
+  await (expect(Promise.resolve([1, 2, 3])).resolves.toEqual<number[]>(
+    expect.arrayContaining([expect.anything()]),
+  ) satisfies Promise<void>)
 
   // expect.any(Array)
   // https://github.com/DefinitelyTyped/DefinitelyTyped/pull/62831/files#diff-ff7b882e4a29e7fe0e348a6bdf8b11774d606eaa221009b166b01389576d921fR1237

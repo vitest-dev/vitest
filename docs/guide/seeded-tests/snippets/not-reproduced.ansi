@@ -1,0 +1,4 @@
+[2m     Failed [22m 1 of 10 runs
+[2m Reproduced [22m [33mno, the replay passed, so the test depends on more than its seed[39m
+             [2m└── [22mthe failed run and the replay read the same random values
+[2m     Replay [22m [2mvitest run src/rates.test.ts -t '^a converted price is lower$' --seed 0 --replay-seed 42851f5eed4b541e[22m

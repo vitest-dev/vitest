@@ -153,7 +153,9 @@ Vitest supports Node's [on-disk compile cache](https://nodejs.org/api/cli.html#n
 NODE_COMPILE_CACHE=node_modules/.cache/node-compile-cache vitest
 ```
 
-The first run with an empty directory pays for serializing the compiled modules, so this is only worth enabling when the directory survives between runs: local runs, or CI pipelines that cache the directory. `NODE_DISABLE_COMPILE_CACHE=1` disables the cache entirely, taking precedence over `NODE_COMPILE_CACHE`.
+The first run with an empty directory pays for serializing the compiled modules, so set `NODE_COMPILE_CACHE` only when the directory survives between runs: local runs, or CI pipelines that cache the directory. `NODE_DISABLE_COMPILE_CACHE=1` disables the cache entirely, taking precedence over `NODE_COMPILE_CACHE`.
+
+On Linux, if you do not set `NODE_COMPILE_CACHE`, Vitest turns on a temporary compile cache for isolated `forks` workers when a project runs at least 10 times as many test files as [`maxWorkers`](/config/maxworkers). Each test file runs in a new process, so later processes reuse the code that earlier processes compiled. Vitest deletes this cache when it exits. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn it off. On macOS and Windows, writing many small cache files can make a run slower, so Vitest does not do this there.
 
 Note that Vitest automatically disables the compile cache in workers when the `v8` coverage provider is enabled — V8 serializes cached scripts without the source positions that precise coverage relies on.
 
@@ -200,6 +202,10 @@ Collect the results stored in `.vitest/blob/` directory from each machine and me
 ```sh
 vitest run --merge-reports
 ```
+
+::: tip
+If you do not set a seed, each shard generates its own seed. To use one seed in all shards, give each shard the same [`--seed`](/config/seed#seeds-in-ci), for example the commit hash.
+:::
 
 When running the same shards across multiple environments, set the `VITEST_BLOB_LABEL` environment variable so merged reports can display them separately:
 

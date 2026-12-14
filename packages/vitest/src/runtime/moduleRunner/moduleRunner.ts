@@ -48,6 +48,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
   public moduleExecutionInfo: ModuleExecutionInfo
   private _otel: Traces
   private _callstacks: WeakMap<EvaluatedModuleNode, string[]>
+  private _transport: VitestTransport
 
   constructor(private vitestOptions: VitestModuleRunnerOptions) {
     const options = vitestOptions
@@ -65,6 +66,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
       options.evaluator,
     )
     this._callstacks = callstacks
+    this._transport = transport
     this._otel = vitestOptions.traces || new Traces({ enabled: false })
     this.moduleExecutionInfo = options.getWorkerState().moduleExecutionInfo
     this.mocker =
@@ -73,7 +75,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         spyModule: options.spyModule,
         context: options.vm?.context,
         traces: this._otel,
-        resolveId: options.transport.resolveId,
+        resolveId: (id, importer) => transport.resolveId(id, importer),
         get root() {
           return options.getWorkerState().config.root
         },
@@ -116,7 +118,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         },
       },
       async (span) => {
-        const result = await this.vitestOptions.transport.resolveId(rawId)
+        const result = await this._transport.resolveId(rawId)
         if (result) {
           span.setAttributes({
             'vitest.module.url': result.url,
@@ -178,14 +180,15 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
     }
 
     let mocked: any
-    if (mod.meta && 'mockedModule' in mod.meta) {
-      const mockId = this.mocker.getMockPath(mod.id)
-      const currentMock = this.mocker.getDependencyMock(mod.id)
+    const meta = mod.meta
+    if (meta && 'mockedModule' in meta && typeof meta.mockedModule === 'string') {
+      const mockId = this.mocker.getMockPath(meta.mockedModule)
+      const currentMock = this.mocker.getDependencyMock(meta.mockedModule)
       // bypass mock and force "importActual" behavior when:
       // - mock was removed by doUnmock (stale mockedModule in meta)
       if (!currentMock) {
         const node = await this.fetchModule(injectQuery(url, '_vitest_original'))
-        return this._cachedRequest(node.url, node, callstack, metadata)
+        return this.cachedRequest(node.url, node, callstack, metadata, true)
       }
       // - self-import: mock factory/file is importing the module it's mocking
       const isSelfImport =
@@ -195,7 +198,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         ('redirect' in currentMock && callstack.includes(currentMock.redirect))
       if (isSelfImport) {
         const node = await this.fetchModule(injectQuery(url, '_vitest_original'))
-        return this._cachedRequest(node.url, node, callstack, metadata)
+        return this.cachedRequest(node.url, node, callstack, metadata, true)
       }
       // mocked metadata comes from a manual or redirect mock and has no code to automock
       const isAutoMock = currentMock.type === 'automock' || currentMock.type === 'autospy'

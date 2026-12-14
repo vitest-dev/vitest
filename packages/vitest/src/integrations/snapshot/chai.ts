@@ -348,7 +348,6 @@ function assertMatchResult(result: SyncExpectationResult, customMessage?: string
  * Composable snapshot matcher helpers for building custom snapshot matchers
  * with `expect.extend`.
  *
- * @experimental
  * @see https://vitest.dev/guide/snapshot.html#custom-snapshot-matchers
  */
 export const Snapshots = {
@@ -368,7 +367,6 @@ export const Snapshots = {
    * })
    * ```
    *
-   * @experimental
    * @see https://vitest.dev/guide/snapshot.html#custom-snapshot-matchers
    */
   toMatchSnapshot(
@@ -400,7 +398,6 @@ export const Snapshots = {
    * })
    * ```
    *
-   * @experimental
    * @see https://vitest.dev/guide/snapshot.html#custom-snapshot-matchers
    */
   toMatchInlineSnapshot(
@@ -434,7 +431,6 @@ export const Snapshots = {
    * })
    * ```
    *
-   * @experimental
    * @see https://vitest.dev/guide/snapshot.html#custom-snapshot-matchers
    */
   toMatchFileSnapshot(

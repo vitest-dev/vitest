@@ -1,5 +1,6 @@
 ---
 title: Custom Assertion Helpers | Recipes
+description: "Write assertion helpers whose errors point at the test that called them, with `vi.defineHelper`."
 ---
 
 # Custom Assertion Helpers

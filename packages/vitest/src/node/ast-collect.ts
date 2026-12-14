@@ -1,6 +1,7 @@
 import type { File, Suite, Task, Test } from '../runtime/runner/types'
 import type { TestError } from '../types/general'
 import type { TestProject } from './project'
+import type { TestCall } from './testCalls'
 import { promises as fs } from 'node:fs'
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping'
 import { unique } from '@vitest/utils/helpers'
@@ -17,6 +18,7 @@ import {
 } from '../utils/tasks'
 import { detectCodeBlock } from '../utils/test-helpers'
 import { toRollupError } from './environments/transformService'
+import { getTestCall } from './testCalls'
 
 interface ParsedFile extends File {
   start: number
@@ -35,16 +37,9 @@ interface ParsedSuite extends Suite {
   dynamic: boolean
 }
 
-interface LocalCallDefinition {
-  start: number
-  end: number
-  name: string
-  type: 'suite' | 'test'
-  mode: 'run' | 'skip' | 'only' | 'todo' | 'queued'
+interface LocalCallDefinition extends Omit<TestCall, 'mode'> {
+  mode: TestCall['mode'] | 'queued'
   task: ParsedSuite | ParsedFile | ParsedTest
-  dynamic: boolean
-  concurrent: boolean | undefined
-  tags: string[]
 }
 
 export interface FileInformation {
@@ -68,65 +63,6 @@ export interface AstCollectOptions {
 const debug = createDebugger('vitest:ast-collect-info')
 const verbose = createDebugger('vitest:ast-collect-verbose')
 
-const INTERMEDIATE_CALL_PROPERTIES = new Set([
-  'each',
-  'for',
-  'skipIf',
-  'runIf',
-  'extend',
-  'scoped',
-  'override',
-])
-
-function isTestFunctionName(name: string) {
-  return name === 'it' || name === 'test' || name.startsWith('test') || name.endsWith('Test')
-}
-
-function isVitestFunctionName(name: string) {
-  return name === 'describe' || name === 'suite' || isTestFunctionName(name)
-}
-
-function isStringNode(node: any): boolean {
-  return (
-    (node.type === 'Literal' && typeof node.value === 'string') ||
-    node.type === 'TemplateLiteral' ||
-    (node.type === 'BinaryExpression' &&
-      node.operator === '+' &&
-      (isStringNode(node.left) || isStringNode(node.right)))
-  )
-}
-
-function isNumberNode(node: any): boolean {
-  return (
-    (node.type === 'Literal' && typeof node.value === 'number') ||
-    (node.type === 'UnaryExpression' && node.operator === '-' && isNumberNode(node.argument))
-  )
-}
-
-function isTaskNameNode(node: any): boolean {
-  switch (node.type) {
-    case 'Identifier':
-    case 'MemberExpression':
-      return true
-    case 'ConditionalExpression':
-      return isTaskNameNode(node.consequent) && isTaskNameNode(node.alternate)
-    case 'LogicalExpression':
-      return node.operator !== '&&' && isTaskNameNode(node.left) && isTaskNameNode(node.right)
-    // an imported binding is transformed into `(0, __vite_ssr_import_0__.name)`
-    case 'SequenceExpression': {
-      const [e0, e1] = node.expressions
-      return (
-        node.expressions.length === 2 &&
-        e0.type === 'Literal' &&
-        e0.value === 0 &&
-        isTaskNameNode(e1)
-      )
-    }
-    default:
-      return isStringNode(node) || isNumberNode(node)
-  }
-}
-
 function astParseFile(filepath: string, code: string) {
   const ast = parseAst(code)
 
@@ -136,213 +72,18 @@ function astParseFile(filepath: string, code: string) {
     debug?.('Collecting', filepath)
   }
   const definitions: LocalCallDefinition[] = []
-  const getName = (callee: any): string | null => {
-    if (!callee) {
-      return null
-    }
-    if (callee.type === 'Identifier') {
-      return callee.name
-    }
-    if (callee.type === 'CallExpression') {
-      return getName(callee.callee)
-    }
-    if (callee.type === 'TaggedTemplateExpression') {
-      return getName(callee.tag)
-    }
-    if (callee.type === 'MemberExpression') {
-      // A computed access like `it[1].call(it[2])` is not a Vitest call.
-      if (callee.computed) {
-        return null
-      }
-      if (callee.object?.type === 'Identifier' && isVitestFunctionName(callee.object.name)) {
-        return callee.object?.name
-      }
-      if (
-        // direct call as `__vite_ssr_exports_0__.test()`
-        callee.object?.name?.startsWith('__vite_ssr_') ||
-        // Vitest's module mocker uses `__vi_import_N__` for mocked/dynamic imports
-        // e.g. `__vi_import_0__.it()` when vi.mock is present in the file
-        callee.object?.name?.startsWith('__vi_import_') ||
-        // call as `__vite_ssr_exports_0__.Vitest.test`,
-        // this is a special case for using Vitest namespaces popular in Effect
-        (callee.object?.object?.name?.startsWith('__vite_ssr_') &&
-          callee.object?.property?.name === 'Vitest')
-      ) {
-        return getName(callee.property)
-      }
-      // call as `__vite_ssr__.test.skip()` or `describe.concurrent.each()`
-      return getName(callee.object)
-    }
-    // unwrap (0, ...)
-    if (callee.type === 'SequenceExpression' && callee.expressions.length === 2) {
-      const [e0, e1] = callee.expressions
-      if (e0.type === 'Literal' && e0.value === 0) {
-        return getName(e1)
-      }
-    }
-    return null
-  }
-
-  const getProperties = (callee: any): string[] => {
-    if (!callee) {
-      return []
-    }
-    if (callee.type === 'Identifier') {
-      return []
-    }
-    if (callee.type === 'CallExpression') {
-      return getProperties(callee.callee)
-    }
-    if (callee.type === 'TaggedTemplateExpression') {
-      return getProperties(callee.tag)
-    }
-    if (callee.type === 'MemberExpression') {
-      const props = getProperties(callee.object)
-      if (callee.property?.name) {
-        props.push(callee.property.name)
-      }
-      return props
-    }
-    return []
-  }
-
   walkAst(ast as any, {
     CallExpression(node) {
-      const { callee } = node as any
-      const name = getName(callee)
-      if (!name) {
-        return
+      const call = getTestCall(node, code)
+      if (call) {
+        debug?.(
+          'Found',
+          call.name,
+          `(${call.mode})`,
+          call.tags.length ? `[${call.tags.join(', ')}]` : '',
+        )
+        definitions.push({ ...call, task: null as any })
       }
-      if (!isVitestFunctionName(name)) {
-        verbose?.(`Skipping ${name} (unknown call)`)
-        return
-      }
-      const properties = getProperties(callee)
-      const property = callee?.property?.name
-      // intermediate calls like .each(), .for() will be picked up in the next iteration
-      if (property && INTERMEDIATE_CALL_PROPERTIES.has(property)) {
-        return
-      }
-      // skip properties on return values of calls - e.g., test('name', fn).skip()
-      if (callee.type === 'MemberExpression' && callee.object?.type === 'CallExpression') {
-        return
-      }
-      // derive mode from the full chain (handles any order like .skip.concurrent or .concurrent.skip)
-      let mode: 'run' | 'skip' | 'only' | 'todo' = 'run'
-      for (const prop of properties) {
-        if (prop === 'skip' || prop === 'only' || prop === 'todo') {
-          mode = prop
-        } else if (prop === 'skipIf' || prop === 'runIf') {
-          mode = 'skip'
-        }
-      }
-      let concurrent = properties.includes('concurrent') || undefined
-
-      let start: number
-      const end = node.end
-      // .each or (0, __vite_ssr_exports_0__.test)()
-      if (
-        callee.type === 'CallExpression' ||
-        callee.type === 'SequenceExpression' ||
-        callee.type === 'TaggedTemplateExpression'
-      ) {
-        start = callee.end
-      } else {
-        start = node.start
-      }
-
-      const messageNode = node.arguments?.[0]
-
-      if (messageNode == null || !isTaskNameNode(messageNode)) {
-        verbose?.(`Skipping node at ${node.start} because it doesn't have a name`)
-        return
-      }
-
-      let message: string
-      if (messageNode.type === 'Literal' && typeof messageNode.value === 'number') {
-        message = String(messageNode.value)
-      } else if (messageNode.type === 'Literal' || messageNode.type === 'TemplateLiteral') {
-        message = code.slice(messageNode.start + 1, messageNode.end - 1)
-      } else {
-        message = code.slice(messageNode.start, messageNode.end)
-
-        if (message.endsWith('.name')) {
-          message = message.slice(0, -5)
-        }
-      }
-
-      if (message.startsWith('0,')) {
-        message = message.slice(2)
-      }
-
-      message = message
-        // vite 7+
-        .replace(/\(0\s?,\s?__vite_ssr_import_\d+__.(\w+)\)/g, '$1')
-        // vite <7
-        .replace(/__(vite_ssr_import|vi_import)_\d+__\./g, '')
-        // Vitest module mocker injects these
-        .replace(/__vi_import_\d+__\./g, '')
-
-      const parentCalleeName =
-        typeof callee?.callee === 'object' &&
-        callee?.callee.type === 'MemberExpression' &&
-        callee?.callee.property?.name
-      let isDynamicEach = parentCalleeName === 'each' || parentCalleeName === 'for'
-      if (!isDynamicEach && callee.type === 'TaggedTemplateExpression') {
-        const property = callee.tag?.property?.name
-        isDynamicEach = property === 'each' || property === 'for'
-      }
-
-      // Extract options from the second argument if it's an options object
-      const tags: string[] = []
-      const secondArg = node.arguments?.[1]
-      if (secondArg?.type === 'ObjectExpression') {
-        for (const prop of (secondArg.properties || []) as any[]) {
-          if (prop.type !== 'Property' || prop.key?.type !== 'Identifier') {
-            continue
-          }
-          const keyName = prop.key.name
-          if (keyName === 'tags') {
-            const tagsValue = prop.value
-            if (tagsValue?.type === 'Literal' && typeof tagsValue.value === 'string') {
-              tags.push(tagsValue.value)
-            } else if (tagsValue?.type === 'ArrayExpression') {
-              for (const element of tagsValue.elements || []) {
-                if (element?.type === 'Literal' && typeof element.value === 'string') {
-                  tags.push(element.value)
-                }
-              }
-            }
-          } else if (prop.value?.type === 'Literal') {
-            if (
-              (keyName === 'skip' || keyName === 'only' || keyName === 'todo') &&
-              prop.value.value === true
-            ) {
-              mode = keyName
-            } else if (keyName === 'concurrent' && typeof prop.value.value === 'boolean') {
-              concurrent = prop.value.value
-            }
-          }
-        }
-      }
-
-      debug?.('Found', name, message, `(${mode})`, tags.length ? `[${tags.join(', ')}]` : '')
-      definitions.push({
-        start,
-        end,
-        name: message,
-        type:
-          properties.includes('describe') ||
-          properties.includes('suite') ||
-          !isTestFunctionName(name)
-            ? 'suite'
-            : 'test',
-        mode,
-        task: null as any,
-        dynamic: isDynamicEach,
-        concurrent,
-        tags,
-      } satisfies LocalCallDefinition)
     },
   })
   return {

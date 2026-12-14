@@ -13,9 +13,12 @@ import type {
   UserConfig,
 } from '../types/config'
 import type { CoverageOptions, CoverageReporterWithOptions } from '../types/coverage'
+import { randomInt } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { deepClone, deepMerge, slash, toArray } from '@vitest/utils/helpers'
+import { isSeed } from '@vitest/utils/random-source'
+import { decodeRandomTape } from '@vitest/utils/random-tape'
 import { resolveModule } from 'local-pkg'
 import { join, normalize, relative, resolve } from 'pathe'
 import { isDynamicPattern } from 'tinyglobby'
@@ -26,6 +29,7 @@ import { benchmarkConfigDefaults, configDefaults } from '../../defaults'
 import { isInspectorOpen } from '../../runtime/inspector'
 import { wildcardPatternToRegExp } from '../../utils/base'
 import { isAgent, isCI, stdProvider } from '../../utils/env'
+import { DEFAULT_SHRINK_TIME, shortenTape } from '../../utils/random'
 import { getDefaultMaxWorkers, resolveMaxWorkers } from '../../utils/workers'
 import { BrowserLoaderPlugin } from '../plugins/browserLoader'
 import { ViteConfigPlugin } from '../plugins/config'
@@ -196,6 +200,7 @@ export function resolveTestConfig(
   options: UserConfig,
   viteConfig: ResolvedViteConfig,
   globalConfig?: ResolvedConfig,
+  lastSeed?: string,
 ): ResolvedConfig {
   if (options.dom) {
     if (viteConfig.test?.environment != null && viteConfig.test!.environment !== 'happy-dom') {
@@ -317,6 +322,15 @@ export function resolveTestConfig(
     if (tag.priority != null && (typeof tag.priority !== 'number' || tag.priority < 0)) {
       throw new TypeError(`Tag "${tag.name}": priority must be a non-negative number.`)
     }
+    // a kept seed and an example belong to a single test
+    if ('seeds' in tag && tag.seeds != null) {
+      throw new TypeError(
+        `Tag "${tag.name}": a tag cannot set "seeds". Set them on the test or on its suite.`,
+      )
+    }
+    if ('examples' in tag && tag.examples != null) {
+      throw new TypeError(`Tag "${tag.name}": a tag cannot set "examples". Set them on the test.`)
+    }
     definedTags.add(tag.name)
   })
 
@@ -380,6 +394,10 @@ export function resolveTestConfig(
 
   if (resolved.mergeReports && resolved.watch) {
     throw new Error(`Cannot merge reports with --watch enabled`)
+  }
+
+  if (resolved.fakeRandom.enableGlobally && resolved.restoreRandom) {
+    throw new Error('`fakeRandom.enableGlobally` and `restoreRandom` cannot be used together.')
   }
 
   resolved.maxWorkers = resolved.maxWorkers
@@ -867,7 +885,25 @@ export function resolveTestConfig(
   }
   resolved.sequence.groupOrder ??= 0
   resolved.sequence.hooks ??= 'stack'
-  resolved.sequence.seed ??= Date.now()
+  if (globalConfig) {
+    resolved.seed = globalConfig.seed
+    resolved.replaySeed = globalConfig.replaySeed
+    resolved.shrink = globalConfig.shrink
+    resolved.shrinkFromCli = globalConfig.shrinkFromCli
+    resolved.replayTape = globalConfig.replayTape
+  } else {
+    // projects inherit the root option, so only the root config warns
+    if (options.sequence?.seed != null) {
+      logger.deprecate('`sequence.seed` is deprecated. Use the top-level `seed` option instead.')
+    }
+    const seed = options.seed ?? options.sequence?.seed
+    resolved.seed = seed != null ? resolveSeed(seed) : (lastSeed ?? createRandomSeed())
+
+    const replay = resolveReplaySeed(options as CliOptions)
+    resolved.replaySeed = replay?.seed
+    resolved.replayTape = replay?.tape
+    resolved.shrink = resolveShrink(options.shrink)
+  }
 
   resolved.typecheck = {
     ...configDefaults.typecheck,
@@ -1025,16 +1061,26 @@ export function resolveTestConfig(
 
   resolved.experimental ??= {} as any
   resolved.sharedViteServer ??= true
-  if (resolved.experimental.openTelemetry?.sdkPath) {
-    const sdkPath = resolve(resolved.root, resolved.experimental.openTelemetry.sdkPath)
-    resolved.experimental.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
+
+  const legacyOpenTelemetry = resolved.experimental.openTelemetry
+  if (legacyOpenTelemetry) {
+    // projects inherit the root option, so they warn only when they set it themselves
+    if (!globalConfig?.experimental.openTelemetry) {
+      logger.deprecate(
+        '`experimental.openTelemetry` is deprecated. Use the top-level `openTelemetry` option instead.',
+      )
+    }
+    resolved.openTelemetry = { ...legacyOpenTelemetry, ...resolved.openTelemetry }
   }
-  if (resolved.experimental.openTelemetry?.browserSdkPath) {
-    const browserSdkPath = resolve(
+  if (resolved.openTelemetry?.sdkPath) {
+    const sdkPath = resolve(resolved.root, resolved.openTelemetry.sdkPath)
+    resolved.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
+  }
+  if (resolved.openTelemetry?.browserSdkPath) {
+    resolved.openTelemetry.browserSdkPath = resolve(
       resolved.root,
-      resolved.experimental.openTelemetry.browserSdkPath,
+      resolved.openTelemetry.browserSdkPath,
     )
-    resolved.experimental.openTelemetry.browserSdkPath = browserSdkPath
   }
   resolved.experimental.importDurations ??= {} as any
   resolved.experimental.importDurations.print ??= false
@@ -1200,10 +1246,14 @@ export async function resolveConfig(
 
   const rootViteConfig = await viteResolveConfig(inlineConfig, 'serve')
 
+  const rootOptions = (rootViteConfig.test as UserConfig | undefined) || {}
   const rootConfig = resolveTestConfig(
     pluginsHarness.logger,
-    (rootViteConfig.test as UserConfig | undefined) || {},
+    rootOptions,
     rootViteConfig,
+    undefined,
+    pluginsHarness._lastSeed ??
+      (await readLastFailedSeed(pluginsHarness, rootOptions, rootViteConfig)),
   )
   rootViteConfig.test = rootConfig
 
@@ -1241,7 +1291,20 @@ export async function resolveConfig(
     }
   }
 
+  if (rootConfig.replaySeed && cliOptionsCopy.repeats != null) {
+    pluginsHarness.logger.warn(
+      withLabel(
+        'yellow',
+        'Vitest',
+        `"--repeats" has no effect with "--replay-seed". Each selected test runs 1 time with the replay seed.`,
+      ),
+    )
+  }
+
   rootConfig.cliOptions = cliOptionsCopy
+  // a plain `--shrink` only turns the search on, so the time limit of a test still applies
+  rootConfig.shrinkFromCli =
+    cliOptionsCopy.shrink === false || typeof cliOptionsCopy.shrink === 'number'
   rootConfig.viteOverrides = viteOverridesCopy
   rootConfig._browserContribution = captures.browserContribution
   rootConfig._cliFilters = cliFilters
@@ -1326,4 +1389,73 @@ export function isExcludedByProjectFilter(projects: string[], name: string): boo
     const positivePattern = project.slice(1)
     return wildcardPatternToRegExp(positivePattern).test(name)
   })
+}
+
+function resolveSeed(seed: unknown): string {
+  if (seed === 'random') {
+    return createRandomSeed()
+  }
+  if (typeof seed === 'string' && seed.trim() !== '') {
+    return seed
+  }
+  if (typeof seed === 'number' && Number.isFinite(seed)) {
+    return String(seed)
+  }
+  throw new TypeError(
+    `The "seed" option must be a non-empty string or a finite number, received ${typeof seed === 'number' ? seed : JSON.stringify(seed)}.`,
+  )
+}
+
+function resolveShrink(shrink: unknown): number | undefined {
+  if (shrink == null || shrink === false) {
+    return undefined
+  }
+  const time = shrink === true ? DEFAULT_SHRINK_TIME : shrink
+  if (typeof time !== 'number' || !Number.isFinite(time) || time <= 0) {
+    throw new TypeError(
+      `The "shrink" option expects a boolean or a time limit in milliseconds, received ${JSON.stringify(shrink)}.`,
+    )
+  }
+  return time
+}
+
+// `<seed>:<tape>` replays the smaller input that a search found
+function resolveReplaySeed({
+  replaySeed,
+}: CliOptions): { seed: string; tape: string | undefined } | undefined {
+  if (replaySeed == null) {
+    return undefined
+  }
+  const separator = typeof replaySeed === 'string' ? replaySeed.indexOf(':') : -1
+  const seed = separator === -1 ? replaySeed : replaySeed.slice(0, separator)
+  const tape = separator === -1 ? undefined : replaySeed.slice(separator + 1).trim()
+  if (!isSeed(seed)) {
+    throw new TypeError(
+      `The "--replay-seed" flag must have 16 hexadecimal digits, received ${JSON.stringify(typeof replaySeed === 'string' ? shortenTape(replaySeed) : replaySeed)}.`,
+    )
+  }
+  if (tape !== undefined && !decodeRandomTape(tape)) {
+    throw new TypeError(
+      `The "--replay-seed" flag received a tape that is not valid: ${JSON.stringify(shortenTape(tape))}.`,
+    )
+  }
+  return { seed: seed.toLowerCase(), tape }
+}
+
+// `--last-failed` reuses the seed of the failed tests, so a failure that depends on the seed fails again
+async function readLastFailedSeed(
+  harness: PluginHarness,
+  options: UserConfig,
+  viteConfig: ResolvedViteConfig,
+): Promise<string | undefined> {
+  if (!(options as CliOptions).lastFailed || options.cache === false) {
+    return undefined
+  }
+  const results = harness._getResults(viteConfig.cacheDir)
+  await results.read()
+  return results.failedSeed
+}
+
+function createRandomSeed(): string {
+  return String(randomInt(2 ** 48 - 1))
 }

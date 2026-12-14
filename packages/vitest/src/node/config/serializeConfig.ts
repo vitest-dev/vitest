@@ -33,6 +33,8 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     restoreMocks: config.restoreMocks,
     unstubEnvs: config.unstubEnvs,
     unstubGlobals: config.unstubGlobals,
+    restoreRandom: config.restoreRandom,
+    fakeRandom: { enableGlobally: config.fakeRandom.enableGlobally === true },
     maxConcurrency: config.maxConcurrency,
     pool: config.pool,
     expect: config.expect,
@@ -42,6 +44,11 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       allowWrite: config.api.allowWrite,
     },
     diff: serializeDiffOptions(config.diff),
+    seed: globalConfig.seed,
+    replaySeed: globalConfig.replaySeed,
+    shrink: globalConfig.shrink,
+    shrinkFromCli: globalConfig.shrinkFromCli,
+    replayTape: globalConfig.replayTape,
     retry: config.retry,
     repeats: config.repeats,
     disableConsoleIntercept: config.disableConsoleIntercept,
@@ -90,9 +97,6 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     sequence: {
       shuffle: config.sequence.shuffle,
       concurrent: config.sequence.concurrent,
-      // `seed` and `sequencer` drive cross-project file ordering, so they are
-      // resolved from the root config and shared across all projects.
-      seed: globalConfig.sequence.seed,
       hooks: config.sequence.hooks,
       setupFiles: config.sequence.setupFiles,
     },
@@ -144,6 +148,7 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     // the browser initialized them via `@vite/env` import
     serializedDefines: config.browser.enabled ? '' : project._serializedDefines || '',
     fsModuleCache: config.fsModuleCache ?? false,
+    openTelemetry: config.openTelemetry,
     experimental: {
       importDurations: config.experimental.importDurations,
       viteModuleRunner: config.experimental.viteModuleRunner ?? true,
@@ -151,7 +156,6 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
       // browser mode records its own trace through `browser.traceView`
       traceTimeline: !!config.experimental.traceTimeline && !config.browser.enabled,
-      openTelemetry: config.experimental.openTelemetry,
       preBundledHappyDom: getPreBundledHappyDom(project.vite),
     },
     tags: config.tags || [],

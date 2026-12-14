@@ -1,5 +1,6 @@
 ---
 title: Parallel and Sequential Test Files | Recipes
+description: "Run most test files in parallel and some files one after the other, with 2 projects."
 ---
 
 # Parallel and Sequential Test Files

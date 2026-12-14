@@ -9,10 +9,11 @@ import type {
   Task,
   TaskBase,
   TaskEventPack,
+  TaskResultAttempt,
   TaskResultPack,
   Test,
 } from '../runtime/runner/types'
-import { toArray } from '@vitest/utils/helpers'
+import { ordinal, toArray } from '@vitest/utils/helpers'
 import { relative } from 'pathe'
 
 /* @__NO_SIDE_EFFECTS__ */
@@ -97,6 +98,32 @@ export function createTaskName(names: readonly (string | undefined)[], separator
 /* @__NO_SIDE_EFFECTS__ */
 export function isSnapshotMatchError(error: TestError | undefined): error is TestError {
   return typeof error?.message === 'string' && /Snapshot .* mismatched/.test(error.message)
+}
+
+// the runs of a seed that failed with the same error as its first run
+export function countSameFailures(runs: TaskResultAttempt[]): number {
+  const error = runs[0]?.errors?.[0]
+  return runs.filter(
+    ({ state, errors }) =>
+      state === 'fail' &&
+      errors?.[0]?.name === error?.name &&
+      errors?.[0]?.message === error?.message,
+  ).length
+}
+
+export function getRetryCount(retry: number | { count?: number } | undefined): number {
+  if (retry === undefined) {
+    return 0
+  }
+  if (typeof retry === 'number') {
+    return retry
+  }
+  return retry.count ?? 0
+}
+
+// without `retry`, a failed test that used its seed runs one more time to check that it fails again
+export function isSeedReplay(test: Test, retryIndex: number): boolean {
+  return retryIndex > 0 && !getRetryCount(test.retry)
 }
 
 /* @__NO_SIDE_EFFECTS__ */
@@ -394,4 +421,145 @@ function checkAllowOnly(task: TaskBase, allowOnly?: boolean) {
       },
     ],
   }
+}
+
+export function formatErrorAttempts(
+  task: Task,
+  attempts: (TaskResultAttempt | undefined)[],
+): string {
+  if (task.type === 'test' && task.result?.repeats) {
+    return formatRepeatAttempts(task, attempts)
+  }
+  // the replay of a seed has the label of its first run, as the seed lines show the replay
+  const isReplay = (attempt: TaskResultAttempt | undefined) =>
+    task.type === 'test' && !!attempt && isSeedReplay(task, attempt.retryIndex)
+  const firstRunSeeds = new Set(
+    attempts.flatMap((attempt) => (attempt?.seed && !isReplay(attempt) ? [attempt.seed] : [])),
+  )
+  const shown = attempts.filter(
+    (attempt) => !isReplay(attempt) || !firstRunSeeds.has(attempt?.seed ?? ''),
+  )
+  const showAttempt =
+    (task.result?.attempts?.filter((attempt) => !isReplay(attempt)).length ?? 0) > 1 ||
+    shown.some(isReplay)
+  return [...Map.groupBy(shown, (attempt) => attempt)]
+    .map(([attempt, occurrences]) => {
+      const label = showAttempt && attempt ? formatRetry(task, attempt.retryIndex) : ''
+      const count = occurrences.length > 1 ? `${occurrences.length} times` : ''
+      return count && label ? `${count} in ${label}` : count || label
+    })
+    .filter(Boolean)
+    .join(', ')
+}
+
+const MAX_SHOWN_RANGES = 5
+
+// a label for each kind of retry, with the repeats in ranges
+function formatRepeatAttempts(task: Test, attempts: (TaskResultAttempt | undefined)[]): string {
+  const groups = Map.groupBy(
+    attempts.filter((attempt) => attempt != null),
+    (attempt) => attempt.retryIndex,
+  )
+  return [...groups]
+    .flatMap(([retryIndex, group]) => {
+      const repeatIndexes = [...new Set(group.map((attempt) => attempt.repeatIndex))]
+      // a single run can fail with the same error more than once, for example with `expect.soft`
+      const count = new Set(group).size === 1 && group.length > 1 ? `${group.length} times in ` : ''
+      return formatRepeatRuns(task, retryIndex, repeatIndexes).map((run) => ({
+        ...run,
+        retryIndex,
+        label: count + run.label,
+      }))
+    })
+    .sort((a, b) => a.repeatIndex - b.repeatIndex || a.retryIndex - b.retryIndex)
+    .map(({ label }) => label)
+    .join(', ')
+}
+
+export function hasFixedInput(attempt: TaskResultAttempt): boolean {
+  return !!attempt.seed || attempt.example !== undefined
+}
+
+function formatRetry(task: Task, retryIndex: number): string {
+  if (task.type === 'test' && isSeedReplay(task, retryIndex)) {
+    return 'replay of initial run'
+  }
+  return retryIndex ? `${ordinal(retryIndex)} retry` : 'initial run'
+}
+
+// The examples run first. The repeats count from the first run after them, so that an added
+// example does not change the numbers of the repeats.
+export function getRepeatRun(
+  repeats: { examples: number } | undefined,
+  repeatIndex: number,
+): { example: number; repeat?: never } | { example?: never; repeat: number } {
+  const examples = repeats?.examples ?? 0
+  return repeatIndex < examples ? { example: repeatIndex } : { repeat: repeatIndex - examples }
+}
+
+function formatRepeatRuns(
+  task: Test,
+  retryIndex: number,
+  repeatIndexes: number[],
+): { label: string; repeatIndex: number }[] {
+  const replay = isSeedReplay(task, retryIndex) ? 'replay' : ''
+  const retry = replay || (retryIndex ? `${ordinal(retryIndex)} retry` : '')
+  const labels: { label: string; repeatIndex: number }[] = []
+  const examples: RunNumber[] = []
+  const repeats: RunNumber[] = []
+  for (const repeatIndex of [...repeatIndexes].sort((a, b) => a - b)) {
+    const run = getRepeatRun(task.result?.repeats, repeatIndex)
+    if (run.example !== undefined) {
+      examples.push({ number: run.example + 1, repeatIndex })
+    } else if (run.repeat) {
+      repeats.push({ number: run.repeat, repeatIndex })
+    } else {
+      labels.push({ label: formatRetry(task, retryIndex), repeatIndex })
+    }
+  }
+  // for example `1st example` or `repeats 2-4, 7`
+  const addRuns = (runs: RunNumber[], name: string) => {
+    if (!runs.length) {
+      return
+    }
+    const numbers = runs.map(({ number }) => number)
+    const text =
+      numbers.length === 1 ? `${ordinal(numbers[0])} ${name}` : `${name}s ${formatRanges(numbers)}`
+    labels.push({ label: retry ? `${retry} of ${text}` : text, repeatIndex: runs[0].repeatIndex })
+  }
+  addRuns(examples, 'example')
+  addRuns(repeats, 'repeat')
+  return labels
+}
+
+interface RunNumber {
+  number: number
+  repeatIndex: number
+}
+
+// for example `2-4, 7 and 3 more`
+function formatRanges(numbers: number[]): string {
+  const ranges: number[][] = []
+  for (const number of numbers) {
+    const range = ranges.at(-1)
+    if (range && range[1] + 1 === number) {
+      range[1] = number
+    } else {
+      ranges.push([number, number])
+    }
+  }
+  const shown = ranges.slice(0, MAX_SHOWN_RANGES)
+  const more = numbers.length - shown.reduce((sum, [start, end]) => sum + end - start + 1, 0)
+  const text = shown.map(([start, end]) => (start === end ? start : `${start}-${end}`)).join(', ')
+  return more ? `${text} and ${more} more` : text
+}
+
+// the label of a single attempt, as in the error output of the terminal
+export function formatAttemptLabel(task: Task, retryIndex: number, repeatIndex: number): string {
+  if (task.type !== 'test' || !task.result?.repeats) {
+    return formatRetry(task, retryIndex)
+  }
+  return formatRepeatRuns(task, retryIndex, [repeatIndex])
+    .map(({ label }) => label)
+    .join(', ')
 }

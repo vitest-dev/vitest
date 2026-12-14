@@ -1,8 +1,19 @@
-import type { File, FixtureFn, FixtureOptions, Suite, TestContext, VitestRunner } from './types'
+import type { FixtureRandom } from './test-state'
+import type {
+  File,
+  FixtureFn,
+  FixtureOptions,
+  Suite,
+  Test,
+  TestContext,
+  VitestRunner,
+} from './types'
 import { createDefer, filterOutComments, isObject, ordinal } from '@vitest/utils/helpers'
 import { FixtureAccessError, FixtureDependencyError, FixtureParseError } from './errors'
-import { getTestFixtures } from './map'
+import { getFn, getHooks, getTestFixtures } from './map'
+import { createFixtureRandom, setFixtureRandom } from './seed'
 import { getCurrentSuite } from './suite'
+import { runInCurrentContext } from './test-state'
 
 const FIXTURE_STACK_TRACE_KEY = Symbol.for('VITEST_FIXTURE_STACK_TRACE')
 
@@ -35,18 +46,19 @@ export class TestFixtures {
     'skip',
     'annotate',
     'bench',
+    'random',
   ] satisfies (keyof TestContext)[]
 
   private static _fixtureOptionKeys: string[] = ['auto', 'injected', 'scope']
   private static _fixtureScopes: string[] = ['test', 'file', 'worker']
   private static _workerContextSuite = { type: 'worker' } as const
 
-  static clearDefinitions(): void {
-    TestFixtures._definitions.length = 0
-  }
-
-  static getWorkerContexts(): Record<string, any>[] {
-    return TestFixtures._definitions.map((f) => f.getWorkerContext())
+  static async cleanupWorkerContexts(): Promise<void> {
+    await callFixtureCleanups(TestFixtures._definitions.map((f) => f.getWorkerContext())).finally(
+      () => {
+        TestFixtures._definitions.length = 0
+      },
+    )
   }
 
   static getFileContexts(file: File): Record<string, any>[] {
@@ -134,6 +146,12 @@ export class TestFixtures {
     const errors: Error[] = []
 
     Object.entries(userFixtures).forEach(([name, fn]) => {
+      if (name === 'random') {
+        console.warn(
+          'The "random" fixture replaces `random` of the test context. Vitest 6 will not allow this. Rename the fixture.',
+        )
+      }
+
       let options: FixtureOptions | undefined
       let value: unknown | undefined
       let _options: FixtureOptions | undefined
@@ -365,25 +383,9 @@ export function withFixtures(fn: Function, options?: WithFixturesOptions) {
     }
 
     const fixtures = options?.fixtures || getTestFixtures(context)
-    if (!fixtures) {
-      return fn(context)
-    }
+    const pendingFixtures = getPendingFixtures(fn, fixtures, suite, options)
 
-    const registrations = fixtures.get(suite)
-    if (!registrations.size) {
-      return fn(context)
-    }
-
-    const usedFixtures: TestFixtureItem[] = []
-    const usedProps = getUsedProps(fn)
-
-    for (const fixture of registrations.values()) {
-      if (isAutoFixture(fixture, options) || usedProps.has(fixture.name)) {
-        usedFixtures.push(fixture)
-      }
-    }
-
-    if (!usedFixtures.length) {
+    if (!pendingFixtures.length) {
       return fn(context)
     }
 
@@ -391,12 +393,6 @@ export function withFixtures(fn: Function, options?: WithFixturesOptions) {
       cleanupFnArrayMap.set(context, [])
     }
     const cleanupFnArray = cleanupFnArrayMap.get(context)!
-
-    const pendingFixtures = resolveDeps(usedFixtures, registrations)
-
-    if (!pendingFixtures.length) {
-      return fn(context)
-    }
 
     // Check if suite-level hook is trying to access test-scoped fixtures
     // Suite hooks (beforeAll/afterAll/aroundAll) can only access file/worker scoped fixtures
@@ -459,6 +455,61 @@ export function withFixtures(fn: Function, options?: WithFixturesOptions) {
   }
 }
 
+// the fixtures that `fn` uses and their dependencies, in the order of their setup
+function getPendingFixtures(
+  fn: Function,
+  fixtures: TestFixtures | undefined,
+  suite: Suite,
+  options?: WithFixturesOptions,
+): TestFixtureItem[] {
+  const registrations = fixtures?.get(suite)
+  if (!registrations?.size) {
+    return []
+  }
+  const usedProps = getUsedProps(fn)
+  const usedFixtures = [...registrations.values()].filter(
+    (fixture) => isAutoFixture(fixture, options) || usedProps.has(fixture.name),
+  )
+  return usedFixtures.length ? resolveDeps(usedFixtures, registrations) : []
+}
+
+const fixtureFns = new WeakMap<Function, Function>()
+
+// keeps the function that takes the fixtures for the function that the runner calls
+export function setFixtureFn<T extends Function>(wrapped: T, fn: Function): T {
+  fixtureFns.set(wrapped, fn)
+  return wrapped
+}
+
+/**
+ * Sets up the fixtures of file and worker scope that the test and its `aroundEach`,
+ * `beforeEach` and `afterEach` hooks use. The values stay in the cache of their scope.
+ */
+export async function setupScopedFixtures(test: Test): Promise<void> {
+  const fixtures = getTestFixtures(test.context)
+  const testSuite = test.suite || test.file
+  const listeners: Function[] = [getFn(test)]
+  for (
+    let suite: Suite | undefined = testSuite;
+    suite;
+    suite = 'filepath' in suite ? undefined : suite.suite || suite.file
+  ) {
+    const hooks = getHooks(suite)
+    listeners.push(...hooks.aroundEach, ...hooks.beforeEach, ...hooks.afterEach)
+  }
+  for (const listener of listeners) {
+    const fn = fixtureFns.get(listener)
+    if (!fn) {
+      continue
+    }
+    for (const fixture of getPendingFixtures(fn, fixtures, testSuite)) {
+      if (fixture.scope !== 'test') {
+        await resolveScopeFixtureValue(fixtures, testSuite, fixture)
+      }
+    }
+  }
+}
+
 function isAutoFixture(fixture: TestFixtureItem, options?: WithFixturesOptions): boolean {
   if (!fixture.auto) {
     return false
@@ -515,11 +566,18 @@ async function resolveScopeFixtureValue(
   }
   const cleanupFnFileArray = cleanupFnArrayMap.get(fixtureContext)!
 
-  const promise = resolveFixtureFunction(
-    fixture.value,
-    fixture.name,
-    fixture.scope === 'file' ? { ...workerContext, ...fileContext } : fixtureContext,
-    cleanupFnFileArray,
+  const fixtureFn = fixture.value
+  const fixtureRandom = createFixtureRandom(fixture, suite.file)
+  // shared by many tests, so what it starts belongs to no test,
+  // and doesn't keep the first test that used it in memory
+  const promise = runInCurrentContext({ task: undefined, fixtureRandom }, () =>
+    resolveFixtureFunction(
+      fixtureFn,
+      fixture.name,
+      fixture.scope === 'file' ? { ...workerContext, ...fileContext } : fixtureContext,
+      cleanupFnFileArray,
+      fixtureRandom,
+    ),
   )
     .then((value) => {
       fixtureContext[fixture.name] = value
@@ -537,6 +595,7 @@ async function resolveFixtureFunction(
   fixtureName: string,
   context: unknown,
   cleanupFnArray: (() => void | Promise<void>)[],
+  random?: FixtureRandom,
 ): Promise<unknown> {
   // wait for `use` call to extract fixture value
   const useFnArgPromise = createDefer()
@@ -546,7 +605,8 @@ async function resolveFixtureFunction(
       : undefined
   let isUseFnArgResolved = false
 
-  const fixtureReturn = fixtureFn(context, async (useFnArg: unknown) => {
+  const fixtureReturn = callFixture(random, fixtureFn, context, async (useFnArg: unknown) => {
+    setFixtureRandom(undefined)
     // extract `use` argument
     isUseFnArgResolved = true
     useFnArgPromise.resolve(useFnArg)
@@ -554,6 +614,7 @@ async function resolveFixtureFunction(
     // suspend fixture teardown by holding off `useReturnPromise` resolution until cleanup
     const useReturnPromise = createDefer<void>()
     cleanupFnArray.push(async () => {
+      setFixtureRandom(random)
       // start teardown by resolving `use` Promise
       useReturnPromise.resolve()
       // wait for finishing teardown
@@ -582,8 +643,25 @@ async function resolveFixtureFunction(
       // otherwise re-throw to avoid silencing error during cleanup
       throw e
     })
+    .finally(() => setFixtureRandom(undefined))
 
   return useFnArgPromise
+}
+
+// `vi.useFakeRandom` takes values from `random` while the code of the fixture runs
+function callFixture(
+  random: FixtureRandom | undefined,
+  fixtureFn: (context: unknown, useFn: (arg: unknown) => Promise<void>) => Promise<void>,
+  context: unknown,
+  useFn: (arg: unknown) => Promise<void>,
+): Promise<void> {
+  setFixtureRandom(random)
+  try {
+    return fixtureFn(context, useFn)
+  } catch (error) {
+    setFixtureRandom(undefined)
+    throw error
+  }
 }
 
 function resolveDeps(

@@ -567,7 +567,7 @@ Make tests run in parallel (default: `false`)
 - **CLI:** `--sequence.seed <seed>`
 - **Config:** [sequence.seed](/config/sequence#sequence-seed)
 
-Set the randomization seed. This option will have no effect if `--sequence.shuffle` is falsy. Visit ["Random Seed" page](https://en.wikipedia.org/wiki/Random_seed) for more information
+Deprecated alias of `--seed`
 
 ### sequence.hooks
 
@@ -582,6 +582,26 @@ Changes the order in which hooks are executed. Accepted values are: "stack", "li
 - **Config:** [sequence.setupFiles](/config/sequence#sequence-setupfiles)
 
 Changes the order in which setup files are executed. Accepted values are: "list" and "parallel". If set to "list", will run setup files in the order they are defined. If set to "parallel", will run setup files in parallel (default: `"list"`)
+
+### seed
+
+- **CLI:** `--seed <seed>`
+- **Config:** [seed](/config/seed)
+
+Seed for the order of shuffled files and tests, and for `context.random`. Accepts any string. `random` generates a new seed (default: a new random seed on every run)
+
+### replaySeed
+
+- **CLI:** `--replaySeed <seed>`
+
+Runs the selected tests once with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the shrunk input of a failed test
+
+### shrink
+
+- **CLI:** `--shrink [time]`
+- **Config:** [shrink](/config/shrink)
+
+Shrinks the random values of a failed test to a simpler input that fails in the same way. The value is the time limit of shrinking for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn shrinking off also for tests that turn it on (default: `false`)
 
 ### inspect
 
@@ -908,6 +928,27 @@ Collect test and suite locations in the `location` property
 - **Config:** [attachmentsDir](/config/attachmentsdir)
 
 The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)
+
+### openTelemetry.enabled
+
+- **CLI:** `--openTelemetry.enabled`
+- **Config:** [openTelemetry.enabled](/config/opentelemetry#opentelemetry-enabled)
+
+Collect OpenTelemetry traces (default: `false`)
+
+### openTelemetry.sdkPath
+
+- **CLI:** `--openTelemetry.sdkPath <path>`
+- **Config:** [openTelemetry.sdkPath](/config/opentelemetry#opentelemetry-sdkpath)
+
+Path to a module that exports a started OpenTelemetry SDK for Node.js
+
+### openTelemetry.browserSdkPath
+
+- **CLI:** `--openTelemetry.browserSdkPath <path>`
+- **Config:** [openTelemetry.browserSdkPath](/config/opentelemetry#opentelemetry-browsersdkpath)
+
+Path to a module that exports a started OpenTelemetry SDK for the browser
 
 ### run
 

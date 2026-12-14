@@ -31,9 +31,17 @@ import {
   withCancel,
   withTimeout,
 } from './context'
-import { configureProps, TestFixtures, withFixtures } from './fixture'
+import { setTestFakes } from './fakes'
+import { configureProps, setFixtureFn, TestFixtures, withFixtures } from './fixture'
 import { afterAll, afterEach, aroundAll, aroundEach, beforeAll, beforeEach } from './hooks'
 import { getHooks, setFn, setHooks, setTestFixture } from './map'
+import {
+  recordDuplicateIndex,
+  resolveTestExamples,
+  resolveTestSeeds,
+  resolveTestShrink,
+  setTestExamples,
+} from './seed'
 import { getCurrentTest } from './test-state'
 import { createChainable, getChainableContext } from './utils/chain'
 import { findTestFileStackTrace } from './utils/collect'
@@ -339,6 +347,8 @@ function createSuiteCollector(
       }, {} as TestOptions)
 
     const testOwnMeta = options.meta
+    // an example belongs to a single test, so suites and tags do not pass it on
+    const examples = resolveTestExamples(options.examples)
     const parentOptions = collectorContext.currentSuite?.options
     options = assignDefined({ ...parentOptions, ...tagsOptions }, options)
     const timeout = options.timeout ?? runner.config.testTimeout
@@ -366,6 +376,10 @@ function createSuiteCollector(
     if (testOwnMeta) {
       Object.assign(testMeta, testOwnMeta)
     }
+    const { repeats, seeds, tapes } = resolveTestSeeds(
+      options.repeats ?? runner.config.repeats,
+      options.seeds,
+    )
     const task: Test = {
       id: '',
       name,
@@ -382,13 +396,26 @@ function createSuiteCollector(
       file: (currentSuite?.file ?? collectorContext.currentSuite?.file)!,
       timeout,
       retry: options.retry ?? runner.config.retry,
-      repeats: options.repeats ?? runner.config.repeats,
+      repeats: examples ? (repeats ?? 0) + examples.length : repeats,
       mode: options.only ? 'only' : options.skip ? 'skip' : options.todo ? 'todo' : 'run',
       meta: testMeta,
       annotations: [],
       artifacts: [],
       benchmarks: [],
       tags: testTags,
+    }
+    if (seeds) {
+      task.seeds = seeds
+    }
+    if (examples) {
+      setTestExamples(task, examples)
+    }
+    if (tapes) {
+      task.tapes = tapes
+    }
+    const shrink = resolveTestShrink(options.shrink)
+    if (shrink !== undefined) {
+      task.shrink = shrink
     }
     const handler = options.handler
     if (task.mode === 'run' && !handler) {
@@ -397,6 +424,7 @@ function createSuiteCollector(
     if (options.concurrent ?? runner.config.sequence.concurrent) {
       task.concurrent = true
     }
+    setTestFakes(task, options)
     task.shuffle = suiteOptions?.shuffle
     const context = createTestContext(task, runner)
     // create test context
@@ -414,12 +442,15 @@ function createSuiteCollector(
     if (handler) {
       setFn(
         task,
-        withTimeout(
-          withCancel(withAwaitAsyncAssertions(withFixtures(handler, { context }), task), context),
-          timeout,
-          false,
-          stackTraceError,
-          (_, error) => abortIfTimeout([context], error),
+        setFixtureFn(
+          withTimeout(
+            withCancel(withAwaitAsyncAssertions(withFixtures(handler, { context }), task), context),
+            timeout,
+            false,
+            stackTraceError,
+            (_, error) => abortIfTimeout([context], error),
+          ),
+          handler,
         ),
       )
     }
@@ -539,12 +570,14 @@ function createSuiteCollector(
     }
 
     const allChildren: Task[] = []
+    const names = new Map<string, number>()
 
     let containsOnly = false
     let containsTest = false
     for (const i of tasks) {
       const child = i.type === 'collector' ? await i.collect(file) : i
       allChildren.push(child)
+      recordDuplicateIndex(names, child)
       if (child.mode === 'only' || (child.type === 'suite' && child.containsOnly)) {
         containsOnly = true
       }

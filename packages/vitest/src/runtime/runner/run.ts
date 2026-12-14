@@ -1,6 +1,9 @@
 import type { Awaitable, TestError } from '@vitest/utils'
 import type { DiffOptions } from '@vitest/utils/diff'
+import type { RandomSource } from '@vitest/utils/random-source'
 import type { ConcurrencyLimiter } from '../../utils/limit-concurrency'
+import type { RandomCallLog } from './divergence'
+import type { FailedSeed } from './shrink-attempt'
 import type {
   AroundEachListener,
   File,
@@ -13,21 +16,26 @@ import type {
   TaskMeta,
   TaskResult,
   TaskResultAttempt,
+  TaskEventData,
+  TaskEventPack,
   TaskResultPack,
   TaskState,
   TaskUpdateEvent,
   Test,
   TestContext,
+  TestTryOptions,
   VitestRunner,
   WriteableTestContext,
 } from './types'
 import { processError } from '@vitest/utils/error' // TODO: load dynamically
-import { shuffle } from '@vitest/utils/helpers'
+import { RandomTape } from '@vitest/utils/random-tape'
 import { getSafeTimers } from '@vitest/utils/timers'
 import { limitConcurrency } from '../../utils/limit-concurrency'
-import { hasFailed } from '../../utils/tasks'
+import { getRepeatSeed } from '../../utils/random'
+import { countSameFailures, getRepeatRun, getRetryCount, hasFailed } from '../../utils/tasks'
 import { collectTests } from './collect'
 import { abortContextSignal, resetContextSignal } from './context'
+import { createRandomCallLog, findDivergence } from './divergence'
 import {
   AroundHookMultipleCallsError,
   AroundHookSetupError,
@@ -35,11 +43,14 @@ import {
   PendingError,
   TestRunAbortError,
 } from './errors'
+import { RandomExample } from './example'
+import { getTestFakes, restoreTestFakes } from './fakes'
 import {
   callFixtureCleanup,
   callFixtureCleanupFrom,
   callFixtureCleanups,
   getFixtureCleanupCount,
+  setupScopedFixtures,
   TestFixtures,
 } from './fixture'
 import {
@@ -48,7 +59,30 @@ import {
   getBeforeHookCleanupCallback,
 } from './hooks'
 import { getFn, getHooks } from './map'
-import { addRunningTest, getRunningTests, setCurrentTest } from './test-state'
+import {
+  createRepeatsResult,
+  createShuffleRandom,
+  getAttemptRandomStates,
+  getAttemptSeed,
+  getExampleSeed,
+  getTestExamples,
+  getUnusedExampleError,
+  hasSeededRepeats,
+  readsAttemptInput,
+  releaseAttemptRandomStates,
+  runParallelHooks,
+  startSeedAttempt,
+} from './seed'
+import {
+  createAttemptTape,
+  createReplayTape,
+  getShrinkTime,
+  isTimeoutError,
+  selectFailedSeed,
+  shrinkFailedSeeds,
+} from './shrink-attempt'
+import { finishSometimesCheck, startSometimesCheck } from './sometimes'
+import { addRunningTest, getRunningTests, runInCurrentContext, setCurrentTest } from './test-state'
 import { partitionSuiteChildren } from './utils/suite'
 
 const now = globalThis.performance
@@ -56,22 +90,10 @@ const now = globalThis.performance
   : Date.now
 const unixNow = Date.now
 const { clearTimeout, setTimeout } = getSafeTimers()
+// the report prints these forks of a tape that does not fit, and the count of the others
+const MAX_TAPE_MISMATCHES = 3
 let limitMaxConcurrency: ConcurrencyLimiter
 let limitTestConcurrency: ConcurrencyLimiter
-
-/**
- * Normalizes retry configuration to extract individual values.
- * Handles both number and object forms.
- */
-function getRetryCount(retry: number | { count?: number } | undefined): number {
-  if (retry === undefined) {
-    return 0
-  }
-  if (typeof retry === 'number') {
-    return retry
-  }
-  return retry.count ?? 0
-}
 
 function getRetryDelay(retry: number | { delay?: number } | undefined): number {
   if (retry === undefined) {
@@ -156,7 +178,9 @@ async function callTestHooks(
 
   if (sequence === 'parallel') {
     try {
-      await Promise.all(hooks.map((fn) => limitMaxConcurrency(() => fn(test.context))))
+      await runParallelHooks(hooks.length, () =>
+        Promise.all(hooks.map((fn) => limitMaxConcurrency(() => fn(test.context)))),
+      )
     } catch (e) {
       failTask(test.result!, e, runner.config._diffOptions)
     }
@@ -208,7 +232,9 @@ async function callSuiteHook<T extends keyof SuiteHooks>(
   }
 
   if (sequence === 'parallel') {
-    const results = await Promise.allSettled(hooks.map((hook) => runHook(hook)))
+    const results = await runParallelHooks(hooks.length, () =>
+      Promise.allSettled(hooks.map((hook) => runHook(hook))),
+    )
     // hooks can reject with the same `signal.reason`
     const errors = new Set<unknown>()
     for (const result of results) {
@@ -470,7 +496,7 @@ async function callAroundEachHooks(
 }
 
 const packs = new Map<string, [TaskResult | undefined, TaskMeta]>()
-const eventsPacks: [string, TaskUpdateEvent, undefined][] = []
+const eventsPacks: TaskEventPack[] = []
 const pendingTasksUpdates: Promise<void>[] = []
 
 function sendTasksUpdate(runner: VitestRunner): void {
@@ -493,6 +519,14 @@ function sendTasksUpdate(runner: VitestRunner): void {
   }
 }
 
+const currentAttempts = new WeakMap<Test, { retryIndex: number; repeatIndex: number }>()
+
+export function getCurrentAttempt(
+  test: Test,
+): { retryIndex: number; repeatIndex: number } | undefined {
+  return currentAttempts.get(test)
+}
+
 export async function finishSendTasksUpdate(runner: VitestRunner): Promise<void> {
   sendTasksUpdate(runner)
   await Promise.all(pendingTasksUpdates)
@@ -513,19 +547,29 @@ function throttle<T extends (...args: any[]) => void>(fn: T, ms: number): T {
       return fn.apply(this, args)
     }
 
-    // Make sure fn is still called even if there are no further calls
-    pendingCall ??= setTimeout(() => {
-      pendingCall = undefined
-      call.apply(this, args)
-    }, ms)
+    // Make sure fn is still called even if there are no further calls.
+    // Run this internal timer outside the current test, so it doesn't keep
+    // a finished test and its context in memory until it fires
+    // ("releases matchers that setup files of previous files added" in test/e2e/test/expect-retention.test.ts)
+    pendingCall ??= runInCurrentContext({ task: undefined }, () =>
+      setTimeout(() => {
+        pendingCall = undefined
+        call.apply(this, args)
+      }, ms),
+    )
   } as any
 }
 
 // throttle based on summary reporter's DURATION_UPDATE_INTERVAL_MS
 const sendTasksUpdateThrottled = throttle(sendTasksUpdate, 100)
 
-function updateTask(event: TaskUpdateEvent, task: Task, runner: VitestRunner): void {
-  eventsPacks.push([task.id, event, undefined])
+export function updateTask(
+  event: TaskUpdateEvent,
+  task: Task,
+  runner: VitestRunner,
+  data?: TaskEventData,
+): void {
+  eventsPacks.push([task.id, event, data])
   packs.set(task.id, [task.result, task.meta])
   sendTasksUpdateThrottled(runner)
 }
@@ -538,13 +582,9 @@ async function callCleanupHooks(runner: VitestRunner, cleanups: unknown[]) {
   }
 
   if (sequence === 'parallel') {
-    await Promise.all(
-      cleanups.map(async (fn) => {
-        if (typeof fn !== 'function') {
-          return
-        }
-        await limitMaxConcurrency(() => fn())
-      }),
+    const fns = cleanups.filter((fn) => typeof fn === 'function')
+    await runParallelHooks(fns.length, () =>
+      Promise.all(fns.map((fn) => limitMaxConcurrency(() => fn()))),
     )
   } else {
     for (const fn of cleanups) {
@@ -559,8 +599,8 @@ async function callCleanupHooks(runner: VitestRunner, cleanups: unknown[]) {
 /**
  * Determines if a test should be retried based on its retryCondition configuration
  */
-function passesRetryCondition(test: Test, errors: TestError[] | undefined): boolean {
-  const condition = getRetryCondition(test.retry)
+function passesRetryCondition(retry: Test['retry'], errors: TestError[] | undefined): boolean {
+  const condition = getRetryCondition(retry)
 
   const error = errors?.at(-1)
 
@@ -579,6 +619,131 @@ function passesRetryCondition(test: Test, errors: TestError[] | undefined): bool
   }
 
   return false
+}
+
+// the hooks, the fixtures and the function of a single attempt. Returns `false` if the fakes of the test
+// or the fixtures that start before them fail, so the test does not run
+export async function runTestAttempt(
+  test: Test,
+  runner: VitestRunner,
+  options: TestTryOptions,
+): Promise<boolean> {
+  try {
+    // a fixture that starts with fake timers would lose its timers at the end of the test
+    if (getTestFakes(test)?.timers) {
+      await setupScopedFixtures(test)
+    }
+    runner._useTestFakes?.(test)
+  } catch (error) {
+    restoreTestFakes(test)
+    failTask(test.result!, error, runner.config._diffOptions)
+    return false
+  }
+  try {
+    await runAttemptHooksAndTest(test, runner, options)
+  } finally {
+    restoreTestFakes(test)
+  }
+  try {
+    await runner.onAfterRetryTask?.(test, options)
+  } catch (e) {
+    failTask(test.result!, e, runner.config._diffOptions)
+  }
+  return true
+}
+
+async function runAttemptHooksAndTest(
+  test: Test,
+  runner: VitestRunner,
+  options: TestTryOptions,
+): Promise<void> {
+  const suite = test.suite || test.file
+  const $ = runner.trace!
+  const beforeEachCleanups: unknown[] = []
+  // fixtureCheckpoint is passed by callAroundEachHooks - it represents the count
+  // of fixture cleanup functions AFTER all aroundEach fixtures have been resolved
+  // but BEFORE the test runs. This allows us to clean up only fixtures created
+  // inside runTest while preserving aroundEach fixtures for teardown.
+  try {
+    await runner.onBeforeTryTask?.(test, options)
+    await callAroundEachHooks(suite, test, async (fixtureCheckpoint) => {
+      try {
+        test.result!.repeatCount = options.repeats
+
+        await $('test.beforeEach', () =>
+          callSuiteHook(
+            suite,
+            test,
+            'beforeEach',
+            runner,
+            [test.context, suite],
+            beforeEachCleanups,
+          ),
+        )
+
+        if (runner.runTask) {
+          await $('test.callback', () => limitMaxConcurrency(() => runner.runTask!(test)))
+        } else {
+          const fn = getFn(test)
+          if (!fn) {
+            throw new Error('Test function is not found. Did you add it using `setFn`?')
+          }
+          await $('test.callback', () => limitMaxConcurrency(() => fn()))
+        }
+
+        await runner.onAfterTryTask?.(test, options)
+
+        if (test.result!.state !== 'fail') {
+          test.result!.state = 'pass'
+        }
+      } catch (e) {
+        failTask(test.result!, e, runner.config._diffOptions)
+      }
+
+      try {
+        await runner.onTaskFinished?.(test)
+      } catch (e) {
+        failTask(test.result!, e, runner.config._diffOptions)
+      }
+
+      try {
+        await $('test.afterEach', () =>
+          callSuiteHook(suite, test, 'afterEach', runner, [test.context, suite]),
+        )
+        if (beforeEachCleanups.length) {
+          await $('test.cleanup', () => callCleanupHooks(runner, beforeEachCleanups))
+        }
+        // Only clean up fixtures created inside runTest (after the checkpoint)
+        // Fixtures created for aroundEach will be cleaned up after aroundEach teardown
+        await callFixtureCleanupFrom(test.context, fixtureCheckpoint)
+      } catch (e) {
+        failTask(test.result!, e, runner.config._diffOptions)
+      }
+
+      if (test.onFinished?.length) {
+        await $('test.onFinished', () => callTestHooks(runner, test, test.onFinished!, 'stack'))
+      }
+
+      if (test.result!.state === 'fail' && test.onFailed?.length) {
+        await $('test.onFailed', () =>
+          callTestHooks(runner, test, test.onFailed!, runner.config.sequence.hooks),
+        )
+      }
+
+      test.onFailed = undefined
+      test.onFinished = undefined
+    })
+  } catch (error) {
+    failTask(test.result!, error, runner.config._diffOptions)
+  }
+
+  // Clean up fixtures that were created for aroundEach (before the checkpoint)
+  // This runs after aroundEach teardown has completed
+  try {
+    await callFixtureCleanup(test.context)
+  } catch (e) {
+    failTask(test.result!, e, runner.config._diffOptions)
+  }
 }
 
 async function runTest(test: Test, runner: VitestRunner): Promise<void> {
@@ -611,144 +776,144 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
   const cleanupRunningTest = addRunningTest(test)
   setCurrentTest(test)
 
-  const suite = test.suite || test.file
-  const $ = runner.trace!
-
-  const repeats = test.repeats ?? 0
+  const repeatRuns = createRepeatsResult(test, runner.config)
+  if (repeatRuns) {
+    test.result.repeats = repeatRuns
+  }
+  const shrinkTime = getShrinkTime(test, runner.config)
+  // Without `retry`, a failed seed runs one more time to check that it fails with the same error.
+  // This run records the random values for the search.
+  const replaysFailedSeed =
+    !getRetryCount(test.retry) &&
+    (!!repeatRuns || (shrinkTime != null && !runner.config.replaySeed))
+  const retryOptions = replaysFailedSeed ? 1 : test.retry
+  const searchesFakes = hasSeededRepeats(test)
+  const repeats = runner.config.replaySeed ? 0 : (test.repeats ?? 0)
+  // the runs of `seeds` and `examples` alone do not check the labels
+  if (repeatRuns && repeats > repeatRuns.seeds.length + repeatRuns.examples) {
+    startSometimesCheck(test)
+  }
+  const examples = repeatRuns?.examples ? getTestExamples(test) : undefined
+  let finishedRepeats = 0
   let hasFailedRepeat = false
+  let hasPassedRepeat = false
+  let cancelled = false
+  // the next runs would fail in the same way
+  let stopped = false
+  let skipNote: string | undefined
+  let tape: RandomTape | undefined
+  const failedSeeds = new Map<string, FailedSeed>()
   for (let repeatCount = 0; repeatCount <= repeats; repeatCount++) {
+    let callLog: RandomCallLog | undefined
+    let failedRunStates: Map<string, string> | undefined
+    const { example: exampleIndex, repeat: seedIndex } = getRepeatRun(repeatRuns, repeatCount)
+    const example = exampleIndex === undefined ? undefined : examples?.[exampleIndex]
+    // without repeats, the seed is the key of the test, or the seed of `--replay-seed`
+    const seed =
+      exampleIndex !== undefined
+        ? getExampleSeed(test, exampleIndex)
+        : repeatRuns
+          ? getRepeatSeed(repeatRuns, repeatCount)
+          : runner.config.replaySeed
     // Force widening to TaskState because TypeScript cannot track mutations made by hooks and the test.
     test.result.state = 'run' as TaskState
-    const retry = getRetryCount(test.retry)
+    cancelled = false
+    // the replay checks a seed, and an example has no seed
+    const retry = replaysFailedSeed && exampleIndex !== undefined ? 0 : getRetryCount(retryOptions)
+    // an entry `<seed>:<tape>` in `seeds`
+    const keptTape = repeatRuns && seedIndex !== undefined ? test.tapes?.[seedIndex] : undefined
     for (let retryCount = 0; retryCount <= retry; retryCount++) {
       if (retryCount > 0 || repeatCount > 0) {
         resetContextSignal(test.context)
       }
+      const isReplay = replaysFailedSeed && retryCount > 0
+      // an example is not searched
+      const recordsTape =
+        exampleIndex === undefined && shrinkTime != null && (!replaysFailedSeed || isReplay)
+      // the replay keeps its random calls, to compare them with one more run if it does not fail
+      // again in the same way
+      callLog = isReplay ? createRandomCallLog() : undefined
+      tape = keptTape
+        ? createReplayTape(keptTape, callLog?.tapeOptions)
+        : createAttemptTape(runner.config, recordsTape, callLog?.tapeOptions)
+      // without repeats, the first run counts its reads, so that a test that read only fake values
+      // gets no replay and no search
+      const countsReads = replaysFailedSeed && !repeatRuns && !isReplay && !searchesFakes
+      startSeedAttempt(
+        test,
+        seed,
+        tape,
+        example ? new RandomExample(example) : undefined,
+        countsReads,
+      )
+      currentAttempts.set(test, { retryIndex: retryCount, repeatIndex: repeatCount })
       const attemptStart = now()
       const attemptStartTime = unixNow()
       const attemptErrorsStart = test.result.errors?.length ?? 0
-      const recordAttempt = (state: TaskResultAttempt['state']) => {
+      const recordAttempt = (state: TaskResultAttempt['state']): TaskResultAttempt | undefined => {
         const errors = test.result!.errors?.slice(attemptErrorsStart)
-        test.result!.attempts!.push({
+        const duration = now() - attemptStart
+        const attemptSeed = getAttemptSeed(test)
+        // the tape matters only for a test that read its random values
+        const replayedTape =
+          attemptSeed != null ? (keptTape ?? runner.config.replayTape) : undefined
+        const tapeMismatch = replayedTape ? tape?.getMismatch(MAX_TAPE_MISMATCHES) : undefined
+        if (repeatRuns && retryCount === 0) {
+          repeatRuns.startTimes.push(attemptStartTime)
+          repeatRuns.durations.push(duration)
+          repeatRuns.seeded.push(attemptSeed != null && exampleIndex === undefined)
+          // this is a memory optimization, `TestCase.attempts()` creates
+          // the attempt of a repeat that passed
+          if (state === 'pass' && !errors?.length && !tapeMismatch) {
+            return undefined
+          }
+        }
+        const attempt: TaskResultAttempt = {
           state,
           errors: errors?.length ? errors : undefined,
-          duration: now() - attemptStart,
+          duration,
           startTime: attemptStartTime,
           retryIndex: retryCount,
           repeatIndex: repeatCount,
-        })
+        }
+        if (isReplay) {
+          attempt.replay = true
+        }
+        // the seed of an example is not printed, because the example sets the values
+        if (exampleIndex !== undefined) {
+          attempt.example = exampleIndex
+        } else if (attemptSeed != null) {
+          attempt.seed = attemptSeed
+        }
+        if (replayedTape) {
+          attempt.tape = replayedTape
+        }
+        if (tapeMismatch) {
+          attempt.tapeMismatch = tapeMismatch
+        }
+        test.result!.attempts!.push(attempt)
+        return attempt
       }
-      const beforeEachCleanups: unknown[] = []
-      // fixtureCheckpoint is passed by callAroundEachHooks - it represents the count
-      // of fixture cleanup functions AFTER all aroundEach fixtures have been resolved
-      // but BEFORE the test runs. This allows us to clean up only fixtures created
-      // inside runTest while preserving aroundEach fixtures for teardown.
-      await callAroundEachHooks(suite, test, async (fixtureCheckpoint) => {
-        try {
-          await runner.onBeforeTryTask?.(test, {
-            retry: retryCount,
-            repeats: repeatCount,
-          })
-
-          test.result!.repeatCount = repeatCount
-
-          await $('test.beforeEach', () =>
-            callSuiteHook(
-              suite,
-              test,
-              'beforeEach',
-              runner,
-              [test.context, suite],
-              beforeEachCleanups,
-            ),
-          )
-
-          if (runner.runTask) {
-            await $('test.callback', () => limitMaxConcurrency(() => runner.runTask!(test)))
-          } else {
-            const fn = getFn(test)
-            if (!fn) {
-              throw new Error('Test function is not found. Did you add it using `setFn`?')
-            }
-            await $('test.callback', () => limitMaxConcurrency(() => fn()))
-          }
-
-          await runner.onAfterTryTask?.(test, {
-            retry: retryCount,
-            repeats: repeatCount,
-          })
-
-          if (test.result!.state !== 'fail') {
-            test.result!.state = 'pass'
-          }
-        } catch (e) {
-          failTask(test.result!, e, runner.config._diffOptions)
-        }
-
-        try {
-          await runner.onTaskFinished?.(test)
-        } catch (e) {
-          failTask(test.result!, e, runner.config._diffOptions)
-        }
-
-        try {
-          await $('test.afterEach', () =>
-            callSuiteHook(suite, test, 'afterEach', runner, [test.context, suite]),
-          )
-          if (beforeEachCleanups.length) {
-            await $('test.cleanup', () => callCleanupHooks(runner, beforeEachCleanups))
-          }
-          // Only clean up fixtures created inside runTest (after the checkpoint)
-          // Fixtures created for aroundEach will be cleaned up after aroundEach teardown
-          await callFixtureCleanupFrom(test.context, fixtureCheckpoint)
-        } catch (e) {
-          failTask(test.result!, e, runner.config._diffOptions)
-        }
-
-        if (test.onFinished?.length) {
-          await $('test.onFinished', () => callTestHooks(runner, test, test.onFinished!, 'stack'))
-        }
-
-        if (test.result!.state === 'fail' && test.onFailed?.length) {
-          await $('test.onFailed', () =>
-            callTestHooks(runner, test, test.onFailed!, runner.config.sequence.hooks),
-          )
-        }
-
-        test.onFailed = undefined
-        test.onFinished = undefined
-
-        await runner.onAfterRetryTask?.(test, {
-          retry: retryCount,
-          repeats: repeatCount,
-        })
-      }).catch((error) => {
-        failTask(test.result!, error, runner.config._diffOptions)
-      })
-
-      // Clean up fixtures that were created for aroundEach (before the checkpoint)
-      // This runs after aroundEach teardown has completed
-      try {
-        await callFixtureCleanup(test.context)
-      } catch (e) {
-        failTask(test.result!, e, runner.config._diffOptions)
+      if (!(await runTestAttempt(test, runner, { retry: retryCount, repeats: repeatCount }))) {
+        recordAttempt('fail')
+        stopped = true
+        break
       }
 
-      // skipped with new PendingError
-      if (test.result?.pending || test.result?.state === 'skip') {
+      // skipped with new PendingError, or cancelled
+      if (test.result.pending || test.result.state === 'skip') {
+        test.result.errors?.splice(attemptErrorsStart)
+        if (!test.result.errors?.length) {
+          test.result.errors = undefined
+        }
         recordAttempt('skip')
-        test.mode = 'skip'
-        test.result = {
-          state: 'skip',
-          note: test.result?.note,
-          pending: true,
-          duration: now() - start,
-          attempts: test.result.attempts,
-        }
-        updateTask('test-finished', test, runner)
-        setCurrentTest(undefined)
-        cleanupRunningTest()
-        return
+        cancelled = !test.result.pending
+        skipNote = test.result.note
+        test.result.pending = undefined
+        test.result.note = undefined
+        // a skip ends only this repeat, and the replay does not change the result of the failed run
+        test.result.state = isReplay ? 'fail' : 'skip'
+        break
       }
 
       // if test is marked to be failed, flip the result unless `TestSyntaxError` is present
@@ -768,22 +933,78 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
           }
         }
       }
-      recordAttempt(test.result.state === 'pass' ? 'pass' : 'fail')
+      if (exampleIndex !== undefined && test.result.state === 'pass') {
+        const error = getUnusedExampleError(test, exampleIndex)
+        if (error) {
+          failTask(test.result, error, runner.config._diffOptions)
+        }
+      }
+      const attempt = recordAttempt(test.result.state === 'pass' ? 'pass' : 'fail')
+      if (retryCount === 0) {
+        finishedRepeats++
+      }
+      if (isReplay) {
+        // the replay does not change the result of the failed run
+        test.result.state = 'fail'
+        // the errors of the replay stay only in its attempt, so each failed run has its errors
+        // once in the errors of the test
+        test.result.errors?.splice(attemptErrorsStart)
+        const runs = test.result.attempts!.filter((run) => run.repeatIndex === repeatCount)
+        if (
+          callLog &&
+          tape &&
+          failedRunStates &&
+          attempt?.seed &&
+          countSameFailures(runs) < runs.length &&
+          !runs.some((run) => isTimeoutError(run.errors?.[0])) &&
+          !(test.context.signal.reason instanceof TestRunAbortError)
+        ) {
+          attempt.divergence = await findDivergence(
+            test,
+            runner,
+            failedRunStates,
+            attempt,
+            tape,
+            callLog,
+            (options) =>
+              keptTape
+                ? createReplayTape(keptTape, options)
+                : new RandomTape({ ...options, record: false }),
+          )
+        }
+      } else if (replaysFailedSeed && test.result.state === 'fail') {
+        // the replay compares its random values with the values of the failed run
+        failedRunStates = getAttemptRandomStates(test)
+      }
       if (test.result.state === 'pass') {
         break
       }
 
       if (retryCount < retry) {
-        const shouldRetry = passesRetryCondition(test, test.result.errors)
+        // the replay checks only a repeat that used its seed and did not time out, because the
+        // replay could take the full timeout again. A test without repeats replays only for the
+        // search
+        if (
+          replaysFailedSeed &&
+          (getAttemptSeed(test) == null ||
+            isTimeoutError(test.result.errors?.[attemptErrorsStart]) ||
+            (!repeatRuns && !searchesFakes && !readsAttemptInput(test)))
+        ) {
+          break
+        }
+
+        const shouldRetry = passesRetryCondition(retryOptions, test.result.errors)
 
         if (!shouldRetry) {
           break
         }
 
         test.result.state = 'run'
-        test.result.retryCount = (test.result.retryCount ?? 0) + 1
+        if (!replaysFailedSeed) {
+          test.result.retryCount = (test.result.retryCount ?? 0) + 1
+        }
 
-        const delay = getRetryDelay(test.retry)
+        const delay = getRetryDelay(retryOptions)
         if (delay > 0) {
           await new Promise((resolve) => setTimeout(resolve, delay))
         }
@@ -792,20 +1013,67 @@ async function runTest(test: Test, runner: VitestRunner): Promise<void> {
       // update retry info
       updateTask('test-retried', test, runner)
     }
+    // the tape of the replay stays with the test and in the search, but not the stacks of its calls
+    callLog?.calls.splice(0)
 
     if (test.result.state === 'fail') {
       hasFailedRepeat = true
+      if (!stopped && shrinkTime != null && (searchesFakes || readsAttemptInput(test))) {
+        selectFailedSeed(failedSeeds, test, repeatCount, keptTape ? undefined : tape)
+      }
+      // `bail` stops the next repeats and the search
+      if (repeatCount < repeats || failedSeeds.size) {
+        await runner._cancelIfBailReached?.(test)
+      }
+    } else if (test.result.state === 'pass') {
+      hasPassedRepeat = true
+    }
+    if (stopped || test.context.signal.reason instanceof TestRunAbortError) {
+      break
     }
   }
 
-  if (hasFailedRepeat) {
-    test.result.state = 'fail'
+  const neverTrue = finishSometimesCheck(
+    test,
+    stopped || test.context.signal.reason instanceof TestRunAbortError ? 0 : finishedRepeats,
+  )
+  if (neverTrue.length) {
+    failTask(test.result, neverTrue, runner.config._diffOptions)
   }
+  const failed = hasFailedRepeat || neverTrue.length > 0
+
+  let searchDuration = 0
+  if (shrinkTime != null && failedSeeds.size) {
+    const searchStart = now()
+    await shrinkFailedSeeds(test, runner, [...failedSeeds.values()], shrinkTime)
+    searchDuration = now() - searchStart
+  }
+  releaseAttemptRandomStates(test)
+
+  // the test is skipped only if every repeat is skipped, or if the run was cancelled
+  if (!failed && (cancelled || !hasPassedRepeat)) {
+    test.mode = 'skip'
+    test.result = {
+      state: 'skip',
+      note: skipNote,
+      pending: true,
+      duration: now() - start,
+      attempts: test.result.attempts,
+      repeats: test.result.repeats,
+    }
+    updateTask('test-finished', test, runner)
+    setCurrentTest(undefined)
+    cleanupRunningTest()
+    return
+  }
+
+  test.result.state = failed ? 'fail' : 'pass'
 
   cleanupRunningTest()
   setCurrentTest(undefined)
 
-  test.result.duration = now() - start
+  // the reporters show the time of the search separately
+  test.result.duration = now() - start - searchDuration
 
   await runner.onAfterRunTask?.(test)
 
@@ -917,6 +1185,7 @@ async function runSuite(suite: Suite, runner: VitestRunner): Promise<void> {
           if (runner.runSuite) {
             await runner.runSuite(suite)
           } else {
+            let shuffleRandom: RandomSource | undefined
             for (let tasksGroup of partitionSuiteChildren(suite)) {
               if (tasksGroup[0].concurrent === true) {
                 const groupLimiter = limitConcurrency(runner.config.maxConcurrency)
@@ -924,13 +1193,14 @@ async function runSuite(suite: Suite, runner: VitestRunner): Promise<void> {
                   tasksGroup.map((c) => groupLimiter(() => runSuiteChild(c, runner))),
                 )
               } else {
-                const { sequence } = runner.config
                 if (suite.shuffle) {
+                  const random = (shuffleRandom ??= createShuffleRandom(suite, runner))
                   // run describe block independently from tests
                   const suites = tasksGroup.filter((group) => group.type === 'suite')
                   const tests = tasksGroup.filter((group) => group.type === 'test')
-                  const groups = shuffle<Task[]>([suites, tests], sequence.seed)
-                  tasksGroup = groups.flatMap((group) => shuffle(group, sequence.seed))
+                  tasksGroup = random
+                    .shuffle<Task[]>([suites, tests])
+                    .flatMap((group) => random.shuffle(group))
                 }
                 for (const c of tasksGroup) {
                   await runSuiteChild(c, runner)
@@ -999,7 +1269,7 @@ async function runSuiteChild(c: Task, runner: VitestRunner) {
         'code.line.number': c.location?.line,
         'code.column.number': c.location?.column,
       },
-      () => limitTestConcurrency(() => runTest(c, runner)),
+      () => limitTestConcurrency(() => runInCurrentContext({ task: c }, () => runTest(c, runner))),
     )
   } else if (c.type === 'suite') {
     return $(
@@ -1012,7 +1282,7 @@ async function runSuiteChild(c: Task, runner: VitestRunner) {
         'code.line.number': c.location?.line,
         'code.column.number': c.location?.column,
       },
-      () => runSuite(c, runner),
+      () => runInCurrentContext({ task: c }, () => runSuite(c, runner)),
     )
   }
 }
@@ -1037,12 +1307,10 @@ async function runFiles(files: File[], runner: VitestRunner): Promise<void> {
         'code.file.path': file.filepath,
         'vitest.suite.tasks.length': file.tasks.length,
       },
-      () => runSuite(file, runner),
+      () => runInCurrentContext({ task: file }, () => runSuite(file, runner)),
     )
   }
 }
-
-const workerRunners = new WeakSet<VitestRunner>()
 
 function defaultTrace<T>(_: string, attributes: any, cb?: () => T): T {
   if (typeof attributes === 'function') {
@@ -1067,15 +1335,6 @@ export async function startTests(
       markPendingTasksAsSkipped(test.file, runner, error.message)
     })
     return cancel?.(reason)
-  }
-
-  if (!workerRunners.has(runner)) {
-    runner.onCleanupWorkerContext?.(async () => {
-      await callFixtureCleanups(Array.from(TestFixtures.getWorkerContexts())).finally(() => {
-        TestFixtures.clearDefinitions()
-      })
-    })
-    workerRunners.add(runner)
   }
 
   try {

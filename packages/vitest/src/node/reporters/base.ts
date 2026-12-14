@@ -3,11 +3,12 @@ import type {
   File,
   Task,
   TaskResultAttempt,
+  Test,
   TestAnnotation,
   TestBenchmark,
   TestBenchmarkTask,
 } from '../../runtime/runner/types'
-import type { AsyncLeak, UserConsoleLog } from '../../types/general'
+import type { AsyncLeak, SeedDetail, UserConsoleLog } from '../../types/general'
 import type { Vitest } from '../core'
 import type { TestSpecification } from '../test-specification'
 import type { Reporter, TestRunEndReason } from '../types/reporter'
@@ -23,13 +24,20 @@ import type {
 } from './reported-tasks'
 import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
-import { ordinal, toArray } from '@vitest/utils/helpers'
+import { toArray } from '@vitest/utils/helpers'
 import { parseStacktrace } from '@vitest/utils/source-map'
 import { relative } from 'pathe'
 import c from 'tinyrainbow'
 import { groupBy } from '../../utils/base'
 import { isCI, isTTY } from '../../utils/env'
-import { getSuites, getTestName, getTests, hasFailed, hasFailedSnapshot } from '../../utils/tasks'
+import {
+  formatErrorAttempts,
+  getSuites,
+  getTestName,
+  getTests,
+  hasFailed,
+  hasFailedSnapshot,
+} from '../../utils/tasks'
 import { generateCodeFrame, printStack } from '../printError'
 import {
   estimateModuleEvaluationSaving,
@@ -45,8 +53,17 @@ import {
   padBenchRow,
   renderBenchmarkRow,
 } from './renderers/benchmark-table'
-import { groupTaskErrors } from './renderers/failures'
+import { getShownAnnotations, getShownError, groupTaskErrors } from './renderers/failures'
 import { F_CHECK, F_DOWN_RIGHT, F_POINTER } from './renderers/figures'
+import {
+  formatSeedWarning,
+  getExampleDetails,
+  getReplaySeed,
+  getSearchDuration,
+  getSeedDetails,
+  indentSeedDetail,
+  renderTapeSummary,
+} from './renderers/seeds'
 import { formatTraceTimeline } from './renderers/trace-timeline'
 import {
   divider,
@@ -87,6 +104,7 @@ export abstract class BaseReporter implements Reporter {
   private _timeStart = formatTimeString(new Date())
   private _perProjectBenchmarks = new Map<string, Map<string, TestBenchmarkTask>>()
   private _printedSuites = new Set<string>()
+  private _runsTests = false
 
   constructor(options: BaseOptions = {}) {
     this.isTTY = options.isTTY ?? isTTY
@@ -98,6 +116,14 @@ export abstract class BaseReporter implements Reporter {
     this.silent ??= this.ctx.config.silent
 
     this.ctx.logger.printBanner()
+    // a run that the process exits during prints no summary, so print its seed to repeat it
+    this.ctx.logger.onTerminalCleanup(() => {
+      if (this._runsTests) {
+        this._runsTests = false
+        this.log()
+        this.printSeedSummary()
+      }
+    })
   }
 
   log(...messages: any): void {
@@ -113,6 +139,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   onTestRunStart(_specifications: ReadonlyArray<TestSpecification>): void {
+    this._runsTests = true
     this.start = performance.now()
     this._timeStart = formatTimeString(new Date())
     this._perProjectBenchmarks.clear()
@@ -123,6 +150,7 @@ export abstract class BaseReporter implements Reporter {
     unhandledErrors: ReadonlyArray<SerializedError>,
     _reason: TestRunEndReason,
   ): void {
+    this._runsTests = false
     const files = testModules.map((testModule) => testModule.task)
     const errors = [...unhandledErrors]
 
@@ -397,8 +425,12 @@ export abstract class BaseReporter implements Reporter {
     return '  '.repeat(getIndentation(test))
   }
 
-  protected printAnnotations(test: TestCase, console: 'log' | 'error', padding = 0): void {
-    const annotations = test.annotations()
+  protected printAnnotations(
+    test: TestCase,
+    console: 'log' | 'error',
+    padding = 0,
+    annotations: ReadonlyArray<TestAnnotation> = test.annotations(),
+  ): void {
     if (!annotations.length) {
       return
     }
@@ -459,6 +491,11 @@ export abstract class BaseReporter implements Reporter {
 
     if (repeatCount != null && repeatCount > 0) {
       suffix += c.yellow(` (repeat x${repeatCount})`)
+    }
+
+    const searchDuration = getSearchDuration(testCase.task)
+    if (searchDuration) {
+      suffix += c.yellow(` (search ${formatTime(searchDuration)})`)
     }
 
     if (heap != null) {
@@ -688,7 +725,44 @@ export abstract class BaseReporter implements Reporter {
     if (!result) {
       return
     }
-    this.log(padSummaryTitle('Last Failed'), `${result.selected} of ${result.total} test files`)
+    const files = `${result.selected} of ${result.total} test files`
+    const otherSeeds = result.otherSeeds.map(
+      ([seed, count]) => `${count} failed with --seed ${seed}`,
+    )
+    this.log(
+      padSummaryTitle('Last Failed'),
+      otherSeeds.length ? `${files} ${c.dim(`(${otherSeeds.join(', ')})`)}` : files,
+    )
+  }
+
+  private printSeedSummary(): void {
+    const blobs = this.ctx.state.blobs?.runs
+    const seeds = new Set(blobs ? blobs.map(({ seed }) => seed) : [this.ctx.getSeed()])
+    if (!blobs || seeds.size === 1) {
+      this.log(padSummaryTitle('Seed'), [...seeds][0])
+      return
+    }
+    blobs.forEach(({ file, seed }, index) => {
+      this.log(padSummaryTitle(index === 0 ? 'Seed' : ''), seed, c.dim(`(${file})`))
+    })
+  }
+
+  private printModuleCacheSummary(): void {
+    const { read, transformed, createdCachePath } = this.ctx.cache._modules.getRunStats()
+    const counts: string[] = []
+    if (read) {
+      counts.push(c.green(`${read} from disk`))
+    }
+    if (transformed) {
+      counts.push(c.yellow(`${transformed} transformed`))
+    }
+    if (!counts.length) {
+      return
+    }
+    const saved = createdCachePath
+      ? c.dim(` · saved to ${relative(this.ctx.config.root, createdCachePath)}`)
+      : ''
+    this.log(padSummaryTitle('Cache'), counts.join(c.dim(', ')) + saved)
   }
 
   reportTestSummary(files: File[], errors: unknown[], leakCount: number): void {
@@ -736,6 +810,11 @@ export abstract class BaseReporter implements Reporter {
       )
     }
 
+    this.printSeedSummary()
+    for (const [index, line] of renderTapeSummary(this.ctx, tests).entries()) {
+      this.log(padSummaryTitle(index === 0 ? 'Tapes' : ''), line)
+    }
+    this.printModuleCacheSummary()
     this.log(padSummaryTitle('Start at'), this._timeStart)
 
     const collectTime = sum(files, (file) => file.collectDuration)
@@ -1462,17 +1541,59 @@ export abstract class BaseReporter implements Reporter {
     }
   }
 
+  private printSeedDetails(test: Test, details: SeedDetail[], showName: boolean): void {
+    const log = (key: string, value: string) =>
+      this.error(`${padSummaryTitle(key)} ${indentSeedDetail(value)}`)
+    if (showName) {
+      log('Test', this.getFullName(test, separator))
+    }
+    for (const { key, value, warning } of details) {
+      log(key, warning ? formatSeedWarning(value) : key === 'Replay' ? c.dim(value) : value)
+    }
+    this.error()
+  }
+
   private printTaskErrors(groups: ErrorGroup[], errorDivider: () => void) {
-    for (const { error, sources } of groups) {
+    for (const group of groups) {
+      const { sources } = group
       const tasks = sources.map(({ task }) => task)
       const attemptsByTask = new Map<Task, (TaskResultAttempt | undefined)[]>()
       for (const { task, attempt } of sources) {
         attemptsByTask.set(task, [...(attemptsByTask.get(task) ?? []), attempt])
       }
-      const screenshotPaths = [...attemptsByTask].flatMap(([task, attempts]) =>
-        [...new Set(attempts)].flatMap((attempt) =>
-          attempt ? getFailureScreenshotPaths(task, attempt) : [],
-        ),
+      const replaySeeds = new Map(
+        [...attemptsByTask].map(([task, attempts]) => [
+          task,
+          task.type === 'test' ? getReplaySeed(task, attempts) : undefined,
+        ]),
+      )
+      const seedDetails = new Map(
+        [...attemptsByTask].map(([task, attempts]): [Task, SeedDetail[]] => {
+          const replaySeed = replaySeeds.get(task)
+          if (task.type !== 'test') {
+            return [task, []]
+          }
+          return [
+            task,
+            replaySeed
+              ? getSeedDetails(this.ctx, task, attempts, replaySeed)
+              : getExampleDetails(this.ctx, task, attempts),
+          ]
+        }),
+      )
+      const error = getShownError(group, replaySeeds.get(sources[0].task))
+      // with many seeds, only the runs of the replay seed show their screenshots and traces
+      const shownAttemptsByTask = new Map(
+        [...attemptsByTask].map(([task, attempts]) => {
+          const seed = replaySeeds.get(task)
+          return [
+            task,
+            [...new Set(attempts)].filter((attempt) => !attempt?.seed || attempt.seed === seed),
+          ]
+        }),
+      )
+      const screenshotPaths = [...shownAttemptsByTask].flatMap(([task, attempts]) =>
+        attempts.flatMap((attempt) => (attempt ? getFailureScreenshotPaths(task, attempt) : [])),
       )
       for (const [task, attempts] of attemptsByTask) {
         const filepath = (task as File)?.filepath || ''
@@ -1481,7 +1602,8 @@ export abstract class BaseReporter implements Reporter {
 
         let name = this.getFullName(task, separator)
 
-        const attemptLabel = formatErrorAttempts(task, attempts)
+        // the seed details show the attempts below the error
+        const attemptLabel = !seedDetails.get(task)?.length && formatErrorAttempts(task, attempts)
         if (attemptLabel) {
           name += c.dim(` (${attemptLabel})`)
         }
@@ -1502,48 +1624,34 @@ export abstract class BaseReporter implements Reporter {
         screenshotPaths,
       })
 
-      for (const [task, attempts] of attemptsByTask) {
+      for (const [task, attempts] of shownAttemptsByTask) {
         for (const attempt of attempts) {
           const timeline =
             task.type === 'test' &&
             attempt &&
-            formatTraceTimeline(task.artifacts, attempt, this.ctx.config.root)
+            formatTraceTimeline(task, attempt, this.ctx.config.root)
           if (timeline) {
             this.error(`${timeline}\n`)
           }
         }
       }
 
-      if (tasks[0].type === 'test' && tasks[0].annotations.length) {
+      const annotations = getShownAnnotations(tasks[0], shownAttemptsByTask.get(tasks[0]) ?? [])
+      if (annotations.length) {
         const test = this.ctx.state.getReportedEntity(tasks[0]) as TestCase
-        this.printAnnotations(test, 'error', 1)
+        this.printAnnotations(test, 'error', 1, annotations)
         this.error()
+      }
+
+      for (const [task, details] of seedDetails) {
+        if (task.type === 'test' && details.length) {
+          this.printSeedDetails(task, details, attemptsByTask.size > 1)
+        }
       }
 
       errorDivider()
     }
   }
-}
-
-function formatErrorAttempts(task: Task, attempts: (TaskResultAttempt | undefined)[]): string {
-  const showAttempt = (task.result?.attempts?.length ?? 0) > 1
-  return [...Map.groupBy(attempts, (attempt) => attempt)]
-    .map(([attempt, occurrences]) => {
-      const label = showAttempt && attempt ? formatAttempt(attempt) : ''
-      const count = occurrences.length > 1 ? `${occurrences.length} times` : ''
-      return count && label ? `${count} in ${label}` : count || label
-    })
-    .filter(Boolean)
-    .join(', ')
-}
-
-function formatAttempt({ repeatIndex, retryIndex }: TaskResultAttempt): string {
-  const repeat = repeatIndex ? `${ordinal(repeatIndex)} repeat` : ''
-  const retry = retryIndex ? `${ordinal(retryIndex)} retry` : ''
-  if (repeat && retry) {
-    return `${retry} of ${repeat}`
-  }
-  return repeat || retry || 'initial run'
 }
 
 function getFailureScreenshotPaths(task: Task, attempt: TaskResultAttempt): string[] {

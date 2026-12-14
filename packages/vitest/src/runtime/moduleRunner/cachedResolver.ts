@@ -1,4 +1,3 @@
-import type { WorkerGlobalState } from '../../types/worker'
 import { pathToFileURL } from 'node:url'
 import { splitFileAndPostfix } from '@vitest/utils/helpers'
 import { join, normalize } from 'pathe'
@@ -21,7 +20,7 @@ function getRelativeDistDir(root: string): string {
 // all Vitest imports always need to be externalized
 export function getCachedVitestImport(
   id: string,
-  state: () => WorkerGlobalState,
+  root: string,
 ): null | { externalize: string; type: 'module' } {
   if (id.startsWith('/@fs/') || id.startsWith('\\@fs\\')) {
     id = id.slice(platform === 'win32' ? 5 : 4)
@@ -32,7 +31,6 @@ export function getCachedVitestImport(
   }
   // always externalize Vitest because we import from there before running tests
   // so we already have it cached by Node.js
-  const root = state().config.root
   const relativeRoot = relativeIds[root] ?? (relativeIds[root] = getRelativeDistDir(root))
   if (id.includes(distDir) || id.includes(normalizedDistDir)) {
     const { file, postfix } = splitFileAndPostfix(id)

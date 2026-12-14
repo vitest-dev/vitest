@@ -64,12 +64,49 @@ describe('base sequencer', () => {
     const sum = slices.reduce((total, current) => total + current, 0)
     expect(sum).toBe(files)
   })
+
+  test('shards do not depend on the order in which the projects are globbed', async () => {
+    const web = buildWorkspace('web')
+    const node = buildWorkspace('node')
+    const specs = [
+      ...workspaced(['a', 'b', 'c'], web),
+      ...workspaced(['a', 'b', 'c'], node),
+      new TestSpecification(node, 'c', 'typescript'),
+    ]
+    const labels = (list: TestSpecification[]) =>
+      list.map((spec) => `${spec.project.name}/${spec.moduleId} (${spec.pool})`)
+
+    const shards = []
+    for (const index of [1, 2]) {
+      const ctx = buildCtx({ root: '/example/root', shard: { index, count: 2 } })
+      const sequencer = new BaseSequencer(ctx)
+      const shard = labels(await sequencer.shard(specs))
+      expect(labels(await sequencer.shard([...specs].reverse()))).toEqual(shard)
+      shards.push(shard)
+    }
+
+    expect(shards).toMatchInlineSnapshot(`
+      [
+        [
+          "node/c (forks)",
+          "node/c (typescript)",
+          "web/c (forks)",
+          "node/a (forks)",
+        ],
+        [
+          "web/a (forks)",
+          "node/b (forks)",
+          "web/b (forks)",
+        ],
+      ]
+    `)
+  })
 })
 
 describe('random sequencer', () => {
-  function buildRandomSequencer(seed: number) {
+  function buildRandomSequencer(seed: string) {
     const ctx = buildCtx()
-    ctx.config.sequence.seed = seed
+    ctx.config.seed = seed
     return new RandomSequencer(ctx)
   }
 
@@ -78,19 +115,19 @@ describe('random sequencer', () => {
   }
 
   test('sorting is the same when seed is defined', async () => {
-    const sequencer = buildRandomSequencer(101)
+    const sequencer = buildRandomSequencer('101')
     const sorted = await sequencer.sort(workspaced(['b', 'a', 'c']))
     expect(names(sorted)).toMatchInlineSnapshot(`
       [
-        "test/b",
         "test/c",
         "test/a",
+        "test/b",
       ]
     `)
   })
 
   test('the order does not depend on the order of the input', async () => {
-    const sequencer = buildRandomSequencer(101)
+    const sequencer = buildRandomSequencer('101')
     const web = buildWorkspace('web')
     const node = buildWorkspace('node')
     const first = await sequencer.sort([
@@ -106,7 +143,7 @@ describe('random sequencer', () => {
   })
 
   test('does not change the input', async () => {
-    const sequencer = buildRandomSequencer(101)
+    const sequencer = buildRandomSequencer('101')
     const files = workspaced(['b', 'a', 'c'])
     await sequencer.sort(files)
     expect(names(files)).toEqual(['test/b', 'test/a', 'test/c'])

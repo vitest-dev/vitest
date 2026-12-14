@@ -1,5 +1,6 @@
+import type { RandomSource } from '@vitest/utils/random-source'
 import type { DevEnvironment, ResolvedConfig as ResolvedViteConfig, ViteDevServer } from 'vite'
-import type { ModuleRunner } from 'vite/module-runner'
+import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import type { Typechecker } from '../typecheck/typechecker'
 import type { ProvidedContext } from '../types/general'
 import type { OnTestsRerunHandler, Vitest } from './core'
@@ -22,6 +23,7 @@ import {
   trackNativeImports,
 } from '../utils/module-dependencies'
 import { NativeModuleRunner } from '../utils/nativeModuleRunner'
+import { createLabelRandom } from '../utils/random'
 import { BenchmarkManager } from './benchmark'
 import { serializeConfig } from './config/serializeConfig'
 import { ServerModuleRunner } from './environments/serverRunner'
@@ -74,7 +76,7 @@ export class TestProject {
   /** @internal */ testFilesList: string[] | null = null
   /** @internal */ _browserReadySessions = new Set<string>()
 
-  private runner!: ModuleRunner
+  private runner!: TestModuleRunner
 
   private closingPromise: Promise<void> | undefined
 
@@ -179,6 +181,14 @@ export class TestProject {
       serializedConfig: this.serializedConfig,
       context: this.getProvidedContext(),
     }
+  }
+
+  // a property, like `provide`, so that it works when destructured in the global setup
+  /**
+   * Returns a random source with the same values as `vi.createRandom` with the same labels in this project.
+   */
+  createRandom = (label: string, ...labels: string[]): RandomSource => {
+    return createLabelRandom(this.vitest.config.seed, this.name, [label, ...labels])
   }
 
   /**

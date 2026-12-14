@@ -22,11 +22,16 @@ export const WeakRef: WeakRefConstructor = globalThis.WeakRef
 export const ArrayPrototypeAt: <T>(array: T[], index: number) => T | undefined = uncurryThis(
   Array.prototype.at,
 )
+export const ArrayPrototypeFilter: <T>(array: T[], predicate: (value: T) => boolean) => T[] =
+  uncurryThis(Array.prototype.filter)
 export const ArrayPrototypePush: <T>(array: T[], ...items: T[]) => number = uncurryThis(
   Array.prototype.push,
 )
 export const ArrayPrototypeShift: <T>(array: T[]) => T | undefined = uncurryThis(
   Array.prototype.shift,
+)
+export const ArrayPrototypeUnshift: <T>(array: T[], ...items: T[]) => number = uncurryThis(
+  Array.prototype.unshift,
 )
 
 export const SetPrototypeAdd: <T>(set: Set<T>, value: T) => Set<T> = uncurryThis(Set.prototype.add)
@@ -44,7 +49,7 @@ export const WeakMapPrototypeSet: <K extends WeakKey, V>(
   map: WeakMap<K, V>,
   key: K,
   value: V,
-) => WeakMap<K, V> = uncurryThis(WeakMap.prototype.set)
+) => void = uncurryThis(WeakMap.prototype.set)
 
 export const WeakRefPrototypeDeref: <T extends WeakKey>(ref: WeakRef<T>) => T | undefined =
   uncurryThis(WeakRef.prototype.deref)
