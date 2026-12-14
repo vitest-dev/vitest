@@ -223,11 +223,8 @@ export function stringifyStructured(value: unknown): string {
       substitute(container, key, 0)
       return
     }
-    const id = parentOf.length
-    ids.set(value, id)
-    parentOf.push(containerId)
-    keyOf.push(key)
     let node: Container = value
+    let builtin: BuiltinType | undefined
     const prototype = Object.getPrototypeOf(value)
     const replacement =
       prototype !== Object.prototype && prototype !== null && !Array.isArray(value)
@@ -235,14 +232,30 @@ export function stringifyStructured(value: unknown): string {
         : undefined
     if (replacement && isObject(replacement[1])) {
       node = replacement[1]
-      builtins.push([containerId, key, replacement[0], id])
-      substitute(container, key, node)
+      builtin = replacement[0]
     } else if (typeof value.toJSON === 'function') {
       const next: unknown = value.toJSON(String(key))
       if (!isObject(next)) {
         return
       }
+      const nextSeen = ids.get(next)
+      if (nextSeen !== undefined) {
+        ids.set(value, nextSeen)
+        patches.push([containerId, key, nextSeen])
+        substitute(container, key, 0)
+        return
+      }
       node = next
+    }
+    const id = parentOf.length
+    ids.set(value, id)
+    ids.set(node, id)
+    parentOf.push(containerId)
+    keyOf.push(key)
+    if (builtin) {
+      builtins.push([containerId, key, builtin, id])
+    }
+    if (node !== value) {
       substitute(container, key, node)
     }
     if (Array.isArray(node)) {

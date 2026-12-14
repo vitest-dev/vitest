@@ -142,6 +142,22 @@ describe('stringifyStructured', () => {
     expect(typeof value.plain.toJSON).toBe('function')
   })
 
+  test('toJSON returning a repeated object', () => {
+    const inner = { x: 1 }
+    const data = { a: inner, b: inner, at: new Date(0) }
+    const result = roundTrip({
+      first: data,
+      w: { toJSON: () => data },
+      again: { toJSON: () => data },
+    })
+    const decoded: any = result.value
+    expect(decoded.first.a).toEqual({ x: 1 })
+    expect(decoded.first.b).toBe(decoded.first.a)
+    expect(decoded.first.at).toEqual(new Date(0))
+    expect(decoded.w).toBe(decoded.first)
+    expect(decoded.again).toBe(decoded.first)
+  })
+
   test('class instances keep own properties', () => {
     class Point {
       constructor(public x: number) {}
