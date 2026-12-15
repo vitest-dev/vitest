@@ -304,6 +304,8 @@ export function decodeStructured(encoded: EncodedStructured): any {
     if (typeof value === 'string') {
       anchors[patches[i] as number][patches[i + 1]] = BigInt(value)
     } else if (value < 0) {
+      // an `undefined` object value has no key in the tree, so the key is created here,
+      // and `setOwn` keeps a `__proto__` key from reaching the setter
       setOwn(anchors[patches[i] as number], patches[i + 1], SPECIAL_VALUES[value])
     }
   }
