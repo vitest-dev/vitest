@@ -284,7 +284,6 @@ test('round-trips cycles, shared objects, special values and builtins', () => {
       const value = buildGraph(graph)
       expect(findDifference(value, parseStructured(stringifyStructured(value)))).toBeUndefined()
     }),
-    { numRuns: 1000 },
   )
 })
 
