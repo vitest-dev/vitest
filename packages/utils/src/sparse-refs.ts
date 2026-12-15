@@ -225,31 +225,31 @@ function encodeSideLists({
       continue
     }
     path.length = 0
-    let p = id
+    let ancestor = id
     do {
-      path.push(parentKeys[p])
-      p = parents[p]
-    } while (!isAnchor[p])
-    anchors.push(anchorIds[p], path.length)
+      path.push(parentKeys[ancestor])
+      ancestor = parents[ancestor]
+    } while (!isAnchor[ancestor])
+    anchors.push(anchorIds[ancestor], path.length)
     for (let i = path.length - 1; i >= 0; i--) {
       anchors.push(path[i])
     }
     anchorIds[id] = count++
   }
   // rewrite patches and builtins from visit ids to anchor numbers
-  const p: Key[] = []
+  const encodedPatches: Key[] = []
   for (const [container, key, target] of patches) {
-    p.push(
+    encodedPatches.push(
       anchorIds[container],
       key,
       typeof target === 'number' && target >= 0 ? anchorIds[target] : target,
     )
   }
-  const b: Key[] = []
+  const encodedBuiltins: Key[] = []
   for (const [container, key, type, replacement] of builtins) {
-    b.push(anchorIds[container], key, type, anchorIds[replacement])
+    encodedBuiltins.push(anchorIds[container], key, type, anchorIds[replacement])
   }
-  return [anchors, p, b]
+  return [anchors, encodedPatches, encodedBuiltins]
 }
 
 /**
@@ -264,47 +264,51 @@ export function parseStructured(text: string): any {
  * It modifies `encoded` and reuses its objects in the result.
  */
 export function decodeStructured(encoded: EncodedStructured): any {
-  const [tree, a, p, b] = encoded
-  if (!a || !p || !b) {
+  const [tree, anchorPaths, patches, builtins] = encoded
+  if (!anchorPaths || !patches || !builtins) {
     return tree
   }
   const holder: Container = { '': tree }
   const anchors: any[] = [holder]
   // find each anchor by following its path from an earlier anchor
-  for (let i = 0; i < a.length;) {
-    let o = anchors[a[i++] as number]
-    const n = a[i++] as number
+  for (let i = 0; i < anchorPaths.length;) {
+    let o = anchors[anchorPaths[i++] as number]
+    const n = anchorPaths[i++] as number
     for (let j = 0; j < n; j++) {
-      o = o[a[i++]]
+      o = o[anchorPaths[i++]]
     }
     anchors.push(o)
   }
   // primitives first, because builtins are built from their replacements
-  for (let i = 0; i < p.length; i += 3) {
-    const value = p[i + 2]
+  for (let i = 0; i < patches.length; i += 3) {
+    const value = patches[i + 2]
     if (typeof value === 'string') {
-      anchors[p[i] as number][p[i + 1]] = BigInt(value)
+      anchors[patches[i] as number][patches[i + 1]] = BigInt(value)
     } else if (value < 0) {
-      anchors[p[i] as number][p[i + 1]] = CODES[value]
+      anchors[patches[i] as number][patches[i + 1]] = CODES[value]
     }
   }
   // create each builtin from its stand-in and put it in place of the stand-in
   const built = new Map<number, any>()
-  for (let i = 0; i < b.length; i += 4) {
-    const object = createBuiltin(b[i + 2] as BuiltinType, anchors[b[i + 3] as number])
-    built.set(b[i + 3] as number, object)
-    anchors[b[i] as number][b[i + 1]] = object
+  for (let i = 0; i < builtins.length; i += 4) {
+    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchors[builtins[i + 3] as number])
+    built.set(builtins[i + 3] as number, object)
+    anchors[builtins[i] as number][builtins[i + 1]] = object
   }
   // references point at the built object where there is one, else at the anchor itself
-  for (let i = 0; i < p.length; i += 3) {
-    const value = p[i + 2]
+  for (let i = 0; i < patches.length; i += 3) {
+    const value = patches[i + 2]
     if (typeof value === 'number' && value >= 0) {
-      anchors[p[i] as number][p[i + 1]] = built.get(value) ?? anchors[value]
+      anchors[patches[i] as number][patches[i + 1]] = built.get(value) ?? anchors[value]
     }
   }
   // containers are filled last, when their contents are complete
-  for (let i = 0; i < b.length; i += 4) {
-    fillBuiltin(b[i + 2] as BuiltinType, built.get(b[i + 3] as number), anchors[b[i + 3] as number])
+  for (let i = 0; i < builtins.length; i += 4) {
+    fillBuiltin(
+      builtins[i + 2] as BuiltinType,
+      built.get(builtins[i + 3] as number),
+      anchors[builtins[i + 3] as number],
+    )
   }
   return holder['']
 }
