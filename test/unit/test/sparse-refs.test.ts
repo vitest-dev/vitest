@@ -314,3 +314,26 @@ describe('stringifyStructured', () => {
     expect(decoded.b).toBe(decoded.a)
   })
 })
+
+describe('parseStructured', () => {
+  test('own __proto__ key', () => {
+    const value = JSON.parse('{"__proto__": {"a": 1}}')
+    Reflect.get(value, '__proto__').b = 2n
+    const decoded = parseStructured(stringifyStructured(value))
+    expect(Object.hasOwn(decoded, '__proto__')).toBe(true)
+    expect(Reflect.get(decoded, '__proto__')).toEqual({ a: 1, b: 2n })
+    expect(Object.getPrototypeOf(decoded)).toBe(Object.prototype)
+  })
+
+  test('rejects an anchor path through an inherited key', () => {
+    expect(() =>
+      parseStructured('[{"a":1},[0,1,"__proto__"],[1,"polluted",-5],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor path key: __proto__]`)
+    expect(() =>
+      parseStructured(
+        '[{"a":[0]},[0,2,"constructor","prototype",0,2,"","a"],[],[1,"polluted","Date",2]]',
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor path key: constructor]`)
+    expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
+  })
+})
