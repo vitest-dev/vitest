@@ -1338,9 +1338,6 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
-      flatted:
-        specifier: 'catalog:'
-        version: 3.5.1
       inline-dep:
         specifier: file:./deps/vite-ssr-resolve/inline-dep
         version: file:test/e2e/deps/vite-ssr-resolve/inline-dep

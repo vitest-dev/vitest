@@ -17,7 +17,6 @@ import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { playwright } from '@vitest/browser-playwright'
 import { encodeStructured, parseStructured } from '@vitest/utils/serialize'
-import { stringify } from 'flatted'
 import { dirname, resolve } from 'pathe'
 import { beforeEach, expect, test, TestRunner } from 'vitest'
 import { version } from 'vitest/package.json'
@@ -301,17 +300,9 @@ test('total and merged execution times are shown', async () => {
 })
 
 test('blobs encoded with flatted by an older version fail the version check', async () => {
-  const file = TestRunner.createFileTask(
-    resolve('./fixtures/reporters/merge-reports', 'first.test.ts'),
-    resolve('./fixtures/reporters/merge-reports'),
-    '',
-  )
-  file.tasks.push(createTest('some test', file))
   mkdirSync(reportsDir, { recursive: true })
-  writeFileSync(
-    resolve(reportsDir, 'blob-1-1.json'),
-    stringify(['5.1.0', [file], [], undefined, 1500, {}, '42', []]),
-  )
+  // flatted writes the root first, so the version is the second entry
+  writeFileSync(resolve(reportsDir, 'blob-1-1.json'), '[["1"],"5.1.0"]')
 
   const { stderr } = await runVitest({
     root: resolve('./fixtures/reporters/merge-reports'),
