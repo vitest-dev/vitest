@@ -3,9 +3,14 @@
 // Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
 // and string. The anchor numbers are the "refs".
 //
+// - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
+// - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
+//   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
+//   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
+//
 // Encoded text is `[tree]`, or `[tree, anchors, patches, builtins]` when a patch is needed.
 // - tree: plain JSON of the value. An object seen a second time and a `BigInt` are written as `0`,
-//   and a builtin is written as its replacement (a `Set` as the array of its values, for example).
+//   and a builtin as its replacement.
 // - anchors: objects the decoder needs to find, as a flat list of
 //   `parentAnchor, keyCount, ...keys` (a path from an earlier anchor).
 //   Anchor 0 is a holder `{ '': tree }`.
@@ -22,7 +27,7 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
-  // the original value and its stand-in (a builtin replacement or a `toJSON` result) share an id
+  // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
   parents: number[]
   parentKeys: Key[]
@@ -97,7 +102,7 @@ export function encodeStructured(value: unknown): EncodedStructured {
 
 // returns the value to write: the input itself where nothing inside it changes, otherwise a copy
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
-  // a special primitive becomes a patch, and any other primitive is written as is
+  // a special value becomes a patch, and any other primitive is written as is
   switch (typeof value) {
     case 'undefined':
       state.patches.push([containerId, key, UNDEFINED])
@@ -130,7 +135,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
-  // a builtin is walked as its stand-in, and an object with `toJSON` as its result
+  // a builtin is walked as its replacement, and an object with `toJSON` as its result
   let node: Container = value
   let builtin: BuiltinType | undefined
   const prototype = Object.getPrototypeOf(value)
@@ -279,7 +284,8 @@ export function decodeStructured(encoded: EncodedStructured): any {
     }
     anchors.push(anchor)
   }
-  // primitives first, because builtins are built from their replacements
+  // special values first, so a replacement is complete before a builtin is created from it,
+  // such as an invalid Date from `[NaN]`
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'string') {
@@ -288,7 +294,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
       anchors[patches[i] as number][patches[i + 1]] = CODES[value]
     }
   }
-  // create each builtin from its stand-in and put it in place of the stand-in
+  // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
     const object = createBuiltin(builtins[i + 2] as BuiltinType, anchors[builtins[i + 3] as number])
@@ -302,7 +308,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
       anchors[patches[i] as number][patches[i + 1]] = built.get(value) ?? anchors[value]
     }
   }
-  // containers are filled last, when their contents are complete
+  // Map, Set and Error are filled last, when their contents are complete
   for (let i = 0; i < builtins.length; i += 4) {
     fillBuiltin(
       builtins[i + 2] as BuiltinType,
