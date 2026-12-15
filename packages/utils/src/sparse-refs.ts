@@ -18,7 +18,11 @@ type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
 type Builtin = [container: number, key: Key, type: BuiltinType, replacement: number]
+// Ids are visit ids, given in the order the walk first meets a container, with 0 for the holder.
+// A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
+// too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
+  // the original value and its stand-in (a builtin replacement or a `toJSON` result) share an id
   ids: Map<unknown, number>
   parents: number[]
   parentKeys: Key[]
