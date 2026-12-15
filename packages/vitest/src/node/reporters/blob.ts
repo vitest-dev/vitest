@@ -72,7 +72,7 @@ export class BlobReporter implements Reporter {
       environmentModules[project.name] = serializedProject
     })
 
-    const report = encodeStructured([
+    const encodedReport = encodeStructured([
       files,
       errors,
       executionTime,
@@ -82,7 +82,7 @@ export class BlobReporter implements Reporter {
     ] satisfies MergeReport)
     const content = JSON.stringify({
       version: this.ctx.version,
-      report,
+      encodedReport,
       coverage,
     } satisfies BlobContent)
 
@@ -167,9 +167,9 @@ export async function readBlobs(
   }
 
   const blobs = encodedBlobs.map(({ file, parsed }) => {
-    const { report, coverage } = parsed
+    const { encodedReport, coverage } = parsed
     const [files, errors, executionTime, environmentModules, seed, cliArgs]: MergeReport =
-      decodeStructured(report)
+      decodeStructured(encodedReport)
     return {
       files,
       errors,
@@ -261,7 +261,7 @@ export type MergeReport = [
 
 interface BlobContent {
   version: string
-  report: EncodedStructured
+  encodedReport: EncodedStructured
   coverage: unknown
 }
 
