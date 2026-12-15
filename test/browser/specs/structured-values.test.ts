@@ -20,15 +20,13 @@ test('provide, inject and task meta keep structured clone types', async () => {
 
         test('values', ({ task }) => {
           const values = inject('values')
-          expect(values.set).toBeInstanceOf(Set)
-          expect(values).toEqual({
+          expect(values).toStrictEqual({
             set: new Set([1, 2]),
             map: new Map([['a', 1]]),
             date: new Date(0),
             bigint: 1n,
             nested: { missing: undefined },
           })
-          expect(Object.hasOwn(values.nested, 'missing')).toBe(true)
 
           task.meta.values = {
             set: new Set([3]),
@@ -47,15 +45,12 @@ test('provide, inject and task meta keep structured clone types', async () => {
   for (const module of results) {
     const testCase = [...module.children.allTests()][0]
     expect(testCase.result().state).toBe('passed')
-    const values = testCase.meta().values as Record<string, any>
-    expect(values.set).toBeInstanceOf(Set)
-    expect(values).toEqual({
+    expect(testCase.meta().values).toStrictEqual({
       set: new Set([3]),
       map: new Map([['b', 2]]),
       date: new Date(1),
       bigint: 2n,
       nested: { missing: undefined },
     })
-    expect(Object.hasOwn(values.nested, 'missing')).toBe(true)
   }
 })
