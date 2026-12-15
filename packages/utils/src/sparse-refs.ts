@@ -201,7 +201,7 @@ function encodeSideLists({
   patches,
   builtins,
 }: EncodeState): [anchors: Key[], patches: Key[], builtins: Key[]] {
-  // ids are in visit order, so an anchor's ancestors are numbered before it
+  // mark the ids that the side lists mention, plus the holder
   const isAnchor = new Uint8Array(parents.length)
   isAnchor[0] = 1
   for (const [container, , target] of patches) {
@@ -214,6 +214,8 @@ function encodeSideLists({
     isAnchor[container] = 1
     isAnchor[replacement] = 1
   }
+  // write each marked id as a path from its nearest marked ancestor and number it.
+  // ids are in visit order, so that ancestor already has its number
   const anchorIds = new Int32Array(parents.length)
   const anchors: Key[] = []
   const path: Key[] = []
@@ -234,6 +236,7 @@ function encodeSideLists({
     }
     anchorIds[id] = count++
   }
+  // rewrite patches and builtins from visit ids to anchor numbers
   const p: Key[] = []
   for (const [container, key, target] of patches) {
     p.push(
@@ -267,6 +270,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
   }
   const holder: Container = { '': tree }
   const anchors: any[] = [holder]
+  // find each anchor by following its path from an earlier anchor
   for (let i = 0; i < a.length;) {
     let o = anchors[a[i++] as number]
     const n = a[i++] as number
@@ -284,12 +288,14 @@ export function decodeStructured(encoded: EncodedStructured): any {
       anchors[p[i] as number][p[i + 1]] = CODES[value]
     }
   }
+  // create each builtin from its stand-in and put it in place of the stand-in
   const built = new Map<number, any>()
   for (let i = 0; i < b.length; i += 4) {
     const object = createBuiltin(b[i + 2] as BuiltinType, anchors[b[i + 3] as number])
     built.set(b[i + 3] as number, object)
     anchors[b[i] as number][b[i + 1]] = object
   }
+  // references point at the built object where there is one, else at the anchor itself
   for (let i = 0; i < p.length; i += 3) {
     const value = p[i + 2]
     if (typeof value === 'number' && value >= 0) {
@@ -367,6 +373,7 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
     }
   } else if (type === 'Error') {
     for (const key in replacement) {
+      // the prototype already gives this name
       if (key === 'name' && replacement.name === object.name) {
         continue
       }
@@ -381,6 +388,7 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
 }
 
 function setOwn(object: Container, key: string, value: unknown): void {
+  // assigning `__proto__` would change the prototype instead of adding the key
   if (key === '__proto__') {
     Object.defineProperty(object, key, {
       value,
