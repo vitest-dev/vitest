@@ -21,6 +21,9 @@
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
 type Key = string | number
+interface EncodeStructuredOptions {
+  keepUndefined?: boolean
+}
 type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
@@ -83,7 +86,7 @@ const objectToString = Object.prototype.toString
  * honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
-export function stringifyStructured(value: unknown, options?: { keepUndefined?: boolean }): string {
+export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
   return JSON.stringify(encodeStructured(value, options))
 }
 
@@ -94,7 +97,7 @@ export function stringifyStructured(value: unknown, options?: { keepUndefined?: 
  */
 export function encodeStructured(
   value: unknown,
-  options?: { keepUndefined?: boolean },
+  options?: EncodeStructuredOptions,
 ): EncodedStructured {
   const state: EncodeState = {
     keepUndefined: options?.keepUndefined ?? false,
