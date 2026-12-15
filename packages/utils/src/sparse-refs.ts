@@ -3,7 +3,8 @@
 // Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
 // and string. The anchor numbers are the "refs".
 //
-// - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
+// - special value: `undefined` in an array, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON
+//   can't write. An `undefined` object value is dropped, as `JSON.stringify` does.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
 //   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
@@ -72,11 +73,13 @@ const objectToString = Object.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`).
+ * `undefined` in an array, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set`
+ * and `Error` (name, message, stack, cause and own properties; a `DOMException` comes back as
+ * an `Error`).
  *
- * Other values follow `JSON.stringify`. Functions are dropped (or written as `null` in an array),
- * `toJSON` is honored, and other objects come back as plain objects.
+ * Other values follow `JSON.stringify`. An object key holding `undefined` or a function is dropped
+ * (a function is written as `null` in an array), `toJSON` is honored, and other objects come back
+ * as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown): string {
@@ -110,11 +113,14 @@ export function encodeStructured(value: unknown): EncodedStructured {
 // returns what to write in the tree: the value itself when nothing inside it changes,
 // otherwise a copy, a replacement, a `toJSON` result or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
-  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`
-  // or drops an `undefined` object value. A `BigInt` would make it throw, so it is written as `0`
+  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`.
+  // A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
-      state.patches.push([containerId, key, UNDEFINED])
+      // only an array index is a number. An object drops `undefined`, as `JSON.stringify` does
+      if (typeof key === 'number') {
+        state.patches.push([containerId, key, UNDEFINED])
+      }
       return value
     case 'number':
       if (!Number.isFinite(value)) {

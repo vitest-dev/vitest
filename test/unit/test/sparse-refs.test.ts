@@ -105,17 +105,33 @@ describe('stringifyStructured', () => {
 
   test('primitives that JSON loses', () => {
     const value = {
-      undefined,
       array: [undefined, Number.NaN, Infinity, -Infinity, -0, 2n ** 64n],
     }
     const result = roundTrip(value)
     expect(result.text).toMatchInlineSnapshot(
-      `"[{"array":[null,null,null,null,0,0]},[0,1,"",1,1,"array"],[1,"undefined",-1,2,0,-1,2,1,-2,2,2,-3,2,3,-4,2,4,-5,2,5,"18446744073709551616"],[]]"`,
+      `"[{"array":[null,null,null,null,0,0]},[0,2,"","array"],[1,0,-1,1,1,-2,1,2,-3,1,3,-4,1,4,-5,1,5,"18446744073709551616"],[]]"`,
     )
     expect(result.value).toEqual(value)
-    expect('undefined' in result.value).toBe(true)
+    expect(0 in result.value.array).toBe(true)
     expect(Object.is(result.value.array[4], -0)).toBe(true)
     expect(value.array[5]).toBe(2n ** 64n)
+  })
+
+  test('undefined object values are dropped', () => {
+    const result = roundTrip({ a: undefined, b: [undefined], c: new Map([['x', undefined]]) })
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"b":[null],"c":["x",null]},[0,1,"",1,1,"b",1,1,"c"],[2,0,-1,3,1,-1],[1,"c","Map",3]]"`,
+    )
+    expect(result.value).toMatchInlineSnapshot(`
+      {
+        "b": [
+          undefined,
+        ],
+        "c": Map {
+          "x" => undefined,
+        },
+      }
+    `)
   })
 
   test('builtins', () => {
@@ -224,15 +240,15 @@ describe('stringifyStructured', () => {
     expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
   })
 
-  test('own __proto__ key holding undefined or on an Error', () => {
-    const object = Object.defineProperty({}, '__proto__', { value: undefined, enumerable: true })
+  test('own __proto__ key holding NaN or on an Error', () => {
+    const object = Object.defineProperty({}, '__proto__', { value: Number.NaN, enumerable: true })
     const error = Object.defineProperty(new Error('m'), '__proto__', { value: 1, enumerable: true })
     const result = roundTrip({ object, error }).value
     expect(Object.getOwnPropertyDescriptor(result.object, '__proto__')).toMatchInlineSnapshot(`
       {
         "configurable": true,
         "enumerable": true,
-        "value": undefined,
+        "value": NaN,
         "writable": true,
       }
     `)
