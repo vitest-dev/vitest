@@ -28,9 +28,8 @@ function getUnserializableMessage(err: unknown) {
 }
 
 /**
- * Turns a thrown value into plain data that reporters can show.
- * It never throws, but the original value can't be restored from the result.
- * Use `stringifyStructured` for a value that must round-trip.
+ * Turns a thrown value into plain data that reporters can show. It never throws.
+ * The result can't be turned back into the original value, so use `stringifyStructured` for a value that must round-trip.
  */
 export function serializeValue(val: any, seen: WeakMap<WeakKey, any> = new WeakMap()): any {
   if (!val || typeof val === 'string') {
