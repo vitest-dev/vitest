@@ -117,7 +117,7 @@ const graphArbitrary = fc.tuple(
 
 function buildGraph([spec, edits]: [Spec, Edit[]]): unknown {
   const containers: object[] = []
-  const root = build(spec, containers)
+  const root = buildTree(spec, containers)
   if (containers.length) {
     for (const [from, key, to] of edits) {
       const container: any = containers[from % containers.length]
@@ -136,7 +136,7 @@ function buildGraph([spec, edits]: [Spec, Edit[]]): unknown {
   return root
 }
 
-function build(spec: Spec, containers: object[]): unknown {
+function buildTree(spec: Spec, containers: object[]): unknown {
   switch (spec.kind) {
     case 'primitive':
       return spec.value
@@ -144,7 +144,7 @@ function build(spec: Spec, containers: object[]): unknown {
       const object = spec.nullPrototype ? Object.create(null) : {}
       containers.push(object)
       for (const [key, child] of spec.entries) {
-        setOwn(object, key, build(child, containers))
+        setOwn(object, key, buildTree(child, containers))
       }
       return object
     }
@@ -152,7 +152,7 @@ function build(spec: Spec, containers: object[]): unknown {
       const array: unknown[] = []
       containers.push(array)
       for (const item of spec.items) {
-        array.push(build(item, containers))
+        array.push(buildTree(item, containers))
       }
       return array
     }
@@ -160,7 +160,7 @@ function build(spec: Spec, containers: object[]): unknown {
       const map = new Map()
       containers.push(map)
       for (const [key, value] of spec.entries) {
-        map.set(build(key, containers), build(value, containers))
+        map.set(buildTree(key, containers), buildTree(value, containers))
       }
       return map
     }
@@ -168,7 +168,7 @@ function build(spec: Spec, containers: object[]): unknown {
       const set = new Set()
       containers.push(set)
       for (const item of spec.items) {
-        set.add(build(item, containers))
+        set.add(buildTree(item, containers))
       }
       return set
     }
@@ -182,10 +182,10 @@ function build(spec: Spec, containers: object[]): unknown {
       error.stack = `${spec.type}: ${spec.message}`
       containers.push(error)
       if (spec.cause) {
-        error.cause = build(spec.cause, containers)
+        error.cause = buildTree(spec.cause, containers)
       }
       for (const [key, child] of spec.entries) {
-        setOwn(error, key, build(child, containers))
+        setOwn(error, key, buildTree(child, containers))
       }
       return error
     }
