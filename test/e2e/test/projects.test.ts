@@ -859,6 +859,37 @@ describe('nested projects', () => {
     expect(ctx!.projects.map((project) => project.config.maxWorkers)).toEqual([3])
   })
 
+  it('cli --maxConcurrency, --execArgv, --expect.requireAssertions and --diff reach projects', async () => {
+    const { stderr, ctx } = await runInlineTests(
+      {
+        'vitest.config.js': {
+          test: {
+            projects: [{ extends: false, test: { name: 'unit' } }],
+          },
+        },
+        'basic.test.js': ts`
+          import { expect, test } from 'vitest'
+          test('runs', () => { expect(1).toBe(1) })
+        `,
+      },
+      {
+        $cliOptions: {
+          maxConcurrency: 2,
+          execArgv: ['--no-warnings'],
+          expect: { requireAssertions: true },
+          diff: { aIndicator: '>' },
+        },
+      },
+    )
+    expect(stderr).toBe('')
+    expect(ctx!.projects.map((project) => project.config.maxConcurrency)).toEqual([2])
+    expect(ctx!.projects.map((project) => project.config.execArgv)).toEqual([['--no-warnings']])
+    expect(ctx!.projects.map((project) => project.config.expect?.requireAssertions)).toEqual([
+      true,
+    ])
+    expect(ctx!.projects.map((project) => project.config.diff)).toEqual([{ aIndicator: '>' }])
+  })
+
   it('benchmark projects are created for nested projects', async () => {
     const { stderr, ctx } = await runInlineTests({
       'vitest.config.js': {
