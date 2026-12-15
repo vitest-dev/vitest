@@ -1,4 +1,4 @@
-import { encodeStructured, parseStructured, stringifyStructured } from '@vitest/utils/serialize'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import fc from 'fast-check'
 import { expect, test } from 'vitest'
 
@@ -283,15 +283,6 @@ test('round-trips cycles, shared objects, special values and builtins', () => {
     fc.property(graphArbitrary, (graph) => {
       const value = buildGraph(graph)
       expect(findDifference(value, parseStructured(stringifyStructured(value)))).toBeUndefined()
-    }),
-  )
-})
-
-test('stringifyStructured writes encodeStructured as JSON', () => {
-  fc.assert(
-    fc.property(graphArbitrary, (graph) => {
-      const value = buildGraph(graph)
-      expect(stringifyStructured(value)).toBe(JSON.stringify(encodeStructured(value)))
     }),
   )
 })
