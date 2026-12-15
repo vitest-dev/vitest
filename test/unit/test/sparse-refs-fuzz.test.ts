@@ -206,7 +206,8 @@ function setOwn(object: any, key: Key, value: unknown) {
 // `toStrictEqual` doesn't fit: it treats a shared object and two equal copies as equal, ignores
 // an Error's `stack` and Map and Set order, and rejects the plain object a null-prototype input
 // decodes to.
-// With `dropsUndefined`, an object key holding `undefined` in `expected` must be missing in `actual`.
+// With `dropsUndefined`, an object key holding `undefined` in `expected` must be missing in `actual`,
+// and any other `undefined` must be `null`.
 function findDifference(
   expected: any,
   actual: any,
@@ -215,7 +216,8 @@ function findDifference(
   path = '$',
 ): string | undefined {
   if (typeof expected !== 'object' || expected === null) {
-    return Object.is(expected, actual)
+    return Object.is(expected, actual) ||
+      (dropsUndefined && expected === undefined && actual === null)
       ? undefined
       : `${path}: ${String(expected)} vs ${String(actual)}`
   }
@@ -239,7 +241,7 @@ function findDifference(
       : `${path}: regexp`
   }
   if (expected instanceof Map || expected instanceof Set) {
-    const a = [...expected].flat()
+    const a = [...(dropsUndefined ? withNull(expected) : expected)].flat()
     const b = [...actual].flat()
     if (a.length !== b.length) {
       return `${path}: size`
@@ -296,6 +298,14 @@ function findDifference(
       return difference
     }
   }
+}
+
+// `undefined` as `null`, which can merge two Set items or two Map keys
+function withNull(value: Map<unknown, unknown> | Set<unknown>) {
+  const toNull = (v: unknown) => (v === undefined ? null : v)
+  return value instanceof Map
+    ? new Map([...value].map(([k, v]) => [toNull(k), toNull(v)]))
+    : new Set([...value].map(toNull))
 }
 
 test.for([false, true])(

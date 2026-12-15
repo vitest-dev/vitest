@@ -105,39 +105,40 @@ describe('stringifyStructured', () => {
 
   test('primitives that JSON loses', () => {
     const value = {
-      array: [undefined, Number.NaN, Infinity, -Infinity, -0, 2n ** 64n],
+      array: [Number.NaN, Infinity, -Infinity, -0, 2n ** 64n],
     }
     const result = roundTrip(value)
     expect(result.text).toMatchInlineSnapshot(
-      `"[{"array":[null,null,null,null,0,0]},[0,2,"","array"],[1,0,-1,1,1,-2,1,2,-3,1,3,-4,1,4,-5,1,5,"18446744073709551616"],[]]"`,
+      `"[{"array":[null,null,null,0,0]},[0,2,"","array"],[1,0,-2,1,1,-3,1,2,-4,1,3,-5,1,4,"18446744073709551616"],[]]"`,
     )
     expect(result.value).toEqual(value)
-    expect(0 in result.value.array).toBe(true)
-    expect(Object.is(result.value.array[4], -0)).toBe(true)
-    expect(value.array[5]).toBe(2n ** 64n)
+    expect(Object.is(result.value.array[3], -0)).toBe(true)
+    expect(value.array[4]).toBe(2n ** 64n)
   })
 
-  test('undefined object values are dropped', () => {
+  test('undefined follows JSON.stringify', () => {
     const result = roundTrip({ a: undefined, b: [undefined], c: new Map([['x', undefined]]) })
     expect(result.text).toMatchInlineSnapshot(
-      `"[{"b":[null],"c":["x",null]},[0,1,"",1,1,"b",1,1,"c"],[2,0,-1,3,1,-1],[1,"c","Map",3]]"`,
+      `"[{"b":[null],"c":["x",null]},[0,1,"",1,1,"c"],[],[1,"c","Map",2]]"`,
     )
     expect(result.value).toMatchInlineSnapshot(`
       {
         "b": [
-          undefined,
+          null,
         ],
         "c": Map {
-          "x" => undefined,
+          "x" => null,
         },
       }
     `)
   })
 
-  test('keepUndefined keeps undefined object values', () => {
-    const value = { a: undefined, b: { c: undefined } }
+  test('keepUndefined keeps undefined', () => {
+    const value = { a: undefined, b: [undefined], c: new Map([['x', undefined]]) }
     const text = stringifyStructured(value, { keepUndefined: true })
-    expect(text).toMatchInlineSnapshot(`"[{"b":{}},[0,1,"",1,1,"b"],[1,"a",-1,2,"c",-1],[]]"`)
+    expect(text).toMatchInlineSnapshot(
+      `"[{"b":[null],"c":["x",null]},[0,1,"",1,1,"b",1,1,"c"],[1,"a",-1,2,0,-1,3,1,-1],[1,"c","Map",3]]"`,
+    )
     expect(parseStructured(text)).toStrictEqual(value)
   })
 

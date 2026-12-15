@@ -4,7 +4,8 @@
 // and string. The anchor numbers are the "refs".
 //
 // - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
-//   An `undefined` object value is dropped, as `JSON.stringify` does, unless `keepUndefined` is set.
+//   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
+//   unless `keepUndefined` is set.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
 //   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
@@ -23,7 +24,7 @@
 type Key = string | number
 interface EncodeStructuredOptions {
   /**
-   * Keep `undefined` object values instead of dropping them.
+   * Keep `undefined` instead of dropping it or writing `null` in an array, as `JSON.stringify` does.
    * @default false
    */
   keepUndefined?: boolean
@@ -81,13 +82,12 @@ const objectToString = Object.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `undefined` in an array, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set`
- * and `Error` (name, message, stack, cause and own properties; a `DOMException` comes back as
- * an `Error`).
+ * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
+ * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`),
+ * and `undefined` when `keepUndefined` is set.
  *
- * Other values follow `JSON.stringify`. An object key holding `undefined` is dropped unless
- * `keepUndefined` is set. Functions are dropped (or written as `null` in an array), `toJSON` is
- * honored, and other objects come back as plain objects.
+ * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
+ * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
@@ -129,8 +129,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   // A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
-      // only an array index is a number
-      if (state.keepUndefined || typeof key === 'number') {
+      if (state.keepUndefined) {
         state.patches.push([containerId, key, UNDEFINED])
       }
       return value
