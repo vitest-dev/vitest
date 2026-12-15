@@ -56,7 +56,7 @@ const objectToString = Object.prototype.toString
  *
  * It differs from `structuredClone` on purpose in two ways:
  * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
- * It does not clean values up; a thrown value that only needs to be shown goes through `serializeValue`.
+ * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown): string {
   return JSON.stringify(encodeStructured(value))

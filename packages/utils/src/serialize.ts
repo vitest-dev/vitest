@@ -28,10 +28,9 @@ function getUnserializableMessage(err: unknown) {
 }
 
 /**
- * Converts a thrown value into plain data that structured clone can send and a reporter can show.
- * It never throws: functions, symbols, buffers and other values that can't be sent become descriptions,
- * and an error keeps its own and inherited properties.
- * The result is not meant to be restored. To send a value that must round-trip, use `stringifyStructured`.
+ * Turns a thrown value into plain data that reporters can show.
+ * It never throws, but the original value can't be restored from the result.
+ * Use `stringifyStructured` for a value that must round-trip.
  */
 export function serializeValue(val: any, seen: WeakMap<WeakKey, any> = new WeakMap()): any {
   if (!val || typeof val === 'string') {
