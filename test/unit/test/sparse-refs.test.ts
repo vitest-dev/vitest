@@ -126,7 +126,7 @@ describe('stringifyStructured', () => {
     const value = { date: new Date(0), invalid: new Date(Number.NaN), regexp: /a\/b/gi, set, map }
     const result = roundTrip(value)
     expect(result.text).toMatchInlineSnapshot(
-      `"[{"date":[0],"invalid":[null],"regexp":["a\\\\/b","gi"],"set":[1,{"x":1},0],"map":[0,0]},[0,1,"",1,1,"date",1,1,"invalid",1,1,"regexp",1,1,"set",5,1,1,1,1,"map"],[3,0,-2,5,2,5,7,0,6,7,1,5],[1,"date","Date",2,1,"invalid","Date",3,1,"regexp","RegExp",4,1,"set","Set",5,1,"map","Map",7]]"`,
+      `"[{"date":[0],"invalid":[],"regexp":["a\\\\/b","gi"],"set":[1,{"x":1},0],"map":[0,0]},[0,1,"",1,1,"date",1,1,"invalid",1,1,"regexp",1,1,"set",5,1,1,1,1,"map"],[5,2,5,7,0,6,7,1,5],[1,"date","Date",2,1,"invalid","Date",3,1,"regexp","RegExp",4,1,"set","Set",5,1,"map","Map",7]]"`,
     )
     const decoded: any = result.value
     expect(decoded).toEqual(value)
@@ -370,6 +370,24 @@ describe('parseStructured', () => {
         '[{"a":{},"d":[0]},[0,2,"","a",0,2,"","d"],[1,["__proto__"],2],[1,"d","Date",2]]',
       ),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
+  })
+
+  test('rejects an unknown builtin type or special value', () => {
+    expect(() =>
+      parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"a","Foo",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid builtin type: Foo]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-9],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid special value: -9]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",null],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: null]`)
+  })
+
+  test('rejects a repeated builtin replacement', () => {
+    expect(() =>
+      parseStructured('[{"a":[1],"b":0},[0,1,"",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Duplicate builtin replacement: 2]`)
   })
 
   test('a patch or builtin naming __proto__ adds an own key', () => {
