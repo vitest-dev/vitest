@@ -224,6 +224,30 @@ describe('stringifyStructured', () => {
     expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
   })
 
+  test('own __proto__ key holding undefined or on an Error', () => {
+    const object = Object.defineProperty({}, '__proto__', { value: undefined, enumerable: true })
+    const error = Object.defineProperty(new Error('m'), '__proto__', { value: 1, enumerable: true })
+    const result = roundTrip({ object, error }).value
+    expect(Object.getOwnPropertyDescriptor(result.object, '__proto__')).toMatchInlineSnapshot(`
+      {
+        "configurable": true,
+        "enumerable": true,
+        "value": undefined,
+        "writable": true,
+      }
+    `)
+    expect(Object.getPrototypeOf(result.object)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(result.error, '__proto__')).toMatchInlineSnapshot(`
+      {
+        "configurable": true,
+        "enumerable": true,
+        "value": 1,
+        "writable": true,
+      }
+    `)
+    expect(result.error).toBeInstanceOf(Error)
+  })
+
   test('leaves the input unchanged', () => {
     const shared = { x: 1 }
     const date = new Date(0)
@@ -311,5 +335,21 @@ describe('parseStructured', () => {
       ),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor path key: constructor]`)
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
+  })
+
+  test('a patch or builtin naming __proto__ adds an own key', () => {
+    // The encoder always leaves the key it patches in the tree. These payloads don't, so the
+    // decoder creates the key, and it must not go through the `__proto__` setter.
+    // tree `{ a: { x: 1 } }`, patch `root.__proto__ = root.a`
+    const reference = parseStructured('[{"a":{"x":1}},[0,1,"",1,1,"a"],[1,"__proto__",2],[]]')
+    expect(Object.getPrototypeOf(reference)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(reference, '__proto__')?.value).toBe(reference.a)
+    // tree `{ a: [] }`, builtin `root.__proto__ = new Map(root.a)`
+    const builtin = parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"__proto__","Map",2]]')
+    expect(Object.getPrototypeOf(builtin)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(builtin, '__proto__')?.value).toBeInstanceOf(Map)
+    // tree `{}`, patch `root.__proto__ = 1n`
+    const bigint = parseStructured('[{},[0,1,""],[1,"__proto__","1"],[]]')
+    expect(Object.getOwnPropertyDescriptor(bigint, '__proto__')?.value).toBe(1n)
   })
 })
