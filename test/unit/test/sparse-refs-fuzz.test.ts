@@ -26,7 +26,7 @@ type Edit = [container: number, key: Key, target: number]
 
 const ERROR_KEYS = ['name', 'message', 'stack', 'cause', 'errors']
 
-const keyArbitrary = fc.oneof(
+const KEY_ARBITRARY = fc.oneof(
   fc.constantFrom(
     '',
     '0',
@@ -41,7 +41,7 @@ const keyArbitrary = fc.oneof(
   fc.string({ maxLength: 3 }),
 )
 
-const primitiveArbitrary = fc.oneof(
+const PRIMITIVE_ARBITRARY = fc.oneof(
   fc.constantFrom(
     undefined,
     null,
@@ -61,14 +61,14 @@ const primitiveArbitrary = fc.oneof(
   fc.bigInt(),
 )
 
-const { spec: specArbitrary } = fc.letrec<{ spec: Spec }>((tie) => ({
+const { spec: SPEC_ARBITRARY } = fc.letrec<{ spec: Spec }>((tie) => ({
   spec: fc.oneof(
     { depthSize: 'small', withCrossShrink: true },
-    primitiveArbitrary.map((value): Spec => ({ kind: 'primitive', value })),
+    PRIMITIVE_ARBITRARY.map((value): Spec => ({ kind: 'primitive', value })),
     fc.record({
       kind: fc.constant('object' as const),
       nullPrototype: fc.boolean(),
-      entries: fc.array(fc.tuple(keyArbitrary, tie('spec')), { maxLength: 4 }),
+      entries: fc.array(fc.tuple(KEY_ARBITRARY, tie('spec')), { maxLength: 4 }),
     }),
     fc.record({
       kind: fc.constant('array' as const),
@@ -99,7 +99,7 @@ const { spec: specArbitrary } = fc.letrec<{ spec: Spec }>((tie) => ({
         cause: tie('spec'),
         entries: fc.array(
           fc.tuple(
-            keyArbitrary.filter((key) => !ERROR_KEYS.includes(key)),
+            KEY_ARBITRARY.filter((key) => !ERROR_KEYS.includes(key)),
             tie('spec'),
           ),
           { maxLength: 2 },
@@ -110,9 +110,9 @@ const { spec: specArbitrary } = fc.letrec<{ spec: Spec }>((tie) => ({
   ),
 }))
 
-const graphArbitrary = fc.tuple(
-  specArbitrary,
-  fc.array(fc.tuple(fc.nat(), keyArbitrary, fc.nat()), { maxLength: 4 }),
+const GRAPH_ARBITRARY = fc.tuple(
+  SPEC_ARBITRARY,
+  fc.array(fc.tuple(fc.nat(), KEY_ARBITRARY, fc.nat()), { maxLength: 4 }),
 )
 
 function buildGraph([spec, edits]: [Spec, Edit[]]): unknown {
@@ -280,7 +280,7 @@ function findDifference(
 
 test('round-trips cycles, shared objects, special values and builtins', () => {
   fc.assert(
-    fc.property(graphArbitrary, (graph) => {
+    fc.property(GRAPH_ARBITRARY, (graph) => {
       const value = buildGraph(graph)
       expect(findDifference(value, parseStructured(stringifyStructured(value)))).toBeUndefined()
     }),
@@ -289,7 +289,7 @@ test('round-trips cycles, shared objects, special values and builtins', () => {
 
 test('leaves the input unchanged', () => {
   fc.assert(
-    fc.property(graphArbitrary, (graph) => {
+    fc.property(GRAPH_ARBITRARY, (graph) => {
       const value = buildGraph(graph)
       stringifyStructured(value)
       expect(findDifference(buildGraph(graph), value)).toBeUndefined()
