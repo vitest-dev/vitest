@@ -134,6 +134,13 @@ describe('stringifyStructured', () => {
     `)
   })
 
+  test('keepUndefined keeps undefined object values', () => {
+    const value = { a: undefined, b: { c: undefined } }
+    const text = stringifyStructured(value, { keepUndefined: true })
+    expect(text).toMatchInlineSnapshot(`"[{"b":{}},[0,1,"",1,1,"b"],[1,"a",-1,2,"c",-1],[]]"`)
+    expect(parseStructured(text)).toStrictEqual(value)
+  })
+
   test('builtins', () => {
     const shared = { x: 1 }
     const set = new Set<unknown>([1, shared])

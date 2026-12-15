@@ -3,8 +3,8 @@
 // Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
 // and string. The anchor numbers are the "refs".
 //
-// - special value: `undefined` in an array, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON
-//   can't write. An `undefined` object value is dropped, as `JSON.stringify` does.
+// - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
+//   An `undefined` object value is dropped, as `JSON.stringify` does, unless `keepUndefined` is set.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
 //   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
@@ -29,6 +29,7 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
+  keepUndefined: boolean
   // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
   parents: number[]
@@ -77,13 +78,13 @@ const objectToString = Object.prototype.toString
  * and `Error` (name, message, stack, cause and own properties; a `DOMException` comes back as
  * an `Error`).
  *
- * Other values follow `JSON.stringify`. An object key holding `undefined` or a function is dropped
- * (a function is written as `null` in an array), `toJSON` is honored, and other objects come back
- * as plain objects.
+ * Other values follow `JSON.stringify`. An object key holding `undefined` is dropped unless
+ * `keepUndefined` is set. Functions are dropped (or written as `null` in an array), `toJSON` is
+ * honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
-export function stringifyStructured(value: unknown): string {
-  return JSON.stringify(encodeStructured(value))
+export function stringifyStructured(value: unknown, options?: { keepUndefined?: boolean }): string {
+  return JSON.stringify(encodeStructured(value, options))
 }
 
 /**
@@ -91,8 +92,12 @@ export function stringifyStructured(value: unknown): string {
  * value that goes through `JSON.stringify`.
  * Unchanged parts of the input are reused, so write it before the input changes.
  */
-export function encodeStructured(value: unknown): EncodedStructured {
+export function encodeStructured(
+  value: unknown,
+  options?: { keepUndefined?: boolean },
+): EncodedStructured {
   const state: EncodeState = {
+    keepUndefined: options?.keepUndefined ?? false,
     ids: new Map(),
     parents: [-1],
     parentKeys: [''],
@@ -117,8 +122,8 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   // A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
-      // only an array index is a number. An object drops `undefined`, as `JSON.stringify` does
-      if (typeof key === 'number') {
+      // only an array index is a number
+      if (state.keepUndefined || typeof key === 'number') {
         state.patches.push([containerId, key, UNDEFINED])
       }
       return value

@@ -298,16 +298,18 @@ function findDifference(
   }
 }
 
-test('round-trips cycles, shared objects, special values and builtins', () => {
-  fc.assert(
-    fc.property(GRAPH_ARBITRARY, (graph) => {
-      const value = buildGraph(graph)
-      expect(
-        findDifference(value, parseStructured(stringifyStructured(value)), true),
-      ).toBeUndefined()
-    }),
-  )
-})
+test.for([false, true])(
+  'round-trips cycles, shared objects, special values and builtins (keepUndefined: %s)',
+  (keepUndefined) => {
+    fc.assert(
+      fc.property(GRAPH_ARBITRARY, (graph) => {
+        const value = buildGraph(graph)
+        const text = stringifyStructured(value, { keepUndefined })
+        expect(findDifference(value, parseStructured(text), !keepUndefined)).toBeUndefined()
+      }),
+    )
+  },
+)
 
 test('leaves the input unchanged', () => {
   fc.assert(
