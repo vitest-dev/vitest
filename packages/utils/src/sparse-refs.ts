@@ -97,6 +97,7 @@ export function encodeStructured(value: unknown): EncodedStructured {
 
 // returns the value to write: the input itself where nothing inside it changes, otherwise a copy
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
+  // a special primitive becomes a patch, and any other primitive is written as is
   switch (typeof value) {
     case 'undefined':
       state.patches.push([containerId, key, UNDEFINED])
@@ -123,11 +124,13 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   if (!isObject(value)) {
     return value
   }
+  // an object seen before becomes a reference
   const seen = state.ids.get(value)
   if (seen !== undefined) {
     state.patches.push([containerId, key, seen])
     return 0
   }
+  // a builtin is walked as its stand-in, and an object with `toJSON` as its result
   let node: Container = value
   let builtin: BuiltinType | undefined
   const prototype = Object.getPrototypeOf(value)
@@ -135,9 +138,9 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     prototype !== Object.prototype && prototype !== null && !Array.isArray(value)
       ? encodeBuiltin(value)
       : undefined
-  if (replacement && isObject(replacement[1])) {
-    node = replacement[1]
+  if (replacement) {
     builtin = replacement[0]
+    node = replacement[1] as Container
   } else if (typeof value.toJSON === 'function') {
     const next: unknown = value.toJSON(String(key))
     if (!isObject(next)) {
@@ -159,6 +162,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   if (builtin) {
     state.builtins.push([containerId, key, builtin, id])
   }
+  // a container is copied only once a child is written differently
   if (Array.isArray(node)) {
     let copy: unknown[] | undefined
     for (let i = 0; i < node.length; i++) {
