@@ -1157,6 +1157,87 @@ test("top-test", () => {})
   `)
 })
 
+test('task meta values survive merge reports', async () => {
+  const root = resolve(process.cwd(), `vitest-test-${crypto.randomUUID()}`)
+  useFS(root, {
+    'basic.test.ts': `
+test("meta", ({ task }) => {
+  const shared = { value: 1 }
+  const cyclic = { name: "cyclic" }
+  cyclic.self = cyclic
+  Object.assign(task.meta, {
+    map: new Map([["key", { value: 1 }]]),
+    set: new Set([1, "two"]),
+    date: new Date(0),
+    error: new Error("boom"),
+    object: { defined: 1, undefined: undefined },
+    numbers: [NaN, Infinity, -Infinity, -0],
+    shared: [shared, shared],
+    cyclic,
+  })
+})
+`,
+  })
+  const blobResult = await runVitest({
+    root,
+    globals: true,
+    reporters: ['blob'],
+  })
+  expect(blobResult.stderr).toMatchInlineSnapshot(`""`)
+
+  const result = await runVitest({
+    root,
+    mergeReports: path.join(root, '.vitest/blob'),
+  })
+  expect(result.stderr).toMatchInlineSnapshot(`""`)
+  const testCase = result.results[0].children.at(0)
+  if (testCase?.type !== 'test') {
+    throw new Error('expected a test case')
+  }
+  const meta: Record<string, any> = testCase.meta()
+  expect(meta).toMatchInlineSnapshot(`
+    {
+      "cyclic": {
+        "name": "cyclic",
+        "self": [Circular],
+      },
+      "date": 1970-01-01T00:00:00.000Z,
+      "error": [Error: boom],
+      "map": Map {
+        "key" => {
+          "value": 1,
+        },
+      },
+      "numbers": [
+        NaN,
+        Infinity,
+        -Infinity,
+        -0,
+      ],
+      "object": {
+        "defined": 1,
+        "undefined": undefined,
+      },
+      "set": Set {
+        1,
+        "two",
+      },
+      "shared": [
+        {
+          "value": 1,
+        },
+        {
+          "value": 1,
+        },
+      ],
+    }
+  `)
+  expect(Object.hasOwn(meta.object, 'undefined')).toBe(true)
+  expect(Object.is(meta.numbers[3], -0)).toBe(true)
+  expect(meta.shared[0]).toBe(meta.shared[1])
+  expect(meta.cyclic.self).toBe(meta.cyclic)
+})
+
 test('onTestRunEnd(testModules) are preserved from different test run roots', async () => {
   const root1 = resolve(process.cwd(), `vitest-test-${crypto.randomUUID()}`)
   const root2 = resolve(process.cwd(), `vitest-test-${crypto.randomUUID()}`)
