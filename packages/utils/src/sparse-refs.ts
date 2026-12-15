@@ -272,12 +272,12 @@ export function decodeStructured(encoded: EncodedStructured): any {
   const anchors: any[] = [holder]
   // find each anchor by following its path from an earlier anchor
   for (let i = 0; i < anchorPaths.length;) {
-    let o = anchors[anchorPaths[i++] as number]
-    const n = anchorPaths[i++] as number
-    for (let j = 0; j < n; j++) {
-      o = o[anchorPaths[i++]]
+    let anchor = anchors[anchorPaths[i++] as number]
+    const keyCount = anchorPaths[i++] as number
+    for (let j = 0; j < keyCount; j++) {
+      anchor = anchor[anchorPaths[i++]]
     }
-    anchors.push(o)
+    anchors.push(anchor)
   }
   // primitives first, because builtins are built from their replacements
   for (let i = 0; i < patches.length; i += 3) {
