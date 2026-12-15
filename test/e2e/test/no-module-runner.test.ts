@@ -621,6 +621,38 @@ test('circular re-exports are mocked', () => {
     `)
   })
 
+  // fix https://github.com/vitest-dev/vitest/issues/12137
+  test('manual mock keeps names re-exported from a CommonJS module', async () => {
+    const { stderr, testTree } = await runNoViteModuleRunnerTests({
+      'reexport-impl.cjs': /* js */ `
+exports.colors = ['original']
+exports.helper = () => 'original'
+      `,
+      'reexport-entry.cjs': /* js */ `
+module.exports = require('./reexport-impl.cjs')
+      `,
+      'cjs-reexport.test.js': /* js */ `
+import { colors, helper } from './reexport-entry.cjs'
+vi.mock('./reexport-entry.cjs', () => ({
+  colors: ['mocked'],
+  helper: () => 'mocked',
+}))
+test('re-exported names are mocked', () => {
+  expect(colors).toEqual(['mocked'])
+  expect(helper()).toBe('mocked')
+})
+      `,
+    })
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "cjs-reexport.test.js": {
+          "re-exported names are mocked": "passed",
+        },
+      }
+    `)
+  })
+
   test('cannot import JS file without extension in ESM', async () => {
     const { stderr, root } = await runNoViteModuleRunnerTests({
       'add.js': /* js */ `

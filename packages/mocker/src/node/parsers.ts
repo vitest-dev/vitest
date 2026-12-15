@@ -39,6 +39,7 @@ export function collectModuleExports(
   format: 'module' | 'commonjs',
   exports: string[] = [],
 ): string[] {
+  let __require: NodeJS.Require | undefined
   if (format === 'module') {
     const fileExports: string[] = []
     const reexports: string[] = []
@@ -74,7 +75,6 @@ export function collectModuleExports(
     }
   }
 
-  let __require: NodeJS.Require | undefined
   function getModuleRequire() {
     return (__require ??= createRequire(filename))
   }
