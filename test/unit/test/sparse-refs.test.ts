@@ -364,8 +364,11 @@ describe('parseStructured', () => {
   })
 
   test('rejects a key that is not a string or number', () => {
+    // `["__proto__"]` becomes the key `"__proto__"`, which would make `a` inherit from a Date
     expect(() =>
-      parseStructured('[{"a":{}},[0,2,"","a"],[1,["__proto__"],-1],[]]'),
+      parseStructured(
+        '[{"a":{},"d":[0]},[0,2,"","a",0,2,"","d"],[1,["__proto__"],2],[1,"d","Date",2]]',
+      ),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
   })
 
