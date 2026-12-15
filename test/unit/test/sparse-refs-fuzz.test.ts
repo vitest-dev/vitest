@@ -203,6 +203,9 @@ function setOwn(object: any, key: Key, value: unknown) {
 
 // Returns the first path where `actual` differs from `expected`, comparing identity as a shape:
 // the same object seen twice in `expected` must be the same object in `actual`.
+// `toStrictEqual` doesn't fit: it treats a shared object and two equal copies as equal, ignores
+// an Error's `stack` and Map and Set order, and rejects the plain object a null-prototype input
+// decodes to.
 function findDifference(
   expected: any,
   actual: any,
