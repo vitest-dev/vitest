@@ -288,7 +288,12 @@ export function decodeStructured(encoded: EncodedStructured): any {
     let anchor = anchors[anchorPaths[i++] as number]
     const keyCount = anchorPaths[i++] as number
     for (let j = 0; j < keyCount; j++) {
-      anchor = anchor[anchorPaths[i++]]
+      const key = anchorPaths[i++]
+      // an inherited key such as `__proto__` would let the patches write outside the tree
+      if (!Object.hasOwn(anchor, key)) {
+        throw new TypeError(`Invalid anchor path key: ${String(key)}`)
+      }
+      anchor = anchor[key]
     }
     anchors.push(anchor)
   }
