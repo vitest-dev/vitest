@@ -115,7 +115,7 @@ describe('stringifyStructured', () => {
     expect(result.value).toEqual(value)
     expect('undefined' in result.value).toBe(true)
     expect(Object.is(result.value.array[4], -0)).toBe(true)
-    expect(value.array[5]).toBe(2n ** 64n)
+    expect(result.value.array[5]).toBe(2n ** 64n)
   })
 
   test('builtins', () => {
@@ -133,7 +133,20 @@ describe('stringifyStructured', () => {
     expect(decoded.invalid.getTime()).toBe(Number.NaN)
     expect(decoded.set.has(decoded.set)).toBe(true)
     expect(decoded.map.get([...decoded.set][1])).toBe(decoded.set)
-    expect(value.set).toBe(set)
+  })
+
+  test('shared and cyclic Date and RegExp', () => {
+    const date = new Date(0)
+    const regexp = /a/g
+    const value: any = { date, regexp, again: { date, regexp }, list: [date] }
+    value.again.self = value.again
+    const decoded: any = roundTrip(value).value
+    expect(decoded.date).toEqual(date)
+    expect(decoded.regexp).toEqual(regexp)
+    expect(decoded.again.date).toBe(decoded.date)
+    expect(decoded.again.regexp).toBe(decoded.regexp)
+    expect(decoded.list[0]).toBe(decoded.date)
+    expect(decoded.again.self).toBe(decoded.again)
   })
 
   test('Error', () => {
@@ -197,8 +210,8 @@ describe('stringifyStructured', () => {
     expect(result.text).toMatchInlineSnapshot(
       `"[{"plain":{"inner":{"x":1},"again":0},"instance":"point"},[0,2,"","plain",1,1,"inner"],[1,"again",2],[]]"`,
     )
+    expect(result.value).toEqual({ plain: { inner: { x: 1 }, again: { x: 1 } }, instance: 'point' })
     expect(result.value.plain.again).toBe(result.value.plain.inner)
-    expect(typeof value.plain.toJSON).toBe('function')
   })
 
   test('toJSON returning a repeated object', () => {
@@ -256,6 +269,16 @@ describe('stringifyStructured', () => {
     expect(value).toEqual({ a: shared, b: shared, c: [shared], date, big: 1n })
     expect(value.b).toBe(shared)
     expect(value.date).toBe(date)
+  })
+
+  test('reuses unchanged parts of the input', () => {
+    const unchanged = { x: [1] }
+    const value: any = { unchanged, ref: { s: 1 } }
+    value.again = value.ref
+    const [tree]: any = encodeStructured(value)
+    expect(tree).not.toBe(value)
+    expect(tree.unchanged).toBe(unchanged)
+    expect(tree.ref).toBe(value.ref)
   })
 
   test('never writes to the input', () => {
