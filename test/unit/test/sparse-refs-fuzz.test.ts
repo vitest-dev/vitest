@@ -309,7 +309,9 @@ test('leaves the input unchanged', () => {
 
 test('plain JSON has no side lists', () => {
   fc.assert(
-    fc.property(fc.jsonValue(), (value) => {
+    fc.property(fc.jsonValue(), (generated) => {
+      // `jsonValue` can give -0, which JSON writes as 0
+      const value = JSON.parse(JSON.stringify(generated))
       expect(stringifyStructured(value)).toBe(JSON.stringify([value]))
     }),
   )
