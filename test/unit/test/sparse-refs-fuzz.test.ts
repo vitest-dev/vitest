@@ -115,35 +115,6 @@ const graphArbitrary = fc.tuple(
   fc.array(fc.tuple(fc.nat(), keyArbitrary, fc.nat()), { maxLength: 4 }),
 )
 
-test('round-trips cycles, shared objects, special values and builtins', () => {
-  fc.assert(
-    fc.property(graphArbitrary, (graph) => {
-      const value = buildGraph(graph)
-      expect(findDifference(value, parseStructured(stringifyStructured(value)))).toBeUndefined()
-    }),
-  )
-})
-
-test('leaves the input unchanged', () => {
-  fc.assert(
-    fc.property(graphArbitrary, (graph) => {
-      const value = buildGraph(graph)
-      stringifyStructured(value)
-      expect(findDifference(buildGraph(graph), value)).toBeUndefined()
-    }),
-  )
-})
-
-test('plain JSON has no side lists', () => {
-  fc.assert(
-    fc.property(fc.jsonValue(), (generated) => {
-      // `jsonValue` can give -0, which JSON writes as 0
-      const value = JSON.parse(JSON.stringify(generated))
-      expect(stringifyStructured(value)).toBe(JSON.stringify([value]))
-    }),
-  )
-})
-
 function buildGraph([spec, edits]: [Spec, Edit[]]): unknown {
   const containers: object[] = []
   const root = build(spec, containers)
@@ -306,3 +277,32 @@ function findDifference(
     }
   }
 }
+
+test('round-trips cycles, shared objects, special values and builtins', () => {
+  fc.assert(
+    fc.property(graphArbitrary, (graph) => {
+      const value = buildGraph(graph)
+      expect(findDifference(value, parseStructured(stringifyStructured(value)))).toBeUndefined()
+    }),
+  )
+})
+
+test('leaves the input unchanged', () => {
+  fc.assert(
+    fc.property(graphArbitrary, (graph) => {
+      const value = buildGraph(graph)
+      stringifyStructured(value)
+      expect(findDifference(buildGraph(graph), value)).toBeUndefined()
+    }),
+  )
+})
+
+test('plain JSON has no side lists', () => {
+  fc.assert(
+    fc.property(fc.jsonValue(), (generated) => {
+      // `jsonValue` can give -0, which JSON writes as 0
+      const value = JSON.parse(JSON.stringify(generated))
+      expect(stringifyStructured(value)).toBe(JSON.stringify([value]))
+    }),
+  )
+})
