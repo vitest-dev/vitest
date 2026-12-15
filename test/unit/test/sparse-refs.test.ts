@@ -217,6 +217,52 @@ describe('stringifyStructured', () => {
     expect(decoded.again).toBe(decoded.first)
   })
 
+  test('toJSON result is encoded like any other value', () => {
+    const date = new Date(0)
+    const result = roundTrip({
+      big: { toJSON: () => 1n },
+      nan: { toJSON: () => Number.NaN },
+      list: [{ toJSON: () => undefined }],
+      date: { toJSON: () => date },
+      again: date,
+    })
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"big":0,"nan":null,"list":[null],"date":[0],"again":0},[0,1,"",1,1,"list",1,1,"date"],[1,"big","1",1,"nan",-2,2,0,-1,1,"again",3],[1,"date","Date",3]]"`,
+    )
+    expect(result.value).toEqual({
+      big: 1n,
+      nan: Number.NaN,
+      list: [undefined],
+      date,
+      again: date,
+    })
+    expect(result.value.again).toBe(result.value.date)
+  })
+
+  test('toJSON is called once', () => {
+    const result = roundTrip({ toJSON: () => ({ toJSON: () => 'twice' }) })
+    expect(result.text).toMatchInlineSnapshot(`"[{}]"`)
+  })
+
+  test('toJSON result containing the original object', () => {
+    const value: any = { toJSON: () => ({ self: value }) }
+    const result = roundTrip(value)
+    expect(result.text).toMatchInlineSnapshot(`"[{"self":0},[0,1,""],[1,"self",1],[]]"`)
+    expect(result.value.self).toBe(result.value)
+  })
+
+  test('Error with own toJSON', () => {
+    const error = Object.assign(new Error('boom'), { toJSON: () => 'json' })
+    error.stack = 'stack'
+    const result = roundTrip(error)
+    expect(result.text).toMatchInlineSnapshot(
+      `"[{"name":"Error","message":"boom","stack":"stack"},[0,1,""],[],[0,"","Error",1]]"`,
+    )
+    expect(result.value).toBeInstanceOf(Error)
+    expect(result.value.message).toBe('boom')
+    expect(Object.keys(result.value)).toEqual([])
+  })
+
   test('class instances keep own properties', () => {
     class Point {
       constructor(public x: number) {}

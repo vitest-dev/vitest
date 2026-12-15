@@ -28,7 +28,7 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
-  // the original value and its replacement or `toJSON` result share an id
+  // an object with `toJSON` shares the id of its result
   ids: Map<unknown, number>
   parents: number[]
   parentKeys: Key[]
@@ -76,7 +76,7 @@ const objectToString = Object.prototype.toString
  * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`).
  *
  * Other values follow `JSON.stringify`. Functions are dropped (or written as `null` in an array),
- * `toJSON` is honored, and other objects come back as plain objects.
+ * `toJSON` is honored except on the builtins above, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown): string {
@@ -108,8 +108,15 @@ export function encodeStructured(value: unknown): EncodedStructured {
 }
 
 // returns what to write in the tree: the value itself when nothing inside it changes,
-// otherwise a copy, a replacement, a `toJSON` result or `0`
-function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
+// otherwise a copy, a replacement, a `toJSON` result or `0`.
+// `jsonSource` is the object whose `toJSON` returned `value`
+function encodeVisit(
+  state: EncodeState,
+  value: unknown,
+  containerId: number,
+  key: Key,
+  jsonSource?: object,
+): unknown {
   // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`
   // or drops an `undefined` object value. A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
@@ -144,7 +151,8 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
-  // a builtin is walked as its replacement, and an object with `toJSON` as its result
+  // a builtin is walked as its replacement, and an object with `toJSON` as its result.
+  // `toJSON` is called once, as in `JSON.stringify`
   let node: Container = value
   let builtinType: BuiltinType | undefined
   const prototype = Object.getPrototypeOf(value)
@@ -155,30 +163,24 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   if (encodedBuiltin) {
     builtinType = encodedBuiltin[0]
     node = encodedBuiltin[1] as Container
-  } else if (typeof value.toJSON === 'function') {
-    const json: unknown = value.toJSON(String(key))
-    if (!isObject(json)) {
-      return json
-    }
-    const jsonSeen = state.ids.get(json)
-    if (jsonSeen !== undefined) {
-      state.ids.set(value, jsonSeen)
-      state.patches.push([containerId, key, jsonSeen])
-      return 0
-    }
-    node = json
+  } else if (!jsonSource && typeof value.toJSON === 'function') {
+    return encodeVisit(state, value.toJSON(String(key)), containerId, key, value)
   }
   const id = state.parents.length
   state.ids.set(value, id)
-  state.ids.set(node, id)
+  if (jsonSource) {
+    state.ids.set(jsonSource, id)
+  }
   state.parents.push(containerId)
   state.parentKeys.push(key)
   if (builtinType) {
     state.builtins.push([containerId, key, builtinType, id])
   }
-  // a container is copied only once a child is written differently
+  // a container is copied only once a child is written differently, or when it is a `toJSON`
+  // result with its own `toJSON`, which the copy leaves out so `JSON.stringify` won't call it
+  const copyNow = jsonSource !== undefined && typeof node.toJSON === 'function'
   if (Array.isArray(node)) {
-    let copy: unknown[] | undefined
+    let copy: unknown[] | undefined = copyNow ? [] : undefined
     for (let i = 0; i < node.length; i++) {
       const child = node[i]
       const next = encodeVisit(state, child, id, i)
@@ -192,7 +194,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     return copy ?? node
   }
   const keys = Object.keys(node)
-  let copy: Container | undefined
+  let copy: Container | undefined = copyNow ? {} : undefined
   for (let i = 0; i < keys.length; i++) {
     const child = node[keys[i]]
     const next = encodeVisit(state, child, id, keys[i])
@@ -202,7 +204,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
         setOwn(copy, keys[j], node[keys[j]])
       }
     }
-    if (copy) {
+    if (copy && typeof next !== 'function') {
       setOwn(copy, keys[i], next)
     }
   }
@@ -364,7 +366,11 @@ function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
         stack: error.stack,
       }
       for (const key of Object.getOwnPropertyNames(error)) {
-        setOwn(replacement, key, Reflect.get(error, key))
+        const property = Reflect.get(error, key)
+        // `JSON.stringify` would call a copied `toJSON`
+        if (typeof property !== 'function') {
+          setOwn(replacement, key, property)
+        }
       }
       if ('cause' in error) {
         replacement.cause = error.cause
