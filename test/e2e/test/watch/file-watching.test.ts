@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { existsSync, rmSync } from 'node:fs'
 import { playwright } from '@vitest/browser-playwright'
 import { resolve } from 'pathe'
@@ -268,6 +269,27 @@ test("dynamic test case", () => {
   await vitest.waitForStdout('Running added dynamic test')
   await vitest.waitForStdout('RERUN  ../new-dynamic.test.ts')
   await vitest.waitForStdout('1 passed')
+})
+
+test('reruns a previously filtered file after resetting the filename pattern', async () => {
+  const { ctx, fs, vitest } = await testUtils.runInlineTests(
+    {
+      'foo.test.js': `import { test } from 'vitest'; test('foo', () => {})`,
+      'bar.test.js': `import { test } from 'vitest'; test('bar', () => console.log('initial'))`,
+    },
+    { watch: true },
+  )
+
+  await ctx!.changeFilenamePattern('foo')
+  const changed = once(ctx!.vite.watcher, 'change')
+  fs.editFile('bar.test.js', (content) => content.replace('initial', 'filtered'))
+  await changed
+  await expect.poll(() => ctx!.watcher.changedTests.size).toBe(0)
+
+  await ctx!.changeFilenamePattern('')
+  vitest.resetOutput()
+  fs.editFile('bar.test.js', (content) => content.replace('filtered', 'updated'))
+  await vitest.waitForStdout('updated')
 })
 
 test('renaming an existing test file', { retry: 3 }, async () => {
