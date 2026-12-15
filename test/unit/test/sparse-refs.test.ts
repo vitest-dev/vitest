@@ -312,4 +312,36 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor path key: constructor]`)
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
   })
+
+  test('rejects an invalid anchor number', () => {
+    expect(() =>
+      parseStructured('[{},[],["__proto__","polluted","1337"],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: __proto__]`)
+    expect(() =>
+      parseStructured('[{"a":1},[],["constructor","isArray",-1],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: constructor]`)
+    expect(() => parseStructured('[{},[],[5,"x",-1],[]]')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Invalid anchor: 5]`,
+    )
+    expect(() => parseStructured('[{},[0.5,0],[],[]]')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Invalid anchor: 0.5]`,
+    )
+    expect(Object.hasOwn(Array.prototype, 'polluted')).toBe(false)
+    expect(Array.isArray).toBeTypeOf('function')
+  })
+
+  test('rejects a side list or Map contents that is not an array', () => {
+    expect(() => parseStructured('[{},{"length":1e15},[],[]]')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Invalid side lists]`,
+    )
+    expect(() =>
+      parseStructured('[{"m":{"length":1e15}},[0,1,"",1,1,"m"],[],[1,"m","Map",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid Map replacement]`)
+  })
+
+  test('rejects a key that is not a string or number', () => {
+    expect(() =>
+      parseStructured('[{"a":{}},[0,2,"","a"],[1,["__proto__"],-1],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
+  })
 })
