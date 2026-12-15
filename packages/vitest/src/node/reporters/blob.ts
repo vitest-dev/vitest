@@ -72,19 +72,11 @@ export class BlobReporter implements Reporter {
       environmentModules[project.name] = serializedProject
     })
 
-    const encodedReport = encodeStructured([
-      files,
-      errors,
-      executionTime,
-      environmentModules,
-      this.ctx.getSeed(),
-      this.ctx._cliArgs,
-    ] satisfies MergeReport)
-    const content = JSON.stringify({
-      version: this.ctx.version,
-      encodedReport,
+    const content = stringifyBlob(
+      this.ctx.version,
+      [files, errors, executionTime, environmentModules, this.ctx.getSeed(), this.ctx._cliArgs],
       coverage,
-    } satisfies BlobContent)
+    )
 
     let outputFile = this.options.outputFile ?? getOutputFile(this.ctx.config, 'blob')
 
@@ -263,6 +255,14 @@ interface BlobContent {
   version: string
   encodedReport: EncodedStructured
   coverage: unknown
+}
+
+export function stringifyBlob(version: string, report: MergeReport, coverage: unknown): string {
+  return JSON.stringify({
+    version,
+    encodedReport: encodeStructured(report),
+    coverage,
+  } satisfies BlobContent)
 }
 
 function getBlobVersion(parsed: unknown): string | undefined {

@@ -16,11 +16,12 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { playwright } from '@vitest/browser-playwright'
-import { encodeStructured, parseStructured } from '@vitest/utils/serialize'
+import { parseStructured } from '@vitest/utils/serialize'
 import { dirname, resolve } from 'pathe'
 import { beforeEach, expect, test, TestRunner } from 'vitest'
 import { version } from 'vitest/package.json'
 import { buildTestTree, runVitest, useFS, useTmpFS } from '#test-utils'
+import { stringifyBlob } from '../../../../packages/vitest/src/node/reporters/blob.js'
 import { getSharedModuleGraphByProject } from '../../../../packages/vitest/src/utils/graph.js'
 
 // always relative to CWD because it's used only from the CLI,
@@ -1220,7 +1221,7 @@ test('onTestRunEnd(testModules) are preserved from different test run roots', as
 })
 
 async function writeBlob(content: MergeReport, filename: string): Promise<void> {
-  const blob = JSON.stringify({ version, encodedReport: encodeStructured(content) })
+  const blob = stringifyBlob(version, content, undefined)
 
   const dir = dirname(filename)
   if (!existsSync(dir)) {
