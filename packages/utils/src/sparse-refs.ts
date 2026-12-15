@@ -22,6 +22,10 @@
 
 type Key = string | number
 interface EncodeStructuredOptions {
+  /**
+   * Keep `undefined` object values instead of dropping them.
+   * @default false
+   */
   keepUndefined?: boolean
 }
 type Container = Record<Key, unknown>
