@@ -10,13 +10,13 @@
 //
 // Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
 // and `[tree, anchorPaths, patches, builtins]` otherwise.
-// - tree: plain JSON of the value. An object seen a second time and a `BigInt` are written as `0`,
+// - tree: plain JSON of the value. An object seen a second time is written as `0`,
 //   and a builtin as its replacement.
 // - anchorPaths: the objects the decoder needs to find, each written as
 //   `parentAnchor, keyCount, ...keys` (a path from an earlier anchor).
 //   Anchor 0 is the holder `{ '': tree }`, which isn't written, so the root can be patched too.
 // - patches: flat `containerAnchor, key, value` triples. A value of 0 or more is a reference
-//   to that anchor, a string is a `BigInt`, and a negative number is a special value code.
+//   to that anchor. Otherwise it is a special value, as a negative code or a `BigInt`'s digits.
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
 type Key = string | number
@@ -110,7 +110,8 @@ export function encodeStructured(value: unknown): EncodedStructured {
 // returns what to write in the tree: the value itself when nothing inside it changes,
 // otherwise a copy, a replacement, a `toJSON` result or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
-  // a special value becomes a patch, and any other primitive is written as is
+  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`
+  // or drops an `undefined` object value. A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
       state.patches.push([containerId, key, UNDEFINED])
