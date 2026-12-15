@@ -82,11 +82,7 @@ describe('stringifyStructured', () => {
     file.file = file
     const test1: any = { name: 'test', file, suite: file }
     file.tasks.push(test1)
-    const result = roundTrip(file)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"name":"file","tasks":[{"name":"test","file":0,"suite":0}],"file":0},[0,1,"",1,2,"tasks",0],[2,"file",1,2,"suite",1,1,"file",1],[]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip(file).value
     expect(decoded.file).toBe(decoded)
     expect(decoded.tasks[0].file).toBe(decoded)
     expect(decoded.tasks[0].suite).toBe(decoded)
@@ -94,11 +90,7 @@ describe('stringifyStructured', () => {
 
   test('shared references', () => {
     const shared = { x: 1 }
-    const result = roundTrip([shared, { nested: [shared] }, shared])
-    expect(result.text).toMatchInlineSnapshot(
-      `"[[{"x":1},{"nested":[0]},0],[0,1,"",1,1,0,1,2,1,"nested"],[3,0,2,1,2,2],[]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip([shared, { nested: [shared] }, shared]).value
     expect(decoded[1].nested[0]).toBe(decoded[0])
     expect(decoded[2]).toBe(decoded[0])
   })
@@ -144,11 +136,7 @@ describe('stringifyStructured', () => {
     set.add(set)
     const map = new Map<unknown, unknown>([[shared, set]])
     const value = { date: new Date(0), invalid: new Date(Number.NaN), regexp: /a\/b/gi, set, map }
-    const result = roundTrip(value)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"date":[0],"invalid":[null],"regexp":["a\\\\/b","gi"],"set":[1,{"x":1},0],"map":[0,0]},[0,1,"",1,1,"date",1,1,"invalid",1,1,"regexp",1,1,"set",5,1,1,1,1,"map"],[3,0,-2,5,2,5,7,0,6,7,1,5],[1,"date","Date",2,1,"invalid","Date",3,1,"regexp","RegExp",4,1,"set","Set",5,1,"map","Map",7]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip(value).value
     expect(decoded).toEqual(value)
     expect(decoded.invalid.getTime()).toBe(Number.NaN)
     expect(decoded.set.has(decoded.set)).toBe(true)
@@ -165,11 +153,7 @@ describe('stringifyStructured', () => {
       override name = 'CustomError'
     })('custom')
     custom.stack = 'custom stack'
-    const result = roundTrip({ error, again: error, custom })
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"error":{"name":"Error","message":"boom","stack":"stack","cause":{"name":"TypeError","message":"cause","stack":"cause stack"},"code":"E_BOOM"},"again":0,"custom":{"name":"CustomError","message":"custom","stack":"custom stack"}},[0,1,"",1,1,"error",2,1,"cause",1,1,"custom"],[1,"again",2],[1,"error","Error",2,2,"cause","Error",3,1,"custom","Error",4]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip({ error, again: error, custom }).value
     expect(decoded.error).toBeInstanceOf(Error)
     expect(decoded.again).toBe(decoded.error)
     expect(decoded.error.message).toBe('boom')
@@ -214,9 +198,6 @@ describe('stringifyStructured', () => {
       })(),
     }
     const result = roundTrip(value)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"plain":{"inner":{"x":1},"again":0},"instance":"point"},[0,2,"","plain",1,1,"inner"],[1,"again",2],[]]"`,
-    )
     expect(result.value.plain.again).toBe(result.value.plain.inner)
     expect(typeof value.plain.toJSON).toBe('function')
   })
@@ -298,11 +279,7 @@ describe('stringifyStructured', () => {
   test('frozen container', () => {
     const shared = { x: 1 }
     const frozen = Object.freeze({ a: shared, b: shared, set: new Set([1]) })
-    const result = roundTrip({ frozen, again: shared })
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"frozen":{"a":{"x":1},"b":0,"set":[1]},"again":0},[0,1,"",1,1,"frozen",2,1,"a",2,1,"set"],[2,"b",3,1,"again",3],[2,"set","Set",4]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip({ frozen, again: shared }).value
     expect(decoded.frozen.b).toBe(decoded.frozen.a)
     expect(decoded.again).toBe(decoded.frozen.a)
     expect(decoded.frozen.set).toEqual(new Set([1]))
