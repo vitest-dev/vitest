@@ -224,7 +224,7 @@ describe('stringifyStructured', () => {
     expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
   })
 
-  test('own __proto__ key', () => {
+  test('own __proto__ key holding undefined or on an Error', () => {
     const object = Object.defineProperty({}, '__proto__', { value: undefined, enumerable: true })
     const error = Object.defineProperty(new Error('m'), '__proto__', { value: 1, enumerable: true })
     const result = roundTrip({ object, error }).value
@@ -335,5 +335,16 @@ describe('parseStructured', () => {
       ),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor path key: constructor]`)
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
+  })
+
+  test('a patch or builtin naming __proto__ adds an own key', () => {
+    const reference = parseStructured('[{"a":{"x":1}},[0,1,"",1,1,"a"],[1,"__proto__",2],[]]')
+    expect(Object.getPrototypeOf(reference)).toBe(Object.prototype)
+    expect(Reflect.get(reference, '__proto__')).toBe(reference.a)
+    const builtin = parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"__proto__","Map",2]]')
+    expect(Object.getPrototypeOf(builtin)).toBe(Object.prototype)
+    expect(Reflect.get(builtin, '__proto__')).toBeInstanceOf(Map)
+    const bigint = parseStructured('[{},[0,1,""],[1,"__proto__","1"],[]]')
+    expect(Reflect.get(bigint, '__proto__')).toBe(1n)
   })
 })

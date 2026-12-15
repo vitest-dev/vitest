@@ -302,10 +302,8 @@ export function decodeStructured(encoded: EncodedStructured): any {
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'string') {
-      anchors[patches[i] as number][patches[i + 1]] = BigInt(value)
+      setOwn(anchors[patches[i] as number], patches[i + 1], BigInt(value))
     } else if (value < 0) {
-      // an `undefined` object value has no key in the tree, so the key is created here,
-      // and `setOwn` keeps a `__proto__` key from reaching the setter
       setOwn(anchors[patches[i] as number], patches[i + 1], SPECIAL_VALUES[value])
     }
   }
@@ -314,13 +312,13 @@ export function decodeStructured(encoded: EncodedStructured): any {
   for (let i = 0; i < builtins.length; i += 4) {
     const object = createBuiltin(builtins[i + 2] as BuiltinType, anchors[builtins[i + 3] as number])
     built.set(builtins[i + 3] as number, object)
-    anchors[builtins[i] as number][builtins[i + 1]] = object
+    setOwn(anchors[builtins[i] as number], builtins[i + 1], object)
   }
   // references point at the built object where there is one, else at the anchor itself
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'number' && value >= 0) {
-      anchors[patches[i] as number][patches[i + 1]] = built.get(value) ?? anchors[value]
+      setOwn(anchors[patches[i] as number], patches[i + 1], built.get(value) ?? anchors[value])
     }
   }
   // Map, Set and Error are filled last, when their contents are complete
