@@ -10,13 +10,13 @@
 //
 // Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
 // and `[tree, anchorPaths, patches, builtins]` otherwise.
-// - tree: plain JSON of the value. An object seen a second time and a `BigInt` are written as `0`,
+// - tree: plain JSON of the value. An object seen a second time is written as `0`,
 //   and a builtin as its replacement.
 // - anchorPaths: the objects the decoder needs to find, each written as
 //   `parentAnchor, keyCount, ...keys` (a path from an earlier anchor).
 //   Anchor 0 is the holder `{ '': tree }`, which isn't written, so the root can be patched too.
 // - patches: flat `containerAnchor, key, value` triples. A value of 0 or more is a reference
-//   to that anchor, a string is a `BigInt`, and a negative number is a special value code.
+//   to that anchor. Otherwise it is a special value, as a negative code or a `BigInt`'s digits.
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
 type Key = string | number
@@ -110,7 +110,8 @@ export function encodeStructured(value: unknown): EncodedStructured {
 // returns what to write in the tree: the value itself when nothing inside it changes,
 // otherwise a copy, a replacement, a `toJSON` result or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
-  // a special value becomes a patch, and any other primitive is written as is
+  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`
+  // or drops an `undefined` object value. A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
       state.patches.push([containerId, key, UNDEFINED])
@@ -302,9 +303,9 @@ export function decodeStructured(encoded: EncodedStructured): any {
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'string') {
-      anchors[patches[i] as number][patches[i + 1]] = BigInt(value)
+      setOwn(anchors[patches[i] as number], patches[i + 1], BigInt(value))
     } else if (value < 0) {
-      anchors[patches[i] as number][patches[i + 1]] = SPECIAL_VALUES[value]
+      setOwn(anchors[patches[i] as number], patches[i + 1], SPECIAL_VALUES[value])
     }
   }
   // create each builtin from its replacement and put it in place of the replacement
@@ -312,13 +313,13 @@ export function decodeStructured(encoded: EncodedStructured): any {
   for (let i = 0; i < builtins.length; i += 4) {
     const object = createBuiltin(builtins[i + 2] as BuiltinType, anchors[builtins[i + 3] as number])
     built.set(builtins[i + 3] as number, object)
-    anchors[builtins[i] as number][builtins[i + 1]] = object
+    setOwn(anchors[builtins[i] as number], builtins[i + 1], object)
   }
   // references point at the built object where there is one, else at the anchor itself
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'number' && value >= 0) {
-      anchors[patches[i] as number][patches[i + 1]] = built.get(value) ?? anchors[value]
+      setOwn(anchors[patches[i] as number], patches[i + 1], built.get(value) ?? anchors[value])
     }
   }
   // Map, Set and Error are filled last, when their contents are complete
@@ -356,7 +357,7 @@ function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
         stack: error.stack,
       }
       for (const key of Object.getOwnPropertyNames(error)) {
-        replacement[key] = Reflect.get(error, key)
+        setOwn(replacement, key, Reflect.get(error, key))
       }
       if ('cause' in error) {
         replacement.cause = error.cause
@@ -410,7 +411,7 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
   }
 }
 
-function setOwn(object: Container, key: string, value: unknown): void {
+function setOwn(object: Container, key: Key, value: unknown): void {
   // assigning `__proto__` would change the prototype instead of adding the key
   if (key === '__proto__') {
     Object.defineProperty(object, key, {
