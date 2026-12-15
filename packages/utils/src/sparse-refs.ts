@@ -241,10 +241,17 @@ function encodeSideLists({
   return [anchors, p, b]
 }
 
+/**
+ * Restores a value from the text that `stringifyStructured` writes.
+ */
 export function parseStructured(text: string): any {
   return decodeStructured(JSON.parse(text))
 }
 
+/**
+ * Restores a value from the JSON value that `encodeStructured` returns.
+ * It modifies `encoded` and reuses its objects in the result.
+ */
 export function decodeStructured(encoded: EncodedStructured): any {
   const [tree, a, p, b] = encoded
   if (!a || !p || !b) {
