@@ -20,8 +20,8 @@ type Patch = [container: number, key: Key, value: Key]
 type Builtin = [container: number, key: Key, type: BuiltinType, replacement: number]
 interface EncodeState {
   ids: Map<unknown, number>
-  parentOf: number[]
-  keyOf: Key[]
+  parents: number[]
+  parentKeys: Key[]
   patches: Patch[]
   builtins: Builtin[]
 }
@@ -75,8 +75,8 @@ export function stringifyStructured(value: unknown): string {
 export function encodeStructured(value: unknown): EncodedStructured {
   const state: EncodeState = {
     ids: new Map(),
-    parentOf: [-1],
-    keyOf: [''],
+    parents: [-1],
+    parentKeys: [''],
     patches: [],
     builtins: [],
   }
@@ -147,11 +147,11 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     }
     node = next
   }
-  const id = state.parentOf.length
+  const id = state.parents.length
   state.ids.set(value, id)
   state.ids.set(node, id)
-  state.parentOf.push(containerId)
-  state.keyOf.push(key)
+  state.parents.push(containerId)
+  state.parentKeys.push(key)
   if (builtin) {
     state.builtins.push([containerId, key, builtin, id])
   }
@@ -188,13 +188,13 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
 }
 
 function encodeSideLists({
-  parentOf,
-  keyOf,
+  parents,
+  parentKeys,
   patches,
   builtins,
 }: EncodeState): [anchors: Key[], patches: Key[], builtins: Key[]] {
   // ids are in visit order, so an anchor's ancestors are numbered before it
-  const isAnchor = new Uint8Array(parentOf.length)
+  const isAnchor = new Uint8Array(parents.length)
   isAnchor[0] = 1
   for (const [container, , target] of patches) {
     isAnchor[container] = 1
@@ -206,37 +206,37 @@ function encodeSideLists({
     isAnchor[container] = 1
     isAnchor[replacement] = 1
   }
-  const anchorOf = new Int32Array(parentOf.length)
+  const anchorIds = new Int32Array(parents.length)
   const anchors: Key[] = []
   const path: Key[] = []
   let count = 1
-  for (let id = 1; id < parentOf.length; id++) {
+  for (let id = 1; id < parents.length; id++) {
     if (!isAnchor[id]) {
       continue
     }
     path.length = 0
     let p = id
     do {
-      path.push(keyOf[p])
-      p = parentOf[p]
+      path.push(parentKeys[p])
+      p = parents[p]
     } while (!isAnchor[p])
-    anchors.push(anchorOf[p], path.length)
+    anchors.push(anchorIds[p], path.length)
     for (let i = path.length - 1; i >= 0; i--) {
       anchors.push(path[i])
     }
-    anchorOf[id] = count++
+    anchorIds[id] = count++
   }
   const p: Key[] = []
   for (const [container, key, target] of patches) {
     p.push(
-      anchorOf[container],
+      anchorIds[container],
       key,
-      typeof target === 'number' && target >= 0 ? anchorOf[target] : target,
+      typeof target === 'number' && target >= 0 ? anchorIds[target] : target,
     )
   }
   const b: Key[] = []
   for (const [container, key, type, replacement] of builtins) {
-    b.push(anchorOf[container], key, type, anchorOf[replacement])
+    b.push(anchorIds[container], key, type, anchorIds[replacement])
   }
   return [anchors, p, b]
 }
