@@ -1,3 +1,8 @@
+// The tree is plain JSON. Only what JSON can't express, such as a cycle, a shared object,
+// a special value or a builtin, goes into side records that point into the tree by anchor number.
+// Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
+// and string. The anchor numbers are the "refs".
+//
 // Encoded text is `[tree]`, or `[tree, anchors, patches, builtins]` when a patch is needed.
 // - tree: plain JSON of the value. An object seen a second time and a `BigInt` are written as `0`,
 //   and a builtin is written as its replacement (a `Set` as the array of its values, for example).
