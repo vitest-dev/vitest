@@ -299,7 +299,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
     if (typeof value === 'string') {
       anchors[patches[i] as number][patches[i + 1]] = BigInt(value)
     } else if (value < 0) {
-      anchors[patches[i] as number][patches[i + 1]] = SPECIAL_VALUES[value]
+      setOwn(anchors[patches[i] as number], patches[i + 1], SPECIAL_VALUES[value])
     }
   }
   // create each builtin from its replacement and put it in place of the replacement
@@ -351,7 +351,7 @@ function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
         stack: error.stack,
       }
       for (const key of Object.getOwnPropertyNames(error)) {
-        replacement[key] = Reflect.get(error, key)
+        setOwn(replacement, key, Reflect.get(error, key))
       }
       if ('cause' in error) {
         replacement.cause = error.cause
@@ -405,7 +405,7 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
   }
 }
 
-function setOwn(object: Container, key: string, value: unknown): void {
+function setOwn(object: Container, key: Key, value: unknown): void {
   // assigning `__proto__` would change the prototype instead of adding the key
   if (key === '__proto__') {
     Object.defineProperty(object, key, {

@@ -224,6 +224,30 @@ describe('stringifyStructured', () => {
     expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
   })
 
+  test('own __proto__ key', () => {
+    const object = Object.defineProperty({}, '__proto__', { value: undefined, enumerable: true })
+    const error = Object.defineProperty(new Error('m'), '__proto__', { value: 1, enumerable: true })
+    const result = roundTrip({ object, error }).value
+    expect(Object.getOwnPropertyDescriptor(result.object, '__proto__')).toMatchInlineSnapshot(`
+      {
+        "configurable": true,
+        "enumerable": true,
+        "value": undefined,
+        "writable": true,
+      }
+    `)
+    expect(Object.getPrototypeOf(result.object)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(result.error, '__proto__')).toMatchInlineSnapshot(`
+      {
+        "configurable": true,
+        "enumerable": true,
+        "value": 1,
+        "writable": true,
+      }
+    `)
+    expect(result.error).toBeInstanceOf(Error)
+  })
+
   test('leaves the input unchanged', () => {
     const shared = { x: 1 }
     const date = new Date(0)
