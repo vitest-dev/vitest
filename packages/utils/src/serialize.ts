@@ -27,7 +27,12 @@ function getUnserializableMessage(err: unknown) {
   return '<unserializable>'
 }
 
-// https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm
+/**
+ * Converts a thrown value into plain data that structured clone can send and a reporter can show.
+ * It never throws: functions, symbols, buffers and other values that can't be sent become descriptions,
+ * and an error keeps its own and inherited properties.
+ * The result is not meant to be restored. To send a value that must round-trip, use `stringifyStructured`.
+ */
 export function serializeValue(val: any, seen: WeakMap<WeakKey, any> = new WeakMap()): any {
   if (!val || typeof val === 'string') {
     return val
