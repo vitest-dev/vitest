@@ -9,7 +9,7 @@ import type { TestModule } from './reported-tasks'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { sanitizeFilePath } from '@vitest/utils/helpers'
-import { encodeStructured, reviveStructured } from '@vitest/utils/serialize'
+import { decodeStructured, encodeStructured } from '@vitest/utils/serialize'
 import { dirname, resolve } from 'pathe'
 import { getOutputFile } from '../../utils/config-helpers'
 
@@ -72,19 +72,11 @@ export class BlobReporter implements Reporter {
       environmentModules[project.name] = serializedProject
     })
 
-    const report = encodeStructured([
-      files,
-      errors,
-      executionTime,
-      environmentModules,
-      this.ctx.getSeed(),
-      this.ctx._cliArgs,
-    ] satisfies MergeReport)
-    const content = JSON.stringify({
-      version: this.ctx.version,
-      report,
+    const content = stringifyBlob(
+      this.ctx.version,
+      [files, errors, executionTime, environmentModules, this.ctx.getSeed(), this.ctx._cliArgs],
       coverage,
-    } satisfies BlobContent)
+    )
 
     let outputFile = this.options.outputFile ?? getOutputFile(this.ctx.config, 'blob')
 
@@ -167,9 +159,9 @@ export async function readBlobs(
   }
 
   const blobs = encodedBlobs.map(({ file, parsed }) => {
-    const { report, coverage } = parsed
+    const { encodedReport, coverage } = parsed
     const [files, errors, executionTime, environmentModules, seed, cliArgs]: MergeReport =
-      reviveStructured(report)
+      decodeStructured(encodedReport)
     return {
       files,
       errors,
@@ -261,8 +253,16 @@ export type MergeReport = [
 
 interface BlobContent {
   version: string
-  report: EncodedStructured
+  encodedReport: EncodedStructured
   coverage: unknown
+}
+
+export function stringifyBlob(version: string, report: MergeReport, coverage: unknown): string {
+  return JSON.stringify({
+    version,
+    encodedReport: encodeStructured(report),
+    coverage,
+  } satisfies BlobContent)
 }
 
 function getBlobVersion(parsed: unknown): string | undefined {

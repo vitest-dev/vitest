@@ -1,11 +1,22 @@
-// Encoded text is `[tree]`, or `[tree, anchors, patches, builtins]` when a patch is needed.
+// The tree is plain JSON. Only what JSON can't express, such as a cycle, a shared object,
+// a special value or a builtin, goes into side lists that point into the tree by anchor number.
+// Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
+// and string. The anchor numbers are the "refs".
+//
+// - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
+// - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
+//   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
+//   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
+//
+// Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
+// and `[tree, anchorPaths, patches, builtins]` otherwise.
 // - tree: plain JSON of the value. An object seen a second time and a `BigInt` are written as `0`,
-//   and a builtin is written as its replacement (a `Set` as the array of its values, for example).
-// - anchors: objects the decoder needs to find, as a flat list of
+//   and a builtin as its replacement.
+// - anchorPaths: the objects the decoder needs to find, each written as
 //   `parentAnchor, keyCount, ...keys` (a path from an earlier anchor).
-//   Anchor 0 is a holder `{ '': tree }`.
+//   Anchor 0 is the holder `{ '': tree }`, which isn't written, so the root can be patched too.
 // - patches: flat `containerAnchor, key, value` triples. A value of 0 or more is a reference
-//   to that anchor, a string is a `BigInt`, and a negative number is one of the codes below.
+//   to that anchor, a string is a `BigInt`, and a negative number is a special value code.
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
 type Key = string | number
@@ -13,14 +24,23 @@ type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
 type Builtin = [container: number, key: Key, type: BuiltinType, replacement: number]
+// Ids are visit ids, given in the order the walk first meets a container, with 0 for the holder.
+// A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
+// too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
+  // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
-  parentOf: number[]
-  keyOf: Key[]
+  parents: number[]
+  parentKeys: Key[]
   patches: Patch[]
   builtins: Builtin[]
 }
-export type EncodedStructured = [tree?: unknown, anchors?: Key[], patches?: Key[], builtins?: Key[]]
+export type EncodedStructured = [
+  tree?: unknown,
+  anchorPaths?: Key[],
+  patches?: Key[],
+  builtins?: Key[],
+]
 
 const UNDEFINED = -1
 const NAN = -2
@@ -28,7 +48,7 @@ const POSITIVE_INFINITY = -3
 const NEGATIVE_INFINITY = -4
 const NEGATIVE_ZERO = -5
 
-const CODES: Record<number, unknown> = {
+const SPECIAL_VALUES: Record<number, unknown> = {
   [UNDEFINED]: undefined,
   [NAN]: Number.NaN,
   [POSITIVE_INFINITY]: Number.POSITIVE_INFINITY,
@@ -55,8 +75,8 @@ const objectToString = Object.prototype.toString
  * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
  * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`).
  *
- * It differs from `structuredClone` on purpose in two ways:
- * functions are dropped instead of throwing, and `toJSON` is honored as in `JSON.stringify`.
+ * Other values follow `JSON.stringify`. Functions are dropped (or written as `null` in an array),
+ * `toJSON` is honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown): string {
@@ -64,14 +84,15 @@ export function stringifyStructured(value: unknown): string {
 }
 
 /**
- * Returns the JSON value that `stringifyStructured` writes, to embed it in a larger JSON value.
+ * Returns the value that `stringifyStructured` passes to `JSON.stringify`, to embed it in a larger
+ * value that goes through `JSON.stringify`.
  * Unchanged parts of the input are reused, so write it before the input changes.
  */
 export function encodeStructured(value: unknown): EncodedStructured {
   const state: EncodeState = {
     ids: new Map(),
-    parentOf: [-1],
-    keyOf: [''],
+    parents: [-1],
+    parentKeys: [''],
     patches: [],
     builtins: [],
   }
@@ -82,12 +103,14 @@ export function encodeStructured(value: unknown): EncodedStructured {
   if (state.patches.length === 0 && state.builtins.length === 0) {
     return [tree]
   }
-  const [anchors, p, b] = encodeSideLists(state)
-  return [tree, anchors, p, b]
+  const [anchorPaths, patches, builtins] = encodeSideLists(state)
+  return [tree, anchorPaths, patches, builtins]
 }
 
-// returns the value to write: the input itself where nothing inside it changes, otherwise a copy
+// returns what to write in the tree: the value itself when nothing inside it changes,
+// otherwise a copy, a replacement, a `toJSON` result or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
+  // a special value becomes a patch, and any other primitive is written as is
   switch (typeof value) {
     case 'undefined':
       state.patches.push([containerId, key, UNDEFINED])
@@ -114,42 +137,45 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   if (!isObject(value)) {
     return value
   }
+  // an object seen before becomes a reference
   const seen = state.ids.get(value)
   if (seen !== undefined) {
     state.patches.push([containerId, key, seen])
     return 0
   }
+  // a builtin is walked as its replacement, and an object with `toJSON` as its result
   let node: Container = value
-  let builtin: BuiltinType | undefined
+  let builtinType: BuiltinType | undefined
   const prototype = Object.getPrototypeOf(value)
-  const replacement =
+  const encodedBuiltin =
     prototype !== Object.prototype && prototype !== null && !Array.isArray(value)
       ? encodeBuiltin(value)
       : undefined
-  if (replacement && isObject(replacement[1])) {
-    node = replacement[1]
-    builtin = replacement[0]
+  if (encodedBuiltin) {
+    builtinType = encodedBuiltin[0]
+    node = encodedBuiltin[1] as Container
   } else if (typeof value.toJSON === 'function') {
-    const next: unknown = value.toJSON(String(key))
-    if (!isObject(next)) {
-      return next
+    const json: unknown = value.toJSON(String(key))
+    if (!isObject(json)) {
+      return json
     }
-    const nextSeen = state.ids.get(next)
-    if (nextSeen !== undefined) {
-      state.ids.set(value, nextSeen)
-      state.patches.push([containerId, key, nextSeen])
+    const jsonSeen = state.ids.get(json)
+    if (jsonSeen !== undefined) {
+      state.ids.set(value, jsonSeen)
+      state.patches.push([containerId, key, jsonSeen])
       return 0
     }
-    node = next
+    node = json
   }
-  const id = state.parentOf.length
+  const id = state.parents.length
   state.ids.set(value, id)
   state.ids.set(node, id)
-  state.parentOf.push(containerId)
-  state.keyOf.push(key)
-  if (builtin) {
-    state.builtins.push([containerId, key, builtin, id])
+  state.parents.push(containerId)
+  state.parentKeys.push(key)
+  if (builtinType) {
+    state.builtins.push([containerId, key, builtinType, id])
   }
+  // a container is copied only once a child is written differently
   if (Array.isArray(node)) {
     let copy: unknown[] | undefined
     for (let i = 0; i < node.length; i++) {
@@ -183,102 +209,125 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
 }
 
 function encodeSideLists({
-  parentOf,
-  keyOf,
+  parents,
+  parentKeys,
   patches,
   builtins,
-}: EncodeState): [anchors: Key[], patches: Key[], builtins: Key[]] {
-  // ids are in visit order, so an anchor's ancestors are numbered before it
-  const isAnchor = new Uint8Array(parentOf.length)
+}: EncodeState): [anchorPaths: Key[], patches: Key[], builtins: Key[]] {
+  // mark the ids that the side lists mention, plus the holder
+  const isAnchor = new Uint8Array(parents.length)
   isAnchor[0] = 1
-  for (const [container, , target] of patches) {
+  for (const [container, , value] of patches) {
     isAnchor[container] = 1
-    if (typeof target === 'number' && target >= 0) {
-      isAnchor[target] = 1
+    if (typeof value === 'number' && value >= 0) {
+      isAnchor[value] = 1
     }
   }
   for (const [container, , , replacement] of builtins) {
     isAnchor[container] = 1
     isAnchor[replacement] = 1
   }
-  const anchorOf = new Int32Array(parentOf.length)
-  const anchors: Key[] = []
+  // write each anchor as a path from its nearest ancestor anchor and number it.
+  // Ids are in visit order, so that ancestor already has its number
+  const anchorNumbers = new Int32Array(parents.length)
+  const anchorPaths: Key[] = []
   const path: Key[] = []
-  let count = 1
-  for (let id = 1; id < parentOf.length; id++) {
+  let nextAnchor = 1
+  for (let id = 1; id < parents.length; id++) {
     if (!isAnchor[id]) {
       continue
     }
     path.length = 0
-    let p = id
+    let ancestor = id
     do {
-      path.push(keyOf[p])
-      p = parentOf[p]
-    } while (!isAnchor[p])
-    anchors.push(anchorOf[p], path.length)
+      path.push(parentKeys[ancestor])
+      ancestor = parents[ancestor]
+    } while (!isAnchor[ancestor])
+    anchorPaths.push(anchorNumbers[ancestor], path.length)
     for (let i = path.length - 1; i >= 0; i--) {
-      anchors.push(path[i])
+      anchorPaths.push(path[i])
     }
-    anchorOf[id] = count++
+    anchorNumbers[id] = nextAnchor++
   }
-  const p: Key[] = []
-  for (const [container, key, target] of patches) {
-    p.push(
-      anchorOf[container],
+  // rewrite patches and builtins from visit ids to anchor numbers
+  const encodedPatches: Key[] = []
+  for (const [container, key, value] of patches) {
+    encodedPatches.push(
+      anchorNumbers[container],
       key,
-      typeof target === 'number' && target >= 0 ? anchorOf[target] : target,
+      typeof value === 'number' && value >= 0 ? anchorNumbers[value] : value,
     )
   }
-  const b: Key[] = []
+  const encodedBuiltins: Key[] = []
   for (const [container, key, type, replacement] of builtins) {
-    b.push(anchorOf[container], key, type, anchorOf[replacement])
+    encodedBuiltins.push(anchorNumbers[container], key, type, anchorNumbers[replacement])
   }
-  return [anchors, p, b]
+  return [anchorPaths, encodedPatches, encodedBuiltins]
 }
 
+/**
+ * Restores a value from the text that `stringifyStructured` writes.
+ */
 export function parseStructured(text: string): any {
-  return reviveStructured(JSON.parse(text))
+  return decodeStructured(JSON.parse(text))
 }
 
-export function reviveStructured(parsed: EncodedStructured): any {
-  const [tree, a, p, b] = parsed
-  if (!a || !p || !b) {
+/**
+ * Restores a value from the JSON value that `encodeStructured` returns.
+ * It modifies `encoded` and reuses its objects in the result.
+ */
+export function decodeStructured(encoded: EncodedStructured): any {
+  const [tree, anchorPaths, patches, builtins] = encoded
+  if (!anchorPaths || !patches || !builtins) {
     return tree
   }
   const holder: Container = { '': tree }
   const anchors: any[] = [holder]
-  for (let i = 0; i < a.length;) {
-    let o = anchors[a[i++] as number]
-    const n = a[i++] as number
-    for (let j = 0; j < n; j++) {
-      o = o[a[i++]]
+  // find each anchor by following its path from an earlier anchor
+  for (let i = 0; i < anchorPaths.length;) {
+    let anchor = anchors[anchorPaths[i++] as number]
+    const keyCount = anchorPaths[i++] as number
+    for (let j = 0; j < keyCount; j++) {
+      const key = anchorPaths[i++]
+      // an inherited key such as `__proto__` would let the patches write outside the tree
+      if (!Object.hasOwn(anchor, key)) {
+        throw new TypeError(`Invalid anchor path key: ${String(key)}`)
+      }
+      anchor = anchor[key]
     }
-    anchors.push(o)
+    anchors.push(anchor)
   }
-  // primitives first, because builtins are built from their replacements
-  for (let i = 0; i < p.length; i += 3) {
-    const value = p[i + 2]
+  // special values first, so a replacement such as an invalid Date's `[NaN]` is complete
+  // before its builtin is created
+  for (let i = 0; i < patches.length; i += 3) {
+    const value = patches[i + 2]
     if (typeof value === 'string') {
-      anchors[p[i] as number][p[i + 1]] = BigInt(value)
+      anchors[patches[i] as number][patches[i + 1]] = BigInt(value)
     } else if (value < 0) {
-      anchors[p[i] as number][p[i + 1]] = CODES[value]
+      anchors[patches[i] as number][patches[i + 1]] = SPECIAL_VALUES[value]
     }
   }
+  // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
-  for (let i = 0; i < b.length; i += 4) {
-    const object = createBuiltin(b[i + 2] as BuiltinType, anchors[b[i + 3] as number])
-    built.set(b[i + 3] as number, object)
-    anchors[b[i] as number][b[i + 1]] = object
+  for (let i = 0; i < builtins.length; i += 4) {
+    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchors[builtins[i + 3] as number])
+    built.set(builtins[i + 3] as number, object)
+    anchors[builtins[i] as number][builtins[i + 1]] = object
   }
-  for (let i = 0; i < p.length; i += 3) {
-    const value = p[i + 2]
+  // references point at the built object where there is one, else at the anchor itself
+  for (let i = 0; i < patches.length; i += 3) {
+    const value = patches[i + 2]
     if (typeof value === 'number' && value >= 0) {
-      anchors[p[i] as number][p[i + 1]] = built.get(value) ?? anchors[value]
+      anchors[patches[i] as number][patches[i + 1]] = built.get(value) ?? anchors[value]
     }
   }
-  // containers are filled last, when their contents are complete
-  for (let i = 0; i < b.length; i += 4) {
-    fillBuiltin(b[i + 2] as BuiltinType, built.get(b[i + 3] as number), anchors[b[i + 3] as number])
+  // Map, Set and Error are filled last, when their contents are complete
+  for (let i = 0; i < builtins.length; i += 4) {
+    fillBuiltin(
+      builtins[i + 2] as BuiltinType,
+      built.get(builtins[i + 3] as number),
+      anchors[builtins[i + 3] as number],
+    )
   }
   return holder['']
 }
@@ -347,6 +396,7 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
     }
   } else if (type === 'Error') {
     for (const key in replacement) {
+      // the prototype already gives this name
       if (key === 'name' && replacement.name === object.name) {
         continue
       }
@@ -361,6 +411,7 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
 }
 
 function setOwn(object: Container, key: string, value: unknown): void {
+  // assigning `__proto__` would change the prototype instead of adding the key
   if (key === '__proto__') {
     Object.defineProperty(object, key, {
       value,

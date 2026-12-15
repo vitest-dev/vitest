@@ -271,13 +271,19 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           return true
         }
 
-        // SSR transformed import binding
+        // SSR transformed CJS interop import binding, e.g.
+        // const randomUUID = __vite_ssr_import_0__.default["randomUUID"];
         if (
           type === 'statement' &&
           node.type === 'VariableDeclarator' &&
           node.init &&
           node.init.type === 'MemberExpression' &&
+          node.init.computed &&
+          node.init.property.type === 'Literal' &&
           node.init.object.type === 'MemberExpression' &&
+          !node.init.object.computed &&
+          node.init.object.property.type === 'Identifier' &&
+          node.init.object.property.name === 'default' &&
           node.init.object.object.type === 'Identifier' &&
           node.init.object.object.name.startsWith('__vite_ssr_import_')
         ) {

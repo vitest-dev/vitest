@@ -56,7 +56,7 @@
   },
   "dependencies": {
     "@vitest/utils": "workspace:*",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "pathe": "catalog:",
     "sirv": "catalog:",
     "tinyrainbow": "catalog:"
@@ -67,7 +67,7 @@
     "@iconify-json/carbon": "catalog:",
     "@iconify-json/logos": "catalog:",
     "@types/codemirror": "^5.60.18",
-    "@types/d3-selection": "^3.0.13",
+    "@types/d3-selection": "^3.0.14",
     "@unocss/reset": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
     "@vitest/browser-playwright": "workspace:*",
@@ -81,7 +81,7 @@
     "d3-graph-controller": "^3.1.14",
     "floating-vue": "^5.4.0",
     "mime": "^4.1.2",
-    "rollup": "^4.69.2",
+    "rollup": "^4.70.0",
     "rrweb-snapshot": "2.1.1",
     "splitpanes": "^4.1.2",
     "typescript": "^5.9.3",
@@ -89,8 +89,8 @@
     "vite": "latest",
     "vitest-browser-vue": "3.1.0",
     "vue": "catalog:",
-    "vue-router": "^5.6.0",
-    "vue-tsc": "^3.3.14",
+    "vue-router": "^5.6.1",
+    "vue-tsc": "^3.4.1",
     "vue-virtual-scroller": "3.0.5"
   }
 }

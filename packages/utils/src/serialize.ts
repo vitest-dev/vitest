@@ -153,8 +153,8 @@ function normalizeErrorMessage(message: string) {
 
 export type { EncodedStructured } from './sparse-refs'
 export {
+  decodeStructured,
   encodeStructured,
   parseStructured,
-  reviveStructured,
   stringifyStructured,
 } from './sparse-refs'
