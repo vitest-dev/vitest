@@ -237,11 +237,11 @@ function encodeSideLists({
 }
 
 export function parseStructured(text: string): any {
-  return reviveStructured(JSON.parse(text))
+  return decodeStructured(JSON.parse(text))
 }
 
-export function reviveStructured(parsed: EncodedStructured): any {
-  const [tree, a, p, b] = parsed
+export function decodeStructured(encoded: EncodedStructured): any {
+  const [tree, a, p, b] = encoded
   if (!a || !p || !b) {
     return tree
   }
