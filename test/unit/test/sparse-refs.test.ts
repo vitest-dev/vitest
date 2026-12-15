@@ -343,13 +343,13 @@ describe('parseStructured', () => {
     // tree `{ a: { x: 1 } }`, patch `root.__proto__ = root.a`
     const reference = parseStructured('[{"a":{"x":1}},[0,1,"",1,1,"a"],[1,"__proto__",2],[]]')
     expect(Object.getPrototypeOf(reference)).toBe(Object.prototype)
-    expect(Reflect.get(reference, '__proto__')).toBe(reference.a)
+    expect(Object.getOwnPropertyDescriptor(reference, '__proto__')?.value).toBe(reference.a)
     // tree `{ a: [] }`, builtin `root.__proto__ = new Map(root.a)`
     const builtin = parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"__proto__","Map",2]]')
     expect(Object.getPrototypeOf(builtin)).toBe(Object.prototype)
-    expect(Reflect.get(builtin, '__proto__')).toBeInstanceOf(Map)
+    expect(Object.getOwnPropertyDescriptor(builtin, '__proto__')?.value).toBeInstanceOf(Map)
     // tree `{}`, patch `root.__proto__ = 1n`
     const bigint = parseStructured('[{},[0,1,""],[1,"__proto__","1"],[]]')
-    expect(Reflect.get(bigint, '__proto__')).toBe(1n)
+    expect(Object.getOwnPropertyDescriptor(bigint, '__proto__')?.value).toBe(1n)
   })
 })
