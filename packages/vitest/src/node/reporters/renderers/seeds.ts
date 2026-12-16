@@ -368,10 +368,19 @@ function renderTapeNotes(notes: Map<string, string[]>): string[] {
 }
 
 function formatTapeMismatch({ forks, count }: RandomTapeMismatch): string[] {
-  const lines = forks.map(
-    ({ path, read, recorded }) =>
-      `${formatSource(path)} read ${formatValues(read)}, and the tape has ${recorded}`,
-  )
+  const lines = forks.flatMap(({ path, read, recorded, steps }) => {
+    const source = formatSource(path)
+    return [
+      ...(read !== recorded
+        ? [`${source} read ${formatValues(read)}, and the tape has ${recorded}`]
+        : []),
+      ...(steps
+        ? [
+            `the draws of ${source} took ${steps.taken === 1 ? 'one shrink step' : `${steps.taken} shrink steps`}, and the tape has ${steps.recorded}`,
+          ]
+        : []),
+    ]
+  })
   if (count > forks.length) {
     lines.push(`and ${count - forks.length} more`)
   }

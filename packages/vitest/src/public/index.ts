@@ -127,6 +127,10 @@ export type {
 
 export type { CancelReason, VitestRunner as VitestTestRunner } from '../runtime/runner/types'
 export type {
+  RandomAdapter,
+  RandomDraw,
+  RandomDrawable,
+  RandomGenerated,
   RandomLengthOptions,
   RandomManyOptions,
   RandomNumberOptions,
