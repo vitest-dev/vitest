@@ -416,7 +416,12 @@ function isContainingMatcher(value: any): boolean {
 // so the diff points at the mismatched entries
 function unwrapContainingMatcher(matcher: any, other: any): unknown {
   // a matching matcher fails only with `.not`, keep it as is
-  if (!isContainingMatcher(matcher) || matcher.asymmetricMatch(other)) {
+  // a matcher can't be unwrapped against another matcher, the diff shows both as they are
+  if (
+    isAsymmetricMatcher(other) ||
+    !isContainingMatcher(matcher) ||
+    matcher.asymmetricMatch(other)
+  ) {
     return undefined
   }
   const sample = matcher.sample
