@@ -490,7 +490,9 @@ test('reversing twice gives the same array', { repeats: 99 }, ({ random }) => {
 })
 ```
 
-[Shrinking](/guide/seeded-tests/shrinking) uses the shrinker of the library for the value, so it finds the same simple values as the library does alone.
+If the adapter provides `shrink`, Vitest can reuse the value returned by `draw` to try simpler inputs during [shrinking](/guide/seeded-tests/shrinking).
+
+Treat the generated value as read-only. In this example, `toReversed()` returns a new array, while `reverse()` would change `numbers`. If the code under test changes the array, pass it a copy such as `[...numbers]`.
 
 The label names the value in the output of shrinking and in [`examples`](/api/test#examples). In a test with examples, `draw` returns the value of the example with its label and does not call the adapter.
 

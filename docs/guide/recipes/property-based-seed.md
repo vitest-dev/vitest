@@ -96,6 +96,8 @@ export function refund(amounts) {
 - The body is a normal test. It can use fixtures, the test context, and other values of `random`.
 - The shrinker of fast-check finds the smallest amounts that fail, and the `Keep` row shows them: `examples: [{ amounts: [-4] }]`. Copy the row into the test options to [keep the failure as a regression test](/guide/recipes/failure-regression-test).
 
+If `refund` changes the array in place, pass it a copy: `expect(refund([...amounts])).toEqual(amounts)`. Both Vitest and `fc.assert` can reuse `amounts` during shrinking.
+
 ## A Test with `fc.assert`
 
 A test that calls `fc.assert` keeps the loop and the shrinker of fast-check. Give it a seed from [`context.random`](/guide/seeded-tests/random-values), so that the seed of the Vitest run repeats a failure:

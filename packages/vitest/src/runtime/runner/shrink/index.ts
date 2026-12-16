@@ -3,6 +3,7 @@ import type { Change, Range, Segment } from './candidate'
 import type { Part } from './parts'
 import type { ForkDifference } from './records'
 import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
+import { appendDrawStep } from '@vitest/utils/random-tape'
 import {
   buildValues,
   findStream,
@@ -96,6 +97,8 @@ export async function shrinkTape(
   const maxRuns = options.maxRuns ?? Number.POSITIVE_INFINITY
   let maxStalledRuns = options.maxStalledRuns ?? MAX_STALLED_RUNS
   let best = initial.map(withZeros)
+  // An unchanged fork can keep an older record, but its generator may depend on another fork.
+  let lastAccepted = initial
   let bestValues = countValues(best)
   let runs = 0
   let runsAtLastShrink = 0
@@ -177,6 +180,7 @@ export async function shrinkTape(
         shareStreamIndexes(input, records)
       }
       best = records
+      lastAccepted = result.records
       bestSums = replaceForks(bestSums, differences)
       bestValues = countValues(best)
       shrunk = true
@@ -267,13 +271,17 @@ export async function shrinkTape(
       step: async ({ path }, index) => {
         let candidate = 0
         while (!isStopped()) {
-          const stream = getStream(path)
-          const steps = stream?.steps?.[index]
-          if (!stream?.steps || !steps) {
+          const fork = getStreamIndexes(best).get(getPathKey(path))
+          if (fork === undefined) {
+            return
+          }
+          const stream = best[fork]
+          const steps = lastAccepted[fork].steps?.[index]
+          if (!stream.steps || !steps) {
             return
           }
           const next = stream.steps.slice()
-          next[index] = [...steps, candidate]
+          next[index] = appendDrawStep(steps, candidate)
           if (await tryChanges([{ path, record: stream, steps: next }], true)) {
             candidate = 0
           } else if (missedSteps || skippedSlowRun) {

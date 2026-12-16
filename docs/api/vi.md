@@ -1486,8 +1486,9 @@ vi.addRandomAdapter({
 
 See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed) for the full adapter of fast-check.
 
-- `generate` and `shrink` cannot be async, and they must return the same result for the same input. A [replay](/guide/seeded-tests/failed-seeds#replay-a-seed) calls them again.
-- `context` is the data that `shrink` needs for a value. It goes from `generate`, or from a candidate, to the next `shrink` call.
+- `generate` and `shrink` cannot be async, and they must return the same result for the same input. To replay a [tape](/guide/seeded-tests/kept-seeds#seeds), Vitest calls `generate` again and follows the recorded shrink steps.
+- Return any data that `shrink` needs for a value in `context`. Each candidate can have its own `context` for the next `shrink` call.
+- Vitest can call `shrink` with a previous `value` and `context` without calling `generate` again. Do not change either argument or rely on side effects of `generate`.
 - With `shrink`, [shrinking](/guide/seeded-tests/shrinking) makes the value simpler only with the candidates of `shrink`. It does not change the results of the `random` methods that `generate` calls.
 - Without `shrink`, shrinking changes the results of the `random` methods that `generate` calls, as it does for the other calls in the test: `random.int()` returns numbers nearer to 0, `random.many()` returns fewer items, and so on. The value gets simpler only if `generate` builds it from these results.
 - If more than one adapter accepts a generator, the last registered adapter makes the value.
