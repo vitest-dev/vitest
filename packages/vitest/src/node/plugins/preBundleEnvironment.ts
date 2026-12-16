@@ -1,14 +1,17 @@
 import type { EnvironmentOptions, Plugin, ViteDevServer } from 'vite'
 import type { SerializedConfig } from '../../runtime/config'
+import type { TestProject } from '../project'
 import { realpathSync } from 'node:fs'
 import module, { builtinModules } from 'node:module'
-import { isPackageExists } from 'local-pkg'
-import { normalize, resolve } from 'pathe'
+import { cleanUrl } from '@vitest/utils/helpers'
+import { getPackageInfoSync, isPackageExists } from 'local-pkg'
+import { join, normalize, resolve } from 'pathe'
 import * as vite from 'vite'
 import {
   createInnerHappyDomImportError,
-  isInnerHappyDomImport,
+  isHappyDomFile,
 } from '../../integrations/env/happy-dom-bundle'
+import { isWindows } from '../../utils/env'
 
 type PreBundledHappyDom = NonNullable<SerializedConfig['experimental']['preBundledHappyDom']>
 
@@ -27,16 +30,21 @@ export function getPreBundledHappyDom(server: ViteDevServer): PreBundledHappyDom
   if (!dep?.src || dep.needsInterop) {
     return
   }
+  // Use the same resolver as isPackageExists, including Yarn PnP.
+  const pkg = getPackageInfoSync('happy-dom', { paths: [join(server.config.root, '/')] })
+  if (!pkg) {
+    return
+  }
+  const packageDir = realpath(pkg.rootPath)
   const entry = realpath(dep.src)
-  const packageDirIndex = entry.lastIndexOf('/node_modules/happy-dom/')
+  if (!isHappyDomFile(entry, `${packageDir}/`)) {
+    return
+  }
   const result: PreBundledHappyDom = {
     // Node.js loads a file once for its real path
     file: realpath(dep.file),
     entry,
-    packageDir:
-      packageDirIndex === -1
-        ? undefined
-        : entry.slice(0, packageDirIndex + '/node_modules/happy-dom'.length),
+    packageDir,
   }
   preBundledHappyDom.set(server, result)
   return result
@@ -44,9 +52,28 @@ export function getPreBundledHappyDom(server: ViteDevServer): PreBundledHappyDom
 
 function realpath(file: string): string {
   try {
-    return normalize(realpathSync(file))
+    return normalize(realpathSync.native(file))
   } catch {
     return file
+  }
+}
+
+export function configurePreBundledEnvironment(project: TestProject): void {
+  const file = getPreBundledHappyDom(project.vite)?.file
+  if (file) {
+    // Use Node's module cache even when server.deps.inline is true.
+    project._resolver.externalizeCache.set(file, file)
+    if (isWindows && file[1] === ':') {
+      // The module runner uses the drive letter casing of the working directory.
+      const drive =
+        file[0] === file[0].toUpperCase() ? file[0].toLowerCase() : file[0].toUpperCase()
+      project._resolver.externalizeCache.set(drive + file.slice(1), file)
+    }
+    // Cached test files keep the resolved happy-dom import.
+    project.vitest.cache._modules.defineCacheKeyGenerator(
+      project.config,
+      () => `happy-dom-bundle:${file}`,
+    )
   }
 }
 
@@ -66,7 +93,7 @@ export function PreBundleEnvironmentPlugin(): Plugin {
           return
         }
         const root = resolve(test.root || config.root || process.cwd())
-        if (!isPackageExists('happy-dom', { paths: [root] })) {
+        if (!isPackageExists('happy-dom', { paths: [join(root, '/')] })) {
           return
         }
         // the workers redirect `happy-dom` imports of dependencies with this API
@@ -77,6 +104,15 @@ export function PreBundleEnvironmentPlugin(): Plugin {
         config.environments ??= {}
         config.environments[preBundleEnvironmentName] = {
           consumer: 'server',
+          dev: {
+            // Vite 6 and 7 identify optimized dependencies by a shared cache path prefix.
+            createEnvironment(name, config) {
+              return vite.createRunnableDevEnvironment(name, {
+                ...config,
+                cacheDir: resolve(config.cacheDir, 'happy-dom'),
+              })
+            },
+          },
           optimizeDeps: {
             noDiscovery: true,
             include: ['happy-dom'],
@@ -96,14 +132,7 @@ export function PreBundleEnvironmentPlugin(): Plugin {
     configureServer(viteServer) {
       server = viteServer
     },
-    configureVitest({ project, defineCacheKeyGenerator }) {
-      const file = getPreBundledHappyDom(project.vite)?.file
-      if (file) {
-        // cached test files keep the resolved `happy-dom` import
-        defineCacheKeyGenerator(() => `happy-dom-bundle:${file}`)
-      }
-    },
-    resolveId(id) {
+    async resolveId(id, importer, options) {
       if (id !== 'happy-dom' && !id.startsWith('happy-dom/')) {
         return
       }
@@ -114,12 +143,19 @@ export function PreBundleEnvironmentPlugin(): Plugin {
       if (!preBundled) {
         return
       }
+      const resolved = await this.resolve(id, importer, { ...options, skipSelf: true })
+      if (!resolved) {
+        return
+      }
+      const file = realpath(cleanUrl(resolved.id))
+      const dir = `${preBundled.packageDir}/`
+      if (!isHappyDomFile(file, dir) || file === `${dir}package.json`) {
+        return resolved
+      }
       if (id === 'happy-dom') {
         return preBundled.file
       }
-      if (isInnerHappyDomImport(id)) {
-        this.error(createInnerHappyDomImportError(id).message)
-      }
+      this.error(createInnerHappyDomImportError(id).message)
     },
   }
 }

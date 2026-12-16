@@ -189,7 +189,7 @@ export interface SerializedConfig {
       | {
           file: string
           entry: string
-          packageDir: string | undefined
+          packageDir: string
         }
       | undefined
   }

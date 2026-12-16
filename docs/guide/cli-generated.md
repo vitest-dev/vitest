@@ -1066,7 +1066,7 @@ Controls whether Vitest will use Node.js Loader API to process in-source or mock
 - **CLI:** `--experimental.preBundleEnvironment`
 - **Config:** [experimental.preBundleEnvironment](/config/experimental#experimental-prebundleenvironment)
 
-Bundle `happy-dom` with the Vite dependency optimizer and load every `happy-dom` import in the test workers from the bundle. This makes each test file start faster in the `forks` and `threads` pools. Imports of inner `happy-dom` files throw an error. (default: `false`)
+Bundle the project's `happy-dom` installation with the Vite dependency optimizer to speed up isolated test files in `forks` and `threads`. Imports of inner files from this installation throw an error. (default: `false`)
 
 ### experimental.traceTimeline
 

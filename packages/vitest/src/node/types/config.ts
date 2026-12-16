@@ -1069,11 +1069,10 @@ export interface InlineConfig {
     nodeLoader?: boolean
 
     /**
-     * Bundle the `happy-dom` package with the Vite dependency optimizer, and load every
-     * `happy-dom` import in the test workers from the bundle. This makes each test file
-     * start faster when the pool imports the environment again for every test file.
+     * Bundle the project's `happy-dom` installation with the Vite dependency optimizer
+     * to speed up isolated test files. Imports of other installations keep their own copy.
      *
-     * Imports of inner `happy-dom` files, such as `happy-dom/lib/...`, throw an error.
+     * Imports of inner files from the bundled installation throw an error.
      * This option needs Node.js 22.15 or later, and it has no effect in browser mode.
      * @default false
      */

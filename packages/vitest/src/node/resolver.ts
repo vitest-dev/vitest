@@ -15,7 +15,6 @@ import {
   ssrModuleExportsKey,
 } from 'vite/module-runner'
 import { isWindows } from '../utils/env'
-import { preBundleEnvironmentName } from './plugins/preBundleEnvironment'
 
 export class VitestResolver {
   public readonly options: ExternalizeOptions
@@ -249,11 +248,6 @@ async function _shouldExternalize(
   options?: ExternalizeOptions,
 ): Promise<string | false | undefined> {
   if (isBuiltin(id)) {
-    return id
-  }
-
-  // Let Node.js load the bundle so tests and the environment use the same DOM classes.
-  if (id.includes(`/deps_${preBundleEnvironmentName}/`)) {
     return id
   }
 
