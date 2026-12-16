@@ -113,8 +113,8 @@ describe('RandomTape', () => {
     random.fork('network').uint32()
     // a fork that read only zeros has a record, so that a replay gives it zeros again
     expect(tape.getRecords()).toEqual([
-      { path: ['network'], values: [], length: 1, spans: expect.any(Array), draws: [] },
-      { path: [], values: [7, 0, 9], length: 4, spans: expect.any(Array), draws: [] },
+      { path: ['network'], values: [], length: 1, spans: expect.any(Array), draws: [], fixed: [] },
+      { path: [], values: [7, 0, 9], length: 4, spans: expect.any(Array), draws: [], fixed: [] },
     ])
   })
 
@@ -249,6 +249,7 @@ describe('RandomTape', () => {
           { label: 'delay', start: 0, end: 1, depth: 0 },
         ],
         draws: [{ start: 0, end: 1 }],
+        fixed: [{ start: 0, end: 1 }],
         steps: [[]],
       },
     ])
@@ -739,6 +740,48 @@ describe('RandomTape', () => {
       forks: [{ path: [], read: 1, recorded: 1, steps: { taken: 0, recorded: 3 } }],
       count: 1,
     })
+  })
+
+  test('each fork has the values that a draw with a shrinker read, also from another fork', () => {
+    class Amount {}
+    const seedForks = new WeakMap<RandomSource, RandomSource>()
+    addRandomAdapter({
+      label: 'amount',
+      test: (value): value is Amount => value instanceof Amount,
+      // the seeds are in a fork, so a new draw does not move the other values of the test
+      generate: (_, random) => {
+        let seeds = seedForks.get(random)
+        if (!seeds) {
+          seeds = random.fork('amounts')
+          seedForks.set(random, seeds)
+        }
+        return { value: seeds.int(0, 1000) }
+      },
+      shrink: () => [],
+    })
+    const tape = new RandomTape()
+    const random = tape.createSource(RUN_SEED)
+    random.int(1, 99)
+    random.draw('first amount', new Amount())
+    random.draw('second amount', new Amount())
+    expect(tape.getRecords().map(({ path, draws, fixed }) => ({ path, draws, fixed }))).toEqual([
+      {
+        path: ['amounts'],
+        draws: [],
+        fixed: [
+          { start: 0, end: 1 },
+          { start: 1, end: 2 },
+        ],
+      },
+      {
+        path: [],
+        draws: [
+          { start: 1, end: 1 },
+          { start: 1, end: 1 },
+        ],
+        fixed: [],
+      },
+    ])
   })
 
   test('encodeRandomTape() and decodeRandomTape() keep the values', () => {
