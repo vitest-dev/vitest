@@ -163,6 +163,7 @@ test('inner file', async () => expect((await import('happy-dom/inner.js')).defau
     { name: 'forks without the module runner', pool: 'forks', viteModuleRunner: false },
     { name: 'threads without the module runner', pool: 'threads', viteModuleRunner: false },
     { name: 'forks without isolation', pool: 'forks', isolate: false },
+    { name: 'threads without isolation', pool: 'threads', isolate: false },
     { name: 'inlined dependencies', inline: true },
     { name: 'client optimizer includes happy-dom', optimize: true },
     { name: 'disabled', enabled: false },
