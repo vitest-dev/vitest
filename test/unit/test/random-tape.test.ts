@@ -285,6 +285,46 @@ describe('RandomTape', () => {
     expect(resumed).toEqual(run([0]))
   })
 
+  test('shrinking a draw advances an existing fork that generate reads', () => {
+    const run = (tape: RandomTape) => {
+      const random = tape.createSource(RUN_SEED)
+      const seeds = random.fork('seeds')
+      const source = new Generator(
+        () => seeds.uint32(),
+        () => [0],
+      )
+      const amount = random.draw('amount', source)
+      return { amount, next: seeds.uint32() }
+    }
+    const recording = new RandomTape()
+    const { next } = run(recording)
+    const [fork, root] = recording.getRecords()
+    const steps = [appendDrawStep(root.steps![0], 0)]
+    const candidate = new RandomTape({ streams: [fork, { ...root, steps }] })
+    expect(run(candidate)).toEqual({ amount: 0, next })
+    expect(candidate.getRecords()).toEqual([fork, { ...root, steps }])
+  })
+
+  test('shrinking a draw reserves the label of a fork that generate creates but never reads', () => {
+    const source = new Generator(
+      (random) => {
+        random.fork('network')
+        return random.uint32()
+      },
+      () => [0],
+    )
+    const recording = new RandomTape()
+    recording.createSource(RUN_SEED).draw('amount', source)
+    const [record] = recording.getRecords()
+    const steps = [appendDrawStep(record.steps![0], 0)]
+    const candidate = new RandomTape({ streams: [{ ...record, steps }] })
+    const random = candidate.createSource(RUN_SEED)
+    expect(random.draw('amount', source)).toBe(0)
+    expect(() => random.fork('network')).toThrowErrorMatchingInlineSnapshot(
+      `[Error: random.fork("network") was already called on the random source with the seed 0000000000000000. Use a different label for each fork.]`,
+    )
+  })
+
   test('a replay applies the steps of a draw until a step has no candidate', () => {
     const recording = new RandomTape()
     const delay = recording.createSource(RUN_SEED).draw('delay', natural(1000))
