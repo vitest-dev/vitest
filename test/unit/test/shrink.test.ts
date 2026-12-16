@@ -513,6 +513,46 @@ describe('shrinkTape', () => {
     expect(result.records[0].steps?.[0].length).toBeGreaterThan(0)
   })
 
+  test('only the final replay repeats the accepted steps of a draw', async () => {
+    let generations = 0
+    let shrinks = 0
+    const source = new SeededGenerator<number>(
+      () => {
+        generations++
+        return 100
+      },
+      (value) => {
+        shrinks++
+        return value ? [0, value - 1] : []
+      },
+    )
+    const { shrunk, result } = await shrink(
+      (random) => random.draw('count', source),
+      (value) => value < 5,
+      { initialValues: [42] },
+    )
+    expect(shrunk).toBe(5)
+    expect(generations).toBe(2)
+    // One shrink per attempt, then all 95 steps from the seed.
+    expect(shrinks).toBe(result.runs + 95)
+  })
+
+  test('resumes a draw with the generator selected by the last accepted run', async () => {
+    const { shrunk } = await shrink(
+      (random) => {
+        const flag = random.bool()
+        const source = new SeededGenerator<number>(
+          () => (flag ? 1 : 5),
+          (value) => (value ? [value - 1] : []),
+        )
+        return { flag, count: random.fork('target').draw('count', source) }
+      },
+      () => false,
+      { initialCheck: ({ flag }) => !flag },
+    )
+    expect(shrunk).toEqual({ flag: false, count: 0 })
+  })
+
   test('does not change the numbers of a draw whose adapter has a shrinker', async () => {
     // the check fails for each input, so the search sets each other number to 0
     const { initial, shrunk } = await shrink(

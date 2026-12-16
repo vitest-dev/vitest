@@ -139,6 +139,8 @@ export interface RandomTapeOptions {
 
 interface OpenSpan {
   readonly state: TapeState
+  // a span, many, draw or fork inside generate needs more than a replay of the raw reads
+  nested?: boolean
   // the values that the span read from other forks
   links: OpenLink[] | undefined
 }
@@ -147,6 +149,26 @@ interface OpenLink {
   readonly state: TapeState
   start: number
   end: number
+}
+
+interface DrawCheckpoint extends RandomDrawRange {
+  adapter: RandomAdapter<unknown, unknown>
+  label: string
+  generated: RandomGenerated<unknown>
+  spans: RandomSpan[]
+}
+
+// Only the draw pass extends a result. Replaying the recorded steps starts from the seed.
+const drawResults = new WeakMap<readonly number[], DrawCheckpoint>()
+const drawParents = new WeakMap<readonly number[], DrawCheckpoint>()
+
+export function appendDrawStep(steps: readonly number[], candidate: number): number[] {
+  const next = [...steps, candidate]
+  const parent = drawResults.get(steps)
+  if (parent) {
+    drawParents.set(next, parent)
+  }
+  return next
 }
 
 interface TapeState {
@@ -541,6 +563,9 @@ class TapeRandom extends SeededRandom {
   // the value of the outer `span`, `many` or `draw` is reported instead of the calls inside it
   private callWithValue<T>(method: string, args: readonly unknown[], run: () => T): T {
     const tape = this.tape
+    if (tape.openSpan) {
+      tape.openSpan.nested = true
+    }
     const changes = tape.changes
     tape.valueDepth++
     let result: T
@@ -595,30 +620,59 @@ class TapeRandom extends SeededRandom {
     const state = this.state
     const index = state.drawCount++
     const draw: RandomDrawRange = { start: this.index, end: this.index }
-    const steps: number[] = []
+    const input = state.inputSteps[index] ?? []
+    const open = this.tape.openSpan
+    const simple = open && this.tape.valueDepth === 1 && !this.tape.calls
+    const parent = simple && drawParents.get(input)
+    const resume =
+      parent && parent.adapter === adapter && parent.label === label && parent.start === this.index
+    const steps = resume ? input.slice(0, -1) : []
     // the draws inside `generate` come after this one
     if (this.tape.record) {
       state.draws[index] = draw
       state.steps[index] = steps
     }
-    let generated: RandomGenerated<unknown> = generateRandomValue(adapter, source, this, label)
+    const firstSpan = state.spans.length
+    let generated: RandomGenerated<unknown>
+    if (resume) {
+      // Advance the tape as generate did so the next random call still reads its own values.
+      while (this.index < parent.end) {
+        this.read()
+      }
+      for (const span of parent.spans) {
+        state.spans.push(span)
+      }
+      generated = parent.generated
+    } else {
+      generated = generateRandomValue(adapter, source, this, label)
+    }
     draw.end = this.index
     if (this.tape.record) {
       if (draw.end > draw.start) {
         state.fixed.push(draw)
       }
       // the span of the draw has the values that `generate` read from other forks
-      for (const link of this.tape.openSpan?.links ?? []) {
+      for (const link of open?.links ?? []) {
         link.state.fixed.push({ start: link.start, end: link.end })
       }
     }
-    for (const step of state.inputSteps[index] ?? []) {
+    for (let i = steps.length; i < input.length; i++) {
+      const step = input[i]
       const candidate = getShrinkCandidate(adapter, source, generated, step, label)
       if (!candidate) {
         break
       }
       generated = candidate
       steps.push(step)
+    }
+    if (simple && !open.nested && !open.links) {
+      drawResults.set(steps, {
+        ...draw,
+        adapter,
+        label,
+        generated,
+        spans: resume ? parent.spans : state.spans.slice(firstSpan),
+      })
     }
     state.takenSteps += steps.length
     this.tape.changes += steps.length
@@ -673,6 +727,9 @@ class TapeRandom extends SeededRandom {
   }
 
   protected override createFork(seed: string, label: string): SeededRandom {
+    if (this.tape.openSpan) {
+      this.tape.openSpan.nested = true
+    }
     return new TapeRandom(seed, this.tape, [...this.path, label])
   }
 }

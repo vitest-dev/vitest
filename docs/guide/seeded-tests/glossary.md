@@ -77,7 +77,7 @@ A group of random calls that make one value, with a label. Shrinking removes or 
 
 ### Tape {#tape}
 
-The list of the random numbers of one input, as a short text. A tape follows its seed after a colon: `46f01f11a800ae42:AQEAAwKr1arVAoT2goEI`. After shrinking, the replay command and the `Keep` row use a tape to run the shrunk input.
+A short text that records the random numbers of one input and the shrink steps of any [`random.draw`](/api/random#draw) calls. A tape follows its seed after a colon: `46f01f11a800ae42:AQEAAwKr1arVAoT2goEI`. After shrinking, the replay command and the `Keep` row can use a tape to run the shrunk input.
 
 ### Tick mode {#tick-mode}
 

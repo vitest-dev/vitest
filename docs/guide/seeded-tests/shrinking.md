@@ -122,6 +122,8 @@ Use [`draw`](/api/random#draw) for a value from a generator of another library, 
 const amounts = random.draw('amounts', fc.array(fc.integer({ min: -100, max: 100 })))
 ```
 
+If a simpler array still causes the same failure, Vitest can pass it directly to fast-check for the next step. This avoids rebuilding the array from the seed on every run. To check the result, Vitest runs the test once more from the seed and [tape](/guide/seeded-tests/kept-seeds#seeds).
+
 The labels of these 3 methods also make the output readable, because the `Keep` row can then show an example.
 
 ## Tests with Side Effects {#tests-with-side-effects}

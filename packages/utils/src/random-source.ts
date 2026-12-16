@@ -96,6 +96,7 @@ export interface RandomSource {
    * Returns a value from a generator of another library, for example an arbitrary of fast-check.
    * The last adapter of `vi.addRandomAdapter()` that accepts `source` makes the value. If no
    * adapter accepts it, `draw` returns `source`.
+   * Copy the generated value before changing it, because shrinking can reuse it.
    * @see {@link https://vitest.dev/api/random#draw}
    */
   draw: RandomDraw
@@ -128,13 +129,14 @@ export interface RandomAdapter<S, C = undefined> {
   test: (value: unknown) => value is S
   /**
    * Makes a value. It gets its random values only from the methods of `random`, and it cannot be
-   * async.
+   * async. Shrinking can reuse an earlier result without calling `generate` again.
    */
   generate: (source: S, random: RandomSource) => RandomGenerated<C>
   /**
    * Returns simpler candidates of a value, the best first. It calls no methods of `random`, and it
    * cannot be async. With it, shrinking keeps the results of the `random` methods that `generate`
    * calls, so `generate` can use a result as a seed. Without it, shrinking changes these results.
+   * Do not change `value` or `context`: another candidate can use them again.
    */
   shrink?: (source: S, value: unknown, context: C) => Iterable<RandomGenerated<C>>
 }

@@ -7,6 +7,7 @@ import {
   trackRandomStates,
 } from '@vitest/utils/random-source'
 import {
+  appendDrawStep,
   decodeRandomTape,
   encodeRandomTape,
   RandomTape,
@@ -261,6 +262,29 @@ describe('RandomTape', () => {
     ])
   })
 
+  test('resuming a draw preserves its spans and the next random value', () => {
+    const pair = new Generator(
+      (random) => [random.int(0, 99), random.uint32()],
+      () => [[0, 0]],
+    )
+    const run = (steps: number[]) => {
+      // int rejects the first value, so this draw takes three reads.
+      const tape = new RandomTape({
+        streams: [{ path: [], values: [0xffffffff, 0x40000000, 200, 300], steps: [steps] }],
+      })
+      const random = tape.createSource(RUN_SEED)
+      const value = random.draw('pair', pair)
+      const next = random.uint32()
+      return { value, next, records: tape.getRecords() }
+    }
+    const initial = run([])
+    expect(initial.value).toEqual([25, 200])
+    const resumed = run(appendDrawStep(initial.records[0].steps![0], 0))
+    expect(resumed.value).toEqual([0, 0])
+    expect(resumed.next).toBe(300)
+    expect(resumed).toEqual(run([0]))
+  })
+
   test('a replay applies the steps of a draw until a step has no candidate', () => {
     const recording = new RandomTape()
     const delay = recording.createSource(RUN_SEED).draw('delay', natural(1000))
@@ -329,6 +353,10 @@ describe('RandomTape', () => {
       { start: 0, end: 1 },
       { start: 1, end: 2 },
     ])
+    const steps = [appendDrawStep(record.steps![0], 0), [], []]
+    const candidate = new RandomTape({ streams: [{ ...record, steps }] })
+    expect(candidate.createSource(RUN_SEED).draw('pair', pair)).toEqual([second, first])
+    expect(candidate.getRecords()[0].steps).toEqual(steps)
     const replay = new RandomTape({ streams: [{ ...record, steps: [[0], [], [0]] }] })
     expect(replay.createSource(RUN_SEED).draw('pair', pair)).toEqual([0, first])
     expect(replay.getRecords()[0].steps).toEqual([[0], [], [0]])
