@@ -58,4 +58,18 @@ describe('replace asymmetric matcher', () => {
     circleObj.ref = circleObj
     expectReplaceAsymmetricMatcher(circleObj, circleObj)
   })
+
+  it('keeps an asymmetric matcher that meets another asymmetric matcher', () => {
+    // https://github.com/vitest-dev/vitest/issues/12300
+    // unwrapping an ObjectContaining against another ObjectContaining built a
+    // new matcher, so the diff recursed until the stack overflowed
+    expectReplaceAsymmetricMatcher(
+      {
+        items: [expect.objectContaining({ s: 'a' }), expect.objectContaining({ s: 'b' })],
+      },
+      {
+        items: [expect.objectContaining({ s: 'a' }), expect.objectContaining({ s: 'b' })],
+      },
+    )
+  })
 })
