@@ -76,13 +76,11 @@ function tree<T>(label: string, leaves: Gen<T>[], nodes: (child: Gen<T>) => Gen<
 
 const anyKey: Gen<Key> = oneOf(constant(...KEYS), (random) => random.string({ max: 3 }))
 
-const DOUBLE_EDGES = [Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON]
-
 // a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
 const anyDouble: Gen<number> = oneOf(
   (random) => random.int(-1000, 1000, { edgeCases: true }),
   (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
-  signed(constant(...DOUBLE_EDGES)),
+  signed(constant(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON)),
   signed((random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })),
 )
 
