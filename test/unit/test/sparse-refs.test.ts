@@ -1,3 +1,4 @@
+import vm from 'node:vm'
 import { encodeStructured, parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { describe, expect, test } from 'vitest'
 
@@ -49,7 +50,6 @@ describe('encodeStructured', () => {
   test('no tree', () => {
     expect(encodeStructured(undefined)).toEqual([])
     expect(encodeStructured(() => {})).toEqual([])
-    expect(encodeStructured({ toJSON: () => undefined })).toEqual([])
     expect(parseStructured(stringifyStructured(undefined))).toBe(undefined)
   })
 })
@@ -205,7 +205,7 @@ describe('stringifyStructured', () => {
     expect(result.text).toMatchInlineSnapshot(`"[{"b":[null]}]"`)
   })
 
-  test('toJSON', () => {
+  test('toJSON follows JSON.stringify', () => {
     const inner = { x: 1 }
     const value = {
       plain: { toJSON: () => ({ inner, again: inner }) },
@@ -214,26 +214,93 @@ describe('stringifyStructured', () => {
           return 'point'
         }
       })(),
+      nan: { toJSON: () => Number.NaN },
+      date: { toJSON: () => new Date(0) },
+      once: { toJSON: () => ({ toJSON: () => 'twice', nested: { toJSON: () => 'nested' } }) },
+      list: [{ toJSON: () => undefined }],
     }
-    const result = roundTrip(value)
-    expect(result.value).toEqual({ plain: { inner: { x: 1 }, again: { x: 1 } }, instance: 'point' })
-    expect(result.value.plain.again).toBe(result.value.plain.inner)
+    const decoded = roundTrip(value).value
+    expect(decoded).toStrictEqual(JSON.parse(JSON.stringify(value)))
+    expect(decoded).toMatchInlineSnapshot(`
+      {
+        "date": {},
+        "instance": "point",
+        "list": [
+          null,
+        ],
+        "nan": null,
+        "once": {
+          "nested": "nested",
+        },
+        "plain": {
+          "again": {
+            "x": 1,
+          },
+          "inner": {
+            "x": 1,
+          },
+        },
+      }
+    `)
+    expect(roundTrip({ toJSON: () => undefined }).value).toBe(null)
   })
 
-  test('toJSON returning a repeated object', () => {
-    const inner = { x: 1 }
-    const data = { a: inner, b: inner, at: new Date(0) }
-    const result = roundTrip({
-      first: data,
-      w: { toJSON: () => data },
-      again: { toJSON: () => data },
+  test('toJSON result is not tracked as a reference', () => {
+    const date = new Date(0)
+    const data = { at: date }
+    const decoded = roundTrip({ json: { toJSON: () => data }, data, date }).value
+    expect(decoded.json).toEqual({ at: date.toJSON() })
+    expect(decoded.data).not.toBe(decoded.json)
+    expect(decoded.data.at).toEqual(date)
+    expect(decoded.date).toBe(decoded.data.at)
+  })
+
+  test('toJSON result that JSON.stringify rejects', () => {
+    const bigint = { a: { toJSON: () => ({ n: 1n }) } }
+    expect(() => encodeStructured(bigint)).not.toThrow()
+    expect(() => stringifyStructured(bigint)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Do not know how to serialize a BigInt]`,
+    )
+    const cycle: any = { child: { toJSON: () => ({ parent: cycle }) } }
+    expect(() => stringifyStructured(cycle)).toThrowErrorMatchingInlineSnapshot(`
+      [TypeError: Converting circular structure to JSON
+          --> starting at object with constructor 'Object'
+          |     property 'child' -> object with constructor 'Object'
+          --- property 'parent' closes the circle]
+    `)
+  })
+
+  test('builtin with toJSON', () => {
+    class JsonError extends Error {
+      toJSON() {
+        return { name: this.name, message: this.message }
+      }
+    }
+    class JsonDate extends Date {
+      override toJSON() {
+        return 'json date'
+      }
+    }
+    const value = {
+      error: new JsonError('boom'),
+      ownToJSON: Object.assign(new Error('own'), { toJSON: () => 'own json' }),
+      date: new JsonDate(0),
+      map: Object.assign(new Map([['k', 1]]), { toJSON: () => 'json map' }),
+      plainDate: new Date(0),
+      otherRealmDate: vm.runInNewContext('new Date(0)'),
+      otherRealmJsonDate: vm.runInNewContext(
+        'Object.assign(new Date(0), { toJSON: () => "json" })',
+      ),
+    }
+    expect(roundTrip(value).value).toStrictEqual({
+      error: { name: 'Error', message: 'boom' },
+      ownToJSON: 'own json',
+      date: 'json date',
+      map: 'json map',
+      plainDate: new Date(0),
+      otherRealmDate: new Date(0),
+      otherRealmJsonDate: 'json',
     })
-    const decoded: any = result.value
-    expect(decoded.first.a).toEqual({ x: 1 })
-    expect(decoded.first.b).toBe(decoded.first.a)
-    expect(decoded.first.at).toEqual(new Date(0))
-    expect(decoded.w).toBe(decoded.first)
-    expect(decoded.again).toBe(decoded.first)
   })
 
   test('class instances keep own properties', () => {

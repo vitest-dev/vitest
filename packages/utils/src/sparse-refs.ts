@@ -36,7 +36,6 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
   keepUndefined: boolean
-  // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
   parents: number[]
   parentKeys: Key[]
@@ -79,16 +78,12 @@ const ERROR_CONSTRUCTORS = [
 const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause', 'errors'])
 
 const objectToString = Object.prototype.toString
+const functionToString = Function.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`),
- * and `undefined` when `keepUndefined` is set.
- *
- * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
- * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
- * Use `serializeValue` instead for a thrown value that only needs to be shown.
+ * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`.
+ * Other values follow `JSON.stringify`, and `keepUndefined` keeps `undefined`.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
   return JSON.stringify(encodeStructured(value, options))
@@ -123,7 +118,7 @@ export function encodeStructured(
 }
 
 // returns what to write in the tree: the value itself when nothing inside it changes,
-// otherwise a copy, a replacement, a `toJSON` result or `0`
+// otherwise a copy, a replacement or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
   // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`.
   // A `BigInt` would make it throw, so it is written as `0`
@@ -161,7 +156,10 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
-  // a builtin is walked as its replacement, and an object with `toJSON` as its result
+  if (hasCustomToJSON(value)) {
+    return value
+  }
+  // a builtin is walked as its replacement
   let node: Container = value
   let builtinType: BuiltinType | undefined
   const prototype = Object.getPrototypeOf(value)
@@ -172,22 +170,9 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   if (encodedBuiltin) {
     builtinType = encodedBuiltin[0]
     node = encodedBuiltin[1] as Container
-  } else if (typeof value.toJSON === 'function') {
-    const json: unknown = value.toJSON(String(key))
-    if (!isObject(json)) {
-      return json
-    }
-    const jsonSeen = state.ids.get(json)
-    if (jsonSeen !== undefined) {
-      state.ids.set(value, jsonSeen)
-      state.patches.push([containerId, key, jsonSeen])
-      return 0
-    }
-    node = json
   }
   const id = state.parents.length
   state.ids.set(value, id)
-  state.ids.set(node, id)
   state.parents.push(containerId)
   state.parentKeys.push(key)
   if (builtinType) {
@@ -351,6 +336,19 @@ export function decodeStructured(encoded: EncodedStructured): any {
     )
   }
   return holder['']
+}
+
+// left for `JSON.stringify` to call, but a Date's standard `toJSON`, from any realm,
+// would turn it into a string
+function hasCustomToJSON(value: Container): boolean {
+  const toJSON = value.toJSON
+  if (typeof toJSON !== 'function' || toJSON === Date.prototype.toJSON) {
+    return false
+  }
+  return (
+    objectToString.call(value) !== '[object Date]' ||
+    !functionToString.call(toJSON).includes('[native code]')
+  )
 }
 
 function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
