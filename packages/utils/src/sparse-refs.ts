@@ -4,6 +4,8 @@
 // and string. The anchor numbers are the "refs".
 //
 // - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
+//   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
+//   unless `keepUndefined` is set.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
 //   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
@@ -20,6 +22,13 @@
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
 type Key = string | number
+interface EncodeStructuredOptions {
+  /**
+   * Keep `undefined` instead of dropping it or writing `null` in an array, as `JSON.stringify` does.
+   * @default false
+   */
+  keepUndefined?: boolean
+}
 type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
@@ -28,6 +37,7 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
+  keepUndefined: boolean
   // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
   parents: number[]
@@ -72,15 +82,16 @@ const objectToString = Object.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`).
+ * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
+ * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`),
+ * and `undefined` when `keepUndefined` is set.
  *
- * Other values follow `JSON.stringify`. Functions are dropped (or written as `null` in an array),
- * `toJSON` is honored, and other objects come back as plain objects.
+ * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
+ * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
-export function stringifyStructured(value: unknown): string {
-  return JSON.stringify(encodeStructured(value))
+export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
+  return JSON.stringify(encodeStructured(value, options))
 }
 
 /**
@@ -88,8 +99,12 @@ export function stringifyStructured(value: unknown): string {
  * value that goes through `JSON.stringify`.
  * Unchanged parts of the input are reused, so write it before the input changes.
  */
-export function encodeStructured(value: unknown): EncodedStructured {
+export function encodeStructured(
+  value: unknown,
+  options?: EncodeStructuredOptions,
+): EncodedStructured {
   const state: EncodeState = {
+    keepUndefined: options?.keepUndefined ?? false,
     ids: new Map(),
     parents: [-1],
     parentKeys: [''],
@@ -110,11 +125,13 @@ export function encodeStructured(value: unknown): EncodedStructured {
 // returns what to write in the tree: the value itself when nothing inside it changes,
 // otherwise a copy, a replacement, a `toJSON` result or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
-  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`
-  // or drops an `undefined` object value. A `BigInt` would make it throw, so it is written as `0`
+  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`.
+  // A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
-      state.patches.push([containerId, key, UNDEFINED])
+      if (state.keepUndefined) {
+        state.patches.push([containerId, key, UNDEFINED])
+      }
       return value
     case 'number':
       if (!Number.isFinite(value)) {
@@ -282,11 +299,14 @@ export function decodeStructured(encoded: EncodedStructured): any {
   if (!anchorPaths || !patches || !builtins) {
     return tree
   }
+  if (!Array.isArray(anchorPaths) || !Array.isArray(patches) || !Array.isArray(builtins)) {
+    throw new TypeError('Invalid side lists')
+  }
   const holder: Container = { '': tree }
   const anchors: any[] = [holder]
   // find each anchor by following its path from an earlier anchor
   for (let i = 0; i < anchorPaths.length;) {
-    let anchor = anchors[anchorPaths[i++] as number]
+    let anchor = anchorAt(anchors, anchorPaths[i++])
     const keyCount = anchorPaths[i++] as number
     for (let j = 0; j < keyCount; j++) {
       const key = anchorPaths[i++]
@@ -303,23 +323,27 @@ export function decodeStructured(encoded: EncodedStructured): any {
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'string') {
-      setOwn(anchors[patches[i] as number], patches[i + 1], BigInt(value))
+      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], BigInt(value))
     } else if (value < 0) {
-      setOwn(anchors[patches[i] as number], patches[i + 1], SPECIAL_VALUES[value])
+      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], SPECIAL_VALUES[value])
     }
   }
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
-    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchors[builtins[i + 3] as number])
+    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchorAt(anchors, builtins[i + 3]))
     built.set(builtins[i + 3] as number, object)
-    setOwn(anchors[builtins[i] as number], builtins[i + 1], object)
+    setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
   // references point at the built object where there is one, else at the anchor itself
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
     if (typeof value === 'number' && value >= 0) {
-      setOwn(anchors[patches[i] as number], patches[i + 1], built.get(value) ?? anchors[value])
+      setOwn(
+        anchorAt(anchors, patches[i]),
+        patches[i + 1],
+        built.get(value) ?? anchorAt(anchors, value),
+      )
     }
   }
   // Map, Set and Error are filled last, when their contents are complete
@@ -327,7 +351,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
     fillBuiltin(
       builtins[i + 2] as BuiltinType,
       built.get(builtins[i + 3] as number),
-      anchors[builtins[i + 3] as number],
+      anchorAt(anchors, builtins[i + 3]),
     )
   }
   return holder['']
@@ -386,7 +410,17 @@ function createBuiltin(type: BuiltinType, replacement: any): unknown {
   }
 }
 
+function anchorAt(anchors: unknown[], n: unknown): any {
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n >= anchors.length) {
+    throw new TypeError(`Invalid anchor: ${String(n)}`)
+  }
+  return anchors[n]
+}
+
 function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
+  if ((type === 'Map' || type === 'Set') && !Array.isArray(replacement)) {
+    throw new TypeError(`Invalid ${type} replacement`)
+  }
   if (type === 'Map') {
     for (let i = 0; i < replacement.length; i += 2) {
       object.set(replacement[i], replacement[i + 1])
@@ -412,6 +446,9 @@ function fillBuiltin(type: BuiltinType, object: any, replacement: any): void {
 }
 
 function setOwn(object: Container, key: Key, value: unknown): void {
+  if (typeof key !== 'string' && typeof key !== 'number') {
+    throw new TypeError('Invalid key')
+  }
   // assigning `__proto__` would change the prototype instead of adding the key
   if (key === '__proto__') {
     Object.defineProperty(object, key, {

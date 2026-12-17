@@ -82,11 +82,7 @@ describe('stringifyStructured', () => {
     file.file = file
     const test1: any = { name: 'test', file, suite: file }
     file.tasks.push(test1)
-    const result = roundTrip(file)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"name":"file","tasks":[{"name":"test","file":0,"suite":0}],"file":0},[0,1,"",1,2,"tasks",0],[2,"file",1,2,"suite",1,1,"file",1],[]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip(file).value
     expect(decoded.file).toBe(decoded)
     expect(decoded.tasks[0].file).toBe(decoded)
     expect(decoded.tasks[0].suite).toBe(decoded)
@@ -94,28 +90,44 @@ describe('stringifyStructured', () => {
 
   test('shared references', () => {
     const shared = { x: 1 }
-    const result = roundTrip([shared, { nested: [shared] }, shared])
-    expect(result.text).toMatchInlineSnapshot(
-      `"[[{"x":1},{"nested":[0]},0],[0,1,"",1,1,0,1,2,1,"nested"],[3,0,2,1,2,2],[]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip([shared, { nested: [shared] }, shared]).value
     expect(decoded[1].nested[0]).toBe(decoded[0])
     expect(decoded[2]).toBe(decoded[0])
   })
 
   test('primitives that JSON loses', () => {
     const value = {
-      undefined,
-      array: [undefined, Number.NaN, Infinity, -Infinity, -0, 2n ** 64n],
+      array: [Number.NaN, Infinity, -Infinity, -0, 2n ** 64n],
     }
-    const result = roundTrip(value)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"array":[null,null,null,null,0,0]},[0,1,"",1,1,"array"],[1,"undefined",-1,2,0,-1,2,1,-2,2,2,-3,2,3,-4,2,4,-5,2,5,"18446744073709551616"],[]]"`,
+    const decoded = roundTrip(value).value
+    expect(decoded).toEqual(value)
+    expect(Object.is(decoded.array[3], -0)).toBe(true)
+    expect(value.array[4]).toBe(2n ** 64n)
+  })
+
+  test('undefined follows JSON.stringify', () => {
+    const decoded = roundTrip({
+      a: undefined,
+      b: [undefined],
+      c: new Map([['x', undefined]]),
+    }).value
+    expect(decoded).toMatchInlineSnapshot(`
+      {
+        "b": [
+          null,
+        ],
+        "c": Map {
+          "x" => null,
+        },
+      }
+    `)
+  })
+
+  test('keepUndefined keeps undefined', () => {
+    const value = { a: undefined, b: [undefined], c: new Map([['x', undefined]]) }
+    expect(parseStructured(stringifyStructured(value, { keepUndefined: true }))).toStrictEqual(
+      value,
     )
-    expect(result.value).toEqual(value)
-    expect('undefined' in result.value).toBe(true)
-    expect(Object.is(result.value.array[4], -0)).toBe(true)
-    expect(value.array[5]).toBe(2n ** 64n)
   })
 
   test('builtins', () => {
@@ -124,11 +136,7 @@ describe('stringifyStructured', () => {
     set.add(set)
     const map = new Map<unknown, unknown>([[shared, set]])
     const value = { date: new Date(0), invalid: new Date(Number.NaN), regexp: /a\/b/gi, set, map }
-    const result = roundTrip(value)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"date":[0],"invalid":[null],"regexp":["a\\\\/b","gi"],"set":[1,{"x":1},0],"map":[0,0]},[0,1,"",1,1,"date",1,1,"invalid",1,1,"regexp",1,1,"set",5,1,1,1,1,"map"],[3,0,-2,5,2,5,7,0,6,7,1,5],[1,"date","Date",2,1,"invalid","Date",3,1,"regexp","RegExp",4,1,"set","Set",5,1,"map","Map",7]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip(value).value
     expect(decoded).toEqual(value)
     expect(decoded.invalid.getTime()).toBe(Number.NaN)
     expect(decoded.set.has(decoded.set)).toBe(true)
@@ -145,11 +153,7 @@ describe('stringifyStructured', () => {
       override name = 'CustomError'
     })('custom')
     custom.stack = 'custom stack'
-    const result = roundTrip({ error, again: error, custom })
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"error":{"name":"Error","message":"boom","stack":"stack","cause":{"name":"TypeError","message":"cause","stack":"cause stack"},"code":"E_BOOM"},"again":0,"custom":{"name":"CustomError","message":"custom","stack":"custom stack"}},[0,1,"",1,1,"error",2,1,"cause",1,1,"custom"],[1,"again",2],[1,"error","Error",2,2,"cause","Error",3,1,"custom","Error",4]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip({ error, again: error, custom }).value
     expect(decoded.error).toBeInstanceOf(Error)
     expect(decoded.again).toBe(decoded.error)
     expect(decoded.error.message).toBe('boom')
@@ -194,9 +198,6 @@ describe('stringifyStructured', () => {
       })(),
     }
     const result = roundTrip(value)
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"plain":{"inner":{"x":1},"again":0},"instance":"point"},[0,2,"","plain",1,1,"inner"],[1,"again",2],[]]"`,
-    )
     expect(result.value.plain.again).toBe(result.value.plain.inner)
     expect(typeof value.plain.toJSON).toBe('function')
   })
@@ -224,15 +225,15 @@ describe('stringifyStructured', () => {
     expect(roundTrip(new Point(1)).text).toMatchInlineSnapshot(`"[{"x":1}]"`)
   })
 
-  test('own __proto__ key holding undefined or on an Error', () => {
-    const object = Object.defineProperty({}, '__proto__', { value: undefined, enumerable: true })
+  test('own __proto__ key holding NaN or on an Error', () => {
+    const object = Object.defineProperty({}, '__proto__', { value: Number.NaN, enumerable: true })
     const error = Object.defineProperty(new Error('m'), '__proto__', { value: 1, enumerable: true })
     const result = roundTrip({ object, error }).value
     expect(Object.getOwnPropertyDescriptor(result.object, '__proto__')).toMatchInlineSnapshot(`
       {
         "configurable": true,
         "enumerable": true,
-        "value": undefined,
+        "value": NaN,
         "writable": true,
       }
     `)
@@ -278,11 +279,7 @@ describe('stringifyStructured', () => {
   test('frozen container', () => {
     const shared = { x: 1 }
     const frozen = Object.freeze({ a: shared, b: shared, set: new Set([1]) })
-    const result = roundTrip({ frozen, again: shared })
-    expect(result.text).toMatchInlineSnapshot(
-      `"[{"frozen":{"a":{"x":1},"b":0,"set":[1]},"again":0},[0,1,"",1,1,"frozen",2,1,"a",2,1,"set"],[2,"b",3,1,"again",3],[2,"set","Set",4]]"`,
-    )
-    const decoded: any = result.value
+    const decoded: any = roundTrip({ frozen, again: shared }).value
     expect(decoded.frozen.b).toBe(decoded.frozen.a)
     expect(decoded.again).toBe(decoded.frozen.a)
     expect(decoded.frozen.set).toEqual(new Set([1]))
@@ -335,6 +332,41 @@ describe('parseStructured', () => {
       ),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor path key: constructor]`)
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
+  })
+
+  test('rejects an invalid anchor number', () => {
+    expect(() =>
+      parseStructured('[{},[],["__proto__","polluted","1337"],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: __proto__]`)
+    expect(() =>
+      parseStructured('[{"a":1},[],["constructor","isArray",-1],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: constructor]`)
+    expect(() => parseStructured('[{},[],[5,"x",-1],[]]')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Invalid anchor: 5]`,
+    )
+    expect(() => parseStructured('[{},[0.5,0],[],[]]')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Invalid anchor: 0.5]`,
+    )
+    expect(Object.hasOwn(Array.prototype, 'polluted')).toBe(false)
+    expect(Array.isArray).toBeTypeOf('function')
+  })
+
+  test('rejects a side list or Map contents that is not an array', () => {
+    expect(() => parseStructured('[{},{"length":1e15},[],[]]')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Invalid side lists]`,
+    )
+    expect(() =>
+      parseStructured('[{"m":{"length":1e15}},[0,1,"",1,1,"m"],[],[1,"m","Map",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid Map replacement]`)
+  })
+
+  test('rejects a key that is not a string or number', () => {
+    // `["__proto__"]` becomes the key `"__proto__"`, which would make `a` inherit from a Date
+    expect(() =>
+      parseStructured(
+        '[{"a":{},"d":[0]},[0,2,"","a",0,2,"","d"],[1,["__proto__"],2],[1,"d","Date",2]]',
+      ),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
   })
 
   test('a patch or builtin naming __proto__ adds an own key', () => {

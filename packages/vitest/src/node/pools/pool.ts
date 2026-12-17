@@ -135,7 +135,7 @@ export class Pool {
         )
 
         await runner
-          .start({ workerId: task.context.workerId })
+          .start({ workerId: task.context.workerId, memoryLimit: task.memoryLimit })
           .catch((error) =>
             resolver.reject(
               new Error(

@@ -314,3 +314,104 @@ async function updateThresholds(
       .catch((error) => reject(error))
   })
 }
+
+test('updates MC/DC thresholds only when coverage has MC/DC', async () => {
+  const config = parseModule(
+    `export default ${JSON.stringify(
+      defineConfig({
+        test: {
+          coverage: {
+            thresholds: {
+              mcdc: 10,
+              '**/with-mcdc/*.ts': { lines: 1, mcdc: 10 },
+              '**/without-mcdc/*.ts': { lines: 1, mcdc: 10 },
+              '**/per-file/*.ts': { lines: 1, mcdc: 10, perFile: true },
+            },
+          },
+        },
+      }),
+      null,
+      2,
+    )}`,
+  )
+
+  const summaryData = { total: 0, covered: 0, skipped: 0 }
+  const summary = (mcdc?: number) =>
+    createCoverageSummary({
+      lines: { pct: 50, ...summaryData },
+      statements: { pct: 100, ...summaryData },
+      branches: { pct: 100, ...summaryData },
+      functions: { pct: 100, ...summaryData },
+      ...(mcdc === undefined ? {} : { mcdc: { pct: mcdc, ...summaryData } }),
+    })
+  const threshold = (name: string, mcdc?: number) => ({
+    name,
+    thresholds: { lines: 1, mcdc: 10 },
+    perFile: false,
+    perFileThresholds: null,
+    coverageMap: { getCoverageSummary: () => summary(mcdc) } as CoverageMap,
+  })
+
+  const updated = await new Promise<string>((resolve, reject) => {
+    const provider = new BaseCoverageProvider()
+
+    provider._initialize({
+      config: { coverage: {} },
+      logger: { log: () => {}, warn: () => {} },
+      _coverageOptions: { mcdc: true },
+    } as any)
+
+    provider
+      .updateThresholds({
+        thresholds: [
+          threshold('global', 40),
+          threshold('**/with-mcdc/*.ts', 30),
+          threshold('**/without-mcdc/*.ts'),
+          // the files without MC/DC are skipped, like in the threshold checks
+          {
+            ...threshold('**/per-file/*.ts'),
+            perFile: true,
+            coverageMap: {
+              files: () => ['with-mcdc.ts', 'without-mcdc.ts'],
+              fileCoverageFor: (file: string) => ({
+                toSummary: () => summary(file === 'with-mcdc.ts' ? 80 : undefined),
+              }),
+            } as unknown as CoverageMap,
+          },
+        ],
+        configurationFile: config,
+        onUpdate: () => resolve(config.generate().code),
+      })
+      .catch((error) => reject(error))
+  })
+
+  expect(updated).toMatchInlineSnapshot(`
+    "export default {
+      "test": {
+        "coverage": {
+          "thresholds": {
+            "mcdc": 40,
+
+            "**/with-mcdc/*.ts": {
+              "lines": 50,
+              "mcdc": 30
+            },
+
+            "**/without-mcdc/*.ts": {
+              "lines": 50,
+              "mcdc": 10
+            },
+
+            "**/per-file/*.ts": {
+              "lines": 50,
+              "mcdc": 80,
+              "perFile": true
+            },
+
+            lines: 50
+          }
+        }
+      }
+    }"
+  `)
+})

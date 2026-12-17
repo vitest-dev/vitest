@@ -34,12 +34,14 @@ export const coverageConfigDefaults: Required<Pick<CoverageOptions, FieldsWithDe
   excludeAfterRemap: false,
   processingConcurrency: Math.min(20, os.availableParallelism()),
   ignoreClassMethods: [],
+  mcdc: false,
   skipFull: false,
   watermarks: {
     statements: [50, 80],
     functions: [50, 80],
     branches: [50, 80],
     lines: [50, 80],
+    mcdc: [50, 80],
   },
   autoAttachSubprocess: false,
 }
