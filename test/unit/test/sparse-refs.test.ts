@@ -375,6 +375,21 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
   })
 
+  test('rejects an unknown builtin type or special value code', () => {
+    expect(() =>
+      parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"a","Foo",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid builtin type: Foo]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-9],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -9]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-1.5],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -1.5]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",[-2]],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -2]`)
+  })
+
   test('a patch or builtin naming __proto__ adds an own key', () => {
     // The encoder always leaves the key it patches in the tree. These payloads don't, so the
     // decoder creates the key, and it must not go through the `__proto__` setter.
