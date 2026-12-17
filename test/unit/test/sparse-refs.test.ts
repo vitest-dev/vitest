@@ -391,6 +391,8 @@ describe('parseStructured', () => {
   })
 
   test('rejects a repeated builtin replacement', () => {
+    // tree `{ a: [1], b: 0 }`, builtins `root.a = new Set(root.a)` and `root.b = new Set(root.a)`.
+    // n such entries over an n-item `a` would refill it n times, n² adds in total
     expect(() =>
       parseStructured('[{"a":[1],"b":0},[0,1,"",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",2]]'),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Duplicate builtin replacement: 2]`)
