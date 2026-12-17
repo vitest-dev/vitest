@@ -1,21 +1,19 @@
 // The tree is plain JSON. Only what JSON can't express, such as a cycle, a shared object,
 // a special value or a builtin, goes into side lists that point into the tree by anchor number.
-// Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
-// and string. The anchor numbers are the "refs".
+// Most of a value needs no pointer, hence "sparse". The anchor numbers are the "refs".
 //
-// - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
-//   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
-//   unless `keepUndefined` is set.
+// - special value: `undefined` (with `keepUndefined`), `NaN`, `±Infinity`, `-0` or `BigInt`,
+//   which JSON can't write.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
-//   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
+//   and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
 //
-// Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
+// The encoded value is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
 // and `[tree, anchorPaths, patches, builtins]` otherwise.
-// - tree: plain JSON of the value. An object seen a second time is written as `0`,
+// - tree: plain JSON of the value. A repeated object or a `BigInt` is written as `0`,
 //   and a builtin as its replacement.
 // - anchorPaths: the objects the decoder needs to find, each written as
-//   `parentAnchor, keyCount, ...keys` (a path from an earlier anchor).
+//   `ancestorAnchor, keyCount, ...keys` (a path from its nearest ancestor anchor).
 //   Anchor 0 is the holder `{ '': tree }`, which isn't written, so the root can be patched too.
 // - patches: flat `containerAnchor, key, value` triples. A value of 0 or more is a reference
 //   to that anchor. Otherwise it is a special value, as a negative code or a `BigInt`'s digits.
@@ -58,13 +56,15 @@ const POSITIVE_INFINITY = -3
 const NEGATIVE_INFINITY = -4
 const NEGATIVE_ZERO = -5
 
-const SPECIAL_VALUES: Record<number, unknown> = {
-  [UNDEFINED]: undefined,
-  [NAN]: Number.NaN,
-  [POSITIVE_INFINITY]: Number.POSITIVE_INFINITY,
-  [NEGATIVE_INFINITY]: Number.NEGATIVE_INFINITY,
-  [NEGATIVE_ZERO]: -0,
-}
+// indexed by `-code`. Index 0 is a placeholder, as no code is 0
+const SPECIAL_VALUES = [
+  null,
+  undefined,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+  -0,
+]
 
 const ERROR_CONSTRUCTORS = [
   'Error',
@@ -318,33 +318,29 @@ export function decodeStructured(encoded: EncodedStructured): any {
     }
     anchors.push(anchor)
   }
-  // special values first, so a replacement such as an invalid Date's `[NaN]` is complete
-  // before its builtin is created
-  for (let i = 0; i < patches.length; i += 3) {
-    const value = patches[i + 2]
-    if (typeof value === 'string') {
-      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], BigInt(value))
-    } else if (value < 0) {
-      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], SPECIAL_VALUES[value])
-    }
-  }
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
-    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchorAt(anchors, builtins[i + 3]))
-    built.set(builtins[i + 3] as number, object)
+    const replacementAnchor = builtins[i + 3] as number
+    const replacement = anchorAt(anchors, replacementAnchor)
+    // the encoder never repeats a replacement, and each repeat would fill it again
+    if (built.has(replacementAnchor)) {
+      throw new TypeError(`Duplicate builtin replacement: ${replacementAnchor}`)
+    }
+    const object = createBuiltin(builtins[i + 2] as BuiltinType, replacement)
+    built.set(replacementAnchor, object)
     setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
-  // references point at the built object where there is one, else at the anchor itself
+  // apply patches. A reference points at the built object where there is one, else at the anchor
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
-    if (typeof value === 'number' && value >= 0) {
-      setOwn(
-        anchorAt(anchors, patches[i]),
-        patches[i + 1],
-        built.get(value) ?? anchorAt(anchors, value),
-      )
-    }
+    const next =
+      typeof value === 'string'
+        ? BigInt(value)
+        : Number.isInteger(value) && value < 0 && -value < SPECIAL_VALUES.length
+          ? SPECIAL_VALUES[-value]
+          : (built.get(value) ?? anchorAt(anchors, value))
+    setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)
   }
   // Map, Set and Error are filled last, when their contents are complete
   for (let i = 0; i < builtins.length; i += 4) {
@@ -359,8 +355,11 @@ export function decodeStructured(encoded: EncodedStructured): any {
 
 function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
   switch (objectToString.call(value)) {
-    case '[object Date]':
-      return ['Date', [(value as Date).getTime()]]
+    case '[object Date]': {
+      // an invalid Date is effectively rebuilt as `new Date([][0])`
+      const time = (value as Date).getTime()
+      return ['Date', Number.isNaN(time) ? [] : [time]]
+    }
     case '[object RegExp]':
       return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
     case '[object Map]': {
@@ -407,6 +406,8 @@ function createBuiltin(type: BuiltinType, replacement: any): unknown {
         ? new AggregateError([], replacement.message)
         : new (globalThis as any)[name]()
     }
+    default:
+      throw new TypeError(`Invalid builtin type: ${String(type)}`)
   }
 }
 
