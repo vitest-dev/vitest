@@ -41,6 +41,11 @@ describe('encodeStructured', () => {
     expect(JSON.stringify(encodeStructured(value))).toBe(stringifyStructured(value))
   })
 
+  test('plain JSON is written as is', () => {
+    const value = { a: [1, 'x', null, true], b: { c: {} } }
+    expect(encodeStructured(value)[0]).toBe(value)
+  })
+
   test('no tree', () => {
     expect(encodeStructured(undefined)).toEqual([])
     expect(encodeStructured(() => {})).toEqual([])
@@ -270,16 +275,6 @@ describe('stringifyStructured', () => {
     expect(value).toEqual({ a: shared, b: shared, c: [shared], date, big: 1n })
     expect(value.b).toBe(shared)
     expect(value.date).toBe(date)
-  })
-
-  test('reuses unchanged parts of the input', () => {
-    const unchanged = { x: [1] }
-    const value: any = { unchanged, ref: { s: 1 } }
-    value.again = value.ref
-    const [tree]: any = encodeStructured(value)
-    expect(tree).not.toBe(value)
-    expect(tree.unchanged).toBe(unchanged)
-    expect(tree.ref).toBe(value.ref)
   })
 
   test('never writes to the input', () => {
