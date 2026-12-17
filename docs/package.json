@@ -29,6 +29,7 @@
     "@vite-pwa/assets-generator": "^2.0.0",
     "@vite-pwa/vitepress": "^1.1.0",
     "@vitejs/plugin-vue": "catalog:",
+    "@vitest/pool-node-instances": "workspace:*",
     "@voidzero-dev/vitepress-theme": "^5.1.1",
     "https-localhost": "^4.7.2",
     "pathe": "catalog:",

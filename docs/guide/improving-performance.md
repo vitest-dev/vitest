@@ -183,6 +183,19 @@ export default defineConfig({
 
 :::
 
+### Reuse processes without disabling isolation {#reuse-processes}
+
+If your suite has many short files and spends much of its time preparing workers, try the [Node instances pool](/config/pool#node-instances). It reuses a child process for multiple files but gives each file a fresh Node.js environment. Keep `isolate: true`. If you already use `isolate: false`, Vitest can reuse workers without this package.
+
+After you install `@vitest/pool-node-instances` and configure `nodeInstances()`, compare these commands on the same machine:
+
+```sh
+vitest run --pool=forks
+vitest run
+```
+
+Use `nodeInstances({ fallback: 'error' })` for the comparison so that a missing addon does not cause both commands to run with `forks`. Compare the median duration of several runs and check that the same tests pass. If most of the time goes to the tests themselves, reusing processes may make little difference.
+
 ## Sharding
 
 Test sharding is a process of splitting your test suite into groups, or shards. This can be useful when you have a large test suite and multiple machines that could run subsets of that suite simultaneously.
