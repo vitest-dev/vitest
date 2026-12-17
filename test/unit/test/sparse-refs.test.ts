@@ -375,6 +375,21 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
   })
 
+  test('rejects an unknown builtin type or special value code', () => {
+    expect(() =>
+      parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"a","Foo",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid builtin type: Foo]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-9],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -9]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-1.5],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -1.5]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",[-2]],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -2]`)
+  })
+
   test('rejects a repeated builtin replacement', () => {
     expect(() =>
       parseStructured('[{"a":[1],"b":0},[0,1,"",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",2]]'),
