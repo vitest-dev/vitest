@@ -125,7 +125,7 @@ function createClient() {
     {
       post: (msg) => ctx.ws.send(msg),
       on: (fn) => (onMessage = fn),
-      serialize: (e) => stringifyStructured(e),
+      serialize: (e) => stringifyStructured(e, { keepUndefined: true }),
       deserialize: (e) => parseStructured(e),
       timeout: -1, // createTesters can take a while
     },

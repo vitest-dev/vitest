@@ -494,7 +494,7 @@ export function setupBrowserRpc(
         post: (msg) => ws.send(msg),
         on: (fn) => ws.on('message', fn),
         eventNames: ['onCancel', 'cdpEvent'],
-        serialize: (data: any) => stringifyStructured(data),
+        serialize: (data: any) => stringifyStructured(data, { keepUndefined: true }),
         deserialize: (data) => parseStructured(data),
         timeout: -1, // createTesters can take a long time
       },

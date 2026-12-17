@@ -484,7 +484,9 @@ class BrowserWorker {
     // decided once per instance: the budget can add pages later, and a provider
     // that cannot share state between pages (persistent context) needs to know upfront
     this._parallel = this._maxPages > 1
-    this._providedContext = stringifyStructured(this.project.getProvidedContext())
+    this._providedContext = stringifyStructured(this.project.getProvidedContext(), {
+      keepUndefined: true,
+    })
 
     for (const sessionId of [...this.readySessions]) {
       if (!this._queue.length) {
