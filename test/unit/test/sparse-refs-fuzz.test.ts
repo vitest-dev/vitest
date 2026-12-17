@@ -52,7 +52,7 @@ function oneOf<T>(...gens: Gen<T>[]): Gen<T> {
   return (random) => random.pick(gens)(random)
 }
 
-function constant<T>(...values: T[]): Gen<T> {
+function constantFrom<T>(...values: T[]): Gen<T> {
   return (random) => random.pick(values)
 }
 
@@ -74,13 +74,13 @@ function tree<T>(label: string, leaves: Gen<T>[], nodes: (child: Gen<T>) => Gen<
   return atDepth(0)
 }
 
-const anyKey: Gen<Key> = oneOf(constant(...KEYS), (random) => random.string({ max: 3 }))
+const anyKey: Gen<Key> = oneOf(constantFrom(...KEYS), (random) => random.string({ max: 3 }))
 
 // a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
 const anyDouble: Gen<number> = oneOf(
   (random) => random.int(-1000, 1000, { edgeCases: true }),
   (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
-  signed(constant(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON)),
+  signed(constantFrom(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON)),
   signed((random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })),
 )
 
@@ -91,7 +91,7 @@ const anyBigInt: Gen<bigint> = (random) => {
 
 const anyString: Gen<string> = (random) => random.string({ max: 10 })
 
-const anyPrimitive = oneOf<unknown>(constant(...PRIMITIVES), anyDouble, anyString, anyBigInt)
+const anyPrimitive = oneOf<unknown>(constantFrom(...PRIMITIVES), anyDouble, anyString, anyBigInt)
 
 const anySpec: Gen<Spec> = tree<Spec>(
   'spec',
@@ -140,7 +140,7 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 const anyJson: Gen<Json> = tree<Json>(
   'json',
-  [constant(null), (random) => random.bool(), anyDouble, anyString],
+  [() => null, (random) => random.bool(), anyDouble, anyString],
   (child) => [
     (random) => random.many('items', () => child(random)),
     (random) => Object.fromEntries(random.many('entries', () => [anyKey(random), child(random)])),
