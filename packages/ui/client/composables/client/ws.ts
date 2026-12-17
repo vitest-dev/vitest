@@ -1,7 +1,7 @@
 import type { BirpcOptions, PromisifyFn } from 'birpc'
 import type { WebSocketEvents, WebSocketHandlers } from 'vitest'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { createBirpc } from 'birpc'
-import { parse, stringify } from 'flatted'
 import { reactive, shallowRef } from 'vue'
 import { StateManager } from './state'
 
@@ -41,18 +41,8 @@ export function createWsClient(url: string, options: VitestClientOptions): Vites
   const birpcHandlers = {
     post: (msg) => ctx.ws.send(msg),
     on: (fn) => (onMessage = fn),
-    serialize: (e) =>
-      stringify(e, (_, v) => {
-        if (v instanceof Error) {
-          return {
-            name: v.name,
-            message: v.message,
-            stack: v.stack,
-          }
-        }
-        return v
-      }),
-    deserialize: parse,
+    serialize: (e) => stringifyStructured(e),
+    deserialize: parseStructured,
     timeout: -1,
   } satisfies BirpcOptions<WebSocketHandlers>
 
