@@ -1,9 +1,11 @@
 import type { UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
+import { preBundleEnvironmentName } from './preBundleEnvironment'
 import { resolveOptimizerConfig } from './utils'
 
 export function ModuleRunnerTransform(): VitePlugin {
   let testConfig: NonNullable<UserConfig['test']>
+  let preBundlesHappyDom = false
 
   // make sure Vite always applies the module runner transform
   return {
@@ -23,6 +25,7 @@ export function ModuleRunnerTransform(): VitePlugin {
         config.environments ??= {}
 
         const names = new Set(Object.keys(config.environments))
+        preBundlesHappyDom = names.has(preBundleEnvironmentName)
         names.add('client')
         names.add('ssr')
 
@@ -59,6 +62,9 @@ export function ModuleRunnerTransform(): VitePlugin {
     configEnvironment: {
       order: 'post',
       handler(name, config) {
+        if (name === preBundleEnvironmentName) {
+          return
+        }
         // In browser mode the `client` environment (and any other environment
         // consumed by the browser) is browser-managed: don't apply node-runner
         // externalization / `optimizeDeps` to it (that would discard the browser
@@ -70,7 +76,11 @@ export function ModuleRunnerTransform(): VitePlugin {
         if (name !== '__vitest__') {
           const optimizerOptions =
             name === '__vitest_vm__' ? undefined : testConfig?.deps?.optimizer?.[name]
-          config.optimizeDeps = resolveOptimizerConfig(optimizerOptions, config.optimizeDeps)
+          config.optimizeDeps = resolveOptimizerConfig(
+            optimizerOptions,
+            config.optimizeDeps,
+            preBundlesHappyDom ? ['happy-dom'] : [],
+          )
         }
 
         if (name === '__vitest_vm__') {

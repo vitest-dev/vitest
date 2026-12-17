@@ -30,6 +30,7 @@ import { ServerModuleRunner } from './environments/serverRunner'
 import { ModuleTransformService } from './environments/transformService'
 import { loadGlobalSetupFiles } from './globalSetup'
 import { listenClusterServer } from './plugins/browserLoader'
+import { configurePreBundledEnvironment } from './plugins/preBundleEnvironment'
 import { getFilePoolName } from './pool'
 import {
   filterTestFiles,
@@ -105,6 +106,7 @@ export class TestProject {
   _initializeRunners(server: ViteDevServer) {
     this._serializedDefines = createDefinesScript(this.config._scriptDefines)
     this._resolver = new VitestResolver(server.config.cacheDir, this.config)
+    configurePreBundledEnvironment(this)
     this._transformService = new ModuleTransformService(
       this._resolver,
       this.config,
@@ -559,6 +561,7 @@ export class TestProject {
     const project = new TestProject(vitest, vitest.vite, vitest.viteConfig, vitest.config)
     project.runner = vitest.runner
     project._resolver = vitest._resolver
+    configurePreBundledEnvironment(project)
     project._transformService = vitest._transformService
     project._serializedDefines = createDefinesScript(vitest.config._scriptDefines)
     return project
@@ -578,6 +581,7 @@ export class TestProject {
     const sibling = new TestProject(parent.vitest, parent.vite, parent.viteConfig, config)
     sibling.runner = parent.runner
     sibling._resolver = parent._resolver
+    configurePreBundledEnvironment(sibling)
     sibling._transformService = parent._transformService
     sibling._parent = parent
     sibling._serializedDefines = parent._serializedDefines

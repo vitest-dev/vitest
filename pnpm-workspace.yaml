@@ -76,6 +76,7 @@ catalog:
   chai: ^6.3.0
   fast-check: ^4.11.0
   flatted: ^3.6.1
+  happy-dom: ^21.0.4
   knip: ^6.53.0
   loupe: ^3.2.1
   magic-string: ^1.4.5

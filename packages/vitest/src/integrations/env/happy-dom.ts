@@ -1,4 +1,5 @@
 import type { Environment } from '../../types/environment'
+import { loadHappyDom } from './happy-dom-bundle'
 import { populateGlobal } from './utils'
 
 async function teardownWindow(win: {
@@ -17,7 +18,7 @@ export default <Environment>{
   name: 'happy-dom',
   viteEnvironment: 'client',
   async setupVM({ happyDOM = {} }) {
-    const { Window } = await import('happy-dom')
+    const { Window } = await loadHappyDom()
     let win = new Window({
       ...happyDOM,
       console: console && globalThis.console ? globalThis.console : undefined,
@@ -49,7 +50,7 @@ export default <Environment>{
   async setup(global, { happyDOM = {} }) {
     // happy-dom v3 introduced a breaking change to Window, but
     // provides GlobalWindow as a way to use previous behaviour
-    const { Window, GlobalWindow } = await import('happy-dom')
+    const { Window, GlobalWindow } = await loadHappyDom()
     const win = new (GlobalWindow || Window)({
       ...happyDOM,
       console: console && global.console ? global.console : undefined,

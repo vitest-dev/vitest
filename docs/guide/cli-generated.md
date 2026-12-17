@@ -1080,6 +1080,13 @@ Control whether Vitest uses Vite's module runner to run the code or fallback to 
 
 Controls whether Vitest will use Node.js Loader API to process in-source or mocked files. This has no effect if `viteModuleRunner` is enabled. Disabling this can increase performance. (default: `true`)
 
+### experimental.preBundleEnvironment
+
+- **CLI:** `--experimental.preBundleEnvironment`
+- **Config:** [experimental.preBundleEnvironment](/config/experimental#experimental-prebundleenvironment)
+
+Bundle the project's `happy-dom` installation with the Vite dependency optimizer to speed up isolated test files in `forks` and `threads`. Imports of inner files from this installation throw an error. (default: `false`)
+
 ### experimental.traceTimeline
 
 - **CLI:** `--experimental.traceTimeline`

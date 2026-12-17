@@ -1069,6 +1069,16 @@ export interface InlineConfig {
     nodeLoader?: boolean
 
     /**
+     * Bundle the project's `happy-dom` installation with the Vite dependency optimizer
+     * to speed up isolated test files. Imports of other installations keep their own copy.
+     *
+     * Imports of inner files from the bundled installation throw an error.
+     * This option needs Node.js 22.15 or later, and it has no effect in browser mode.
+     * @default false
+     */
+    preBundleEnvironment?: boolean
+
+    /**
      * Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails.
      * Steps of passing tests are dropped without being reported.
      *

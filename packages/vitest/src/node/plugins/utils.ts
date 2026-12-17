@@ -26,6 +26,7 @@ export function normalizeUIOptions(ui: UserConfig['ui']): UIOptions {
 export function resolveOptimizerConfig(
   testOptions_: DepsOptimizationOptions | undefined,
   viteOptions: DepOptimizationOptions | undefined,
+  preBundled: string[],
 ): DepOptimizationOptions {
   const testOptions = testOptions_ || {}
   let optimizeDeps: DepOptimizationOptions
@@ -44,6 +45,7 @@ export function resolveOptimizerConfig(
       // Ideally, we shouldn't optimize react in test mode, otherwise we need to optimize _every_ dependency that uses react.
       'react',
       'vue',
+      ...preBundled,
       ...(testOptions.exclude || viteOptions?.exclude || []),
     ]
     const runtime = currentInclude.filter(
@@ -51,8 +53,8 @@ export function resolveOptimizerConfig(
     )
     exclude.push(...runtime)
 
-    const include = (testOptions.include || viteOptions?.include || []).filter(
-      (n: string) => !exclude.includes(n),
+    const include = currentInclude.filter(
+      (n: string) => !exclude.includes(n) && !preBundled.some((pkg) => n.startsWith(`${pkg}/`)),
     )
 
     optimizeDeps = {

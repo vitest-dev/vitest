@@ -1026,6 +1026,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Controls whether Vitest will use Node.js Loader API to process in-source or mocked files. This has no effect if `viteModuleRunner` is enabled. Disabling this can increase performance. (default: `true`)',
       },
+      preBundleEnvironment: {
+        description:
+          "Bundle the project's `happy-dom` installation with the Vite dependency optimizer to speed up isolated test files in `forks` and `threads`. Imports of inner files from this installation throw an error. (default: `false`)",
+      },
       traceTimeline: {
         description:
           'Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and print them as a timeline when the test fails. This has no effect in browser mode. (default: `false`)',
