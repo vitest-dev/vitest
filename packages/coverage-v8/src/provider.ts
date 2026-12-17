@@ -49,6 +49,14 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
   initialize(ctx: Vitest): void {
     this._initialize(ctx)
 
+    if (this.options.mcdc) {
+      ctx.logger.warn(
+        c.yellow(
+          `"coverage.mcdc" is supported only by the istanbul provider, MC/DC is not collected.`,
+        ),
+      )
+    }
+
     for (const project of ctx.projects) {
       if (project.isBrowserEnabled() && project.browser) {
         for (const [name, command] of Object.entries(commands)) {
