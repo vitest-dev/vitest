@@ -559,6 +559,24 @@ If you do not want to use Vitest-styled reports, you can always set `coverage.re
 <img alt="HTML coverage report in legacy istanbuljs theme" src="/coverage-report-theme-legacy.png">
 :::
 
+## HTML Report as a Single File
+
+Set `singleFile` on the `html` reporter to write the whole coverage report into one self-contained `index.html`. Styles, scripts and the views of every file are inlined. You can open the file directly with a `file://` URL, without a preview server.
+
+This is useful when uploading the coverage report from CI, as there is only one file to upload and it can be viewed without downloading and extracting an archive, for example as a [GitHub pull request artifact](https://docs.github.com/en/rest/pulls/artifacts).
+
+```ts [vitest.config.ts]
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    coverage: {
+      reporter: ['text', ['html', { singleFile: true }]],
+    },
+  },
+})
+```
+
 ## Vitest UI
 
 You can check your coverage report in [Vitest UI](/guide/ui) and [HTML reporter](/guide/reporters#html-reporter).
