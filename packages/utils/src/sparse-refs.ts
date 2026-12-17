@@ -56,8 +56,9 @@ const POSITIVE_INFINITY = -3
 const NEGATIVE_INFINITY = -4
 const NEGATIVE_ZERO = -5
 
-// code `-n` is at index `n - 1`
+// indexed by `-code`. Index 0 is a placeholder, as no code is 0
 const SPECIAL_VALUES = [
+  null,
   undefined,
   Number.NaN,
   Number.POSITIVE_INFINITY,
@@ -330,8 +331,8 @@ export function decodeStructured(encoded: EncodedStructured): any {
     const next =
       typeof value === 'string'
         ? BigInt(value)
-        : Number.isInteger(value) && value < 0 && value >= -SPECIAL_VALUES.length
-          ? SPECIAL_VALUES[-value - 1]
+        : Number.isInteger(value) && value < 0 && -value < SPECIAL_VALUES.length
+          ? SPECIAL_VALUES[-value]
           : (built.get(value) ?? anchorAt(anchors, value))
     setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)
   }
