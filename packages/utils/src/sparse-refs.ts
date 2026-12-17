@@ -1,21 +1,19 @@
 // The tree is plain JSON. Only what JSON can't express, such as a cycle, a shared object,
 // a special value or a builtin, goes into side lists that point into the tree by anchor number.
-// Most of a value needs no pointer, hence "sparse", unlike flatted, which numbers every object
-// and string. The anchor numbers are the "refs".
+// Most of a value needs no pointer, hence "sparse". The anchor numbers are the "refs".
 //
-// - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
-//   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
-//   unless `keepUndefined` is set.
+// - special value: `undefined` (with `keepUndefined`), `NaN`, `±Infinity`, `-0` or `BigInt`,
+//   which JSON can't write.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
-//   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
+//   and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
 //
-// Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
+// The encoded value is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
 // and `[tree, anchorPaths, patches, builtins]` otherwise.
-// - tree: plain JSON of the value. An object seen a second time is written as `0`,
+// - tree: plain JSON of the value. A repeated object or a `BigInt` is written as `0`,
 //   and a builtin as its replacement.
 // - anchorPaths: the objects the decoder needs to find, each written as
-//   `parentAnchor, keyCount, ...keys` (a path from an earlier anchor).
+//   `ancestorAnchor, keyCount, ...keys` (a path from its nearest ancestor anchor).
 //   Anchor 0 is the holder `{ '': tree }`, which isn't written, so the root can be patched too.
 // - patches: flat `containerAnchor, key, value` triples. A value of 0 or more is a reference
 //   to that anchor. Otherwise it is a special value, as a negative code or a `BigInt`'s digits.
