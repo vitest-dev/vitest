@@ -3,10 +3,9 @@ import type { RunnerTestFile as File, RunnerTask as Task } from 'vitest'
 import { hideAllPoppers } from 'floating-vue'
 import { computed, ref } from 'vue'
 import { RecycleScroller } from 'vue-virtual-scroller'
-import { availableProjects, config, isReport } from '~/composables/client'
+import { availableProjects, config, isReport, selectedTask } from '~/composables/client'
 import { useSearch } from '~/composables/explorer/search'
 import { ALL_PROJECTS, projectSort } from '~/composables/explorer/state'
-import { activeFileId, selectedTest } from '~/composables/params'
 import { disableVirtualization } from '~/constants'
 import FilterStatus from '../FilterStatus.vue'
 import IconButton from '../IconButton.vue'
@@ -234,7 +233,7 @@ const {
       </template>
       <template v-else>
         <RecycleScroller
-          class="scrolls flex-auto p-1"
+          class="scrolls flex-auto p-1 select-none"
           key-field="id"
           :item-size="28"
           :items="uiEntries"
@@ -246,7 +245,7 @@ const {
               :task-id="item.id"
               :expandable="item.expandable"
               :type="item.type"
-              :current="activeFileId === item.id"
+              :current="selectedTask?.id === item.id"
               :indent="item.indent"
               :name="item.name"
               :typecheck="item.typecheck === true"
@@ -257,7 +256,6 @@ const {
               :slow="item.slow === true"
               :opened="item.expanded"
               :disable-task-location="!includeTaskLocation"
-              :class="activeFileId && (selectedTest || activeFileId) === item.id ? 'selected' : ''"
               :on-item-click="onItemClick"
             />
           </template>

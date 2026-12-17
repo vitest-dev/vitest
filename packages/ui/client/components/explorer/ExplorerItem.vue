@@ -195,6 +195,8 @@ const projectBadgeStyle = computed(() => getProjectBadgeStyle(config.value, proj
       <button
         type="button"
         class="truncate text-left text-13px"
+        :aria-current="current ? 'true' : undefined"
+        :aria-description="type"
         :class="{
           'text-fail': state === 'fail',
           'text-muted': state === 'skip' || task.mode === 'todo',
@@ -267,7 +269,7 @@ const projectBadgeStyle = computed(() => getProjectBadgeStyle(config.value, proj
 </template>
 
 <style scoped>
-.item-wrapper.selected {
+.item-wrapper[data-current='true'] {
   background-color: var(--accent-soft);
   box-shadow: inset 2px 0 var(--accent);
 }

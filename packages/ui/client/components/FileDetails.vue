@@ -1,28 +1,30 @@
 <script setup lang="ts">
-import type { RunnerTask } from 'vitest'
 import type { Params } from '~/composables/params'
 import { computed, ref } from 'vue'
 import DetailsHeaderButtons from '~/components/DetailsHeaderButtons.vue'
-import { browserState, client, config, current, currentLogs, isReport } from '~/composables/client'
+import {
+  browserState,
+  config,
+  current,
+  currentLogs,
+  isReport,
+  selectedTask,
+} from '~/composables/client'
 import { tagsDefinitions } from '~/composables/client/state'
 import { hasFailedSnapshot } from '~/composables/explorer/collector'
-import { selectedTest, viewMode } from '~/composables/params'
+import { viewMode } from '~/composables/params'
 import { getBadgeNameColor, getProjectBadgeStyle } from '~/utils/task'
+import { getNames } from '../../../vitest/src/utils/tasks.ts'
 import FileDetailsModuleGraph from './FileDetailsModuleGraph.vue'
 import IconButton from './IconButton.vue'
 import StatusIcon from './StatusIcon.vue'
+import TaskKindBadge from './TaskKindBadge.vue'
 import ViewConsoleOutput from './views/ViewConsoleOutput.vue'
 import ViewEditor from './views/ViewEditor.vue'
 import ViewReport from './views/ViewReport.vue'
 import ViewTestReport from './views/ViewTestReport.vue'
 
 const draft = ref(false)
-
-const selectedTask = computed(() => {
-  return (
-    (selectedTest.value ? client.state.idMap.get(selectedTest.value) : undefined) ?? current.value
-  )
-})
 
 const failedSnapshot = computed(() => {
   return selectedTask.value && hasFailedSnapshot(selectedTask.value)
@@ -55,27 +57,15 @@ function onDraft(value: boolean) {
 const projectName = computed(() => current.value?.file.projectName || '')
 const projectBadgeStyle = computed(() => getProjectBadgeStyle(config.value, projectName.value))
 
-const testTitle = computed(() => {
-  const testId = selectedTest.value
-  if (!testId) {
-    return current.value?.name
-  }
-  const names: string[] = []
-  let node: RunnerTask | undefined = client.state.idMap.get(testId)
-  while (node) {
-    names.push(node.name)
-    node = node.suite
-  }
-  return names.reverse().join(' > ')
-})
+const names = computed(() => (selectedTask.value ? getNames(selectedTask.value) : []))
+const ancestors = computed(() => names.value.slice(0, -1).join(' › '))
 
 const tags = computed(() => {
-  const testId = selectedTest.value
-  if (!testId) {
+  const task = selectedTask.value
+  if (!task || 'filepath' in task) {
     return []
   }
-  const node = client.state.idMap.get(testId)
-  return (node?.tags || []).map((tag) => ({
+  return (task.tags || []).map((tag) => ({
     name: tag,
     description: tagsDefinitions.value[tag]?.description,
     color: getBadgeNameColor(tag),
@@ -85,7 +75,7 @@ const tags = computed(() => {
 
 <template>
   <div
-    v-if="current"
+    v-if="current && selectedTask"
     class="flex flex-col h-full max-h-full overflow-hidden"
     data-testid="file-detail"
   >
@@ -93,10 +83,11 @@ const tags = computed(() => {
       <div class="panel-header">
         <StatusIcon
           class="text-lg"
-          :state="selectedTask?.result?.state"
-          :mode="selectedTask?.mode"
+          :state="selectedTask.result?.state"
+          :mode="selectedTask.mode"
           :failed-snapshot="failedSnapshot"
         />
+        <TaskKindBadge :kind="'filepath' in selectedTask ? 'file' : selectedTask.type" />
         <div
           v-if="isTypecheck"
           v-tooltip.bottom="
@@ -113,9 +104,22 @@ const tags = computed(() => {
         >
           {{ current.file.projectName }}
         </span>
-        <div class="flex-1 overflow-hidden text-13px font-mono flex items-center">
-          <span class="truncate" :title="testTitle">
-            {{ testTitle }}
+        <div
+          class="flex-1 min-w-0 overflow-hidden text-13px flex items-center"
+          :title="names.join(' › ')"
+        >
+          <span
+            v-if="ancestors"
+            class="ancestors flex min-w-0 items-center gap-1 mr-1 text-muted font-mono text-xs"
+          >
+            <span class="truncate">{{ ancestors }}</span>
+            <span class="i-carbon:chevron-right shrink-0" aria-hidden="true" />
+          </span>
+          <span
+            class="truncate shrink-0 max-w-full"
+            :class="{ 'font-mono': 'filepath' in selectedTask }"
+          >
+            {{ selectedTask.name }}
           </span>
 
           <span
@@ -192,20 +196,27 @@ const tags = computed(() => {
         @draft="onDraft"
       />
       <ViewConsoleOutput v-else-if="viewMode === 'console'" :file="current" data-testid="console" />
-      <template v-else-if="!viewMode && selectedTask">
+      <template v-else-if="!viewMode">
         <ViewTestReport
           v-if="selectedTask.type === 'test'"
+          :key="`test:${selectedTask.id}`"
           :test="selectedTask"
           data-testid="report"
         />
-        <ViewReport v-else :suite="selectedTask" data-testid="report" />
+        <ViewReport
+          v-else
+          :key="`suite:${selectedTask.id}`"
+          :suite="selectedTask"
+          data-testid="report"
+        />
       </template>
     </div>
   </div>
 </template>
 
 <style scoped>
-.tabs {
+.tabs,
+.panel-header {
   container-type: inline-size;
 }
 
@@ -219,6 +230,10 @@ const tags = computed(() => {
 }
 
 @container (max-width: 430px) {
+  .ancestors {
+    display: none;
+  }
+
   .tabs button {
     padding-inline: 6px;
     font-size: 12px;

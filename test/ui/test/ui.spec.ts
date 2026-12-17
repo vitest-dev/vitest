@@ -429,6 +429,12 @@ async function testAnnotationsInReport(page: Page) {
     await expect(annotations.last()).toContainText('second annotation')
     await expect(annotations.last()).toContainText('notice')
     await expect(annotations.last()).toContainText('annotated.test.ts:5:9')
+
+    const toggle = page.getByRole('button', { name: 'Annotations 2' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(annotations.first()).toBeHidden()
+    await expect(page.getByRole('region', { name: 'Metadata' }).getByText('en-US')).toBeVisible()
   })
 
   await test.step('annotated typed test', async () => {
@@ -437,7 +443,7 @@ async function testAnnotationsInReport(page: Page) {
     const annotation = page.getByRole('note')
     await expect(annotation).toHaveCount(1)
 
-    await expect(annotation).toContainText('beware!')
+    await expect(annotation).toContainText('Missing translation: greeting')
     await expect(annotation).toContainText('warning')
     await expect(annotation).toContainText('annotated.test.ts:9:9')
   })
@@ -461,15 +467,31 @@ async function testAnnotationsInReport(page: Page) {
   await test.step('annotated image test', async () => {
     await openExplorerItem(page, 'annotated image test')
 
-    const annotation = page.getByRole('note')
-    await expect(annotation).toHaveCount(1)
+    const notes = page.getByRole('note')
+    await expect(notes).toHaveCount(3)
 
-    await expect(annotation).toContainText('image annotation')
-    await expect(annotation).toContainText('notice')
-    await expect(annotation).toContainText('annotated.test.ts:19:9')
+    await expect(notes.first()).toContainText('image annotation')
+    await expect(notes.first()).toContainText('notice')
+    await expect(notes.first()).toContainText('annotated.test.ts:19:9')
     await assertImageAttachment(page, {
       name: 'image annotation',
     })
+
+    const thumbnail = notes.last().getByRole('link')
+    await thumbnail.click()
+    const viewer = page.getByRole('dialog', { name: 'Image preview' })
+    await expect(viewer.getByRole('img', { name: 'icon preview' })).toHaveJSProperty(
+      'naturalWidth',
+      48,
+    )
+    await expect(viewer).toContainText('2 / 2')
+    await page.keyboard.press('ArrowLeft')
+    await expect(viewer.getByRole('img', { name: 'image annotation' })).toBeVisible()
+    await viewer.getByRole('button', { name: 'Next image' }).click()
+    await expect(viewer.getByRole('img', { name: 'icon preview' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await expect(thumbnail).toBeFocused()
   })
 
   await test.step('annotated with body base64', async () => {
@@ -480,7 +502,7 @@ async function testAnnotationsInReport(page: Page) {
 
     await expect(annotation).toContainText('body base64 annotation')
     await expect(annotation).toContainText('notice')
-    await expect(annotation).toContainText('annotated.test.ts:25:9')
+    await expect(annotation).toContainText('annotated.test.ts:31:9')
     await assertDownloadAttachment(page, {
       name: 'body base64 annotation',
       suggestedFilename: 'body-base64-annotation.md',
@@ -496,7 +518,7 @@ async function testAnnotationsInReport(page: Page) {
 
     await expect(annotation).toContainText('body utf-8 annotation')
     await expect(annotation).toContainText('notice')
-    await expect(annotation).toContainText('annotated.test.ts:32:9')
+    await expect(annotation).toContainText('annotated.test.ts:38:9')
     await assertDownloadAttachment(page, {
       name: 'body utf-8 annotation',
       suggestedFilename: 'body-utf-8-annotation.md',
@@ -510,15 +532,19 @@ async function testAnnotationsInCode(page: Page) {
   await page.getByTestId('btn-code').click()
 
   const annotations = page.getByRole('note')
-  await expect(annotations).toHaveCount(7)
+  await expect(annotations).toHaveCount(9)
 
   await expect(annotations.first()).toHaveText('notice: hello world')
   await expect(annotations.nth(1)).toHaveText('notice: second annotation')
-  await expect(annotations.nth(2)).toHaveText('warning: beware!')
+  await expect(annotations.nth(2)).toHaveText(
+    /warning: Missing translation: greeting\nFalling back to English\./,
+  )
   await expect(annotations.nth(3)).toHaveText(/notice: file annotation/)
   await expect(annotations.nth(4)).toHaveText('notice: image annotation')
-  await expect(annotations.nth(5)).toHaveText(/notice: body base64 annotation/)
-  await expect(annotations.nth(6)).toHaveText(/notice: body utf-8 annotation/)
+  await expect(annotations.nth(5)).toHaveText('notice: checking the icon')
+  await expect(annotations.nth(6)).toHaveText('warning: icon preview')
+  await expect(annotations.nth(7)).toHaveText(/notice: body base64 annotation/)
+  await expect(annotations.nth(8)).toHaveText(/notice: body utf-8 annotation/)
 
   await assertDownloadAttachment(page, {
     name: 'file annotation',
@@ -538,6 +564,12 @@ async function testAnnotationsInCode(page: Page) {
   await assertImageAttachment(page, {
     name: 'image annotation',
   })
+  await annotations.nth(4).getByRole('link').click()
+  const viewer = page.getByRole('dialog', { name: 'Image preview' })
+  await expect(viewer.getByRole('img', { name: 'image annotation' })).toBeVisible()
+  await expect(viewer.getByRole('button', { name: 'Next image' })).toHaveCount(0)
+  await viewer.getByRole('button', { name: 'Close image preview' }).click()
+  await expect(viewer).toBeHidden()
 }
 
 async function testConsole(page: Page) {
@@ -551,13 +583,19 @@ async function testConsole(page: Page) {
 
 async function testError(page: Page) {
   await openExplorerFileItem(page, 'error.test.ts')
-  await expect(page.getByTestId('diff')).toContainText(
+  const diff = page.getByTestId('diff')
+  await expect(diff.locator('code')).toHaveText('<style>* {border: 2px solid green};</style>')
+  await expect(diff.locator('style')).toHaveCount(0)
+  await diff.getByRole('button', { name: 'Original diff' }).click()
+  await expect(diff).toContainText(
     '- Expected + Received + <style>* {border: 2px solid green};</style>',
   )
+  await expect(diff.locator('style')).toHaveCount(0)
 
   await getExplorerItem(page, 'colored error message').click()
   await expect(page.getByTestId('report')).toHaveText(
-    'Error: this-is-blue - /node/error.test.ts:12:17',
+    'Failures 1 Error: this-is-blue - /node/error.test.ts:12:17',
+    { useInnerText: true },
   )
 
   // switch to Code tab and verify ANSI is rendered as HTML in the editor line widget
@@ -571,18 +609,34 @@ async function testError(page: Page) {
 async function testSuiteReport(page: Page) {
   const report = page.getByTestId('report')
 
+  async function select(name: string, kind: 'File' | 'Suite' | 'Test') {
+    await getExplorerItem(page, name).click()
+    await expect(
+      page.getByTestId('results-panel').locator('[aria-current="true"]:visible'),
+    ).toHaveText(name)
+    await expect(page.getByTestId('file-detail').getByText(kind, { exact: true })).toBeVisible()
+  }
+
   await expect(getExplorerItem(page, 'sample.test.ts')).toBeVisible()
   await page.getByPlaceholder('Search...').fill('suite-report')
   await expect(getExplorerItem(page, 'sample.test.ts')).toHaveCount(0)
 
-  await getExplorerItem(page, 'suite-report.test.ts').click()
+  await select('suite-report.test.ts', 'File')
+  await expect(report.getByRole('heading', { name: 'Failures 3' })).toBeVisible()
   await expect(report).toContainText('before-all-marker')
   await expect(report).toContainText('direct-child-marker')
   await expect(report).toContainText('nested-child-marker')
 
+  await report.getByRole('button', { name: 'failing child', exact: true }).click()
+  await expect(report.getByRole('heading', { name: 'Failures 1' })).toBeVisible()
+  await expect(report.getByTestId('diff').locator('.changed')).toHaveText(['Express', 'Standard'])
+
   const successfulSuite = getExplorerItem(page, 'successful suite')
-  await successfulSuite.click()
+  await select('successful suite', 'Suite')
   await expect(page.getByTestId('report')).toContainText('All tests passed in this suite')
+
+  await select('successful child', 'Test')
+  await expect(report).toContainText('The test has passed without any errors')
 
   await getExplorerItem(page, 'hook failure suite').click()
   await expect(report).toContainText('before-all-marker')
@@ -592,6 +646,20 @@ async function testSuiteReport(page: Page) {
   await expect(report).toContainText('failing child')
   await expect(report).toContainText('direct-child-marker')
   await expect(report).not.toContainText('before-all-marker')
+  await report.getByRole('button', { name: 'failing child', exact: true }).click()
+  await expect(page.getByTestId('file-detail').getByText('Test', { exact: true })).toBeVisible()
+  await expect(report).toContainText('direct-child-marker')
+  await report.getByRole('button', { name: 'Side-by-side diff' }).click()
+  await expect(report.getByTestId('diff').locator('code')).toHaveText([
+    '{',
+    '{',
+    '"delivery": "Express shipping",',
+    '"delivery": "Standard shipping",',
+    '"items": 2,',
+    '"items": 2,',
+    '}',
+    '}',
+  ])
 
   await getExplorerItem(page, 'nested failure suite').click()
   await expect(report).toContainText('failing nested suite')

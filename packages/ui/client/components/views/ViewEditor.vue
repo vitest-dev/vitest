@@ -3,8 +3,7 @@ import type CodeMirror from 'codemirror'
 import type { RunnerTestFile, RunnerTask as Task, TestAnnotation, TestError } from 'vitest'
 import { until, useResizeObserver, watchDebounced } from '@vueuse/core'
 import { createTooltip, destroyTooltip } from 'floating-vue'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { getAttachmentUrl, openPlaywrightTrace, sanitizeFilePath } from '~/composables/attachments'
+import { computed, h, nextTick, onBeforeUnmount, ref, render, shallowRef, watch } from 'vue'
 import { client, config, isReport } from '~/composables/client'
 import { finished } from '~/composables/client/state'
 import { codemirrorRef } from '~/composables/codemirror'
@@ -19,6 +18,7 @@ import {
 } from '~/composables/trace-view'
 import { escapeHtml } from '~/utils/escape'
 import CodeMirrorContainer from '../CodeMirrorContainer.vue'
+import EditorAnnotation from './EditorAnnotation.vue'
 
 const props = defineProps<{
   file: RunnerTestFile
@@ -119,18 +119,13 @@ const annotations = computed(() => {
   props.file?.tasks.forEach(addAnnotations)
   return annotations
 })
-const widgets: CodeMirror.LineWidget[] = []
-const handles: CodeMirror.LineHandle[] = []
-const listeners: [el: HTMLSpanElement, l: EventListener, t: () => void][] = []
+const widgetCleanups: (() => void)[] = []
 
 const hasBeenEdited = ref(false)
 
-function clearListeners() {
-  listeners.forEach(([el, l, t]) => {
-    el.removeEventListener('click', l)
-    t()
-  })
-  listeners.length = 0
+function clearWidgets() {
+  widgetCleanups.forEach((cleanup) => cleanup())
+  widgetCleanups.length = 0
 }
 
 useResizeObserver(editor, () => {
@@ -247,112 +242,38 @@ function createErrorElement(e: TestError) {
   }
   span.addEventListener('click', el)
   div.appendChild(span)
-  listeners.push([span, el, () => destroyTooltip(span)])
-  handles.push(codemirrorRef.value!.addLineClass(stack.line - 1, 'wrap', 'bg-red-500/10'))
-  widgets.push(codemirrorRef.value!.addLineWidget(stack.line - 1, div))
+  const cm = codemirrorRef.value!
+  const handle = cm.addLineClass(stack.line - 1, 'wrap', 'bg-red-500/10')
+  const widget = cm.addLineWidget(stack.line - 1, div)
+  widgetCleanups.push(() => {
+    span.removeEventListener('click', el)
+    destroyTooltip(span)
+    widget.clear()
+    cm.removeLineClass(handle, 'wrap', 'bg-red-500/10')
+  })
 }
 
 function createAnnotationElement(annotation: TestAnnotation) {
-  if (!annotation.location) {
-    return
-  }
-
-  // TODO(v4): design
-  const { line, file } = annotation.location
-  if (file !== props.file?.filepath) {
+  if (!annotation.location || annotation.location.file !== props.file.filepath) {
     return
   }
 
   const notice = document.createElement('div')
-  notice.classList.add('wrap', 'bg-active', 'py-3', 'px-6', 'my-1')
-  notice.role = 'note'
-
-  const messageWrapper = document.createElement('div')
-  messageWrapper.classList.add('block', 'text-black', 'dark:text-white')
-
-  const type = document.createElement('span')
-  type.textContent = `${annotation.type}: `
-  type.classList.add('font-bold')
-
-  const message = document.createElement('span')
-  message.classList.add('whitespace-pre')
-  message.textContent = annotation.message.replace(/[^\r]\n/, '\r\n')
-
-  messageWrapper.append(type, message)
-  notice.append(messageWrapper)
-  const attachment = annotation.attachment
-  if (attachment?.path || attachment?.body) {
-    if (attachment.contentType?.startsWith('image/')) {
-      const link = document.createElement('a')
-      const img = document.createElement('img')
-      link.classList.add('inline-block', 'mt-3')
-      link.style.maxWidth = '50vw'
-      const potentialUrl = attachment.path || attachment.body
-      if (
-        typeof potentialUrl === 'string' &&
-        (potentialUrl.startsWith('http://') || potentialUrl.startsWith('https://'))
-      ) {
-        img.setAttribute('src', potentialUrl)
-        link.referrerPolicy = 'no-referrer'
-      } else {
-        img.setAttribute('src', getAttachmentUrl(attachment))
-      }
-      link.target = '_blank'
-      link.href = img.src
-      link.append(img)
-      notice.append(link)
-    } else {
-      if (annotation.type === 'traces') {
-        const open = document.createElement('button')
-        open.type = 'button'
-        open.ariaLabel = 'Open trace'
-        open.addEventListener('click', () => openPlaywrightTrace(attachment))
-        open.classList.add(
-          'flex',
-          'w-min',
-          'gap-2',
-          'items-center',
-          'font-sans',
-          'underline',
-          'cursor-pointer',
-        )
-        const openIcon = document.createElement('div')
-        openIcon.classList.add('i-carbon:launch', 'block')
-        const openText = document.createElement('span')
-        openText.textContent = 'Open'
-        open.append(openIcon, openText)
-        notice.append(open)
-      }
-      const download = document.createElement('a')
-      download.href = getAttachmentUrl(attachment)
-      download.download = sanitizeFilePath(annotation.message, attachment.contentType)
-      download.classList.add(
-        'flex',
-        'w-min',
-        'gap-2',
-        'items-center',
-        'font-sans',
-        'underline',
-        'cursor-pointer',
-      )
-      const icon = document.createElement('div')
-      icon.classList.add('i-carbon:download', 'block')
-      const text = document.createElement('span')
-      text.textContent = 'Download'
-      download.append(icon, text)
-      notice.append(download)
-    }
-  }
-  widgets.push(codemirrorRef.value!.addLineWidget(line - 1, notice))
+  render(h(EditorAnnotation, { annotation }), notice)
+  const widget = codemirrorRef.value!.addLineWidget(annotation.location.line - 1, notice, {
+    noHScroll: true,
+  })
+  widgetCleanups.push(() => {
+    widget.clear()
+    render(null, notice)
+  })
 }
 
 const { pause, resume } = watch(
   [codemirrorRef, errors, annotations, finished, loading] as const,
   ([cmValue, errors, annotations, end, loadingFile]) => {
     if (!cmValue) {
-      widgets.length = 0
-      handles.length = 0
-      clearListeners()
+      clearWidgets()
       return
     }
 
@@ -364,12 +285,7 @@ const { pause, resume } = watch(
     // cleanup previous data when not saving just reloading
     cmValue.off('changes', codemirrorChanges)
 
-    // cleanup previous data
-    clearListeners()
-    widgets.forEach((widget) => widget.clear())
-    handles.forEach((h) => cmValue?.removeLineClass(h, 'wrap'))
-    widgets.length = 0
-    handles.length = 0
+    clearWidgets()
 
     if (!loadingFile) {
       // add new data
@@ -417,12 +333,7 @@ async function onSave(content: string) {
   currentPosition.value = cmValue?.getCursor()
   cmValue?.off('changes', codemirrorChanges)
 
-  // cleanup previous data
-  clearListeners()
-  widgets.forEach((widget) => widget.clear())
-  handles.forEach((h) => cmValue?.removeLineClass(h, 'wrap'))
-  widgets.length = 0
-  handles.length = 0
+  clearWidgets()
 
   try {
     hasBeenEdited.value = true
@@ -468,8 +379,7 @@ async function onSave(content: string) {
   resume()
 }
 
-// we need to remove listeners before unmounting the component: the watcher will not be called
-onBeforeUnmount(clearListeners)
+onBeforeUnmount(clearWidgets)
 </script>
 
 <template>

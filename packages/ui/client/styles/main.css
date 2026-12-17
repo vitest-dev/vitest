@@ -116,8 +116,17 @@ html.dark {
   white-space: nowrap;
 }
 
+.report-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 20px;
+  padding: 12px;
+  height: 100%;
+  container-type: inline-size;
+}
+
 .result-block {
-  margin: 12px;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   border-inline-start: 3px solid currentColor;
   border-radius: 5px;

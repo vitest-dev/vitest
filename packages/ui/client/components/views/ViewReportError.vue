@@ -5,6 +5,7 @@ import { showLocationSource } from '~/composables/codemirror'
 import { isDark } from '~/composables/dark'
 import { createAnsiToHtmlFilter, isTestFile, openInEditor } from '~/composables/error'
 import { escapeHtml } from '~/utils/escape'
+import AssertionDiff from './AssertionDiff.vue'
 
 const props = defineProps<{
   fileId: string
@@ -21,14 +22,6 @@ function relative(p: string) {
 }
 
 const filter = computed(() => createAnsiToHtmlFilter(isDark.value))
-
-const isDiffShowable = computed(() => {
-  return !!props.error?.diff
-})
-
-const diff = computed(() =>
-  props.error.diff ? filter.value.toHtml(escapeHtml(props.error.diff)) : undefined,
-)
 
 const message = computed(() => filter.value.toHtml(escapeHtml(props.error.message || '')))
 
@@ -60,12 +53,11 @@ function showCode(stack: ParsedStack) {
         @click.passive="showCode(stack)"
       />
     </div>
-    <template v-if="isDiffShowable">
-      <pre
-        class="mt-2 p-2 bg-base text-$color-text rounded w-max min-w-full"
-        data-testid="diff"
-        v-html="diff"
-      />
-    </template>
   </div>
+  <AssertionDiff
+    v-if="error.diff"
+    :diff="error.diff"
+    :expected="error.expected"
+    :actual="error.actual"
+  />
 </template>

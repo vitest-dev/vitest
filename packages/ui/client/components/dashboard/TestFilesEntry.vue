@@ -41,7 +41,7 @@ const { summary } = explorerTree
       </span>
     </div>
   </div>
-  <div v-if="unhandledErrors.length" class="result-block !m-0 text-fail">
+  <div v-if="unhandledErrors.length" class="result-block text-fail">
     <h3 class="flex items-center gap-2 font-medium">
       <span class="i-carbon:warning-alt text-base" />
       Unhandled Errors
