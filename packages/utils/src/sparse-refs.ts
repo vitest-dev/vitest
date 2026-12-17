@@ -36,7 +36,6 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
   keepUndefined: boolean
-  // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
   parents: number[]
   parentKeys: Key[]
@@ -87,7 +86,8 @@ const objectToString = Object.prototype.toString
  * and `undefined` when `keepUndefined` is set.
  *
  * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
- * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
+ * `null` in an array), and other objects come back as plain objects. An object with `toJSON`,
+ * other than the builtins above, is left for `JSON.stringify`, so its result comes back as JSON.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
@@ -123,7 +123,7 @@ export function encodeStructured(
 }
 
 // returns what to write in the tree: the value itself when nothing inside it changes,
-// otherwise a copy, a replacement, a `toJSON` result or `0`
+// otherwise a copy, a replacement or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
   // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`.
   // A `BigInt` would make it throw, so it is written as `0`
@@ -161,7 +161,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
-  // a builtin is walked as its replacement, and an object with `toJSON` as its result
+  // a builtin is walked as its replacement
   let node: Container = value
   let builtinType: BuiltinType | undefined
   const prototype = Object.getPrototypeOf(value)
@@ -173,21 +173,10 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     builtinType = encodedBuiltin[0]
     node = encodedBuiltin[1] as Container
   } else if (typeof value.toJSON === 'function') {
-    const json: unknown = value.toJSON(String(key))
-    if (!isObject(json)) {
-      return json
-    }
-    const jsonSeen = state.ids.get(json)
-    if (jsonSeen !== undefined) {
-      state.ids.set(value, jsonSeen)
-      state.patches.push([containerId, key, jsonSeen])
-      return 0
-    }
-    node = json
+    return value
   }
   const id = state.parents.length
   state.ids.set(value, id)
-  state.ids.set(node, id)
   state.parents.push(containerId)
   state.parentKeys.push(key)
   if (builtinType) {
@@ -380,7 +369,11 @@ function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
         stack: error.stack,
       }
       for (const key of Object.getOwnPropertyNames(error)) {
-        setOwn(replacement, key, Reflect.get(error, key))
+        const property = Reflect.get(error, key)
+        // `JSON.stringify` would call a copied `toJSON`
+        if (typeof property !== 'function') {
+          setOwn(replacement, key, property)
+        }
       }
       if ('cause' in error) {
         replacement.cause = error.cause

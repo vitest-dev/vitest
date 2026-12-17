@@ -49,7 +49,6 @@ describe('encodeStructured', () => {
   test('no tree', () => {
     expect(encodeStructured(undefined)).toEqual([])
     expect(encodeStructured(() => {})).toEqual([])
-    expect(encodeStructured({ toJSON: () => undefined })).toEqual([])
     expect(parseStructured(stringifyStructured(undefined))).toBe(undefined)
   })
 })
@@ -205,7 +204,7 @@ describe('stringifyStructured', () => {
     expect(result.text).toMatchInlineSnapshot(`"[{"b":[null]}]"`)
   })
 
-  test('toJSON', () => {
+  test('toJSON follows JSON.stringify', () => {
     const inner = { x: 1 }
     const value = {
       plain: { toJSON: () => ({ inner, again: inner }) },
@@ -214,26 +213,53 @@ describe('stringifyStructured', () => {
           return 'point'
         }
       })(),
+      nan: { toJSON: () => Number.NaN },
+      date: { toJSON: () => new Date(0) },
+      once: { toJSON: () => ({ toJSON: () => 'twice', nested: { toJSON: () => 'nested' } }) },
+      list: [{ toJSON: () => undefined }],
     }
-    const result = roundTrip(value)
-    expect(result.value).toEqual({ plain: { inner: { x: 1 }, again: { x: 1 } }, instance: 'point' })
-    expect(result.value.plain.again).toBe(result.value.plain.inner)
+    const decoded = roundTrip(value).value
+    expect(decoded).toStrictEqual(JSON.parse(JSON.stringify(value)))
+    expect(decoded).toMatchInlineSnapshot(`
+      {
+        "date": {},
+        "instance": "point",
+        "list": [
+          null,
+        ],
+        "nan": null,
+        "once": {
+          "nested": "nested",
+        },
+        "plain": {
+          "again": {
+            "x": 1,
+          },
+          "inner": {
+            "x": 1,
+          },
+        },
+      }
+    `)
+    expect(roundTrip({ toJSON: () => undefined }).value).toBe(null)
   })
 
-  test('toJSON returning a repeated object', () => {
-    const inner = { x: 1 }
-    const data = { a: inner, b: inner, at: new Date(0) }
-    const result = roundTrip({
-      first: data,
-      w: { toJSON: () => data },
-      again: { toJSON: () => data },
-    })
-    const decoded: any = result.value
-    expect(decoded.first.a).toEqual({ x: 1 })
-    expect(decoded.first.b).toBe(decoded.first.a)
-    expect(decoded.first.at).toEqual(new Date(0))
-    expect(decoded.w).toBe(decoded.first)
-    expect(decoded.again).toBe(decoded.first)
+  test('toJSON result is not tracked as a reference', () => {
+    const date = new Date(0)
+    const data = { at: date }
+    const decoded = roundTrip({ json: { toJSON: () => data }, data, date }).value
+    expect(decoded.json).toEqual({ at: date.toJSON() })
+    expect(decoded.data).not.toBe(decoded.json)
+    expect(decoded.data.at).toEqual(date)
+    expect(decoded.date).toBe(decoded.data.at)
+  })
+
+  test('Error with own toJSON', () => {
+    const error = Object.assign(new Error('boom'), { toJSON: () => 'json' })
+    const decoded = roundTrip(error).value
+    expect(decoded).toBeInstanceOf(Error)
+    expect(decoded.message).toBe('boom')
+    expect(Object.keys(decoded)).toEqual([])
   })
 
   test('class instances keep own properties', () => {
