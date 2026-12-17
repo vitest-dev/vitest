@@ -81,13 +81,8 @@ const objectToString = Object.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`),
- * and `undefined` when `keepUndefined` is set.
- *
- * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
- * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
- * Use `serializeValue` instead for a thrown value that only needs to be shown.
+ * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`.
+ * Other values follow `JSON.stringify`, and `keepUndefined` keeps `undefined`.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
   return JSON.stringify(encodeStructured(value, options))
