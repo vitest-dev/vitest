@@ -40,6 +40,7 @@ test.describe('ui', () => {
       ui: true,
       open: false,
       coverage: { enabled: true },
+      experimental: { importDurations: { limit: 10, thresholds: { danger: 0 } } },
       reporters: [],
     })
     vitest = server.vitest
@@ -263,7 +264,7 @@ test.describe('ui', () => {
 
   test('module graph', async ({ page }) => {
     await page.goto(pageUrl)
-    await testModuleGraph(page)
+    await testModuleGraph(page, { mode: 'ui' })
   })
 })
 
@@ -277,6 +278,7 @@ test.describe('html report', () => {
         root: './fixtures/main',
         run: true,
         reporters: 'html',
+        experimental: { importDurations: { limit: 10, thresholds: { danger: 0 } } },
         coverage: {
           enabled: true,
         },
@@ -361,7 +363,7 @@ test.describe('html report', () => {
 
   test('module graph', async ({ page }) => {
     await page.goto(pageUrl)
-    await testModuleGraph(page)
+    await testModuleGraph(page, { mode: 'static' })
   })
 })
 
@@ -398,16 +400,39 @@ async function testBasic(page: Page, pageUrl: string) {
   expect(pageErrors).toEqual([])
 }
 
-async function testModuleGraph(page: Page) {
+async function testModuleGraph(page: Page, options: { mode: 'ui' | 'static' }) {
   await openExplorerFileItem(page, 'sample.test.ts')
   await page.getByTestId('btn-graph').click()
   await expect(page.locator('[data-testid=graph] text')).toBeVisible()
   await expect(page.locator('[data-testid=graph] text')).toHaveText('sample.test.ts')
 
+  const breakdown = page.getByRole('region', { name: 'Import Duration Breakdown' })
+  const toggle = page.getByRole('button', { name: /^(Show|Hide) Import Breakdown$/ })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(breakdown.locator('tbody tr').first().getByRole('cell').last()).toHaveText('100%')
+  const source = breakdown.getByRole('button', { name: /sample\.test\.ts$/ })
+  if (options.mode === 'ui') {
+    await source.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Module Info' })
+    await expect(dialog.getByText('Transformed', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(breakdown).toBeVisible()
+  } else {
+    await expect(source).toBeDisabled()
+  }
+  await page.keyboard.press('Escape')
+  await expect(breakdown).toBeHidden()
+  await expect(toggle).toBeFocused()
+
   await openExplorerFileItem(page, 'sample-browser.test.ts')
   await page.getByTestId('btn-graph').click()
   await expect(page.locator('[data-testid=graph] text')).toBeVisible()
   await expect(page.locator('[data-testid=graph] text')).toHaveText('sample-browser.test.ts')
+  await toggle.click()
+  await expect(breakdown.getByText('No import timings recorded for this file.')).toBeVisible()
+  await breakdown.getByRole('button', { name: 'Close import breakdown' }).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
 }
 
 async function testCoverage(page: Page) {

@@ -12,6 +12,9 @@ export function caseInsensitiveMatch(target: string, str2: string) {
 }
 
 export function formatTime(time: number): string {
+  if (time > 0 && time < 1) {
+    return '<1ms'
+  }
   if (time > 1000) {
     return `${(time / 1000).toFixed(2)}s`
   }
@@ -104,15 +107,6 @@ export function createModuleLabelItem(module: string): ModuleLabelItem {
 export function getExternalModuleName(module: string) {
   const label = createModuleLabelItem(module)
   return label.raw
-}
-
-export function getDurationClass(duration: number) {
-  if (duration >= 500) {
-    return 'text-fail'
-  }
-  if (duration >= 100) {
-    return 'text-warn'
-  }
 }
 
 const badgeColors = {
