@@ -62,17 +62,20 @@ test('nested coverage options have correct types', async () => {
 
     --coverage.ignoreClassMethods method1
     --coverage.ignoreClassMethods method2
+    --coverage.mcdc
 
     --coverage.processingConcurrency 2
     --coverage.thresholds.statements 80
     --coverage.thresholds.lines 100
     --coverage.thresholds.functions 30
     --coverage.thresholds.branches 25
+    --coverage.thresholds.mcdc 20
 
     --coverage.watermarks.statements 50,80
     --coverage.watermarks.lines=30,40
     --coverage.watermarks.branches=70,80
     --coverage.watermarks.functions 20,60
+    --coverage.watermarks.mcdc 10,90
   `).coverage,
   ).toEqual({
     enabled: true,
@@ -87,12 +90,14 @@ test('nested coverage options have correct types', async () => {
     allowExternal: false,
     skipFull: true,
     ignoreClassMethods: ['method1', 'method2'],
+    mcdc: true,
     processingConcurrency: 2,
     thresholds: {
       statements: 80,
       lines: 100,
       functions: 30,
       branches: 25,
+      mcdc: 20,
       perFile: true,
       autoUpdate: true,
       100: true,
@@ -102,6 +107,7 @@ test('nested coverage options have correct types', async () => {
       lines: [30, 40],
       branches: [70, 80],
       functions: [20, 60],
+      mcdc: [10, 90],
     },
   })
 })
@@ -629,6 +635,25 @@ test('public parseCLI works correctly', () => {
       color: true,
     },
   })
+})
+
+test('public parseCLI validates options and required arguments like the CLI', () => {
+  expect(() => parseCLI('vitest --not-a-real-option')).toThrow('Unknown option `--notA-realOption`')
+  expect(() => parseCLI('vitest --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest run --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest init')).toThrow(
+    'missing required args for command `init <project>`',
+  )
+
+  expect(
+    parseCLI('vitest --not-a-real-option', { allowUnknownOptions: true }).options,
+  ).toMatchObject({
+    'notA-realOption': true,
+  })
+  expect(parseCLI('vitest --pool=forks').options).toMatchObject({ pool: 'forks' })
+  expect(parseCLI('vitest init browser').filter).toEqual(['browser'])
+  expect(parseCLI('vitest init --help --typo').options).toMatchObject({ help: true })
+  expect(parseCLI('vitest --version --pool').options).toMatchObject({ version: true })
 })
 
 test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (command) => {

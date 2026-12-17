@@ -47,7 +47,7 @@ describe('import durations', () => {
 
     const file = capturedFiles[0]
 
-    expect(file.importDurations).toBeDefined()
+    expect(Object.keys(file.importDurations!)).toHaveLength(4)
 
     // The main file should be >=75ms because 50ms+25ms
     expect(file.importDurations?.[file.filepath]?.totalTime).toBeGreaterThanOrEqual(75)
@@ -108,27 +108,27 @@ describe('import durations', () => {
   })
 
   it('should print import breakdown when print is enabled', async () => {
-    const { stdout } = await runVitest({
+    const { stdout, stderr } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
       experimental: {
         importDurations: {
           print: true,
-          limit: 5,
+          limit: 3,
         },
       },
     })
 
+    expect(stderr).toBe('')
     expect(normalizeImportDurationsOutput(stdout)).toMatchInlineSnapshot(`
-      "Import Duration Breakdown (Top 5)
+      "Import Duration Breakdown (Top 3)
 
       Module Self Total
       import-durations.test.ts XXX XXX [BAR]
       import-durations-50ms.ts XXX XXX [BAR]
       import-durations-25ms.ts XXX XXX [BAR]
-      ../../../../packages/vitest/dist/index.js XXX XXX [BAR]
 
-      Total imports: 4
+      Total imports: 3
       Slowest import (total-time): XXX
       Total import time (self/total): XXX / XXX"
     `)

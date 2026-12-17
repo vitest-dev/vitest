@@ -1,14 +1,127 @@
 import type { RandomSource } from '@vitest/utils/random-source'
 import type { RandomTapeRecord } from '@vitest/utils/random-tape'
-import type { ShrinkOptions } from '../../../packages/vitest/src/runtime/runner/shrink'
-import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
+import type { ShrinkOptions } from '../../../packages/vitest/src/runtime/runner/shrink/index'
+import { addRandomAdapter, createRandomSource, deriveSeed } from '@vitest/utils/random-source'
 import { RandomTape } from '@vitest/utils/random-tape'
 import { describe, expect, test } from 'vitest'
+import {
+  buildValues,
+  remove,
+  removeAndStop,
+  setValue,
+  zerosOutsideFixed,
+} from '../../../packages/vitest/src/runtime/runner/shrink/candidate'
 import {
   compareTapes,
   countValues,
   shrinkTape,
-} from '../../../packages/vitest/src/runtime/runner/shrink'
+} from '../../../packages/vitest/src/runtime/runner/shrink/index'
+import {
+  getKey,
+  getSums,
+  replaceForks,
+} from '../../../packages/vitest/src/runtime/runner/shrink/key'
+
+// The generators of another library, as the arbitraries of fast-check: a generator makes a value
+// with the random numbers of the library, from a seed, and the shrinker of the library gives its
+// simpler candidates.
+class SeededGenerator<T> {
+  constructor(
+    readonly generate: (library: RandomSource) => T,
+    readonly shrink: (value: T) => Iterable<T>,
+  ) {}
+}
+
+// a generator whose adapter keeps the seeds in a fork, so that a new draw does not move the other
+// values of the test
+class IsolatedGenerator<T> {
+  constructor(readonly generator: SeededGenerator<T>) {}
+}
+
+// the generators of a library that read the random source of the test, without a shrinker
+class PlainGenerator<T> {
+  constructor(readonly generate: (random: RandomSource) => T) {}
+}
+
+declare module '@vitest/utils/random-source' {
+  interface RandomDrawable<T> {
+    shrinkTestSeededGenerator: SeededGenerator<T>
+    shrinkTestIsolatedGenerator: IsolatedGenerator<T>
+    shrinkTestPlainGenerator: PlainGenerator<T>
+  }
+}
+
+addRandomAdapter({
+  label: 'seeded generator',
+  test: (value): value is SeededGenerator<unknown> => value instanceof SeededGenerator,
+  generate: (generator, random) => {
+    const value = generator.generate(
+      createRandomSource(deriveSeed(['library', String(random.uint32())])),
+    )
+    return { value, context: value }
+  },
+  *shrink(generator, _value, value) {
+    for (const candidate of generator.shrink(value)) {
+      yield { value: candidate, context: candidate }
+    }
+  },
+})
+
+const seedForks = new WeakMap<RandomSource, RandomSource>()
+
+addRandomAdapter({
+  label: 'isolated generator',
+  test: (value): value is IsolatedGenerator<unknown> => value instanceof IsolatedGenerator,
+  generate: ({ generator }, random) => {
+    let seeds = seedForks.get(random)
+    if (!seeds) {
+      seeds = random.fork('library')
+      seedForks.set(random, seeds)
+    }
+    const value = generator.generate(
+      createRandomSource(deriveSeed(['library', String(seeds.uint32())])),
+    )
+    return { value, context: value }
+  },
+  *shrink({ generator }, _value, value) {
+    for (const candidate of generator.shrink(value)) {
+      yield { value: candidate, context: candidate }
+    }
+  },
+})
+
+addRandomAdapter({
+  label: 'plain generator',
+  test: (value): value is PlainGenerator<unknown> => value instanceof PlainGenerator,
+  generate: (generator, random) => ({ value: generator.generate(random) }),
+})
+
+// an array of integers; a candidate has one item less, or one item nearer to 0
+function integerList(min: number, max: number) {
+  return new SeededGenerator(
+    (library) => Array.from({ length: library.int(0, 10) }, () => library.int(min, max)),
+    function* (items) {
+      for (let i = 0; i < items.length; i++) {
+        yield items.toSpliced(i, 1)
+      }
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i]
+        for (let distance = Math.abs(item); distance > 0; distance = Math.floor(distance / 2)) {
+          yield items.with(i, item - Math.sign(item) * distance)
+        }
+      }
+    },
+  )
+}
+
+// a value without simpler values
+const token = new SeededGenerator(
+  (library) => library.uuid(),
+  () => [],
+)
+
+// the same values as `random.many`
+const plainList = new PlainGenerator((random) => random.many('items', () => random.int(0, 1000)))
 
 // the first seed for which the check fails
 function findFailingSeed<T>(generate: (random: RandomSource) => T, check: (value: T) => boolean) {
@@ -389,6 +502,238 @@ describe('shrinkTape', () => {
     expect(new Set(slowReads).size).toBe(slowReads.length)
   })
 
+  test('shrinks a drawn value with the shrinker of its adapter', async () => {
+    const { initial, shrunk, result } = await shrink(
+      (random) => random.draw('amounts', integerList(-100, 100)),
+      (amounts) => amounts.every((amount) => amount >= -3),
+      { initialCheck: (amounts) => amounts.length < 3 || amounts.every((amount) => amount >= -3) },
+    )
+    expect(initial.length).toBeGreaterThan(2)
+    expect(shrunk).toEqual([-4])
+    expect(result.records[0].steps?.[0].length).toBeGreaterThan(0)
+  })
+
+  test('only the final replay repeats the accepted steps of a draw', async () => {
+    let generations = 0
+    let shrinks = 0
+    const source = new SeededGenerator<number>(
+      () => {
+        generations++
+        return 100
+      },
+      (value) => {
+        shrinks++
+        return value ? [0, value - 1] : []
+      },
+    )
+    const { shrunk, result } = await shrink(
+      (random) => random.draw('count', source),
+      (value) => value < 5,
+      { initialValues: [42] },
+    )
+    expect(shrunk).toBe(5)
+    expect(generations).toBe(2)
+    // One shrink per attempt, then all 95 steps from the seed.
+    expect(shrinks).toBe(result.runs + 95)
+  })
+
+  test('resumes a draw with the generator selected by the last accepted run', async () => {
+    const { shrunk } = await shrink(
+      (random) => {
+        const flag = random.bool()
+        const source = new SeededGenerator<number>(
+          () => (flag ? 1 : 5),
+          (value) => (value ? [value - 1] : []),
+        )
+        return { flag, count: random.fork('target').draw('count', source) }
+      },
+      () => false,
+      { initialCheck: ({ flag }) => !flag },
+    )
+    expect(shrunk).toEqual({ flag: false, count: 0 })
+  })
+
+  test('does not change the numbers of a draw whose adapter has a shrinker', async () => {
+    // the check fails for each input, so the search sets each other number to 0
+    const { initial, shrunk } = await shrink(
+      (random) => ({ token: random.draw('token', token), retries: random.int(0, 10) }),
+      () => false,
+      { initialCheck: ({ retries }) => retries === 0 },
+    )
+    expect(shrunk).toEqual({ token: initial.token, retries: 0 })
+  })
+
+  test('does not change the numbers that a draw with a shrinker read from another fork', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => ({
+        token: random.draw('token', new IsolatedGenerator(token)),
+        retries: random.int(0, 10),
+      }),
+      () => false,
+      { initialCheck: ({ retries }) => retries === 0 },
+    )
+    expect(shrunk).toEqual({ token: initial.token, retries: 0 })
+  })
+
+  test('removes an item of `many` with the seed that its draw read from another fork', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) =>
+        random.many('requests', () => ({
+          size: random.int(0, 4096),
+          delays: random.draw('delays', new IsolatedGenerator(integerList(0, 1000))),
+        })),
+      (requests) => requests.every(({ delays }) => delays.every((delay) => delay <= 500)),
+      {
+        initialCheck: (requests) =>
+          requests.length < 3 ||
+          requests.every(({ delays }) => delays.every((delay) => delay <= 500)),
+      },
+    )
+    expect(initial.length).toBeGreaterThan(2)
+    expect(shrunk).toEqual([{ size: 0, delays: [501] }])
+  })
+
+  test('shrinks the values of draws and the other numbers in the same search', async () => {
+    const { shrunk } = await shrink(
+      (random) => ({
+        amounts: random.draw('amounts', integerList(-100, 100)),
+        retries: random.int(0, 10),
+      }),
+      ({ amounts, retries }) => retries < 6 || amounts.every((amount) => amount >= -3),
+    )
+    expect(shrunk).toEqual({ amounts: [-4], retries: 6 })
+  })
+
+  test('removes the items of many that have a draw, and shrinks the draws of the other items', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.many('orders', () => random.draw('amounts', integerList(-100, 100))),
+      (orders) => orders.every((amounts) => amounts.every((amount) => amount >= -3)),
+      {
+        initialCheck: (orders) =>
+          orders.length < 3 || orders.flat().every((amount) => amount >= -3),
+      },
+    )
+    expect(initial.length).toBeGreaterThan(2)
+    expect(shrunk).toEqual([[-4]])
+  })
+
+  test('a draw without a shrinker gets simpler values from the numbers that it reads', async () => {
+    const { shrunk } = await shrink(
+      (random) => random.draw('jobs', plainList),
+      (jobs) => jobs.every((job) => job <= 500),
+    )
+    expect(shrunk).toEqual([501])
+  })
+
+  test('shrinks a draw of a fork', async () => {
+    const { shrunk } = await shrink(
+      (random) => ({
+        delays: random.fork('network').draw('delays', integerList(0, 1000)),
+        retries: random.int(0, 10),
+      }),
+      ({ delays, retries }) => retries < 3 || delays.every((delay) => delay <= 500),
+    )
+    expect(shrunk).toEqual({ delays: [501], retries: 3 })
+  })
+
+  test('removes an item of `many` with the draw that it made in a fork', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => {
+        const network = random.fork('network')
+        return random.many('requests', () => ({
+          size: random.int(0, 4096),
+          delays: network.draw('delays', integerList(0, 1000)),
+        }))
+      },
+      (requests) => requests.every(({ delays }) => delays.every((delay) => delay <= 500)),
+      {
+        initialCheck: (requests) =>
+          requests.length < 3 ||
+          requests.every(({ delays }) => delays.every((delay) => delay <= 500)),
+      },
+    )
+    expect(initial.length).toBeGreaterThan(2)
+    expect(shrunk).toEqual([{ size: 0, delays: [501] }])
+  })
+
+  test('replaces a part with a part inside it, and keeps the steps of the draws of that part', async () => {
+    interface Team {
+      refunds: number[]
+      teams: Team[]
+    }
+    const generate = (random: RandomSource, depth = 0): Team =>
+      random.span('team', () => ({
+        refunds: random.draw('refunds', integerList(-100, 100)),
+        teams: depth < 3 ? random.many('teams', () => generate(random, depth + 1), { max: 2 }) : [],
+      }))
+    const isPaid = (team: Team): boolean =>
+      team.refunds.every((refund) => refund >= -3) && team.teams.every(isPaid)
+    const { initial, shrunk } = await shrink(generate, isPaid, {
+      // only a team inside the first team fails
+      initialCheck: (team) => team.refunds.some((refund) => refund < -3) || isPaid(team),
+    })
+    expect(initial.teams.length).toBeGreaterThan(0)
+    expect(shrunk).toEqual({ refunds: [-4], teams: [] })
+  })
+
+  test('tries the other candidates of a draw after a run that was too slow', async () => {
+    const generate = (random: RandomSource) => random.draw('amounts', integerList(-100, 100))
+    const seed = findFailingSeed(generate, (amounts) => amounts.every((amount) => amount >= -3))
+    const recording = new RandomTape()
+    generate(recording.createSource(seed))
+    let slowRuns = 0
+    const result = await shrinkTape(
+      recording.getRecords(),
+      async (streams) => {
+        const tape = new RandomTape({ streams, maxExtraReads: 1000 })
+        const amounts = generate(tape.createSource(seed))
+        const records = tape.getRecords()
+        // a test that waits for the first amount, so it never ends without amounts
+        if (!amounts.length) {
+          slowRuns++
+          return { same: false, slow: true, records }
+        }
+        return { same: amounts.some((amount) => amount < -3), records }
+      },
+      { now: () => 0, deadline: 1 },
+    )
+    const shrunk = generate(new RandomTape({ streams: result.records }).createSource(seed))
+    // each candidate of the draw has the same numbers as the slow run, and other steps
+    expect(slowRuns).toBeGreaterThan(0)
+    expect(shrunk).toEqual([-4])
+  })
+
+  test('ends the candidates of a draw when a slow run did not read the draw', async () => {
+    const generate = (random: RandomSource) => ({
+      retries: random.int(0, 10),
+      delays: random.fork('network').draw('delays', integerList(0, 1000)),
+    })
+    const check = ({ delays, retries }: ReturnType<typeof generate>) =>
+      retries < 3 || delays.every((delay) => delay <= 500)
+    const seed = findFailingSeed(generate, check)
+    const recording = new RandomTape()
+    generate(recording.createSource(seed))
+    let slowRuns = 0
+    const result = await shrinkTape(
+      recording.getRecords(),
+      async (streams) => {
+        const tape = new RandomTape({ streams, maxExtraReads: 1000 })
+        const random = tape.createSource(seed)
+        // the machine was busy, so the first run with a step was stopped before it read the fork
+        if (!slowRuns && streams.some(({ steps }) => steps?.some((draw) => draw.length))) {
+          slowRuns++
+          random.int(0, 10)
+          return { same: false, slow: true, records: tape.getRecords() }
+        }
+        return { same: !check(generate(random)), records: tape.getRecords() }
+      },
+      { now: () => 0, deadline: 1 },
+    )
+    expect(slowRuns).toBe(1)
+    const shrunk = generate(new RandomTape({ streams: result.records }).createSource(seed))
+    expect(shrunk).toEqual({ delays: [501], retries: 3 })
+  })
+
   test('keeps the initial input if no smaller input fails', async () => {
     // only the raw value of the first seed fails
     const failing = createRandomSource(deriveSeed(['shrink', '0'])).uint32()
@@ -398,14 +743,28 @@ describe('shrinkTape', () => {
     )
     expect(result.shrunk).toBe(false)
     expect(result.records).toEqual([
-      { path: [], values: [expect.any(Number)], length: 1, spans: expect.any(Array) },
+      {
+        path: [],
+        values: [expect.any(Number)],
+        length: 1,
+        spans: expect.any(Array),
+        draws: [],
+        fixed: [],
+      },
     ])
   })
 })
 
 describe('compareTapes', () => {
   const tape = (...streams: [string[], number[]][]): RandomTapeRecord[] =>
-    streams.map(([path, values]) => ({ path, values, length: values.length, spans: [] }))
+    streams.map(([path, values]) => ({
+      path,
+      values,
+      length: values.length,
+      spans: [],
+      draws: [],
+      fixed: [],
+    }))
 
   test('a tape with fewer values is smaller', () => {
     expect(compareTapes(tape([[], [9]]), tape([[], [1, 1]]))).toBeLessThan(0)
@@ -417,5 +776,61 @@ describe('compareTapes', () => {
   test('a tape with the same count of values is smaller with smaller values', () => {
     expect(compareTapes(tape([[], [1, 2]]), tape([[], [1, 3]]))).toBeLessThan(0)
     expect(compareTapes(tape([[], [1, 2]]), tape([[], [1, 2]]))).toBe(0)
+  })
+})
+
+describe('getKey', () => {
+  // the record of 40 to 60 jobs, each with the value that continues the array and its own value
+  const recordJobs = (): RandomTapeRecord => {
+    const tape = new RandomTape()
+    const random = tape.createSource(deriveSeed(['shrink', 'key']))
+    random.many('jobs', () => random.int(0, 1000), { min: 40, max: 60 })
+    const [record] = tape.getRecords()
+    return record
+  }
+  const keyOf = (record: RandomTapeRecord) => getKey([record], getSums([record]), [])
+
+  test('the key of a change is the key of the input that the change gives', () => {
+    const record = recordJobs()
+    const end = record.values.length
+    const changes = [
+      remove(record, 0, 2),
+      remove(record, 30, 38),
+      remove(record, end - 4, end),
+      removeAndStop(record, 10, 14, 20),
+      setValue(record, 0, 7),
+      setValue(record, 41, 0),
+      setValue(record, end - 1, 3),
+      zerosOutsideFixed(record, 0, end),
+      zerosOutsideFixed(record, 16, 24),
+    ]
+    for (const segments of changes) {
+      const key = getKey([record], getSums([record]), [{ path: record.path, record, segments }])
+      expect(key).toBe(keyOf({ ...record, values: buildValues(record, segments) }))
+    }
+    const keys = changes.map((segments) =>
+      keyOf({ ...record, values: buildValues(record, segments) }),
+    )
+    expect(new Set(keys).size).toBe(changes.length)
+  })
+
+  test('an input with some other values has the sums of a new input with these values', () => {
+    const record = recordJobs()
+    const withValue = (index: number): RandomTapeRecord => ({
+      ...record,
+      values: record.values.with(index, record.values[index] + 1),
+    })
+    const end = record.values.length
+    // another value at the start, in the middle and at the end, and another count of values
+    const inputs = [
+      withValue(0),
+      withValue(41),
+      withValue(end - 1),
+      { ...record, values: record.values.slice(0, 50) },
+    ]
+    const sums = getSums([record])
+    for (const next of inputs) {
+      expect(replaceForks(sums, [{ previous: record, next }])).toEqual(getSums([{ ...next }]))
+    }
   })
 })

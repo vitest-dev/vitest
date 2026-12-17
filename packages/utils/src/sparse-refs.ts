@@ -4,6 +4,8 @@
 // and string. The anchor numbers are the "refs".
 //
 // - special value: `undefined`, `NaN`, `±Infinity`, `-0` or `BigInt`, which JSON can't write.
+//   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
+//   unless `keepUndefined` is set.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
 //   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
@@ -20,6 +22,13 @@
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
 type Key = string | number
+interface EncodeStructuredOptions {
+  /**
+   * Keep `undefined` instead of dropping it or writing `null` in an array, as `JSON.stringify` does.
+   * @default false
+   */
+  keepUndefined?: boolean
+}
 type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
@@ -28,6 +37,7 @@ type Builtin = [container: number, key: Key, type: BuiltinType, replacement: num
 // A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
 interface EncodeState {
+  keepUndefined: boolean
   // the original value and its replacement or `toJSON` result share an id
   ids: Map<unknown, number>
   parents: number[]
@@ -72,15 +82,16 @@ const objectToString = Object.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
- * `undefined`, `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
- * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`).
+ * `NaN`, `±Infinity`, `-0`, `BigInt`, `Date`, `RegExp`, `Map`, `Set` and `Error`
+ * (name, message, stack, cause and own properties; a `DOMException` comes back as an `Error`),
+ * and `undefined` when `keepUndefined` is set.
  *
- * Other values follow `JSON.stringify`. Functions are dropped (or written as `null` in an array),
- * `toJSON` is honored, and other objects come back as plain objects.
+ * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
+ * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
-export function stringifyStructured(value: unknown): string {
-  return JSON.stringify(encodeStructured(value))
+export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
+  return JSON.stringify(encodeStructured(value, options))
 }
 
 /**
@@ -88,8 +99,12 @@ export function stringifyStructured(value: unknown): string {
  * value that goes through `JSON.stringify`.
  * Unchanged parts of the input are reused, so write it before the input changes.
  */
-export function encodeStructured(value: unknown): EncodedStructured {
+export function encodeStructured(
+  value: unknown,
+  options?: EncodeStructuredOptions,
+): EncodedStructured {
   const state: EncodeState = {
+    keepUndefined: options?.keepUndefined ?? false,
     ids: new Map(),
     parents: [-1],
     parentKeys: [''],
@@ -110,11 +125,13 @@ export function encodeStructured(value: unknown): EncodedStructured {
 // returns what to write in the tree: the value itself when nothing inside it changes,
 // otherwise a copy, a replacement, a `toJSON` result or `0`
 function encodeVisit(state: EncodeState, value: unknown, containerId: number, key: Key): unknown {
-  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`
-  // or drops an `undefined` object value. A `BigInt` would make it throw, so it is written as `0`
+  // a special value becomes a patch and is left for `JSON.stringify`, which writes `null` or `0`.
+  // A `BigInt` would make it throw, so it is written as `0`
   switch (typeof value) {
     case 'undefined':
-      state.patches.push([containerId, key, UNDEFINED])
+      if (state.keepUndefined) {
+        state.patches.push([containerId, key, UNDEFINED])
+      }
       return value
     case 'number':
       if (!Number.isFinite(value)) {

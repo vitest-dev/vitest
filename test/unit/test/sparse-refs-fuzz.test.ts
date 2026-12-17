@@ -212,14 +212,18 @@ function setOwn(object: any, key: Key, value: unknown) {
 // `toStrictEqual` doesn't fit: it treats a shared object and two equal copies as equal, ignores
 // an Error's `stack` and Map and Set order, and rejects the plain object a null-prototype input
 // decodes to.
+// With `dropsUndefined`, an object key holding `undefined` in `expected` must be missing in `actual`,
+// and any other `undefined` must be `null`.
 function findDifference(
   expected: any,
   actual: any,
+  dropsUndefined: boolean,
   seen = new Map<unknown, unknown>(),
   path = '$',
 ): string | undefined {
   if (typeof expected !== 'object' || expected === null) {
-    return Object.is(expected, actual)
+    return Object.is(expected, actual) ||
+      (dropsUndefined && expected === undefined && actual === null)
       ? undefined
       : `${path}: ${String(expected)} vs ${String(actual)}`
   }
@@ -244,13 +248,14 @@ function findDifference(
   }
   if (expected instanceof Map || expected instanceof Set) {
     // a Map's entries are flattened to keys and values, but not an array held in a Set
-    const a = expected instanceof Map ? [...expected].flat() : [...expected]
-    const b = expected instanceof Map ? [...actual].flat() : [...actual]
+    const source = dropsUndefined ? withNull(expected) : expected
+    const a = source instanceof Map ? [...source].flat() : [...source]
+    const b = actual instanceof Map ? [...actual].flat() : [...actual]
     if (a.length !== b.length) {
       return `${path}: size`
     }
     for (let i = 0; i < a.length; i++) {
-      const difference = findDifference(a[i], b[i], seen, `${path}<${i}>`)
+      const difference = findDifference(a[i], b[i], dropsUndefined, seen, `${path}<${i}>`)
       if (difference) {
         return difference
       }
@@ -263,16 +268,25 @@ function findDifference(
         return `${path}.${key}`
       }
     }
-    if ('cause' in expected !== 'cause' in actual) {
+    const hasCause = dropsUndefined ? expected.cause !== undefined : 'cause' in expected
+    if (hasCause !== 'cause' in actual) {
       return `${path}.cause: presence`
     }
-    const difference = findDifference(expected.cause, actual.cause, seen, `${path}.cause`)
+    const difference = findDifference(
+      expected.cause,
+      actual.cause,
+      dropsUndefined,
+      seen,
+      `${path}.cause`,
+    )
     if (difference) {
       return difference
     }
   }
   const keys = Object.keys(expected).filter(
-    (key) => !(expected instanceof Error && key === 'cause'),
+    (key) =>
+      !(expected instanceof Error && key === 'cause') &&
+      (!dropsUndefined || Array.isArray(expected) || expected[key] !== undefined),
   )
   const actualKeys = Object.keys(actual).filter(
     (key) => !(actual instanceof Error && key === 'cause'),
@@ -281,28 +295,46 @@ function findDifference(
     return `${path}: keys ${JSON.stringify(keys)} vs ${JSON.stringify(actualKeys)}`
   }
   for (const key of keys) {
-    const difference = findDifference(expected[key], actual[key], seen, `${path}.${key}`)
+    const difference = findDifference(
+      expected[key],
+      actual[key],
+      dropsUndefined,
+      seen,
+      `${path}.${key}`,
+    )
     if (difference) {
       return difference
     }
   }
 }
 
-test('round-trips cycles, shared objects, special values and builtins', () => {
-  fc.assert(
-    fc.property(GRAPH_ARBITRARY, (graph) => {
-      const value = buildGraph(graph)
-      expect(findDifference(value, parseStructured(stringifyStructured(value)))).toBeUndefined()
-    }),
-  )
-})
+// `undefined` as `null`, which can merge two Set items or two Map keys
+function withNull(value: Map<unknown, unknown> | Set<unknown>) {
+  const toNull = (v: unknown) => (v === undefined ? null : v)
+  return value instanceof Map
+    ? new Map([...value].map(([k, v]) => [toNull(k), toNull(v)]))
+    : new Set([...value].map(toNull))
+}
+
+test.for([false, true])(
+  'round-trips cycles, shared objects, special values and builtins (keepUndefined: %s)',
+  (keepUndefined) => {
+    fc.assert(
+      fc.property(GRAPH_ARBITRARY, (graph) => {
+        const value = buildGraph(graph)
+        const text = stringifyStructured(value, { keepUndefined })
+        expect(findDifference(value, parseStructured(text), !keepUndefined)).toBeUndefined()
+      }),
+    )
+  },
+)
 
 test('leaves the input unchanged', () => {
   fc.assert(
     fc.property(GRAPH_ARBITRARY, (graph) => {
       const value = buildGraph(graph)
       stringifyStructured(value)
-      expect(findDifference(buildGraph(graph), value)).toBeUndefined()
+      expect(findDifference(buildGraph(graph), value, false)).toBeUndefined()
     }),
   )
 })
