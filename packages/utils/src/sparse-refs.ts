@@ -86,9 +86,8 @@ const objectToString = Object.prototype.toString
  * and `undefined` when `keepUndefined` is set.
  *
  * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
- * `null` in an array), and other objects come back as plain objects. An object with `toJSON`,
- * a builtin above included, is left for `JSON.stringify`, so its result comes back as JSON.
- * `Date.prototype.toJSON` is ignored, so a `Date` still comes back as a `Date`.
+ * `null` in an array), `toJSON` is honored except `Date.prototype.toJSON`, and other objects
+ * come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
