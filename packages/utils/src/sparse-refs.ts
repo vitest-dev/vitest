@@ -350,7 +350,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
 function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
   switch (objectToString.call(value)) {
     case '[object Date]': {
-      // `new Date(undefined)` is invalid too
+      // `[]` rebuilds an invalid Date without a patch for `NaN`
       const time = (value as Date).getTime()
       return ['Date', Number.isNaN(time) ? [] : [time]]
     }
