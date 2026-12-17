@@ -360,6 +360,12 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid Map replacement]`)
   })
 
+  test('rejects a reference that is not a number', () => {
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",null],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: null]`)
+  })
+
   test('rejects a key that is not a string or number', () => {
     // `["__proto__"]` becomes the key `"__proto__"`, which would make `a` inherit from a Date
     expect(() =>
