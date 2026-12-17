@@ -1,3 +1,4 @@
+import vm from 'node:vm'
 import { encodeStructured, parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { describe, expect, test } from 'vitest'
 
@@ -271,6 +272,10 @@ describe('stringifyStructured', () => {
       date: new JsonDate(0),
       map: Object.assign(new Map([['k', 1]]), { toJSON: () => 'json map' }),
       plainDate: new Date(0),
+      otherRealmDate: vm.runInNewContext('new Date(0)'),
+      otherRealmJsonDate: vm.runInNewContext(
+        'Object.assign(new Date(0), { toJSON: () => "json" })',
+      ),
     }
     expect(roundTrip(value).value).toStrictEqual({
       error: { name: 'Error', message: 'boom' },
@@ -278,6 +283,8 @@ describe('stringifyStructured', () => {
       date: 'json date',
       map: 'json map',
       plainDate: new Date(0),
+      otherRealmDate: new Date(0),
+      otherRealmJsonDate: 'json',
     })
   })
 

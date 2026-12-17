@@ -78,6 +78,7 @@ const ERROR_CONSTRUCTORS = [
 const ERROR_HIDDEN_KEYS = new Set(['name', 'message', 'stack', 'cause', 'errors'])
 
 const objectToString = Object.prototype.toString
+const functionToString = Function.prototype.toString
 
 /**
  * Serializes a value to JSON text that `parseStructured` restores with cycles, shared objects,
@@ -155,8 +156,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
-  // left for `JSON.stringify` to call, but a Date's standard `toJSON` would turn it into a string
-  if (typeof value.toJSON === 'function' && value.toJSON !== Date.prototype.toJSON) {
+  if (hasCustomToJSON(value)) {
     return value
   }
   // a builtin is walked as its replacement
@@ -336,6 +336,19 @@ export function decodeStructured(encoded: EncodedStructured): any {
     )
   }
   return holder['']
+}
+
+// left for `JSON.stringify` to call, but a Date's standard `toJSON`, from any realm,
+// would turn it into a string
+function hasCustomToJSON(value: Container): boolean {
+  const toJSON = value.toJSON
+  if (typeof toJSON !== 'function' || toJSON === Date.prototype.toJSON) {
+    return false
+  }
+  return (
+    objectToString.call(value) !== '[object Date]' ||
+    !functionToString.call(toJSON).includes('[native code]')
+  )
 }
 
 function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
