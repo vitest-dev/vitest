@@ -56,13 +56,15 @@ const POSITIVE_INFINITY = -3
 const NEGATIVE_INFINITY = -4
 const NEGATIVE_ZERO = -5
 
-const SPECIAL_VALUES: Record<number, unknown> = {
-  [UNDEFINED]: undefined,
-  [NAN]: Number.NaN,
-  [POSITIVE_INFINITY]: Number.POSITIVE_INFINITY,
-  [NEGATIVE_INFINITY]: Number.NEGATIVE_INFINITY,
-  [NEGATIVE_ZERO]: -0,
-}
+// indexed by `-code`. Index 0 is a placeholder, as no code is 0
+const SPECIAL_VALUES = [
+  null,
+  undefined,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+  -0,
+]
 
 const ERROR_CONSTRUCTORS = [
   'Error',
@@ -319,8 +321,14 @@ export function decodeStructured(encoded: EncodedStructured): any {
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
-    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchorAt(anchors, builtins[i + 3]))
-    built.set(builtins[i + 3] as number, object)
+    const replacementAnchor = builtins[i + 3] as number
+    const replacement = anchorAt(anchors, replacementAnchor)
+    // the encoder never repeats a replacement, and each repeat would fill it again
+    if (built.has(replacementAnchor)) {
+      throw new TypeError(`Duplicate builtin replacement: ${replacementAnchor}`)
+    }
+    const object = createBuiltin(builtins[i + 2] as BuiltinType, replacement)
+    built.set(replacementAnchor, object)
     setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
   // apply patches. A reference points at the built object where there is one, else at the anchor
@@ -329,8 +337,8 @@ export function decodeStructured(encoded: EncodedStructured): any {
     const next =
       typeof value === 'string'
         ? BigInt(value)
-        : value < 0
-          ? SPECIAL_VALUES[value]
+        : Number.isInteger(value) && value < 0 && -value < SPECIAL_VALUES.length
+          ? SPECIAL_VALUES[-value]
           : (built.get(value) ?? anchorAt(anchors, value))
     setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)
   }
@@ -398,6 +406,8 @@ function createBuiltin(type: BuiltinType, replacement: any): unknown {
         ? new AggregateError([], replacement.message)
         : new (globalThis as any)[name]()
     }
+    default:
+      throw new TypeError(`Invalid builtin type: ${String(type)}`)
   }
 }
 

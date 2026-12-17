@@ -375,6 +375,29 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
   })
 
+  test('rejects an unknown builtin type or special value code', () => {
+    expect(() =>
+      parseStructured('[{"a":[]},[0,1,"",1,1,"a"],[],[1,"a","Foo",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid builtin type: Foo]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-9],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -9]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-1.5],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -1.5]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",[-2]],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -2]`)
+  })
+
+  test('rejects a repeated builtin replacement', () => {
+    // tree `{ a: [1], b: 0 }`, builtins `root.a = new Set(root.a)` and `root.b = new Set(root.a)`.
+    // n such entries over an n-item `a` would refill it n times, n² adds in total
+    expect(() =>
+      parseStructured('[{"a":[1],"b":0},[0,1,"",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Duplicate builtin replacement: 2]`)
+  })
+
   test('a patch or builtin naming __proto__ adds an own key', () => {
     // The encoder always leaves the key it patches in the tree. These payloads don't, so the
     // decoder creates the key, and it must not go through the `__proto__` setter.
