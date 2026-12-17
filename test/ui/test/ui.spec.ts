@@ -266,6 +266,49 @@ test.describe('ui', () => {
     await page.goto(pageUrl)
     await testModuleGraph(page, { mode: 'ui' })
   })
+
+  test('follows source mappings in both directions in module info', async ({ page }) => {
+    await page.goto(pageUrl)
+    await openExplorerFileItem(page, 'sample.test.ts')
+    await page.getByTestId('btn-graph').click()
+    await page
+      .getByRole('region', { name: 'Import Duration Breakdown' })
+      .getByRole('button', { name: /sample\.test\.ts$/ })
+      .click()
+
+    const dialog = page.getByRole('dialog', { name: 'Module Info' })
+    const toggle = dialog.getByRole('button', { name: 'Source map', exact: true })
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await toggle.click()
+    const source = dialog.getByRole('region', { name: 'Source' })
+    const transformed = dialog.getByRole('region', { name: 'Transformed' })
+    const arrow = dialog.locator('path[marker-end]')
+    const pointsRight = () =>
+      arrow.evaluate(
+        (path: SVGPathElement) =>
+          path.getPointAtLength(0).x < path.getPointAtLength(path.getTotalLength()).x,
+      )
+    await source.locator('.segment').filter({ hasText: 'expect' }).last().click()
+    await expect(transformed.locator('[data-active=true]')).toHaveText(
+      /__vite_ssr_import_\d+__\.expect/,
+    )
+    await expect.poll(pointsRight).toBe(true)
+    await transformed.locator('.segment').filter({ hasText: 'setTimeout' }).first().hover()
+    await expect(source.locator('[data-active=true]')).toHaveText(/setTimeout/)
+    await expect.poll(pointsRight).toBe(false)
+    await toggle.hover()
+    await expect(source.locator('[data-active=true]')).toHaveText(/expect/)
+    await source.locator('[data-active=true]').click()
+    await expect(dialog.locator('[data-active=true]')).toHaveCount(0)
+    await expect(arrow).toHaveCount(0)
+    await transformed.locator('.segment').filter({ hasText: 'setTimeout' }).first().hover()
+    await expect(source.locator('[data-active=true]')).toHaveText(/setTimeout/)
+    await toggle.hover()
+    await expect(arrow).toHaveCount(0)
+    await toggle.click()
+    await expect(arrow).toHaveCount(0)
+    await expect(dialog.locator('.CodeMirror-code')).toHaveCount(2)
+  })
 })
 
 test.describe('html report', () => {

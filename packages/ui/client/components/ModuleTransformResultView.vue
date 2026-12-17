@@ -4,7 +4,7 @@ import type { Experimental, ExternalResult, TransformResultWithSource } from 'vi
 import type { ModuleType } from '~/composables/module-graph'
 import { asyncComputed, onKeyStroke } from '@vueuse/core'
 import { extname, join, relative } from 'pathe'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { client, config } from '~/composables/client'
 import { getDurationClass } from '~/composables/module-graph'
 import { currentModule } from '~/composables/navigation'
@@ -12,6 +12,8 @@ import { formatPreciseTime, formatTime } from '~/utils/task'
 import CodeMirrorContainer from './CodeMirrorContainer.vue'
 import CopyButton from './CopyButton.vue'
 import IconButton from './IconButton.vue'
+
+const ModuleSourceMap = defineAsyncComponent(() => import('./ModuleSourceMap.vue'))
 
 const props = defineProps<{
   id: string
@@ -93,17 +95,14 @@ const code = computed(() => {
   if (!result.value || !('code' in result.value)) {
     return null
   }
-  return (
-    result.value.code
-      .replace(/\/\/# sourceMappingURL=.*\n/, '')
-      .replace(/\/\/# sourceMappingSource=.*\n/, '')
-      .replace(/\/\/# vitestCache=.*\n?/, '')
-      .trim() || ''
-  )
+  return result.value.code
+    .replace(/^\/\/# (?:sourceMappingURL|sourceMappingSource|vitestCache)=.*$/gm, '')
+    .trimEnd()
 })
+const showSourceMap = ref(false)
 const sourceMap = computed(() => {
   const map = result.value && 'map' in result.value && result.value.map
-  return map && map.mappings && 'version' in map ? map : undefined
+  return map && map.mappings && 'version' in map && map.sources?.length ? map : undefined
 })
 
 const markers: (TextMarker | LineWidget)[] = []
@@ -272,6 +271,16 @@ onKeyStroke('Escape', () => {
         <span class="shrink-0 max-w-full truncate">{{ id.slice(filenameStart) }}</span>
       </div>
       <CopyButton :text="id" label="Copy module path" />
+      <button
+        v-if="!loading && sourceMap"
+        type="button"
+        class="map-toggle preview-control ml-auto shrink-0"
+        :aria-pressed="showSourceMap"
+        @click="showSourceMap = !showSourceMap"
+      >
+        <span class="i-carbon:map text-base" />
+        Source map
+      </button>
     </div>
     <div
       v-if="loading || !result"
@@ -283,61 +292,57 @@ onKeyStroke('Escape', () => {
       />
       {{ loading ? 'Loading module…' : 'No transform result found for this module.' }}
     </div>
-    <template v-else>
-      <div class="flex flex-col md:flex-row flex-1 min-h-0">
-        <section class="code-pane">
-          <div class="pane-title">
-            <span class="i-carbon:document text-base text-$accent" />
-            <h3>Source</h3>
-            <span v-if="ext" class="badge text-muted">{{ ext }}</span>
-            <CopyButton v-if="source" class="ml-auto" :text="source" label="Copy source" />
-          </div>
-          <CodeMirrorContainer
-            :key="id"
-            class="flex-1 min-h-0"
-            :model-value="source"
-            read-only
-            :options="{ lineNumbers: true }"
-            :mode="ext || 'js'"
-            @codemirror="markImportDurations($event)"
-          />
-        </section>
-        <section
-          v-if="code != null"
-          class="code-pane border-base border-t md:border-t-0 md:border-l"
-        >
-          <div class="pane-title">
-            <span class="i-carbon:code text-base text-$blue" />
-            <h3>Transformed</h3>
-            <span class="badge text-muted">js</span>
-            <CopyButton class="ml-auto" :text="code" label="Copy transformed code" />
-          </div>
-          <CodeMirrorContainer
-            class="flex-1 min-h-0"
-            :model-value="code"
-            read-only
-            :options="{ lineNumbers: true }"
-            mode="js"
-          />
-        </section>
-      </div>
-      <footer
-        v-if="sourceMap"
-        class="flex items-center gap-2 px-3 py-2 border-t border-base bg-header"
-      >
-        <span class="i-carbon:map shrink-0 text-skip" />
-        <h3 class="text-13px font-medium whitespace-nowrap">Source map</h3>
-        <span class="badge text-muted">v{{ sourceMap.version }}</span>
-        <pre class="scrolls flex-1 min-w-0 text-muted text-xs border-l border-base pl-3 ml-1">{{
-          sourceMap.mappings
-        }}</pre>
-        <CopyButton :text="sourceMap.mappings" label="Copy source map mappings" />
-      </footer>
-    </template>
+    <ModuleSourceMap
+      v-else-if="showSourceMap && sourceMap && code != null"
+      :key="id"
+      :map="sourceMap"
+      :source="source"
+      :code="code"
+    />
+    <div v-else class="flex flex-col md:flex-row flex-1 min-h-0">
+      <section class="code-pane">
+        <div class="pane-title">
+          <span class="i-carbon:document text-base text-$accent" />
+          <h3>Source</h3>
+          <span v-if="ext" class="badge text-muted">{{ ext }}</span>
+          <CopyButton v-if="source" class="ml-auto" :text="source" label="Copy source" />
+        </div>
+        <CodeMirrorContainer
+          :key="id"
+          class="flex-1 min-h-0"
+          :model-value="source"
+          read-only
+          :options="{ lineNumbers: true }"
+          :mode="ext || 'js'"
+          @codemirror="markImportDurations($event)"
+        />
+      </section>
+      <section v-if="code != null" class="code-pane border-base border-t md:border-t-0 md:border-l">
+        <div class="pane-title">
+          <span class="i-carbon:code text-base text-$blue" />
+          <h3>Transformed</h3>
+          <span class="badge text-muted">js</span>
+          <CopyButton class="ml-auto" :text="code" label="Copy transformed code" />
+        </div>
+        <CodeMirrorContainer
+          class="flex-1 min-h-0"
+          :model-value="code"
+          read-only
+          :options="{ lineNumbers: true }"
+          mode="js"
+        />
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.map-toggle[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+}
+
 .timings {
   margin-left: auto;
 }
