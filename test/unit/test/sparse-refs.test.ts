@@ -375,6 +375,12 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid key]`)
   })
 
+  test('rejects a repeated builtin replacement', () => {
+    expect(() =>
+      parseStructured('[{"a":[1],"b":0},[0,1,"",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",2]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Duplicate builtin replacement: 2]`)
+  })
+
   test('a patch or builtin naming __proto__ adds an own key', () => {
     // The encoder always leaves the key it patches in the tree. These payloads don't, so the
     // decoder creates the key, and it must not go through the `__proto__` setter.

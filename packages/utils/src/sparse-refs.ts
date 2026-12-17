@@ -319,7 +319,12 @@ export function decodeStructured(encoded: EncodedStructured): any {
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
-    const object = createBuiltin(builtins[i + 2] as BuiltinType, anchorAt(anchors, builtins[i + 3]))
+    const replacement = anchorAt(anchors, builtins[i + 3])
+    // the encoder never repeats a replacement, and each repeat would fill it again
+    if (built.has(builtins[i + 3] as number)) {
+      throw new TypeError(`Duplicate builtin replacement: ${builtins[i + 3]}`)
+    }
+    const object = createBuiltin(builtins[i + 2] as BuiltinType, replacement)
     built.set(builtins[i + 3] as number, object)
     setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
