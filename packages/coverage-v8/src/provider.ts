@@ -30,6 +30,8 @@ export interface ScriptCoverageWithOffset extends Profiler.ScriptCoverage {
 
   /** Whether script ran outside Vite, e.g. in sub-processes or worker threads */
   isExtendedContext?: boolean
+  /** Whether a CommonJS file was loaded natively (e.g. via `createRequire`), bypassing the Vite transform */
+  isNativeCjs?: boolean
 }
 
 type AstNode = Parameters<NonNullable<CoverageV8Options['ignoreNode']>>[0]
@@ -104,6 +106,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           const merged: typeof script = mergeScriptCovs(previous ? [previous, script] : [script])
 
           merged.startOffset ||= previous?.startOffset || script.startOffset || 0
+          merged.isNativeCjs ||= script.isNativeCjs
 
           if (isExtendedContext) {
             merged.isExtendedContext = true
@@ -430,6 +433,9 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
     ) => Promise<Vite.TransformResult | undefined | null>,
     functions: Profiler.FunctionCoverage[] = [],
     isExtendedContext: ScriptCoverageWithOffset['isExtendedContext'] = false,
+    // Rendered from the raw file on disk: natively loaded CommonJS was executed
+    // from that source (plus Node's wrapper), not from Vite's transformed output.
+    useRawSource = false,
   ): Promise<{
     code: string
     map?: Vite.Rollup.SourceMap
@@ -439,7 +445,9 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
       ? url.slice(8)
       : removeStartsWith(url, FILE_PROTOCOL)
     // TODO: do we still need to "catch" here? why would it fail?
-    const transformResult = await onTransform(filepath, isExtendedContext).catch(() => null)
+    const transformResult = useRawSource
+      ? null
+      : await onTransform(filepath, isExtendedContext).catch(() => null)
 
     const map = transformResult?.map as Vite.Rollup.SourceMap | undefined
     const code = transformResult?.code
@@ -526,7 +534,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
       }
 
       await Promise.all(
-        chunk.map(async ({ url, functions, startOffset, isExtendedContext }) => {
+        chunk.map(async ({ url, functions, startOffset, isExtendedContext, isNativeCjs }) => {
           let timeout: ReturnType<typeof setTimeout> | undefined
           let start: number | undefined
 
@@ -538,7 +546,13 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
             )
           }
 
-          const sources = await this.getSources(url, onTransform, functions, isExtendedContext)
+          const sources = await this.getSources(
+            url,
+            onTransform,
+            functions,
+            isExtendedContext,
+            isNativeCjs,
+          )
 
           coverageMap.merge(await this.remapCoverage(url, startOffset, sources, functions))
 

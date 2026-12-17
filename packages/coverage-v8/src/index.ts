@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
 import inspector from 'node:inspector/promises'
-import { resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalize } from 'pathe'
 import { provider } from 'std-env'
@@ -60,8 +60,13 @@ const mod: CoverageProviderModule & {
     // Reduce amount of data sent over rpc by doing some early result filtering
     for (const entry of coverage.result as ScriptCoverageWithOffset[]) {
       if (filterResult(entry)) {
-        entry.startOffset =
-          options?.moduleExecutionInfo?.get(normalize(fileURLToPath(entry.url)))?.startOffset || 0
+        const info = options?.moduleExecutionInfo?.get(normalize(fileURLToPath(entry.url)))
+        if (info) {
+          entry.startOffset = info.startOffset
+        } else {
+          entry.startOffset = 0
+          entry.isNativeCjs = await isNativeCjsFile(entry.url)
+        }
 
         result.push(entry)
       }
@@ -88,6 +93,7 @@ const mod: CoverageProviderModule & {
         for (const entry of json.result) {
           if (filterResult(entry)) {
             entry.startOffset = 0
+            entry.isNativeCjs = await isNativeCjsFile(entry.url)
             entry.isExtendedContext = true
 
             result.push(entry)
@@ -124,6 +130,46 @@ const mod: CoverageProviderModule & {
   },
 }
 export default mod
+
+// Files loaded through native `createRequire` bypass the module runner, so they have no
+// `moduleExecutionInfo` entry. V8 reports their coverage offsets against the raw file
+// content on disk, while Vite's transformed output diverges from it (e.g. inserted
+// semicolons), which remaps counts onto neighbouring statements. Such files are flagged
+// so the provider remaps them from the raw source instead of the transformed code.
+async function isNativeCjsFile(url: string): Promise<boolean> {
+  let filepath: string
+  try {
+    filepath = fileURLToPath(url)
+  } catch {
+    return false
+  }
+
+  const ext = extname(filepath).toLowerCase()
+  if (ext === '.cjs') {
+    return true
+  }
+  if (ext !== '.js') {
+    return false
+  }
+
+  let dir = dirname(filepath)
+  while (true) {
+    const pkgPath = join(dir, 'package.json')
+    if (existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(await readFile(pkgPath, 'utf8'))
+        return pkg.type !== 'module'
+      } catch {
+        return false
+      }
+    }
+    const parent = dirname(dir)
+    if (parent === dir) {
+      return false
+    }
+    dir = parent
+  }
+}
 
 function filterResult(coverage: Profiler.ScriptCoverage): boolean {
   if (!coverage.url.startsWith('file://')) {
