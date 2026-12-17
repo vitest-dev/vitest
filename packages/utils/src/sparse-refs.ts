@@ -316,16 +316,6 @@ export function decodeStructured(encoded: EncodedStructured): any {
     }
     anchors.push(anchor)
   }
-  // special values first, so a replacement such as an invalid Date's `[NaN]` is complete
-  // before its builtin is created
-  for (let i = 0; i < patches.length; i += 3) {
-    const value = patches[i + 2]
-    if (typeof value === 'string') {
-      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], BigInt(value))
-    } else if (value < 0) {
-      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], SPECIAL_VALUES[value])
-    }
-  }
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
@@ -333,16 +323,16 @@ export function decodeStructured(encoded: EncodedStructured): any {
     built.set(builtins[i + 3] as number, object)
     setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
-  // references point at the built object where there is one, else at the anchor itself
+  // apply patches. A reference points at the built object where there is one, else at the anchor
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
-    if (typeof value === 'number' && value >= 0) {
-      setOwn(
-        anchorAt(anchors, patches[i]),
-        patches[i + 1],
-        built.get(value) ?? anchorAt(anchors, value),
-      )
-    }
+    const next =
+      typeof value === 'string'
+        ? BigInt(value)
+        : value < 0
+          ? SPECIAL_VALUES[value]
+          : (built.get(value) ?? anchorAt(anchors, value))
+    setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)
   }
   // Map, Set and Error are filled last, when their contents are complete
   for (let i = 0; i < builtins.length; i += 4) {
@@ -357,8 +347,11 @@ export function decodeStructured(encoded: EncodedStructured): any {
 
 function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
   switch (objectToString.call(value)) {
-    case '[object Date]':
-      return ['Date', [(value as Date).getTime()]]
+    case '[object Date]': {
+      // an invalid Date is effectively rebuilt as `new Date([][0])`
+      const time = (value as Date).getTime()
+      return ['Date', Number.isNaN(time) ? [] : [time]]
+    }
     case '[object RegExp]':
       return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
     case '[object Map]': {
