@@ -80,7 +80,7 @@ const timings = computed(() => {
 const filenameStart = computed(() => props.id.lastIndexOf('/') + 1)
 const ext = computed(() => extname(props.id.split(/[?#]/, 1)[0]).slice(1))
 
-const source = computed(() => result.value?.source?.trim() || '')
+const source = computed(() => result.value?.source?.trimEnd() || '')
 const isCached = computed(() => {
   if (loading.value || !result.value || !('code' in result.value) || !config.value.fsModuleCache) {
     return undefined
@@ -106,20 +106,14 @@ const sourceMap = computed(() => {
   return map && map.mappings && 'version' in map ? map : undefined
 })
 
-const widgetElements: HTMLElement[] = []
-const markers: TextMarker[] = []
-const lineWidgets: LineWidget[] = []
+const markers: (TextMarker | LineWidget)[] = []
 
 function onMousedown(editor: Editor, e: MouseEvent) {
   const lineCh = editor.coordsChar({ left: e.clientX, top: e.clientY })
-  const markers = editor.findMarksAt(lineCh)
-  if (markers.length !== 1) {
-    return
-  }
-  const resolvedUrl = markers[0].title
-  if (resolvedUrl) {
-    const type = markers[0].attributes?.['data-external'] === 'true' ? 'external' : 'inline'
-    emit('select', resolvedUrl, type)
+  const marker = editor.findMarksAt(lineCh).find((mark) => mark.title)
+  if (marker?.title) {
+    const type = marker.attributes?.['data-external'] === 'true' ? 'external' : 'inline'
+    emit('select', marker.title, type)
   }
 }
 
@@ -153,7 +147,7 @@ function buildShadowImportsHtml(imports: Experimental.UntrackedModuleDefinitionD
 
 function createDurationBadge(duration: number) {
   const timeElement = document.createElement('span')
-  timeElement.className = 'badge ml-2'
+  timeElement.className = 'badge ml-2 inline-block align-middle select-none'
   timeElement.textContent = formatTime(duration)
   const durationClass = getDurationClass(duration)
   if (durationClass) {
@@ -163,12 +157,6 @@ function createDurationBadge(duration: number) {
 }
 
 function markImportDurations(codemirror: EditorFromTextArea) {
-  lineWidgets.forEach((lw) => lw.clear())
-  lineWidgets.length = 0
-
-  widgetElements.forEach((el) => el.remove())
-  widgetElements.length = 0
-
   markers.forEach((m) => m.clear())
   markers.length = 0
 
@@ -183,8 +171,7 @@ function markImportDurations(codemirror: EditorFromTextArea) {
       if (!importDiv) {
         return
       }
-      widgetElements.push(importDiv)
-      lineWidgets.push(codemirror.addLineWidget(0, importDiv, { above: true }))
+      markers.push(codemirror.addLineWidget(0, importDiv, { above: true }))
     }
 
     result.value.modules?.forEach((diagnostic) => {
@@ -204,20 +191,12 @@ function markImportDurations(codemirror: EditorFromTextArea) {
         className: 'hover:underline decoration-$accent cursor-pointer select-none',
       })
       markers.push(marker)
-      const timeElement = createDurationBadge(
-        diagnostic.totalTime + (diagnostic.transformTime || 0),
-      )
-      if (!untrackedModules?.length) {
-        timeElement.classList.add('-mt-5')
-      }
-      widgetElements.push(timeElement)
-      codemirror.addWidget(
-        {
-          line: diagnostic.end.line - 1,
-          ch: diagnostic.end.column + 1,
-        },
-        timeElement,
-        false,
+      const hasSemicolon = codemirror.getLine(end.line)?.[end.ch] === ';'
+      markers.push(
+        codemirror.setBookmark(
+          { line: end.line, ch: hasSemicolon ? end.ch + 1 : end.ch },
+          { widget: createDurationBadge(diagnostic.totalTime + (diagnostic.transformTime || 0)) },
+        ),
       )
     })
   }
