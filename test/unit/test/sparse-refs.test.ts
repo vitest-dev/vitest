@@ -255,6 +255,21 @@ describe('stringifyStructured', () => {
     expect(decoded.date).toBe(decoded.data.at)
   })
 
+  test('toJSON result that JSON.stringify rejects', () => {
+    const bigint = { a: { toJSON: () => ({ n: 1n }) } }
+    expect(() => encodeStructured(bigint)).not.toThrow()
+    expect(() => stringifyStructured(bigint)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: Do not know how to serialize a BigInt]`,
+    )
+    const cycle: any = { child: { toJSON: () => ({ parent: cycle }) } }
+    expect(() => stringifyStructured(cycle)).toThrowErrorMatchingInlineSnapshot(`
+      [TypeError: Converting circular structure to JSON
+          --> starting at object with constructor 'Object'
+          |     property 'child' -> object with constructor 'Object'
+          --- property 'parent' closes the circle]
+    `)
+  })
+
   test('builtin with toJSON', () => {
     class JsonError extends Error {
       toJSON() {
