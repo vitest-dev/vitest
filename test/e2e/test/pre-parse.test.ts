@@ -17,7 +17,7 @@ test('only runs .only tests across files', async () => {
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       allowOnly: true,
     },
   )
@@ -66,7 +66,7 @@ test('runs all tests when no .only is present', async () => {
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
     },
   )
 
@@ -108,7 +108,7 @@ test('filters tests by testNamePattern', async () => {
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       testNamePattern: 'foo',
     },
   )
@@ -161,7 +161,7 @@ test('does not execute files where all tests are filtered by testNamePattern', a
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       testNamePattern: 'foo',
     },
   )
@@ -203,7 +203,7 @@ test('filters tests by tagsFilter', async () => {
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       tags: [{ name: 'unit' }, { name: 'e2e' }, { name: 'integration' }],
       tagsFilter: ['unit'],
     },
@@ -257,7 +257,7 @@ test('does not execute files where all tests are filtered by tagsFilter', async 
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       tags: [{ name: 'unit' }, { name: 'e2e' }],
       tagsFilter: ['unit'],
     },
@@ -300,7 +300,7 @@ test('test 4', { meta: { ran: true } }, () => {})
 `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       includeTaskLocation: true,
       standalone: true,
       watch: true,
@@ -347,7 +347,7 @@ test('handles describe.only across files', async () => {
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
       allowOnly: true,
     },
   )
@@ -391,7 +391,7 @@ test('keeps one test module per file', async () => {
     `,
     },
     {
-      experimental: { preParse: true },
+      preParse: true,
     },
   )
 
@@ -404,4 +404,38 @@ test('keeps one test module per file', async () => {
         "b.test.js: passed",
       ]
     `)
+})
+
+test('deprecated experimental.preParse still applies .only across files', async () => {
+  const { testTree, stderr } = await runInlineTests(
+    {
+      'a.test.js': `
+      import { test } from 'vitest'
+      test('test 1', () => {})
+    `,
+      'b.test.js': `
+      import { test } from 'vitest'
+      test.only('test 2', () => {})
+    `,
+    },
+    {
+      experimental: { preParse: true },
+      allowOnly: true,
+    },
+  )
+
+  expect(stderr).toMatchInlineSnapshot(`
+    " DEPRECATED  \`experimental.preParse\` is deprecated. Use the top-level \`preParse\` option instead.
+    "
+  `)
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.js": {
+        "test 1": "skipped",
+      },
+      "b.test.js": {
+        "test 2": "passed",
+      },
+    }
+  `)
 })

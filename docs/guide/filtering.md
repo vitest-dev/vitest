@@ -17,10 +17,10 @@ To avoid this, always pass a file path alongside your filter so Vitest only load
 vitest utils.test.ts -t "handles empty input"
 ```
 
-Alternatively, you can use the [`--experimental.preParse`](/config/experimental#experimental-preparse) flag, which parses test files to discover test names without fully executing them:
+Alternatively, you can use the [`--preParse`](/config/preparse) flag, which parses test files to discover test names without fully executing them:
 
 ```bash
-vitest --experimental.preParse -t "handles empty input"
+vitest --preParse -t "handles empty input"
 ```
 
 :::

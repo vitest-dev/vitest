@@ -96,6 +96,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
     argument: '<pattern>',
     shorthand: 't',
   },
+  preParse: {
+    description:
+      'Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)',
+  },
   dir: {
     description: 'Base directory to scan for the test files',
     argument: '<path>',
@@ -1040,10 +1044,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)',
       },
-      preParse: {
-        description:
-          'Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)',
-      },
+      preParse: null,
       diagnostics: {
         description:
           'Print performance hints after the run when a configuration change would make it significantly faster. Hints never suggest changing options that were set explicitly. (default: `true`)',

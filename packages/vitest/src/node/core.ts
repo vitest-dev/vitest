@@ -914,7 +914,7 @@ export class Vitest {
           },
         )
 
-        specifications = this.config.experimental.preParse
+        specifications = this.config.preParse
           ? await this.preParseSpecifications(specifications)
           : await this._shardSpecifications(specifications)
 
