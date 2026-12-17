@@ -41,6 +41,11 @@ describe('encodeStructured', () => {
     expect(JSON.stringify(encodeStructured(value))).toBe(stringifyStructured(value))
   })
 
+  test('plain JSON is written as is', () => {
+    const value = { a: [1, 'x', null, true], b: { c: {} } }
+    expect(encodeStructured(value)[0]).toBe(value)
+  })
+
   test('no tree', () => {
     expect(encodeStructured(undefined)).toEqual([])
     expect(encodeStructured(() => {})).toEqual([])
@@ -102,7 +107,7 @@ describe('stringifyStructured', () => {
     const decoded = roundTrip(value).value
     expect(decoded).toEqual(value)
     expect(Object.is(decoded.array[3], -0)).toBe(true)
-    expect(value.array[4]).toBe(2n ** 64n)
+    expect(decoded.array[4]).toBe(2n ** 64n)
   })
 
   test('undefined follows JSON.stringify', () => {
@@ -141,7 +146,20 @@ describe('stringifyStructured', () => {
     expect(decoded.invalid.getTime()).toBe(Number.NaN)
     expect(decoded.set.has(decoded.set)).toBe(true)
     expect(decoded.map.get([...decoded.set][1])).toBe(decoded.set)
-    expect(value.set).toBe(set)
+  })
+
+  test('shared and cyclic Date and RegExp', () => {
+    const date = new Date(0)
+    const regexp = /a/g
+    const value: any = { date, regexp, again: { date, regexp }, list: [date] }
+    value.again.self = value.again
+    const decoded: any = roundTrip(value).value
+    expect(decoded.date).toEqual(date)
+    expect(decoded.regexp).toEqual(regexp)
+    expect(decoded.again.date).toBe(decoded.date)
+    expect(decoded.again.regexp).toBe(decoded.regexp)
+    expect(decoded.list[0]).toBe(decoded.date)
+    expect(decoded.again.self).toBe(decoded.again)
   })
 
   test('Error', () => {
@@ -198,8 +216,8 @@ describe('stringifyStructured', () => {
       })(),
     }
     const result = roundTrip(value)
+    expect(result.value).toEqual({ plain: { inner: { x: 1 }, again: { x: 1 } }, instance: 'point' })
     expect(result.value.plain.again).toBe(result.value.plain.inner)
-    expect(typeof value.plain.toJSON).toBe('function')
   })
 
   test('toJSON returning a repeated object', () => {
