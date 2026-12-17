@@ -145,7 +145,7 @@ const projectBadgeStyle = computed(() => getProjectBadgeStyle(config.value, proj
 <template>
   <div
     v-if="task"
-    class="item-wrapper flex items-center gap-1.5 px-2 w-full h-28px rounded hover:bg-active cursor-pointer"
+    class="item-wrapper flex items-center gap-1.5 px-2 w-full h-28px hover:bg-active cursor-pointer"
     :aria-label="name"
     :data-current="current"
     data-testid="explorer-item"
@@ -271,7 +271,6 @@ const projectBadgeStyle = computed(() => getProjectBadgeStyle(config.value, proj
 <style scoped>
 .item-wrapper[data-current='true'] {
   background-color: var(--accent-soft);
-  box-shadow: inset 2px 0 var(--accent);
 }
 
 .test-actions,
