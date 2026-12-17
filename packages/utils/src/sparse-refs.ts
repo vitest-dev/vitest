@@ -334,7 +334,7 @@ export function decodeStructured(encoded: EncodedStructured): any {
     const next =
       typeof value === 'string'
         ? BigInt(value)
-        : value < 0
+        : typeof value === 'number' && value < 0
           ? specialValue(value)
           : (built.get(value) ?? anchorAt(anchors, value))
     setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)

@@ -382,6 +382,9 @@ describe('parseStructured', () => {
     expect(() =>
       parseStructured('[{"a":0},[0,1,""],[1,"a",-9],[]]'),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid special value: -9]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",[-2]],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -2]`)
   })
 
   test('rejects a repeated builtin replacement', () => {
