@@ -386,9 +386,10 @@ export class FileSystemModuleCache {
     // vitest.enableCoverage/vitest.disableCoverage is called
     const coverageProvider = this.vitest.coverageProvider
 
+    // `mcdc` changes the instrumented code
     const coverageAffectsCache =
       this.vitest.config.coverage.enabled && coverageProvider?.requiresTransform?.(id)
-        ? `${coverageProvider.name}@${coverageProvider.version}`
+        ? `${coverageProvider.name}@${coverageProvider.version}${this.vitest.config.coverage.mcdc ? '+mcdc' : ''}`
         : 'false'
 
     let environmentHash = this.fsEnvironmentHashMap.get(environment)

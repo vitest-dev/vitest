@@ -81,7 +81,9 @@ When the test reads a value without a label, Vitest has no name for it, and the 
 seeds: ['46f01f11a800ae42:AQEAAwKr1arVAoT2goEI']
 ```
 
-The part before the colon is the seed that failed. The part after it is the tape, which is the list of the random numbers of the shrunk input. The [`seeds`](/api/test#seeds) option runs each entry before the other runs, in the same way as an example.
+The part before the colon is the seed that failed. The part after it is the tape. It records the random numbers of the shrunk input and, for each [`random.draw`](/api/random#draw) that Vitest shrank, which candidate it chose at each step. To replay the draw, Vitest generates the original value and follows those steps.
+
+The [`seeds`](/api/test#seeds) option runs each entry before the other runs, in the same way as an example.
 
 You can also keep a seed without shrinking. Copy it from the `--replay-seed` flag of the replay command:
 
@@ -100,7 +102,7 @@ The test then runs the full input of the failed seed. If the entry fails, the `F
 Copy what the `Keep` row shows. The 2 forms differ in one important way:
 
 - An **example** holds the values. It tests the same input after the code changes, and you can read it.
-- A **seed** holds the random numbers. After the code changes, the same numbers can give other values, so the seed can test another path than the one that failed.
+- A **seed** and its tape tell Vitest how to generate the values. After the code changes, the same seed and tape can give different values, so the test can take another path.
 
 To get an example and not a seed, read each random value in a labeled [`span`](/api/random#span), [`many`](/api/random#many) or [`draw`](/api/random#draw) call.
 

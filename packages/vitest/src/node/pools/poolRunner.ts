@@ -206,7 +206,7 @@ export class PoolRunner {
     return activeContext ? this._traces.getContextCarrier(activeContext) : undefined
   }
 
-  async start(options: { workerId: number }): Promise<void> {
+  async start(options: { workerId: number; memoryLimit?: number | null }): Promise<void> {
     // Wait for any ongoing operation to complete
     if (this._operationLock) {
       await this._operationLock
@@ -255,6 +255,7 @@ export class PoolRunner {
         __vitest_worker_request__: true,
         options: {
           reportMemory: this.worker.reportMemory ?? false,
+          memoryLimit: options.memoryLimit ?? null,
         },
         context: {
           environment: {
