@@ -56,13 +56,14 @@ const POSITIVE_INFINITY = -3
 const NEGATIVE_INFINITY = -4
 const NEGATIVE_ZERO = -5
 
-const SPECIAL_VALUES: Record<number, unknown> = {
-  [UNDEFINED]: undefined,
-  [NAN]: Number.NaN,
-  [POSITIVE_INFINITY]: Number.POSITIVE_INFINITY,
-  [NEGATIVE_INFINITY]: Number.NEGATIVE_INFINITY,
-  [NEGATIVE_ZERO]: -0,
-}
+// code `-n` is at index `n - 1`
+const SPECIAL_VALUES = [
+  undefined,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+  -0,
+]
 
 const ERROR_CONSTRUCTORS = [
   'Error',
@@ -329,8 +330,8 @@ export function decodeStructured(encoded: EncodedStructured): any {
     const next =
       typeof value === 'string'
         ? BigInt(value)
-        : typeof value === 'number' && value < 0
-          ? specialValue(value)
+        : Number.isInteger(value) && value < 0 && value >= -SPECIAL_VALUES.length
+          ? SPECIAL_VALUES[-value - 1]
           : (built.get(value) ?? anchorAt(anchors, value))
     setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)
   }
@@ -401,14 +402,6 @@ function createBuiltin(type: BuiltinType, replacement: any): unknown {
     default:
       throw new TypeError(`Invalid builtin type: ${String(type)}`)
   }
-}
-
-function specialValue(code: number): unknown {
-  const value = SPECIAL_VALUES[code]
-  if (value === undefined && code !== UNDEFINED) {
-    throw new TypeError(`Invalid special value: ${code}`)
-  }
-  return value
 }
 
 function anchorAt(anchors: unknown[], n: unknown): any {

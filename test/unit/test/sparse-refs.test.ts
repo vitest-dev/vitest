@@ -381,7 +381,10 @@ describe('parseStructured', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid builtin type: Foo]`)
     expect(() =>
       parseStructured('[{"a":0},[0,1,""],[1,"a",-9],[]]'),
-    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid special value: -9]`)
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -9]`)
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",-1.5],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -1.5]`)
     expect(() =>
       parseStructured('[{"a":0},[0,1,""],[1,"a",[-2]],[]]'),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: -2]`)
