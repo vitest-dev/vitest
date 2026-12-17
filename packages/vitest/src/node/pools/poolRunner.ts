@@ -386,10 +386,18 @@ export class PoolRunner {
     this._eventEmitter.off(event, callback)
   }
 
+  private emitError(error: Error): void {
+    // Avoid Node's EventEmitter throwing "Unhandled 'error' event" if the task
+    // error listener was already detached (e.g. worker error followed by exit).
+    if (this._eventEmitter.listenerCount('error') > 0) {
+      this._eventEmitter.emit('error', error)
+    }
+  }
+
   private emitWorkerError = (maybeError: unknown): void => {
     const error = maybeError instanceof Error ? maybeError : new Error(String(maybeError))
 
-    this._eventEmitter.emit('error', error)
+    this.emitError(error)
   }
 
   private emitWorkerMessage = (
@@ -404,7 +412,7 @@ export class PoolRunner {
         this._eventEmitter.emit('rpc', message)
       }
     } catch (error) {
-      this._eventEmitter.emit('error', error as Error)
+      this.emitError(error as Error)
     }
   }
 
@@ -422,7 +430,7 @@ export class PoolRunner {
     )
     this._state = RunnerState.STOPPED
 
-    this._eventEmitter.emit('error', error)
+    this.emitError(error)
   }
 
   private waitForStart() {
