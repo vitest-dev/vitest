@@ -15,7 +15,7 @@ const hasTrace = computed(() => getTraceAttemptMap(props.test.artifacts).size > 
     v-if="hasTrace"
     data-testid="trace-open-button"
     type="button"
-    class="m-2 flex items-center gap-2 rounded bg-yellow-500/10 px-3 py-2 text-sm text-yellow-500 hover:bg-yellow-500/20"
+    class="m-3 flex items-center gap-2 rounded-md border border-base px-3 py-1.5 text-13px text-$accent hover:bg-$accent-soft"
     @click="openTrace(test)"
   >
     <span class="i-carbon:play-outline block" />

@@ -41,34 +41,31 @@ function showCode(stack: ParsedStack) {
 </script>
 
 <template>
-  <div class="scrolls scrolls-rounded task-error">
-    <pre><b>{{ error.name }}</b>: <span v-html="message" /></pre>
+  <div class="scrolls mt-1 leading-relaxed">
+    <pre
+      class="text-$color-text"
+    ><b class="text-fail">{{ error.name }}</b>: <span v-html="message" /></pre>
     <div
       v-for="(stack, i) of error.stacks"
       :key="i"
-      class="op80 flex gap-x-2 items-center"
+      class="text-muted text-xs flex gap-x-2 items-center"
       data-testid="stack"
     >
       <pre> - {{ relative(stack.file) }}:{{ stack.line }}:{{ stack.column }}</pre>
       <div
         v-tooltip.bottom="'Open in Editor'"
-        class="i-carbon-launch c-red-700 dark:c-red-400 hover:cursor-pointer min-w-1em min-h-1em"
+        class="i-carbon-launch hover:text-$accent hover:cursor-pointer min-w-1em min-h-1em"
         tabindex="0"
         aria-label="Open in Editor"
         @click.passive="showCode(stack)"
       />
     </div>
     <template v-if="isDiffShowable">
-      <pre data-testid="diff" v-html="diff" />
+      <pre
+        class="mt-2 p-2 bg-base text-$color-text rounded w-max min-w-full"
+        data-testid="diff"
+        v-html="diff"
+      />
     </template>
   </div>
 </template>
-
-<style scoped>
-.task-error {
-  --cm-ttc-c-thumb: #ccc;
-}
-html.dark .task-error {
-  --cm-ttc-c-thumb: #444;
-}
-</style>

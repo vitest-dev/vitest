@@ -49,10 +49,7 @@ function isCopied(failureIndex: number, detail: SeedDetail) {
     >
       <template v-for="detail of failure.details" :key="detail.key">
         <dt class="op60 text-right">{{ detail.key }}</dt>
-        <dd
-          class="m-0 flex items-start gap-2 min-w-0"
-          :class="{ 'text-yellow-700 dark:text-yellow-400': detail.warning }"
-        >
+        <dd class="m-0 flex items-start gap-2 min-w-0" :class="{ 'text-warn': detail.warning }">
           <code class="break-words whitespace-pre-wrap">{{ detail.value }}</code>
           <button
             v-if="copyLabels[detail.key]"

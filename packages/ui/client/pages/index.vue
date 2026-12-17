@@ -8,14 +8,17 @@ import Coverage from '~/components/Coverage.vue'
 import Dashboard from '~/components/Dashboard.vue'
 import FileDetails from '~/components/FileDetails.vue'
 import Navigation from '~/components/Navigation.vue'
+import NavigationRail from '~/components/NavigationRail.vue'
 import ProgressBar from '~/components/ProgressBar.vue'
 import TraceViewPane from '~/components/trace/TraceViewPane.vue'
 import { browserState } from '~/composables/client'
 import {
+  compactLayout,
   coverageVisible,
   detailSizes,
   detailsPanelVisible,
   detailsPosition,
+  explorerVisible,
   initializeNavigation,
   mainSizes,
   panels,
@@ -85,17 +88,22 @@ function allowBrowserEvents() {
 </script>
 
 <template>
-  <ProgressBar v-if="layoutMode !== 'trace'" />
   <div v-if="layoutMode === 'trace'" class="h-screen w-screen overflow-hidden">
     <TraceViewPane v-if="activeTraceView" :selection="activeTraceView" />
     <div v-else class="h-full flex items-center justify-center text-sm op-50">No trace found</div>
   </div>
-  <div v-else class="h-screen w-screen overflow-hidden">
-    <Splitpanes class="pt-4px" @resized="onMainResized" @resize="resizingMain">
-      <Pane :size="mainSizes[0]">
+  <div v-else class="h-screen w-screen flex overflow-hidden">
+    <NavigationRail />
+    <Splitpanes
+      class="workspace min-w-0"
+      :class="{ 'single-pane': compactLayout || !explorerVisible }"
+      @resized="onMainResized"
+      @resize="resizingMain"
+    >
+      <Pane v-show="explorerVisible" :size="mainSizes[0]">
         <Navigation />
       </Pane>
-      <Pane :size="mainSizes[1]">
+      <Pane v-show="!compactLayout || !explorerVisible" :size="mainSizes[1]">
         <transition v-if="!browserState && !activeTraceView" key="ui-detail">
           <Dashboard v-if="dashboardVisible" key="summary" />
           <Coverage v-else-if="coverageVisible" key="coverage" />
@@ -146,6 +154,17 @@ function allowBrowserEvents() {
         </template>
       </Pane>
     </Splitpanes>
+    <ProgressBar class="absolute inset-x-0 top-0 h-2px pointer-events-none" />
   </div>
   <ConnectionOverlay />
 </template>
+
+<style scoped>
+.single-pane > :deep(.splitpanes__splitter) {
+  display: none;
+}
+
+.single-pane > .splitpanes__pane {
+  flex: 1;
+}
+</style>

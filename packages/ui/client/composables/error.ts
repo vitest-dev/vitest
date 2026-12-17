@@ -15,6 +15,14 @@ export function createAnsiToHtmlFilter(dark: boolean) {
   return new Filter({
     fg: dark ? '#FFF' : '#000',
     bg: dark ? '#000' : '#FFF',
+    colors: {
+      1: 'var(--fail)',
+      2: 'var(--pass)',
+      3: 'var(--warn)',
+      4: 'var(--blue)',
+      5: 'var(--magenta)',
+      6: 'var(--cyan)',
+    },
   })
 }
 

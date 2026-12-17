@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { ViewportSize } from '~/composables/browser'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { useElementSize } from '@vueuse/core'
+import { Dropdown, vClosePopper } from 'floating-vue'
+import { computed, useTemplateRef } from 'vue'
 import { viewport } from '~/composables/browser'
 import { browserState } from '~/composables/client'
 import {
@@ -12,54 +13,39 @@ import {
 } from '~/composables/navigation'
 import IconButton from './IconButton.vue'
 
-const sizes: Record<ViewportSize, [width: number, height: number]> = {
-  'small-mobile': [320, 568],
-  'large-mobile': [414, 896],
-  tablet: [834, 1112],
+const presets = [
+  { name: 'Small mobile', icon: 'i-carbon:mobile', width: 320, height: 568 },
+  { name: 'Large mobile', icon: 'i-carbon:mobile-add', width: 414, height: 896 },
+  { name: 'Tablet', icon: 'i-carbon:tablet', width: 834, height: 1112 },
+]
+const configured = browserState?.config.browser.viewport
+if (
+  configured &&
+  !presets.some((p) => p.width === configured.width && p.height === configured.height)
+) {
+  presets.unshift({ name: 'Configured', icon: 'i-carbon:screen', ...configured })
 }
 
-function isViewport(name: ViewportSize) {
-  const preset = sizes[name]
-  return viewport.value[0] === preset[0] && viewport.value[1] === preset[1]
-}
+const currentPreset = computed(() =>
+  presets.find((p) => p.width === viewport.value[0] && p.height === viewport.value[1]),
+)
 
-async function changeViewport(name: ViewportSize) {
-  viewport.value = sizes[name]
+function changeViewport(width: number, height: number) {
+  viewport.value = [width, height]
   if (browserState?.provider === 'webdriverio') {
     updateBrowserPanel()
   }
 }
 
-const testContainer = useTemplateRef('tester-ui')
-const testContainerRect = ref<DOMRectReadOnly | null>(null)
-
-const observer = new ResizeObserver(([entry]) => {
-  testContainerRect.value = entry.contentRect
-})
-onMounted(() => {
-  if (testContainer.value) {
-    observer.observe(testContainer.value)
-  }
-})
-onUnmounted(() => {
-  observer.disconnect()
-})
-
+const { width, height } = useElementSize(useTemplateRef('tester-ui'))
 const scale = computed(() =>
-  testContainerRect.value
-    ? Math.floor(
-        Math.min(
-          testContainerRect.value.width / viewport.value[0],
-          testContainerRect.value.height / viewport.value[1],
-        ) * 100,
-      )
-    : 100,
+  Math.floor(Math.min(1, width.value / viewport.value[0], height.value / viewport.value[1]) * 100),
 )
 </script>
 
 <template>
   <div id="browser-frame" class="h-full flex flex-col">
-    <div class="p-3 h-10 flex gap-2 items-center bg-header border-b border-base">
+    <div class="panel-header overflow-x-auto">
       <IconButton
         v-show="panels.navigation <= 15"
         v-tooltip.bottom="'Show Navigation Panel'"
@@ -68,9 +54,37 @@ const scale = computed(() =>
         icon="i-carbon:side-panel-close"
         @click="showNavigationPanel()"
       />
-      <div class="i-carbon-content-delivery-network" />
-      <span class="pl-1 font-bold text-sm flex-auto ws-nowrap overflow-hidden truncate"
-        >Browser UI</span
+      <span class="i-carbon:application-web text-lg text-$accent shrink-0" />
+      <span class="flex-1 truncate font-semibold">Browser UI</span>
+      <Dropdown placement="bottom-end">
+        <button type="button" aria-label="Browser viewport" class="preview-control font-mono">
+          <span :class="currentPreset?.icon || 'i-carbon:screen'" class="text-base text-muted" />
+          {{ viewport[0] }} × {{ viewport[1] }}
+          <span class="i-carbon:chevron-down text-muted" />
+        </button>
+        <template #popper>
+          <div class="grid gap-0.5 py-1">
+            <button
+              v-for="preset in presets"
+              :key="preset.name"
+              v-close-popper
+              type="button"
+              class="flex items-center gap-2 text-13px rounded-md px-2 py-1.5"
+              :class="preset === currentPreset ? 'bg-$accent-soft text-$accent' : 'hover:bg-active'"
+              :aria-pressed="preset === currentPreset"
+              @click="changeViewport(preset.width, preset.height)"
+            >
+              <span :class="preset.icon" class="text-base" />
+              {{ preset.name }}
+              <span class="font-mono text-xs text-muted ml-auto pl-3"
+                >{{ preset.width }} × {{ preset.height }}</span
+              >
+            </button>
+          </div>
+        </template>
+      </Dropdown>
+      <span v-tooltip.bottom="'Scaled to fit the browser panel'" class="badge text-muted"
+        >{{ scale }}%</span
       >
       <IconButton
         v-show="detailsPosition === 'right' && !detailsPanelVisible"
@@ -80,35 +94,9 @@ const scale = computed(() =>
         @click="detailsPanelVisible = true"
       />
     </div>
-    <div class="pl-3 py-2 pr-2 flex gap-2 items-center bg-header border-base border-b-2">
-      <!-- TODO: these are only for preview (thank you Storybook!), we need to support more different and custom sizes (as a dropdown) -->
-      <IconButton
-        v-tooltip.bottom="'Small mobile'"
-        title="Small mobile"
-        icon="i-carbon:mobile"
-        :active="isViewport('small-mobile')"
-        @click="changeViewport('small-mobile')"
-      />
-      <IconButton
-        v-tooltip.bottom="'Large mobile'"
-        title="Large mobile"
-        icon="i-carbon:mobile-add"
-        :active="isViewport('large-mobile')"
-        @click="changeViewport('large-mobile')"
-      />
-      <IconButton
-        v-tooltip.bottom="'Tablet'"
-        title="Tablet"
-        icon="i-carbon:tablet"
-        :active="isViewport('tablet')"
-        @click="changeViewport('tablet')"
-      />
-      <span class="pointer-events-none text-sm">
-        {{ viewport[0] }}x{{ viewport[1] }}px
-        <span v-if="scale < 100">({{ scale }}%)</span>
-      </span>
+    <div class="preview-canvas">
+      <div id="tester-ui" ref="tester-ui">Select a test to run</div>
     </div>
-    <div id="tester-ui" ref="tester-ui">Select a test to run</div>
   </div>
 </template>
 
@@ -116,18 +104,16 @@ const scale = computed(() =>
 #tester-ui {
   height: 100%;
   container-type: size;
-
-  margin-top: 0.5rem;
-  margin-inline: var(--splitpane-handle-size);
-}
-
-#tester-ui:not([data-ready]) {
   display: flex;
   align-items: center;
   justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+}
 
-  opacity: 0.7;
-
-  font-weight: 300;
+#tester-ui :deep(iframe) {
+  flex: none;
+  /* Center the orchestrator's inline scale transform. */
+  transform-origin: center !important;
 }
 </style>

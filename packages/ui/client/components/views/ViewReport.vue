@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { config } from '~/composables/client'
 import { getFailureReport } from '~/composables/failures'
 import FailureScreenshot from '../FailureScreenshot.vue'
+import ReportStatus from './ReportStatus.vue'
 import ViewReportError from './ViewReportError.vue'
 import ViewTestFailures from './ViewTestFailures.vue'
 
@@ -51,8 +52,6 @@ const failureReports = computed(
       ]),
     ),
 )
-
-const isFile = computed(() => 'filepath' in props.suite)
 </script>
 
 <template>
@@ -60,12 +59,13 @@ const isFile = computed(() => 'filepath' in props.suite)
     <template v-if="failed.length">
       <div v-for="task of failed" :id="task.id" :key="task.id">
         <div
-          class="bg-red-500/10 text-sm text-red-500 px-3 py-2 m-2 rounded"
+          class="result-block text-fail"
           :style="{
-            'margin-left': `${2 * (task as LeveledTask).level + 0.5}rem`,
+            'margin-left': `min(25%, ${task.level + 0.75}rem)`,
           }"
         >
-          <div class="flex gap-2 items-center">
+          <div class="flex gap-2 items-center font-medium">
+            <span class="i-carbon:close-outline text-base shrink-0" />
             <span>{{ task.name }}</span>
             <FailureScreenshot :task="task" />
           </div>
@@ -90,19 +90,6 @@ const isFile = computed(() => 'filepath' in props.suite)
         </div>
       </div>
     </template>
-    <template v-else>
-      <div class="bg-green-500/10 text-sm text-green-500 px-4 py-2 m-2 rounded">
-        All tests passed in this {{ isFile ? 'file' : 'suite' }}
-      </div>
-    </template>
+    <ReportStatus v-else :task="suite" />
   </div>
 </template>
-
-<style scoped>
-.task-error {
-  --cm-ttc-c-thumb: #ccc;
-}
-html.dark .task-error {
-  --cm-ttc-c-thumb: #444;
-}
-</style>

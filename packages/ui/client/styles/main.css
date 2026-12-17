@@ -1,16 +1,31 @@
 html,
 body {
   height: 100%;
-  font-family: 'Readex Pro', sans-serif;
+  font-family: system-ui, sans-serif;
   scroll-behavior: smooth;
 }
 
 :root {
-  --color-text-light: #000;
-  --color-text-dark: #ddd;
-  --color-text: var(--color-text-light);
-  --background-color: #e4e4e4;
+  --color-text: #27272a;
+  --muted: #666970;
+  --background-color: #fff;
+  --panel: #fafafa;
+  --rail: #f6f6f6;
+  --divider: rgb(80 80 85 / 15%);
+  --grid-line: rgb(80 80 85 / 5%);
+  --pass: #087c51;
+  --fail: #cd3245;
+  --skip: #7853b9;
+  --warn: #996100;
+  --cyan: #107384;
+  --blue: #2964b0;
+  --magenta: #a43d87;
+  --accent: #008558;
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --splitpane-handle-size: 2px;
+  color: var(--color-text);
+  background-color: var(--background-color);
+  accent-color: var(--accent);
 }
 
 /* declared for embedded pages too, for example the @vitest/istanbuljs html reporter */
@@ -19,11 +34,96 @@ html:not(.dark) {
 }
 
 html.dark {
-  --color-text: var(--color-text-dark);
-  --background-color: #141414;
-  color: var(--color-text);
-  background-color: var(--background-color);
+  --color-text: #e4e4e5;
+  --muted: #a1a1a6;
+  --background-color: #151515;
+  --panel: #121212;
+  --rail: #101010;
+  --divider: rgb(200 200 205 / 13%);
+  --grid-line: rgb(200 200 205 / 4%);
+  --pass: #50d796;
+  --fail: #ff7081;
+  --skip: #b39af3;
+  --warn: #f3b94d;
+  --cyan: #66c5db;
+  --blue: #86b5ff;
+  --magenta: #eb99d6;
+  --accent: #38df95;
   color-scheme: dark;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.grid-canvas,
+.preview-canvas {
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-position: center;
+}
+
+.preview-canvas {
+  padding: 12px;
+  min-height: 0;
+  flex: 1;
+  overflow: clip;
+}
+
+.preview-frame,
+#tester-ui > iframe {
+  box-shadow:
+    0 0 0 1px var(--divider),
+    0 3px 12px rgb(0 0 0 / 10%);
+}
+
+.preview-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding-inline: 7px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  background: var(--background-color);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.preview-control:enabled:hover,
+.preview-control[data-popper-shown] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.preview-control:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.badge {
+  background-color: color-mix(in srgb, currentColor 11%, transparent);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font:
+    500 11px/16px ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: nowrap;
+}
+
+.result-block {
+  margin: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-inline-start: 3px solid currentColor;
+  border-radius: 5px;
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+  padding: 10px 12px;
+  font-size: 13px;
 }
 
 .CodeMirror {
@@ -37,7 +137,7 @@ html.dark {
 }
 
 :root {
-  --cm-foreground: #393a3480;
+  --cm-foreground: #393a34;
   --cm-background: transparent;
   --cm-comment: #a0ada0;
   --cm-string: #b56959;
@@ -60,13 +160,13 @@ html.dark {
   /* blue-500, with higher opacity in dark mode */
   --cm-line-highlight-background: rgb(59 130 246 / 10%);
   /* scrollbars colors */
-  --cm-ttc-c-thumb: #eee;
-  --cm-ttc-c-track: white;
+  --cm-ttc-c-thumb: #d5d5d5;
+  --cm-ttc-c-track: transparent;
 }
 
 html.dark {
   --cm-scheme: dark;
-  --cm-foreground: #d4cfbf80;
+  --cm-foreground: #d4cfbf;
   --cm-background: transparent;
   --cm-comment: #758575;
   --cm-string: #d48372;
@@ -90,8 +190,7 @@ html.dark {
   --cm-line-highlight-background: rgb(59 130 246 / 18%);
   --cm-selection-background: #44444450;
   /* scrollbars colors */
-  --cm-ttc-c-thumb: #222;
-  --cm-ttc-c-track: #111;
+  --cm-ttc-c-thumb: #404040;
 }
 
 .CodeMirror-activeline-background {
@@ -112,7 +211,7 @@ html.dark {
 
 .splitpanes__splitter {
   position: relative;
-  background-color: rgba(125, 125, 125, 0.1);
+  background-color: var(--divider);
   z-index: 10;
 }
 
@@ -121,15 +220,15 @@ html.dark {
   position: absolute;
   left: 0;
   top: 0;
-  transition: opacity 0.4s;
-  background-color: rgba(125, 125, 125, 0.1);
+  transition: opacity 0.15s;
+  background-color: var(--accent);
   opacity: 0;
   z-index: 1;
 }
 
 .splitpanes__splitter:hover:before,
 .splitpanes--dragging > .splitpanes__splitter:before {
-  opacity: 1;
+  opacity: 0.4;
 }
 
 .splitpanes--vertical > .splitpanes__splitter:before {
@@ -220,30 +319,20 @@ html.dark {
 
 .v-popper__popper .v-popper__inner {
   font-size: 12px;
-  padding: 4px 6px;
-  border-radius: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--divider);
+  border-radius: 5px;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 12%);
   background-color: var(--background-color);
   color: var(--color-text);
 }
 
-.v-popper__popper .v-popper__arrow-outer {
+.v-popper__popper .v-popper__arrow-inner {
   border-color: var(--background-color);
 }
 
-/* floating-vue's dropdown theme only has light colors.
-   These dark colors mirror the bg-base and border-base shortcuts. */
-html.dark .v-popper--theme-dropdown .v-popper__inner {
-  background: #111;
-  color: var(--color-text);
-  border-color: #6b72801a;
-}
-
-html.dark .v-popper--theme-dropdown .v-popper__arrow-inner {
-  border-color: #111;
-}
-
-html.dark .v-popper--theme-dropdown .v-popper__arrow-outer {
-  border-color: #6b72801a;
+.v-popper__popper .v-popper__arrow-outer {
+  border-color: var(--divider);
 }
 
 .codemirror-busy > .CodeMirror > .CodeMirror-scroll > .CodeMirror-sizer .CodeMirror-lines {

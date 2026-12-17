@@ -25,7 +25,7 @@ const selectedTask = computed(() => {
 })
 
 const failedSnapshot = computed(() => {
-  return current.value && hasFailedSnapshot(current.value)
+  return selectedTask.value && hasFailedSnapshot(selectedTask.value)
 })
 
 const isTypecheck = computed(() => {
@@ -78,9 +78,7 @@ const tags = computed(() => {
   return (node?.tags || []).map((tag) => ({
     name: tag,
     description: tagsDefinitions.value[tag]?.description,
-    bg: getBadgeNameColor(tag, true),
-    border: getBadgeNameColor(tag),
-    text: 'white',
+    color: getBadgeNameColor(tag),
   }))
 })
 </script>
@@ -92,10 +90,11 @@ const tags = computed(() => {
     data-testid="file-detail"
   >
     <div>
-      <div class="p-2 h-10 flex gap-2 items-center bg-header border-b border-base">
+      <div class="panel-header">
         <StatusIcon
-          :state="current.result?.state"
-          :mode="current.mode"
+          class="text-lg"
+          :state="selectedTask?.result?.state"
+          :mode="selectedTask?.mode"
           :failed-snapshot="failedSnapshot"
         />
         <div
@@ -105,20 +104,17 @@ const tags = computed(() => {
           "
           class="i-logos:typescript-icon flex-shrink-0"
         />
-        <span
-          v-if="label"
-          class="rounded-sm px-1 text-xs font-light bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 flex-shrink-0"
-          >{{ label }}</span
-        >
+        <span v-if="label" class="badge text-cyan-700 dark:text-cyan-300">{{ label }}</span>
         <span
           v-if="current?.file.projectName"
-          class="rounded-full py-0.5 px-2 text-xs font-light cursor-default"
+          class="badge truncate max-w-30%"
+          :title="current.file.projectName"
           :style="projectBadgeStyle"
         >
           {{ current.file.projectName }}
         </span>
-        <div class="flex-1 font-light overflow-hidden text-sm flex">
-          <span class="op-50 truncate">
+        <div class="flex-1 overflow-hidden text-13px font-mono flex items-center">
+          <span class="truncate" :title="testTitle">
             {{ testTitle }}
           </span>
 
@@ -126,14 +122,14 @@ const tags = computed(() => {
             v-for="tag of tags"
             :key="tag.name"
             v-tooltip.bottom="tag.description"
-            class="rounded-full ml-2 px-2 text-xs font-light cursor-default flex items-center"
-            :style="{ backgroundColor: tag.bg, color: tag.text, border: `1px solid ${tag.border}` }"
+            class="badge ml-2"
+            :style="{ color: tag.color }"
             :title="tag.description"
           >
             {{ tag.name }}
           </span>
         </div>
-        <div class="flex text-lg">
+        <div class="flex text-base">
           <IconButton
             v-if="!isReport"
             v-tooltip.bottom="'Open in editor'"
@@ -145,45 +141,38 @@ const tags = computed(() => {
           <DetailsHeaderButtons v-if="browserState" />
         </div>
       </div>
-      <div class="flex items-center bg-header border-base border-b-2 text-sm h-41px">
+      <div class="tabs flex flex-wrap items-center gap-1 px-2 py-1.5 border-base border-b">
         <button
-          class="flex items-center gap-2 tab-button"
-          :class="{ 'tab-button-active': viewMode == null }"
+          :aria-pressed="viewMode == null"
           data-testid="btn-report"
           @click="changeViewMode(null)"
         >
-          <span class="block w-1.4em h-1.4em i-carbon:report" />
+          <span class="text-base i-carbon:report" />
           Report
         </button>
         <button
           data-testid="btn-graph"
-          class="flex items-center gap-2 tab-button"
-          :class="{ 'tab-button-active': viewMode === 'graph' }"
+          :aria-pressed="viewMode === 'graph'"
           @click="changeViewMode('graph')"
         >
-          <span class="block w-1.4em h-1.4em i-carbon:chart-relationship" />
+          <span class="text-base i-carbon:chart-relationship" />
           Module Graph
         </button>
         <button
           data-testid="btn-code"
-          class="flex items-center gap-2 tab-button"
-          :class="{ 'tab-button-active': viewMode === 'editor' }"
+          :aria-pressed="viewMode === 'editor'"
           @click="changeViewMode('editor')"
         >
-          <span class="block w-1.4em h-1.4em i-carbon:code" />
+          <span class="text-base i-carbon:code" />
           {{ draft ? '*&#160;' : '' }}Code
         </button>
         <button
           data-testid="btn-console"
-          class="flex items-center gap-2 tab-button"
-          :class="{
-            'tab-button-active': viewMode === 'console',
-            op20: viewMode !== 'console' && consoleCount === 0,
-          }"
+          :aria-pressed="viewMode === 'console'"
           @click="changeViewMode('console')"
         >
-          <span class="block w-1.4em h-1.4em i-carbon:terminal-3270" />
-          Console ({{ consoleCount }})
+          <span class="text-base i-carbon:terminal" />
+          Console <span class="badge">{{ consoleCount }}</span>
         </button>
       </div>
     </div>
@@ -214,3 +203,29 @@ const tags = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.tabs {
+  container-type: inline-size;
+}
+
+.tabs button {
+  @apply flex items-center gap-1.5 h-7 px-2.5 rounded-md text-13px text-muted hover:bg-active;
+}
+
+.tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@container (max-width: 430px) {
+  .tabs button {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+
+  .tabs button > :first-child {
+    display: none;
+  }
+}
+</style>

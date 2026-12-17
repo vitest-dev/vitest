@@ -214,6 +214,28 @@ test.describe('ui', () => {
     await testDashboardFilter(page)
   })
 
+  test('navigate between the dashboard, filtered tests and details in a narrow window', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 760 })
+    await page.goto(pageUrl)
+    const toggle = page.getByRole('button', { name: 'Toggle test explorer' })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await page.getByTestId('fail-entry').click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await openExplorerItem(page, 'error.test.ts')
+    await expect(page.getByTestId('report')).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    await toggle.click()
+    await expect(page.getByRole('checkbox', { name: 'Fail', exact: true })).toBeChecked()
+    await page.getByRole('button', { name: 'Show dashboard' }).click()
+    await expect(page.getByTestId('tests-entry')).toBeVisible()
+    await page.setViewportSize({ width: 1200, height: 760 })
+    await expect(getExplorerItem(page, 'error.test.ts')).toBeVisible()
+    await expect(page.getByTestId('tests-entry')).toBeVisible()
+  })
+
   test('annotations in the report tab', async ({ page }) => {
     await page.goto(pageUrl)
     await testAnnotationsInReport(page)
@@ -676,7 +698,7 @@ async function testFilter(page: Page, options: { mode: 'ui' | 'static' }) {
   const runningCount = options.mode === 'static' ? undefined : 0
 
   // Static reports only contain completed test results.
-  const running = summary.getByText(/RUNNING/)
+  const running = summary.getByText(/running/)
   if (options.mode === 'static') {
     await expect(running).toHaveCount(0)
   } else {
@@ -702,6 +724,8 @@ async function testFilter(page: Page, options: { mode: 'ui' | 'static' }) {
     skip: TEST_COUNTS.files.skip,
   })
   await expect(getExplorerItem(page, 'skipped.test.ts')).toBeVisible()
+  await openExplorerItem(page, 'skipped test')
+  await expect(page.getByTestId('report')).toHaveText('Skipped')
 
   // "Only Tests" mode text search excludes test file name matches
   await page.getByPlaceholder('Search...').fill('sample.test.ts')
@@ -793,9 +817,9 @@ async function expectExplorerSummary(
   page: Page,
   expected: { fail: number; running: number | undefined; pass: number; skip: number },
 ) {
-  const running = expected.running == null ? '' : `RUNNING (${expected.running}) `
+  const running = expected.running == null ? '' : `${expected.running} running `
   await expect(page.getByTestId('explorer-summary')).toHaveText(
-    `FAIL (${expected.fail}) / ${running}PASS (${expected.pass}) / SKIP (${expected.skip})`,
+    `${expected.fail} failed ${running}${expected.pass} passed ${expected.skip} skipped`,
   )
 }
 
