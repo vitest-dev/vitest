@@ -87,7 +87,8 @@ const objectToString = Object.prototype.toString
  *
  * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
  * `null` in an array), and other objects come back as plain objects. An object with `toJSON`,
- * other than the builtins above, is left for `JSON.stringify`, so its result comes back as JSON.
+ * a builtin above included, is left for `JSON.stringify`, so its result comes back as JSON.
+ * `Date.prototype.toJSON` is ignored, so a `Date` still comes back as a `Date`.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
@@ -161,6 +162,9 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
+  if (typeof value.toJSON === 'function' && value.toJSON !== Date.prototype.toJSON) {
+    return value
+  }
   // a builtin is walked as its replacement
   let node: Container = value
   let builtinType: BuiltinType | undefined
@@ -172,8 +176,6 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
   if (encodedBuiltin) {
     builtinType = encodedBuiltin[0]
     node = encodedBuiltin[1] as Container
-  } else if (typeof value.toJSON === 'function') {
-    return value
   }
   const id = state.parents.length
   state.ids.set(value, id)
@@ -369,11 +371,7 @@ function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
         stack: error.stack,
       }
       for (const key of Object.getOwnPropertyNames(error)) {
-        const property = Reflect.get(error, key)
-        // `JSON.stringify` would call a copied `toJSON`
-        if (typeof property !== 'function') {
-          setOwn(replacement, key, property)
-        }
+        setOwn(replacement, key, Reflect.get(error, key))
       }
       if ('cause' in error) {
         replacement.cause = error.cause

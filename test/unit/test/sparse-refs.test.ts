@@ -254,12 +254,31 @@ describe('stringifyStructured', () => {
     expect(decoded.date).toBe(decoded.data.at)
   })
 
-  test('Error with own toJSON', () => {
-    const error = Object.assign(new Error('boom'), { toJSON: () => 'json' })
-    const decoded = roundTrip(error).value
-    expect(decoded).toBeInstanceOf(Error)
-    expect(decoded.message).toBe('boom')
-    expect(Object.keys(decoded)).toEqual([])
+  test('builtin with toJSON', () => {
+    class JsonError extends Error {
+      toJSON() {
+        return { name: this.name, message: this.message }
+      }
+    }
+    class JsonDate extends Date {
+      override toJSON() {
+        return 'json date'
+      }
+    }
+    const value = {
+      error: new JsonError('boom'),
+      ownToJSON: Object.assign(new Error('own'), { toJSON: () => 'own json' }),
+      date: new JsonDate(0),
+      map: Object.assign(new Map([['k', 1]]), { toJSON: () => 'json map' }),
+      plainDate: new Date(0),
+    }
+    expect(roundTrip(value).value).toStrictEqual({
+      error: { name: 'Error', message: 'boom' },
+      ownToJSON: 'own json',
+      date: 'json date',
+      map: 'json map',
+      plainDate: new Date(0),
+    })
   })
 
   test('class instances keep own properties', () => {
