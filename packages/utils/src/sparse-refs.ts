@@ -7,7 +7,7 @@
 //   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
 //   unless `keepUndefined` is set.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
-//   (a `Date` as `[time]` or `[]` when invalid, a `Map` as `[key, value, ...]`) and rebuilt from it.
+//   and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
 //
 // Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
