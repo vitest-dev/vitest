@@ -86,8 +86,7 @@ const objectToString = Object.prototype.toString
  * and `undefined` when `keepUndefined` is set.
  *
  * Other values follow `JSON.stringify`. `undefined` and functions are dropped (or written as
- * `null` in an array), `toJSON` is honored except `Date.prototype.toJSON`, and other objects
- * come back as plain objects.
+ * `null` in an array), `toJSON` is honored, and other objects come back as plain objects.
  * Use `serializeValue` instead for a thrown value that only needs to be shown.
  */
 export function stringifyStructured(value: unknown, options?: EncodeStructuredOptions): string {
@@ -161,6 +160,7 @@ function encodeVisit(state: EncodeState, value: unknown, containerId: number, ke
     state.patches.push([containerId, key, seen])
     return 0
   }
+  // left for `JSON.stringify` to call, but a Date's standard `toJSON` would turn it into a string
   if (typeof value.toJSON === 'function' && value.toJSON !== Date.prototype.toJSON) {
     return value
   }
