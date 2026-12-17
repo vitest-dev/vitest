@@ -81,13 +81,13 @@ html.dark {
 }
 
 .preview-control {
+  @apply rounded-md;
   display: flex;
   align-items: center;
   gap: 6px;
   height: 28px;
   padding-inline: 7px;
   border: 1px solid var(--divider);
-  border-radius: 6px;
   background: var(--background-color);
   font-size: 12px;
   white-space: nowrap;
@@ -105,9 +105,9 @@ html.dark {
 }
 
 .badge {
+  @apply rounded;
   background-color: color-mix(in srgb, currentColor 11%, transparent);
   padding: 1px 5px;
-  border-radius: 4px;
   font:
     500 11px/16px ui-monospace,
     Menlo,
@@ -127,8 +127,8 @@ html.dark {
 }
 
 .result-block {
+  @apply rounded-md;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  border-inline-start: 3px solid currentColor;
   background-color: color-mix(in srgb, currentColor 5%, transparent);
   padding: 10px 12px;
   font-size: 13px;
@@ -326,10 +326,10 @@ html.dark {
 /* END SCROLLS */
 
 .v-popper__popper .v-popper__inner {
+  @apply rounded-md;
   font-size: 12px;
   padding: 4px 8px;
   border: 1px solid var(--divider);
-  border-radius: 5px;
   box-shadow: 0 3px 12px rgb(0 0 0 / 12%);
   background-color: var(--background-color);
   color: var(--color-text);

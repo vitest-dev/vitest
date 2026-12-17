@@ -13,7 +13,7 @@ const appearance = computed(() => getAnnotationAppearance(annotation.type))
 <template>
   <div
     role="note"
-    class="annotation flex flex-wrap items-center gap-2 font-sans text-13px"
+    class="result-block annotation flex flex-wrap items-center gap-2 font-sans"
     :class="appearance.color"
   >
     <div class="flex items-start gap-2 min-w-0">
@@ -41,9 +41,7 @@ const appearance = computed(() => getAnnotationAppearance(annotation.type))
 .annotation {
   width: fit-content;
   margin: 3px 6px 5px 4px;
-  padding: 4px 8px;
-  border-inline-start: 2px solid currentColor;
-  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: 3px 8px;
   overflow-wrap: anywhere;
   line-height: 20px;
 }

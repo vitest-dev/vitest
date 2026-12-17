@@ -347,7 +347,6 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 
 .step[aria-selected='true'] {
   background-color: color-mix(in srgb, currentColor 10%, transparent);
-  box-shadow: inset 2px 0 currentColor;
 }
 
 .step[aria-selected='true']:not(.text-warn, .text-fail) {

@@ -99,9 +99,9 @@ function toggleExplorer() {
 }
 
 .rail :is(button, a) {
+  @apply rounded-md;
   flex-shrink: 0;
   width: 34px;
   height: 34px;
-  border-radius: 7px;
 }
 </style>
