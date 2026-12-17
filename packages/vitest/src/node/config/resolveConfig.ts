@@ -1072,6 +1072,12 @@ export function resolveTestConfig(
     }
     resolved.openTelemetry = { ...legacyOpenTelemetry, ...resolved.openTelemetry }
   }
+  if (!globalConfig && resolved.experimental.preParse != null) {
+    logger.deprecate(
+      '`experimental.preParse` is deprecated. Use the top-level `preParse` option instead.',
+    )
+    resolved.preParse ??= resolved.experimental.preParse
+  }
   if (resolved.openTelemetry?.sdkPath) {
     const sdkPath = resolve(resolved.root, resolved.openTelemetry.sdkPath)
     resolved.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()

@@ -32,6 +32,13 @@ Enable watch mode
 
 Run tests with full names matching the specified regexp pattern
 
+### preParse
+
+- **CLI:** `--preParse`
+- **Config:** [preParse](/config/preparse)
+
+Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)
+
 ### dir
 
 - **CLI:** `--dir <path>`
@@ -1100,13 +1107,6 @@ Provider for detecting changed files: `git`, `mtime` (requires `experimental.rec
 - **Config:** [experimental.recordDependencies](/config/experimental#experimental-recorddependencies)
 
 Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)
-
-### experimental.preParse
-
-- **CLI:** `--experimental.preParse`
-- **Config:** [experimental.preParse](/config/experimental#experimental-preparse)
-
-Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)
 
 ### experimental.diagnostics.isolate
 

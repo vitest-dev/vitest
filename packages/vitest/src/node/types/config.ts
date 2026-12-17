@@ -535,6 +535,15 @@ export interface InlineConfig {
   testNamePattern?: string | RegExp
 
   /**
+   * Parse test specifications before running them.
+   * This will apply `.only` flag and test name pattern across all files without running them.
+   *
+   * This option is only respected in the root configuration.
+   * @default false
+   */
+  preParse?: boolean
+
+  /**
    * Will call `.mockClear()` on all spies before each test
    * @default true
    */
@@ -1100,8 +1109,7 @@ export interface InlineConfig {
     recordDependencies?: boolean
 
     /**
-     * Parse test specifications before running them.
-     * This will apply `.only` flag and test name pattern across all files without running them.
+     * @deprecated Use the top-level `preParse` option instead.
      */
     preParse?: boolean
 
@@ -1616,6 +1624,7 @@ type NonProjectOptions =
   | 'watchTriggerPatterns'
   | 'tagsFilter' // CLI option only
   | 'sharedViteServer'
+  | 'preParse'
 
 export interface ServerDepsOptions {
   /**

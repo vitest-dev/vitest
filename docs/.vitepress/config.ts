@@ -642,6 +642,10 @@ export default ({ mode }: { mode: string }) => {
                     link: '/config/opentelemetry',
                   },
                   {
+                    text: 'preParse',
+                    link: '/config/preparse',
+                  },
+                  {
                     text: 'experimental',
                     link: '/config/experimental',
                   },
