@@ -81,6 +81,7 @@ catalog:
   magic-string: ^1.4.5
   magicast: ^0.5.5
   msw: ^3.0.9
+  node-gyp: 13.2.0
   obug: ^3.0.0
   oxfmt: ^0.82.0
   oxlint: ^1.97.0

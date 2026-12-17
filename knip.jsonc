@@ -64,6 +64,9 @@
         "src/node/{automock,index,redirect,transforms}.ts",
       ],
     },
+    "packages/pool-node-instances": {
+      "entry": ["src/{index,import-flags}.ts", "src/{host,entry,snapshot-entry}.cts"],
+    },
     "packages/snapshot": {
       "entry": ["*.d.ts"],
     },
