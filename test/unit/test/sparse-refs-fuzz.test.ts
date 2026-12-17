@@ -116,9 +116,11 @@ const GRAPH_ARBITRARY = fc.tuple(
 )
 
 function buildGraph([spec, edits]: [Spec, Edit[]]): unknown {
+  // build the tree, collecting its objects
   const containers: object[] = []
   const targets: object[] = []
   const root = buildTree(spec, containers, targets)
+  // add a reference from a container to any object, which makes it shared or a cycle
   if (containers.length) {
     for (const [from, key, to] of edits) {
       const container: any = containers[from % containers.length]
