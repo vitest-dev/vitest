@@ -44,120 +44,110 @@ const PRIMITIVES = [
   'undefined',
 ]
 
-const KINDS = ['primitive', 'object', 'array', 'map', 'set', 'date', 'regexp', 'error'] as const
+// A generator is a function of the random source, so generators compose as plain functions.
+// `oneOf` picks one of them, and shrinking moves toward the first one.
+type Gen<T> = (random: RandomSource) => T
 
-function generateKey(random: RandomSource): Key {
-  return random.bool() ? random.pick(KEYS) : random.string({ max: 3 })
+function oneOf<T>(...gens: Gen<T>[]): Gen<T> {
+  return (random) => random.pick(gens)(random)
 }
 
-function generatePrimitive(random: RandomSource): unknown {
-  switch (random.pick(['constant', 'double', 'string', 'bigint'])) {
-    case 'constant':
-      return random.pick(PRIMITIVES)
-    case 'double':
-      return generateDouble(random)
-    case 'string':
-      return random.string({ max: 10 })
-    default: {
-      const digits = random.string({ min: 1, max: 80 }, '0123456789')
-      return random.bool() ? -BigInt(digits) : BigInt(digits)
-    }
-  }
+function constant<T>(...values: T[]): Gen<T> {
+  return (random) => random.pick(values)
 }
+
+function signed(gen: Gen<number>): Gen<number> {
+  return (random) => (random.bool() ? -1 : 1) * gen(random)
+}
+
+// `nodes` get the generator of their children. A node is less likely at each level, so the tree
+// stays small, and a node can shrink to a node inside it.
+function tree<T>(label: string, leaves: Gen<T>[], nodes: (child: Gen<T>) => Gen<T>[]): Gen<T> {
+  const atDepth =
+    (depth: number): Gen<T> =>
+    (random) =>
+      random.span(label, () =>
+        random.bool(0.8 ** depth)
+          ? oneOf(...leaves, ...nodes(atDepth(depth + 1)))(random)
+          : oneOf(...leaves)(random),
+      )
+  return atDepth(0)
+}
+
+const anyKey: Gen<Key> = oneOf(constant(...KEYS), (random) => random.string({ max: 3 }))
 
 const DOUBLE_EDGES = [Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON]
 
 // a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
-function generateDouble(random: RandomSource): number {
-  const sign = () => (random.bool() ? -1 : 1)
-  switch (random.pick(['small', 'int32', 'edge', 'exponent'])) {
-    case 'small':
-      return random.int(-1000, 1000, { edgeCases: true })
-    case 'int32':
-      return random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true })
-    case 'edge':
-      return sign() * random.pick(DOUBLE_EDGES)
-    default:
-      return sign() * random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })
-  }
+const anyDouble: Gen<number> = oneOf(
+  (random) => random.int(-1000, 1000, { edgeCases: true }),
+  (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
+  signed(constant(...DOUBLE_EDGES)),
+  signed((random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })),
+)
+
+const anyBigInt: Gen<bigint> = (random) => {
+  const digits = random.string({ min: 1, max: 80 }, '0123456789')
+  return random.bool() ? -BigInt(digits) : BigInt(digits)
 }
 
-// a container is less likely at each level, so the tree stays small
-function generateSpec(random: RandomSource, depth = 0): Spec {
-  return random.span('spec', (): Spec => {
-    const kind = random.bool(0.8 ** depth) ? random.pick(KINDS) : 'primitive'
-    const child = () => generateSpec(random, depth + 1)
-    switch (kind) {
-      case 'primitive':
-        return { kind, value: generatePrimitive(random) }
-      case 'object':
-        return {
-          kind,
-          nullPrototype: random.bool(),
-          entries: random.many('entries', () => [generateKey(random), child()], { max: 4 }),
-        }
-      case 'array':
-        return { kind, items: random.many('items', child, { max: 4 }) }
-      case 'map':
-        return { kind, entries: random.many('entries', () => [child(), child()], { max: 3 }) }
-      case 'set':
-        return { kind, items: random.many('items', child, { max: 3 }) }
-      case 'date':
-        return {
-          kind,
-          time: random.bool(0.1) ? Number.NaN : random.int(-8.64e15, 8.64e15, { edgeCases: true }),
-        }
-      case 'regexp':
-        return {
-          kind,
-          source: random.pick(['a+', 'x', '[/]\\d', '^$']),
-          flags: random.pick(['', 'gi', 'u', 'ms']),
-        }
-      case 'error':
-        return {
-          kind,
-          type: random.pick(['Error', 'TypeError', 'RangeError'] as const),
-          message: random.string({ max: 10 }),
-          ...(random.bool() ? { cause: child() } : {}),
-          entries: random
-            .many('entries', (): [Key, Spec] => [generateKey(random), child()], { max: 2 })
-            .filter(([key]) => !ERROR_KEYS.includes(key)),
-        }
-    }
-  })
-}
+const anyString: Gen<string> = (random) => random.string({ max: 10 })
 
-function generateGraph(random: RandomSource): Graph {
-  return [
-    generateSpec(random),
-    random.many('edits', (): Edit => [random.int(0, 31), generateKey(random), random.int(0, 31)], {
-      max: 4,
+const anyPrimitive = oneOf<unknown>(constant(...PRIMITIVES), anyDouble, anyString, anyBigInt)
+
+const anySpec: Gen<Spec> = tree<Spec>(
+  'spec',
+  [(random) => ({ kind: 'primitive', value: anyPrimitive(random) })],
+  (child) => [
+    (random) => ({
+      kind: 'object',
+      nullPrototype: random.bool(),
+      entries: random.many('entries', () => [anyKey(random), child(random)], { max: 4 }),
     }),
-  ]
-}
+    (random) => ({ kind: 'array', items: random.many('items', () => child(random), { max: 4 }) }),
+    (random) => ({
+      kind: 'map',
+      entries: random.many('entries', () => [child(random), child(random)], { max: 3 }),
+    }),
+    (random) => ({ kind: 'set', items: random.many('items', () => child(random), { max: 3 }) }),
+    (random) => ({
+      kind: 'date',
+      time: random.bool(0.1) ? Number.NaN : random.int(-8.64e15, 8.64e15, { edgeCases: true }),
+    }),
+    (random) => ({
+      kind: 'regexp',
+      source: random.pick(['a+', 'x', '[/]\\d', '^$']),
+      flags: random.pick(['', 'gi', 'u', 'ms']),
+    }),
+    (random) => ({
+      kind: 'error',
+      type: random.pick(['Error', 'TypeError', 'RangeError'] as const),
+      message: anyString(random),
+      ...(random.bool() ? { cause: child(random) } : {}),
+      entries: random
+        .many('entries', (): [Key, Spec] => [anyKey(random), child(random)], { max: 2 })
+        .filter(([key]) => !ERROR_KEYS.includes(key)),
+    }),
+  ],
+)
+
+const anyGraph: Gen<Graph> = (random) => [
+  anySpec(random),
+  random.many('edits', (): Edit => [random.int(0, 31), anyKey(random), random.int(0, 31)], {
+    max: 4,
+  }),
+]
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-function generateJson(random: RandomSource, depth = 0): Json {
-  return random.span('json', (): Json => {
-    const kinds = ['null', 'boolean', 'number', 'string', 'array', 'object'] as const
-    const child = () => generateJson(random, depth + 1)
-    switch (random.pick(random.bool(0.8 ** depth) ? kinds : kinds.slice(0, 4))) {
-      case 'null':
-        return null
-      case 'boolean':
-        return random.bool()
-      case 'number':
-        return generateDouble(random)
-      case 'string':
-        return random.string({ max: 10 })
-      case 'array':
-        return random.many('items', child)
-      case 'object':
-        return Object.fromEntries(random.many('entries', () => [generateKey(random), child()]))
-    }
-  })
-}
+const anyJson: Gen<Json> = tree<Json>(
+  'json',
+  [constant(null), (random) => random.bool(), anyDouble, anyString],
+  (child) => [
+    (random) => random.many('items', () => child(random)),
+    (random) => Object.fromEntries(random.many('entries', () => [anyKey(random), child(random)])),
+  ],
+)
 
 function buildGraph([spec, edits]: Graph): unknown {
   // build the tree, collecting its objects
@@ -368,14 +358,14 @@ test.for([false, true])(
   'round-trips cycles, shared objects, special values and builtins (keepUndefined: %s)',
   options,
   (keepUndefined, { random }) => {
-    const value = buildGraph(generateGraph(random))
+    const value = buildGraph(anyGraph(random))
     const text = stringifyStructured(value, { keepUndefined })
     expect(findDifference(value, parseStructured(text), !keepUndefined)).toBeUndefined()
   },
 )
 
 test('leaves the input unchanged', options, ({ random }) => {
-  const graph = generateGraph(random)
+  const graph = anyGraph(random)
   const value = buildGraph(graph)
   stringifyStructured(value)
   expect(findDifference(buildGraph(graph), value, false)).toBeUndefined()
@@ -383,6 +373,6 @@ test('leaves the input unchanged', options, ({ random }) => {
 
 test('plain JSON has no side lists', options, ({ random }) => {
   // a generated double can be -0, NaN or ±Infinity, which JSON writes as 0 or null
-  const value = JSON.parse(JSON.stringify(generateJson(random)))
+  const value = JSON.parse(JSON.stringify(anyJson(random)))
   expect(stringifyStructured(value)).toBe(JSON.stringify([value]))
 })
