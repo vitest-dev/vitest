@@ -1,6 +1,23 @@
-import { expect, it } from 'vitest'
+import { beforeEach, expect, it } from 'vitest'
+import { preferredDiffMode } from '~/composables/error'
 import { page, render } from '~/test'
 import AssertionDiff from './AssertionDiff.vue'
+
+beforeEach(() => {
+  const previous = preferredDiffMode.value
+  preferredDiffMode.value = 'unified'
+  return () => {
+    preferredDiffMode.value = previous
+  }
+})
+
+it('shares the selected layout across visible diffs', async () => {
+  await render(AssertionDiff, { props: { expected: 'a', actual: 'b', diff: 'first diff' } })
+  await render(AssertionDiff, { props: { expected: 'c', actual: 'd', diff: 'second diff' } })
+
+  await page.getByRole('button', { name: 'Original diff' }).first().click()
+  await expect.element(page.getByText('second diff')).toBeVisible()
+})
 
 it('keeps the two sides aligned after an insertion and expands just the requested context', async () => {
   const common = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`)

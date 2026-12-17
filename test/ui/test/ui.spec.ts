@@ -646,10 +646,13 @@ async function testSuiteReport(page: Page) {
   await expect(report).toContainText('failing child')
   await expect(report).toContainText('direct-child-marker')
   await expect(report).not.toContainText('before-all-marker')
+  const split = report.getByRole('button', { name: 'Side-by-side diff' })
+  await split.click()
   await report.getByRole('button', { name: 'failing child', exact: true }).click()
   await expect(page.getByTestId('file-detail').getByText('Test', { exact: true })).toBeVisible()
   await expect(report).toContainText('direct-child-marker')
-  await report.getByRole('button', { name: 'Side-by-side diff' }).click()
+  await expect(split).toHaveAttribute('aria-pressed', 'true')
+  await page.reload()
   await expect(report.getByTestId('diff').locator('code')).toHaveText([
     '{',
     '{',

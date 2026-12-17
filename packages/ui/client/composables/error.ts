@@ -1,6 +1,9 @@
 import type { TestError } from 'vitest'
 import { parseStacktrace } from '@vitest/utils/source-map'
+import { useLocalStorage } from '@vueuse/core'
 import Filter from 'ansi-to-html'
+
+export const preferredDiffMode = useLocalStorage('vitest-ui_diff-mode', 'unified')
 
 export function isTestFile(name: string, fileName?: string) {
   return fileName && name.endsWith(fileName)

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive } from 'vue'
 import { config } from '~/composables/client'
 import { isDark } from '~/composables/dark'
-import { createAnsiToHtmlFilter } from '~/composables/error'
+import { createAnsiToHtmlFilter, preferredDiffMode } from '~/composables/error'
 import { compareValues, foldContext } from '~/utils/diff'
 import { escapeHtml } from '~/utils/escape'
 import CopyButton from '../CopyButton.vue'
@@ -19,7 +19,9 @@ const modes = [
   { id: 'split', title: 'Side-by-side diff', icon: 'i-carbon:column' },
   { id: 'original', title: 'Original diff', icon: 'i-carbon:terminal' },
 ] as const
-const mode = ref<(typeof modes)[number]['id']>('unified')
+const mode = computed(
+  () => modes.find((item) => item.id === preferredDiffMode.value)?.id ?? 'unified',
+)
 const options = computed(() =>
   typeof config.value.diff === 'object' ? config.value.diff : undefined,
 )
@@ -79,7 +81,7 @@ const original = computed(() => {
           :icon="item.icon"
           :active="mode === item.id"
           :aria-pressed="mode === item.id"
-          @click="mode = item.id"
+          @click="preferredDiffMode = item.id"
         />
       </div>
     </header>
