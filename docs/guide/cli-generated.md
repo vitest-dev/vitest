@@ -200,14 +200,14 @@ Shortcut to set all coverage thresholds to 100 (default: `false`)
 - **CLI:** `--coverage.thresholds.perFile <boolean>`
 - **Config:** [coverage.thresholds.perFile](/config/coverage#coverage-thresholds-perfile)
 
-Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches` and `--coverage.thresholds.statements` for the actual thresholds (default: `false`). Object form is available in config files only.
+Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches`, `--coverage.thresholds.statements` and `--coverage.thresholds.mcdc` for the actual thresholds (default: `false`). Object form is available in config files only.
 
 ### coverage.thresholds.autoUpdate
 
 - **CLI:** `--coverage.thresholds.autoUpdate <boolean|function>`
 - **Config:** [coverage.thresholds.autoUpdate](/config/coverage#coverage-thresholds-autoupdate)
 
-Update threshold values: "lines", "functions", "branches" and "statements" to configuration file when current coverage is above the configured thresholds (default: `false`)
+Update threshold values: "lines", "functions", "branches", "statements" and "mcdc" to configuration file when current coverage is above the configured thresholds (default: `false`)
 
 ### coverage.thresholds.lines
 
@@ -233,12 +233,25 @@ Threshold for branches. Visit [istanbuljs](https://github.com/istanbuljs/nyc#cov
 
 Threshold for statements. Visit [istanbuljs](https://github.com/istanbuljs/nyc#coverage-thresholds) for more information. This option is not available for custom providers
 
+### coverage.thresholds.mcdc
+
+- **CLI:** `--coverage.thresholds.mcdc <number>`
+
+Threshold for MC/DC conditions. Checked only when the coverage has MC/DC data, see `--coverage.mcdc`. This option is not available for custom providers
+
 ### coverage.ignoreClassMethods
 
 - **CLI:** `--coverage.ignoreClassMethods <name>`
 - **Config:** [coverage.ignoreClassMethods](/config/coverage#coverage-ignoreclassmethods)
 
 Array of class method names to ignore for coverage. Visit [istanbuljs](https://github.com/istanbuljs/nyc#ignoring-methods) for more information. This option is only available for the istanbul providers (default: `[]`)
+
+### coverage.mcdc
+
+- **CLI:** `--coverage.mcdc`
+- **Config:** [coverage.mcdc](/config/coverage#coverage-mcdc)
+
+Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. This option is only available for the istanbul provider (default: `false`)
 
 ### coverage.processingConcurrency
 
@@ -277,6 +290,12 @@ High and low watermarks for branches in the format of `<high>,<low>`
 - **CLI:** `--coverage.watermarks.functions <watermarks>`
 
 High and low watermarks for functions in the format of `<high>,<low>`
+
+### coverage.watermarks.mcdc
+
+- **CLI:** `--coverage.watermarks.mcdc <watermarks>`
+
+Low and high watermarks for MC/DC in the format of `<low>,<high>`
 
 ### coverage.changed
 

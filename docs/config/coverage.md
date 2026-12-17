@@ -230,9 +230,17 @@ Global threshold for branches.
 
 Global threshold for statements.
 
+### coverage.thresholds.mcdc <Version>5.2.0</Version> {#coverage-thresholds-mcdc}
+
+- **Type:** `number`
+- **Available for providers:** `'istanbul'`
+- **CLI:** `--coverage.thresholds.mcdc=<number>`
+
+Global threshold for MC/DC conditions. Checked only when the coverage has MC/DC data, which [`coverage.mcdc`](#coverage-mcdc) enables.
+
 ### coverage.thresholds.perFile
 
-- **Type:** `boolean | { 100?: boolean, lines?: number, functions?: number, branches?: number, statements?: number }`
+- **Type:** `boolean | { 100?: boolean, lines?: number, functions?: number, branches?: number, statements?: number, mcdc?: number }`
 - **Default:** `false`
 - **Available for providers:** `'v8' | 'istanbul'`
 - **CLI:** `--coverage.thresholds.perFile`, `--coverage.thresholds.perFile=false`
@@ -258,7 +266,7 @@ When `true`, each file is checked against the top-level thresholds instead of th
 }
 ```
 
-`{ 100: true }` is also accepted inside the object as a shortcut for setting all four metrics to `100`:
+`{ 100: true }` is also accepted inside the object as a shortcut for setting all metrics, including MC/DC, to `100`:
 
 ```ts
 {
@@ -298,7 +306,7 @@ When `true`, each file is checked against the top-level thresholds instead of th
 - **Available for providers:** `'v8' | 'istanbul'`
 - **CLI:** `--coverage.thresholds.autoUpdate=<boolean>`
 
-Update all threshold values `lines`, `functions`, `branches` and `statements` to configuration file when current coverage is better than the configured thresholds.
+Update all threshold values `lines`, `functions`, `branches`, `statements` and `mcdc` to configuration file when current coverage is better than the configured thresholds.
 This option helps to maintain thresholds when coverage is improved.
 
 You can also pass a function for formatting the updated threshold values. The function receives the new threshold as the first argument and the previous threshold as the second:
@@ -328,11 +336,11 @@ You can also pass a function for formatting the updated threshold values. The fu
 - **CLI:** `--coverage.thresholds.100`, `--coverage.thresholds.100=false`
 
 Sets global thresholds to 100.
-Shortcut for `--coverage.thresholds.lines 100 --coverage.thresholds.functions 100 --coverage.thresholds.branches 100 --coverage.thresholds.statements 100`.
+Shortcut for `--coverage.thresholds.lines 100 --coverage.thresholds.functions 100 --coverage.thresholds.branches 100 --coverage.thresholds.statements 100 --coverage.thresholds.mcdc 100`.
 
 ### coverage.thresholds[glob-pattern]
 
-- **Type:** `{ statements?: number, functions?: number, branches?: number, lines?: number, perFile?: boolean | object }`
+- **Type:** `{ statements?: number, functions?: number, branches?: number, lines?: number, mcdc?: number, perFile?: boolean | object }`
 - **Default:** `undefined`
 - **Available for providers:** `'v8' | 'istanbul'`
 
@@ -407,6 +415,86 @@ Sets thresholds to 100 for files matching the glob pattern.
 Set to array of class method names to ignore for coverage.
 See [istanbul documentation](https://github.com/istanbuljs/nyc#ignoring-methods) for more information.
 
+## coverage.mcdc <Version>5.2.0</Version> {#coverage-mcdc}
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Available for providers:** `'istanbul'`
+- **CLI:** `--coverage.mcdc`, `--coverage.mcdc=false`
+
+Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions.
+
+Branch coverage can reach 100% even when tests don't show that each part of a logical expression matters. Take this function:
+
+```ts
+function canEnter(isMember: boolean, hasTicket: boolean) {
+  return isMember || hasTicket
+}
+
+test('entry', () => {
+  expect(canEnter(true, false)).toBe(true)
+  expect(canEnter(false, false)).toBe(false)
+})
+```
+
+Every branch is covered, but no test shows that `hasTicket` affects the result: if `|| hasTicket` was removed from the expression, the tests would still pass.
+
+<<< ./snippets/mcdc-text-report.ansi [Coverage report]
+
+MC/DC counts the conditions of `&&` and `||` expressions, here `isMember` and `hasTicket`. A condition is covered when two tests differ in that condition only and get a different result. Conditions that are not evaluated because of short-circuiting, like `hasTicket` when `isMember` is `true`, don't count as differences. Here `isMember` is covered, but `hasTicket` needs a test like `canEnter(false, true)`.
+
+| #   | `isMember` | `hasTicket`   | Result  | Tested by                |
+| --- | ---------- | ------------- | ------- | ------------------------ |
+| 1   | `true`     | not evaluated | `true`  | `canEnter(true, false)`  |
+| 2   | `false`    | `false`       | `false` | `canEnter(false, false)` |
+| 3   | `false`    | `true`        | `true`  | ❌ missing               |
+
+| Condition   | Branch coverage: evaluated? | MC/DC: pair where only this condition differs and the result changes |
+| ----------- | --------------------------- | -------------------------------------------------------------------- |
+| `isMember`  | ✅ in #1 and #2             | ✅ #1 ↔ #2                                                           |
+| `hasTicket` | ✅ in #2                    | ❌ needs #2 ↔ #3                                                     |
+| **Total**   | **100%**                    | **50%**                                                              |
+
+### What Counts as a Condition {#coverage-mcdc-conditions}
+
+Only the operands that tests can change are counted, so that the result reflects real decisions in the code:
+
+- `&&` and `||` expressions are checked. `??` checks for `null` and `undefined` instead of truthiness, so a whole `??` expression is a single condition, like `options.retry ?? true` in `isOnline && (options.retry ?? true)`. Branch coverage still shows whether each side of `??` was run.
+- Operands whose truthiness is always the same are not conditions: literals, template strings with text, objects, arrays, functions, classes, JSX elements, and `new` and `typeof` expressions. In `isWide && isTall && 'wide'`, only `isWide` and `isTall` are conditions. Variables that always have such a value are not conditions either: functions and classes declared in the file, and `const` variables of constant values, when the name is declared only once in the file and nothing assigns to it.
+- Operands that can't change the result are left out: the ones that constants make unreachable, like `isAdmin` in `true || isAdmin`, and all operands of expressions whose result is always the same. `options || {}` and `options.lookup || defaultLookup`, where `defaultLookup` is a function declaration, are always truthy, so they have no conditions.
+- When the value of an expression is not used, the last operand is the action rather than a condition. In the statement `isEnabled && hasListener && notify()`, `isEnabled` and `hasListener` are the conditions, and the outcome is whether `notify()` was called.
+- Expressions that can be evaluated in more than 128 ways are not counted, and don't show in the reports.
+- Each operand is its own condition, even when operands depend on each other. In `(isAdmin && canEdit) || (!isAdmin && isOwner)`, `!isAdmin` can't change while `isAdmin` stays the same, so it can never be covered. Write such expressions without repeating the variable, like `isAdmin ? canEdit : isOwner`, or add an ignore hint to the condition.
+- A condition with an [ignore hint](/guide/coverage#ignoring-code), like `/* istanbul ignore next */` before it, is not counted. Its test cases still count for the other conditions of the expression.
+
+::: tip
+Conditions are found from the code of each file alone. Types and the values of other files are not known, so an operand that is always truthy in practice can still count as a condition. Here `noop` is a function declared in the same file, so `onChange || noop` is always truthy and has no conditions:
+
+```ts
+function noop() {}
+
+export function subscribe(onChange?: () => void) {
+  const listener = onChange || noop
+                            // ^^^^ Not a condition: constant in the scope
+  listeners.add(listener)
+}
+```
+
+When `noop` is imported, its value is not known, so `onChange` and `noop` are both conditions. Neither of them can be covered, since `onChange || noop` is never falsy:
+
+```ts
+import { noop } from './utils'
+
+export function subscribe(onChange?: () => void) {
+  const listener = onChange || noop
+                            // ^^^^ Counts as condition
+  listeners.add(listener)
+}
+```
+
+The same happens with types, like `user.settings || defaults` when `settings` is always an object. Remove the operands that aren't needed, or add an [ignore hint](/guide/coverage#ignoring-code) to them.
+:::
+
 ## coverage.ignoreNode <Version>5.1.0</Version> {#coverage-ignorenode}
 
 - **Type:** `(node: Node, type: 'function' | 'statement' | 'branch') => boolean | 'ignore-this-and-nested-nodes' | void`
@@ -445,7 +533,8 @@ export default defineConfig({
   statements?: [number, number],
   functions?: [number, number],
   branches?: [number, number],
-  lines?: [number, number]
+  lines?: [number, number],
+  mcdc?: [number, number]
 }
 ```
 
@@ -456,14 +545,15 @@ export default defineConfig({
   statements: [50, 80],
   functions: [50, 80],
   branches: [50, 80],
-  lines: [50, 80]
+  lines: [50, 80],
+  mcdc: [50, 80]
 }
 ```
 
 - **Available for providers:** `'v8' | 'istanbul'`
 - **CLI:** `--coverage.watermarks.statements=50,80`, `--coverage.watermarks.branches=50,80`
 
-Watermarks for statements, lines, branches and functions. See [istanbul documentation](https://github.com/istanbuljs/nyc#high-and-low-watermarks) for more information.
+Watermarks for statements, lines, branches, functions and MC/DC. See [istanbul documentation](https://github.com/istanbuljs/nyc#high-and-low-watermarks) for more information.
 
 ## coverage.processingConcurrency
 

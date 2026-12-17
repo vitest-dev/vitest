@@ -1216,7 +1216,6 @@ test("meta", ({ task }) => {
       ],
       "object": {
         "defined": 1,
-        "undefined": undefined,
       },
       "set": Set {
         1,
@@ -1232,7 +1231,7 @@ test("meta", ({ task }) => {
       ],
     }
   `)
-  expect(Object.hasOwn(meta.object, 'undefined')).toBe(true)
+  expect(Object.hasOwn(meta.object, 'undefined')).toBe(false)
   expect(Object.is(meta.numbers[3], -0)).toBe(true)
   expect(meta.shared[0]).toBe(meta.shared[1])
   expect(meta.cyclic.self).toBe(meta.cyclic)

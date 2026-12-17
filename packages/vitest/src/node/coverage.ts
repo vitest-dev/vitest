@@ -28,7 +28,7 @@ import { resolveCoverageReporters } from '../node/config/resolveConfig'
 import { createModulesResolver } from '../node/modules-resolver'
 import { getCoverageFilesDirectory, resolveCoverageProviderModule } from '../utils/coverage'
 
-type Threshold = 'lines' | 'functions' | 'statements' | 'branches'
+type Threshold = 'lines' | 'functions' | 'statements' | 'branches' | 'mcdc'
 
 interface ResolvedThreshold {
   coverageMap: CoverageMap
@@ -62,7 +62,13 @@ type CoverageFiles = Map<
 >
 type Entries<T> = [keyof T, T[keyof T]][]
 
-const THRESHOLD_KEYS: Readonly<Threshold[]> = ['lines', 'functions', 'statements', 'branches']
+const THRESHOLD_KEYS: Readonly<Threshold[]> = [
+  'lines',
+  'functions',
+  'statements',
+  'branches',
+  'mcdc',
+]
 const GLOBAL_THRESHOLDS_KEY = 'global'
 const DEFAULT_PROJECT: unique symbol = Symbol.for('default-project')
 
@@ -133,6 +139,7 @@ export class BaseCoverageProvider {
         branches: config.thresholds['100'] ? 100 : config.thresholds.branches,
         functions: config.thresholds['100'] ? 100 : config.thresholds.functions,
         statements: config.thresholds['100'] ? 100 : config.thresholds.statements,
+        mcdc: config.thresholds['100'] ? 100 : config.thresholds.mcdc,
       },
     }
 
@@ -506,6 +513,7 @@ export class BaseCoverageProvider {
         functions: this.options.thresholds?.functions,
         lines: this.options.thresholds?.lines,
         statements: this.options.thresholds?.statements,
+        mcdc: this.options.thresholds?.mcdc,
       },
       ...resolvePerFile(this.options.thresholds),
     })
@@ -561,7 +569,8 @@ export class BaseCoverageProvider {
           group.thresholds.branches === undefined &&
           group.thresholds.functions === undefined &&
           group.thresholds.lines === undefined &&
-          group.thresholds.statements === undefined
+          group.thresholds.statements === undefined &&
+          group.thresholds.mcdc === undefined
         ) {
           continue
         }
@@ -579,8 +588,10 @@ export class BaseCoverageProvider {
   ) {
     for (const thresholdKey of THRESHOLD_KEYS) {
       const threshold = thresholds[thresholdKey]
+      const totals = summary.data[thresholdKey]
+      const name = thresholdKey === 'mcdc' ? 'MC/DC' : thresholdKey
 
-      if (threshold === undefined) {
+      if (threshold === undefined || totals === undefined) {
         continue
       }
 
@@ -589,12 +600,12 @@ export class BaseCoverageProvider {
        * while negative thresholds are treated as maximum uncovered counts (-X means: X lines may be uncovered).
        */
       if (threshold >= 0) {
-        const coverage = summary.data[thresholdKey].pct as number
+        const coverage = totals.pct as number
 
         if (coverage < threshold) {
           process.exitCode = 1
 
-          let errorMessage = `ERROR: Coverage for ${thresholdKey} (${coverage}%) does not meet ${label} threshold (${threshold}%)`
+          let errorMessage = `ERROR: Coverage for ${name} (${coverage}%) does not meet ${label} threshold (${threshold}%)`
 
           if (file) {
             errorMessage += ` for ${relative('./', file).replace(/\\/g, '/')}`
@@ -603,13 +614,13 @@ export class BaseCoverageProvider {
           this.ctx.logger.error(errorMessage)
         }
       } else {
-        const uncovered = summary.data[thresholdKey].total - summary.data[thresholdKey].covered
+        const uncovered = totals.total - totals.covered
         const absoluteThreshold = threshold * -1
 
         if (uncovered > absoluteThreshold) {
           process.exitCode = 1
 
-          let errorMessage = `ERROR: Uncovered ${thresholdKey} (${uncovered}) exceed ${label} threshold (${absoluteThreshold})`
+          let errorMessage = `ERROR: Uncovered ${name} (${uncovered}) exceed ${label} threshold (${absoluteThreshold})`
 
           if (file) {
             errorMessage += ` for ${relative('./', file).replace(/\\/g, '/')}`
@@ -652,22 +663,25 @@ export class BaseCoverageProvider {
       const thresholdsToUpdate: [Threshold, number, number][] = []
 
       for (const key of THRESHOLD_KEYS) {
+        const totals = summaries.flatMap((summary) => summary.data[key] ?? [])
+        if (totals.length === 0) {
+          continue
+        }
+
         const threshold = thresholds[key] ?? 100
         /**
          * Positive thresholds are treated as minimum coverage percentages (X means: X% of lines must be covered),
          * while negative thresholds are treated as maximum uncovered counts (-X means: X lines may be uncovered).
          */
         if (threshold >= 0) {
-          const actual = Math.min(...summaries.map((summary) => summary[key].pct as number))
+          const actual = Math.min(...totals.map((total) => total.pct as number))
 
           if (actual > threshold) {
             thresholdsToUpdate.push([key, actual, threshold])
           }
         } else {
           const absoluteThreshold = threshold * -1
-          const actual = Math.max(
-            ...summaries.map((summary) => summary[key].total - summary[key].covered),
-          )
+          const actual = Math.max(...totals.map((total) => total.total - total.covered))
 
           if (actual < absoluteThreshold) {
             // If everything was covered, set new threshold to 100% (since a threshold of 0 would be considered as 0%)
@@ -869,6 +883,7 @@ function resolveGlobThresholds(thresholds: unknown): ResolvedThreshold['threshol
       branches: 100,
       functions: 100,
       statements: 100,
+      mcdc: 100,
     }
   }
 
@@ -887,6 +902,7 @@ function resolveGlobThresholds(thresholds: unknown): ResolvedThreshold['threshol
       'statements' in thresholds && typeof thresholds.statements === 'number'
         ? thresholds.statements
         : undefined,
+    mcdc: 'mcdc' in thresholds && typeof thresholds.mcdc === 'number' ? thresholds.mcdc : undefined,
   }
 }
 

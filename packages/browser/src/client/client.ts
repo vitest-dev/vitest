@@ -142,7 +142,7 @@ function createClient() {
     },
   )
 
-  let openPromise: Promise<void>
+  const pendingConnections = new Map<() => void, ReturnType<typeof setTimeout>>()
 
   function reconnect(reset = false) {
     if (reset) {
@@ -153,19 +153,13 @@ function createClient() {
   }
 
   function registerWS() {
-    openPromise = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error(`Cannot connect to the server in ${connectTimeout / 1000} seconds`))
-      }, connectTimeout)
-      if (ctx.ws.OPEN === ctx.ws.readyState) {
-        resolve()
-      }
-      // still have a listener even if it's already open to update tries
-      ctx.ws.addEventListener('open', () => {
-        tries = reconnectTries
-        resolve()
+    ctx.ws.addEventListener('open', () => {
+      tries = reconnectTries
+      pendingConnections.forEach((timeout, resolve) => {
         clearTimeout(timeout)
+        resolve()
       })
+      pendingConnections.clear()
     })
     ctx.ws.addEventListener('message', (v) => {
       onMessage(v.data)
@@ -180,8 +174,19 @@ function createClient() {
 
   registerWS()
 
+  // checks the current socket on every call: a cached promise would be stale
+  // after the socket drops or after a reconnect succeeds
   function waitForConnection() {
-    return openPromise
+    if (ctx.ws.readyState === WebSocket.OPEN) {
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        pendingConnections.delete(resolve)
+        reject(new Error(`Cannot connect to the server in ${connectTimeout / 1000} seconds`))
+      }, connectTimeout)
+      pendingConnections.set(resolve, timeout)
+    })
   }
 
   return ctx
