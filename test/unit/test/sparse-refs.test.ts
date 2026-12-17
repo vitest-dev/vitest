@@ -41,6 +41,12 @@ describe('encodeStructured', () => {
     expect(JSON.stringify(encodeStructured(value))).toBe(stringifyStructured(value))
   })
 
+  test('invalid Date needs no patch', () => {
+    expect(stringifyStructured({ d: new Date(Number.NaN) })).toMatchInlineSnapshot(
+      `"[{"d":[]},[0,1,"",1,1,"d"],[],[1,"d","Date",2]]"`,
+    )
+  })
+
   test('no tree', () => {
     expect(encodeStructured(undefined)).toEqual([])
     expect(encodeStructured(() => {})).toEqual([])
@@ -358,6 +364,12 @@ describe('parseStructured', () => {
     expect(() =>
       parseStructured('[{"m":{"length":1e15}},[0,1,"",1,1,"m"],[],[1,"m","Map",2]]'),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid Map replacement]`)
+  })
+
+  test('rejects a reference that is not a number', () => {
+    expect(() =>
+      parseStructured('[{"a":0},[0,1,""],[1,"a",null],[]]'),
+    ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Invalid anchor: null]`)
   })
 
   test('rejects a key that is not a string or number', () => {

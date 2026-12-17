@@ -7,7 +7,7 @@
 //   `undefined` is left to `JSON.stringify`, which drops it or writes `null` in an array,
 //   unless `keepUndefined` is set.
 // - builtin: `Date`, `RegExp`, `Map`, `Set` or `Error`, written as a plain JSON replacement
-//   (a `Date` as `[time]`, a `Map` as `[key, value, ...]`) and rebuilt from it.
+//   (a `Date` as `[time]` or `[]` when invalid, a `Map` as `[key, value, ...]`) and rebuilt from it.
 //   A `Map`, `Set` or `Error` replacement holds nested values, encoded like any other value.
 //
 // Encoded text is `[]` for `undefined` or a function, `[tree]` when nothing needs fixing,
@@ -318,16 +318,6 @@ export function decodeStructured(encoded: EncodedStructured): any {
     }
     anchors.push(anchor)
   }
-  // special values first, so a replacement such as an invalid Date's `[NaN]` is complete
-  // before its builtin is created
-  for (let i = 0; i < patches.length; i += 3) {
-    const value = patches[i + 2]
-    if (typeof value === 'string') {
-      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], BigInt(value))
-    } else if (value < 0) {
-      setOwn(anchorAt(anchors, patches[i]), patches[i + 1], SPECIAL_VALUES[value])
-    }
-  }
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
   for (let i = 0; i < builtins.length; i += 4) {
@@ -335,16 +325,16 @@ export function decodeStructured(encoded: EncodedStructured): any {
     built.set(builtins[i + 3] as number, object)
     setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
-  // references point at the built object where there is one, else at the anchor itself
+  // apply patches. A reference points at the built object where there is one, else at the anchor
   for (let i = 0; i < patches.length; i += 3) {
     const value = patches[i + 2]
-    if (typeof value === 'number' && value >= 0) {
-      setOwn(
-        anchorAt(anchors, patches[i]),
-        patches[i + 1],
-        built.get(value) ?? anchorAt(anchors, value),
-      )
-    }
+    const next =
+      typeof value === 'string'
+        ? BigInt(value)
+        : value < 0
+          ? SPECIAL_VALUES[value]
+          : (built.get(value) ?? anchorAt(anchors, value))
+    setOwn(anchorAt(anchors, patches[i]), patches[i + 1], next)
   }
   // Map, Set and Error are filled last, when their contents are complete
   for (let i = 0; i < builtins.length; i += 4) {
@@ -359,8 +349,11 @@ export function decodeStructured(encoded: EncodedStructured): any {
 
 function encodeBuiltin(value: object): [BuiltinType, object] | undefined {
   switch (objectToString.call(value)) {
-    case '[object Date]':
-      return ['Date', [(value as Date).getTime()]]
+    case '[object Date]': {
+      // `new Date(undefined)` is invalid too
+      const time = (value as Date).getTime()
+      return ['Date', Number.isNaN(time) ? [] : [time]]
+    }
     case '[object RegExp]':
       return ['RegExp', [(value as RegExp).source, (value as RegExp).flags]]
     case '[object Map]': {
