@@ -129,7 +129,6 @@ html.dark {
 .result-block {
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   border-inline-start: 3px solid currentColor;
-  border-radius: 5px;
   background-color: color-mix(in srgb, currentColor 5%, transparent);
   padding: 10px 12px;
   font-size: 13px;

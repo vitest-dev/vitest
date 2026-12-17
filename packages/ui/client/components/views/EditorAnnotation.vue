@@ -20,17 +20,20 @@ const appearance = computed(() => getAnnotationAppearance(annotation.type))
       <span :class="appearance.icon" class="shrink-0 mt-0.5 text-base" aria-hidden="true" />
       <div class="flex min-w-0 gap-1.5">
         <span class="type">{{ annotation.type }}: </span>
-        <span class="text-$color-text whitespace-pre-wrap">{{ annotation.message }}</span>
+        <div class="flex flex-col items-start gap-1.5 min-w-0">
+          <span class="text-$color-text whitespace-pre-wrap">{{ annotation.message }}</span>
+          <AnnotationAttachmentImage
+            v-if="isImageAnnotation(annotation)"
+            :annotation="annotation"
+            compact
+          />
+        </div>
       </div>
     </div>
-    <template v-if="annotation.attachment?.path || annotation.attachment?.body">
-      <AnnotationAttachmentImage
-        v-if="isImageAnnotation(annotation)"
-        :annotation="annotation"
-        compact
-      />
-      <AnnotationActions v-else :annotation="annotation" />
-    </template>
+    <AnnotationActions
+      v-if="annotation.attachment && !isImageAnnotation(annotation)"
+      :annotation="annotation"
+    />
   </div>
 </template>
 
@@ -39,7 +42,6 @@ const appearance = computed(() => getAnnotationAppearance(annotation.type))
   width: fit-content;
   margin: 3px 6px 5px 4px;
   padding: 4px 8px;
-  border-radius: 4px;
   border-inline-start: 2px solid currentColor;
   background: color-mix(in srgb, currentColor 7%, transparent);
   overflow-wrap: anywhere;
