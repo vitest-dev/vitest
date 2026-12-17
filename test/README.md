@@ -26,6 +26,22 @@ These are e2e tests for UI package. We are using `playwright` to test it.
 
 All other categories just group tests by type.
 
+## Node instances
+
+The unit suite runs the tests that do not need a native addon. To run the native
+tests after `pnpm build`, use Node.js 26.11 or a later 26.x release and a C++
+toolchain that supports [node-gyp](https://github.com/nodejs/node-gyp#installation):
+
+```sh
+pnpm --filter @vitest/pool-node-instances build:native
+pnpm -C test/pool-node-instances test:native
+```
+
+The [Node instances workflow](../.github/workflows/node-instances.yml) runs the
+native suite on each target. It also checks that npm, pnpm, and Yarn can install
+the packed pool without compiling it. The release workflow builds these addons
+again from the release commit before it stages the packages.
+
 ## CI
 
 Where each suite runs in [`ci.yml`](../.github/workflows/ci.yml), which is the source of truth:

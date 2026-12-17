@@ -1499,6 +1499,30 @@ importers:
         specifier: workspace:*
         version: link:../../packages/vitest
 
+  test/pool-node-instances:
+    devDependencies:
+      '@vitest/coverage-istanbul':
+        specifier: workspace:*
+        version: link:../../packages/coverage-istanbul
+      '@vitest/coverage-v8':
+        specifier: workspace:*
+        version: link:../../packages/coverage-v8
+      '@vitest/internal-testing-helpers':
+        specifier: workspace:*
+        version: link:../test-utils
+      '@vitest/pool-node-instances':
+        specifier: workspace:*
+        version: link:../../packages/pool-node-instances
+      node-gyp:
+        specifier: 'catalog:'
+        version: 13.2.0
+      pathe:
+        specifier: 'catalog:'
+        version: 2.0.3
+      vitest:
+        specifier: workspace:*
+        version: link:../../packages/vitest
+
   test/test-utils:
     devDependencies:
       pathe:
