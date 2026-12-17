@@ -21,7 +21,7 @@ type Spec =
       entries: [Key, Spec][]
     }
 
-// an edit points one container at another after building, which adds cycles and shared objects
+// an edit points a container at an object after building, which adds cycles and shared objects
 type Edit = [container: number, key: Key, target: number]
 type Graph = [spec: Spec, edits: Edit[]]
 
@@ -160,12 +160,15 @@ function generateJson(random: RandomSource, depth = 0): Json {
 }
 
 function buildGraph([spec, edits]: Graph): unknown {
+  // build the tree, collecting its objects
   const containers: object[] = []
-  const root = buildTree(spec, containers)
+  const targets: object[] = []
+  const root = buildTree(spec, containers, targets)
+  // add a reference from a container to any object, which makes it shared or a cycle
   if (containers.length) {
     for (const [from, key, to] of edits) {
       const container: any = containers[from % containers.length]
-      const target = containers[to % containers.length]
+      const target = targets[to % targets.length]
       if (container instanceof Map) {
         container.set(key, target)
       } else if (container instanceof Set) {
@@ -180,56 +183,61 @@ function buildGraph([spec, edits]: Graph): unknown {
   return root
 }
 
-function buildTree(spec: Spec, containers: object[]): unknown {
+// every object goes into `targets`, and those that hold other values into `containers` too
+function buildTree(spec: Spec, containers: object[], targets: object[]): unknown {
+  const build = (child: Spec) => buildTree(child, containers, targets)
+  const add = <T extends object>(object: T, isContainer = true): T => {
+    if (isContainer) {
+      containers.push(object)
+    }
+    targets.push(object)
+    return object
+  }
   switch (spec.kind) {
     case 'primitive':
       return spec.value
     case 'object': {
-      const object = spec.nullPrototype ? Object.create(null) : {}
-      containers.push(object)
+      const object = add(spec.nullPrototype ? Object.create(null) : {})
       for (const [key, child] of spec.entries) {
-        setOwn(object, key, buildTree(child, containers))
+        setOwn(object, key, build(child))
       }
       return object
     }
     case 'array': {
-      const array: unknown[] = []
-      containers.push(array)
+      const array: unknown[] = add([])
       for (const item of spec.items) {
-        array.push(buildTree(item, containers))
+        array.push(build(item))
       }
       return array
     }
     case 'map': {
-      const map = new Map()
-      containers.push(map)
+      const map = add(new Map())
       for (const [key, value] of spec.entries) {
-        map.set(buildTree(key, containers), buildTree(value, containers))
+        map.set(build(key), build(value))
       }
       return map
     }
     case 'set': {
-      const set = new Set()
-      containers.push(set)
+      const set = add(new Set())
       for (const item of spec.items) {
-        set.add(buildTree(item, containers))
+        set.add(build(item))
       }
       return set
     }
     case 'date':
-      return new Date(spec.time)
+      return add(new Date(spec.time), false)
     case 'regexp':
-      return new RegExp(spec.source, spec.flags)
+      return add(new RegExp(spec.source, spec.flags), false)
     case 'error': {
       const error = new globalThis[spec.type](spec.message)
       // the same for every build, so two builds of one description are equal
       error.stack = `${spec.type}: ${spec.message}`
-      containers.push(error)
+      add(error)
       if (spec.cause) {
-        error.cause = buildTree(spec.cause, containers)
+        error.cause = build(spec.cause)
       }
       for (const [key, child] of spec.entries) {
-        setOwn(error, key, buildTree(child, containers))
+        setOwn(error, key, build(child))
       }
       return error
     }
@@ -285,8 +293,10 @@ function findDifference(
       : `${path}: regexp`
   }
   if (expected instanceof Map || expected instanceof Set) {
-    const a = [...(dropsUndefined ? withNull(expected) : expected)].flat()
-    const b = [...actual].flat()
+    // a Map's entries are flattened to keys and values, but not an array held in a Set
+    const source = dropsUndefined ? withNull(expected) : expected
+    const a = source instanceof Map ? [...source].flat() : [...source]
+    const b = actual instanceof Map ? [...actual].flat() : [...actual]
     if (a.length !== b.length) {
       return `${path}: size`
     }
