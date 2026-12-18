@@ -124,7 +124,11 @@ Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: tru
 ## float
 
 ```ts
-function float(min?: number, max?: number, options?: RandomNumberOptions): number
+function float(min?: number, max?: number, options?: RandomFloatOptions): number
+
+interface RandomFloatOptions extends RandomNumberOptions {
+  spread?: 'uniform' | 'magnitude' // default: 'uniform'
+}
 ```
 
 Returns a float in `[min, max)`. If `min` equals `max`, returns `min`. By default, `float()` returns a float in `[0, 1)` with 53 random bits, like `Math.random()`.
@@ -138,6 +142,25 @@ Give `float` to a library that accepts a function in place of `Math.random()`, f
 ::: warning
 With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, 0 if the range contains it, or the largest float below `max`, for example `0.9999999999999999` for `float(0, 1)`.
 :::
+
+### spread: 'magnitude' {#float-spread}
+
+By default, each part of the range has a chance by its size. In `float(0, 1)`, a float below `0.001` is returned in 1 of 1000 calls, and a float below `1e-300` almost never. Code that formats, parses or serializes numbers often fails only for very large, very small or subnormal floats.
+
+With `spread: 'magnitude'`, each power of two in the range has the same chance: a float in `[0.5, 1)` is as likely as a float in `[2 ** -1000, 2 ** -999)`. Then the range can be larger than `Number.MAX_VALUE`, so this call returns any finite float below `Number.MAX_VALUE`:
+
+```ts
+const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, {
+  spread: 'magnitude',
+  edgeCases: true,
+})
+```
+
+With `edgeCases: true` too, the edge cases also include -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER`, `Number.MAX_VALUE` and their negatives, if the range contains them. -0 is an edge case only if `min` is below 0 or is -0.
+
+[Shrinking](/guide/seeded-tests/shrinking) moves the float toward 0, or toward the float nearest to 0 if the range does not contain 0: first to a smaller power of two, then to a smaller float of that power of two.
+
+`float` never returns `NaN`, `Infinity` or `-Infinity`.
 
 ## bool
 
