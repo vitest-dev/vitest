@@ -794,12 +794,12 @@ export default ({ mode }: { mode: string }) => {
                     version: '5.2.0',
                   },
                   {
-                    text: 'Property-Based Tests with the Vitest Seed',
+                    text: 'Property-Based Tests with fast-check',
                     link: '/guide/recipes/property-based-seed',
                     version: '5.2.0',
                   },
                   {
-                    text: 'Generators for Property-Based Tests',
+                    text: 'Property-Based Tests without a Library',
                     link: '/guide/recipes/random-generators',
                     version: '5.2.0',
                   },

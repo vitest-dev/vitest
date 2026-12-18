@@ -498,7 +498,7 @@ Treat the generated value as read-only. In this example, `toReversed()` returns 
 
 The label names the value in the output of shrinking and in [`examples`](/api/test#examples). In a test with examples, `draw` returns the value of the example with its label and does not call the adapter.
 
-See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed) for the adapter of fast-check.
+See [Property-Based Tests with fast-check](/guide/recipes/property-based-seed) for the adapter of fast-check.
 
 If no adapter accepts `source`, `draw` returns `source` as it is. The value is then a default that an example can replace:
 

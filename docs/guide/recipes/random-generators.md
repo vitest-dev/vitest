@@ -1,13 +1,13 @@
 ---
-title: Generators for Property-Based Tests | Recipes
+title: Property-Based Tests without a Library | Recipes
 description: "Make nested and recursive test inputs with `context.random` and plain functions, without a library of generators."
 ---
 
-# Generators for Property-Based Tests
+# Property-Based Tests without a Library
 
 A property-based test often needs an input with structure, for example an expression, a JSON value or a tree. Libraries such as [fast-check](https://fast-check.dev/) build these inputs from combinators. With [`context.random`](/guide/seeded-tests/random-values), plain functions do the same work, and the [seed](/config/seed) and [shrinking](/guide/seeded-tests/shrinking) of Vitest work for every value.
 
-If you already have generators of fast-check, you can keep them. See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed).
+If you already have generators of fast-check and want to keep them, see [Property-Based Tests with fast-check](/guide/recipes/property-based-seed).
 
 ## A Generator Is a Function
 
