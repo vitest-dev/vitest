@@ -19,7 +19,6 @@
 //   to that anchor. Otherwise it is a special value, as a negative code or a `BigInt`'s digits.
 // - builtins: flat `containerAnchor, key, type, replacementAnchor` quadruples.
 
-type Key = string | number
 interface EncodeStructuredOptions {
   /**
    * Keep `undefined` instead of dropping it or writing `null` in an array, as `JSON.stringify` does.
@@ -27,10 +26,20 @@ interface EncodeStructuredOptions {
    */
   keepUndefined?: boolean
 }
+
+export type EncodedStructured = [
+  tree?: unknown,
+  anchorPaths?: Key[],
+  patches?: Key[],
+  builtins?: Key[],
+]
+
+type Key = string | number
 type Container = Record<Key, unknown>
 type BuiltinType = 'Date' | 'RegExp' | 'Map' | 'Set' | 'Error'
 type Patch = [container: number, key: Key, value: Key]
 type Builtin = [container: number, key: Key, type: BuiltinType, replacement: number]
+
 // Ids are visit ids, given in the order the walk first meets a container, with 0 for the holder.
 // A parent's id is therefore smaller than its children's. `patches` and `builtins` hold these ids
 // too, and `encodeSideLists` turns the ones they need into anchor numbers.
@@ -42,12 +51,6 @@ interface EncodeState {
   patches: Patch[]
   builtins: Builtin[]
 }
-export type EncodedStructured = [
-  tree?: unknown,
-  anchorPaths?: Key[],
-  patches?: Key[],
-  builtins?: Key[],
-]
 
 const UNDEFINED = -1
 const NAN = -2
