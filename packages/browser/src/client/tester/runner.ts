@@ -29,6 +29,7 @@ import {
 } from 'vitest/internal/browser'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
+import { getUiAPI } from '../ui'
 import { getBrowserState, getWorkerState, moduleRunner, now } from '../utils'
 import { rpc } from './rpc'
 import { VitestBrowserSnapshotEnvironment } from './snapshot'
@@ -93,6 +94,11 @@ function createBrowserRunner(
         !(trace === 'on-all-retries' && retry === 0) &&
         !(trace === 'on-first-retry' && retry !== 1)
       const shouldTraceView = !options.shrink && this.config.browser.traceView.enabled
+      if (this.config.browser.ui && this.config.browser.traceView.enabled) {
+        getUiAPI(window.parent)?.setIframeTest?.(
+          shouldTraceView ? { testId: test.id, retry, repeats } : undefined,
+        )
+      }
       if (!shouldTraceView && !shouldTrace) {
         getBrowserState().activeTraceTaskIds.delete(test.id)
         getBrowserState().browserTraceAttempts.delete(test.id)
