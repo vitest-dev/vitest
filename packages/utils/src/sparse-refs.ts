@@ -305,15 +305,17 @@ export function decodeStructured(encoded: EncodedStructured): any {
   }
   // create each builtin from its replacement and put it in place of the replacement
   const built = new Map<number, any>()
+  const replacements = new Set<unknown>()
   for (let i = 0; i < builtins.length; i += 4) {
     const replacementAnchor = builtins[i + 3] as number
     const replacement = anchorAt(anchors, replacementAnchor)
     // the encoder never repeats a replacement, and each repeat would fill it again
-    if (built.has(replacementAnchor)) {
+    if (replacements.has(replacement)) {
       throw new TypeError(`Duplicate builtin replacement: ${replacementAnchor}`)
     }
     const object = createBuiltin(builtins[i + 2] as BuiltinType, replacement)
     built.set(replacementAnchor, object)
+    replacements.add(replacement)
     setOwn(anchorAt(anchors, builtins[i]), builtins[i + 1], object)
   }
   // apply patches. A reference points at the built object where there is one, else at the anchor
