@@ -65,19 +65,26 @@ function drawArrow() {
     arrow.value = ''
     return
   }
-  // Keep the curve between the panes so the arrow doesn't cross the code.
-  const x1 = Math.min(from.right - box.left - 3, box.width - 24)
-  const x2 = stacked.value
-    ? Math.min(to.right - box.left - 3, box.width - 24)
-    : to.left - box.left + 3
-  const y1 = from.bottom - box.top + 4
-  const y2 = (stacked.value ? to.top - 4 : to.bottom + 4) - box.top
-  const middle = stacked.value ? box.width - 6 : box.width / 2
-  const a = Math.max(x1, middle - 24)
-  const b = stacked.value ? middle - 16 : Math.min(x2, middle + 16)
-  arrow.value = current.value?.reverse
-    ? `M${x2} ${y2} H${b} C${middle} ${y2} ${middle} ${y1} ${a} ${y1} H${x1}`
-    : `M${x1} ${y1} H${a} C${middle} ${y1} ${middle} ${y2} ${b} ${y2} H${x2}`
+  const reverse = current.value?.reverse
+  const [start, end] = reverse ? [to, from] : [from, to]
+  if (stacked.value) {
+    const x1 = (start.left + start.right) / 2 - box.left
+    const x2 = (end.left + end.right) / 2 - box.left
+    const y1 = (reverse ? start.top - 3 : start.bottom + 3) - box.top
+    const y2 = (reverse ? end.bottom + 3 : end.top - 3) - box.top
+    const middle = (y1 + y2) / 2
+    arrow.value = `M${x1} ${y1} C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`
+    return
+  }
+
+  const x1 = (reverse ? start.left - 2 : start.right + 2) - box.left
+  const x2 = (reverse ? end.right + 2 : end.left - 2) - box.left
+  const y1 = (start.top + start.bottom) / 2 - box.top
+  const y2 = (end.top + end.bottom) / 2 - box.top
+
+  const middle = box.width / 2
+  const turn = (x: number) => Math.max(middle - 24, Math.min(middle + 16, x))
+  arrow.value = `M${x1} ${y1} H${turn(x1)} C${middle} ${y1} ${middle} ${y2} ${turn(x2)} ${y2} H${x2}`
 }
 
 let frame = 0
@@ -209,20 +216,20 @@ onMounted(() => {
           <marker
             :id="marker"
             viewBox="0 0 10 10"
-            refX="9"
+            refX="10"
             refY="5"
-            markerWidth="5"
-            markerHeight="5"
+            markerWidth="4"
+            markerHeight="4"
             orient="auto"
           >
             <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" />
           </marker>
         </defs>
-        <path :d="arrow" stroke="var(--background-color)" stroke-width="4" fill="none" />
         <path
           :d="arrow"
           stroke="currentColor"
-          stroke-width="1.75"
+          stroke-opacity="0.75"
+          stroke-width="1.5"
           fill="none"
           :marker-end="`url(#${marker})`"
         />

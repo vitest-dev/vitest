@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Tooltip as VueTooltip } from 'floating-vue'
+import { computed } from 'vue'
 import logoUrl from '~/assets/favicon.svg?inline'
 import { isDark, toggleDark } from '~/composables'
 import {
@@ -17,11 +18,16 @@ import {
 } from '~/composables/navigation'
 import IconButton from './IconButton.vue'
 
+const treeVisible = computed(
+  () => explorerVisible.value && (compactLayout.value || panels.navigation > 0),
+)
+const treeAction = computed(() => (treeVisible.value ? 'Hide test tree' : 'Show test tree'))
+
 function toggleExplorer() {
-  if (panels.navigation <= 15) {
+  if (!treeVisible.value && !compactLayout.value && panels.navigation <= 15) {
     showNavigationPanel()
   } else {
-    explorerVisible.value = !explorerVisible.value
+    explorerVisible.value = !treeVisible.value
   }
 }
 </script>
@@ -39,14 +45,6 @@ function toggleExplorer() {
       icon="i-carbon:dashboard"
       :active="dashboardVisible && !(compactLayout && explorerVisible)"
       @click="showDashboard(true)"
-    />
-    <IconButton
-      v-tooltip.right="'Test explorer'"
-      title="Toggle test explorer"
-      icon="i-carbon:tree-view-alt"
-      :aria-expanded="explorerVisible"
-      :active="compactLayout ? explorerVisible : !dashboardVisible && !coverageVisible"
-      @click="toggleExplorer"
     />
     <VueTooltip
       v-if="coverageConfigured && !coverageEnabled"
@@ -80,6 +78,14 @@ function toggleExplorer() {
     >
       <span class="i-carbon:book m-auto" />
     </a>
+    <IconButton
+      v-tooltip.right="treeAction"
+      :title="treeAction"
+      :icon="treeVisible ? 'i-carbon:open-panel-filled-left' : 'i-carbon:open-panel-left'"
+      aria-controls="test-tree"
+      :aria-expanded="treeVisible"
+      @click="toggleExplorer"
+    />
     <IconButton
       v-tooltip.right="`Toggle to ${isDark ? 'light' : 'dark'} mode`"
       :title="`Toggle to ${isDark ? 'light' : 'dark'} mode`"

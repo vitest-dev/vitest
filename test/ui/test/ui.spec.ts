@@ -220,21 +220,26 @@ test.describe('ui', () => {
   }) => {
     await page.setViewportSize({ width: 390, height: 760 })
     await page.goto(pageUrl)
-    const toggle = page.getByRole('button', { name: 'Toggle test explorer' })
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const showTree = page.getByRole('button', { name: 'Show test tree' })
+    const hideTree = page.getByRole('button', { name: 'Hide test tree' })
+    await expect(showTree).toHaveAttribute('aria-expanded', 'false')
     await page.getByTestId('fail-entry').click()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(hideTree).toHaveAttribute('aria-expanded', 'true')
     await openExplorerItem(page, 'error.test.ts')
     await expect(page.getByTestId('report')).toBeVisible()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(showTree).toHaveAttribute('aria-expanded', 'false')
 
-    await toggle.click()
+    await showTree.click()
     await expect(page.getByRole('checkbox', { name: 'Fail', exact: true })).toBeChecked()
     await page.getByRole('button', { name: 'Show dashboard' }).click()
     await expect(page.getByTestId('tests-entry')).toBeVisible()
     await page.setViewportSize({ width: 1200, height: 760 })
     await expect(getExplorerItem(page, 'error.test.ts')).toBeVisible()
+    await hideTree.click()
+    await expect(getExplorerItem(page, 'error.test.ts')).toBeHidden()
     await expect(page.getByTestId('tests-entry')).toBeVisible()
+    await showTree.click()
+    await expect(getExplorerItem(page, 'error.test.ts')).toBeVisible()
   })
 
   test('annotations in the report tab', async ({ page }) => {
@@ -283,19 +288,35 @@ test.describe('ui', () => {
     const source = dialog.getByRole('region', { name: 'Source' })
     const transformed = dialog.getByRole('region', { name: 'Transformed' })
     const arrow = dialog.locator('path[marker-end]')
-    const pointsRight = () =>
-      arrow.evaluate(
-        (path: SVGPathElement) =>
-          path.getPointAtLength(0).x < path.getPointAtLength(path.getTotalLength()).x,
-      )
+    const arrowAlignment = () =>
+      arrow.evaluate((path: SVGPathElement) => {
+        const matrix = path.getScreenCTM()!
+        const start = path.getPointAtLength(0).matrixTransform(matrix)
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
+        const segments = path.closest('[role="dialog"]')!.querySelectorAll('[data-active=true]')
+        const [left, right] = Array.from(segments, (el) => el.getBoundingClientRect())
+        const [from, to] = start.x < end.x ? [left, right] : [right, left]
+        const fromY = from.top + from.height / 2
+        const toY = to.top + to.height / 2
+        const bounds = path.getBoundingClientRect()
+        if (
+          Math.abs(start.y - fromY) > 1 ||
+          Math.abs(end.y - toY) > 1 ||
+          bounds.top < Math.min(fromY, toY) - 1 ||
+          bounds.bottom > Math.max(fromY, toY) + 1
+        ) {
+          return 'misaligned'
+        }
+        return start.x < end.x ? 'right' : 'left'
+      })
     await source.locator('.segment').filter({ hasText: 'expect' }).last().click()
     await expect(transformed.locator('[data-active=true]')).toHaveText(
       /__vite_ssr_import_\d+__\.expect/,
     )
-    await expect.poll(pointsRight).toBe(true)
+    await expect.poll(arrowAlignment).toBe('right')
     await transformed.locator('.segment').filter({ hasText: 'setTimeout' }).first().hover()
     await expect(source.locator('[data-active=true]')).toHaveText(/setTimeout/)
-    await expect.poll(pointsRight).toBe(false)
+    await expect.poll(arrowAlignment).toBe('left')
     await toggle.hover()
     await expect(source.locator('[data-active=true]')).toHaveText(/expect/)
     await source.locator('[data-active=true]').click()

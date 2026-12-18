@@ -100,7 +100,7 @@ function allowBrowserEvents() {
       @resized="onMainResized"
       @resize="resizingMain"
     >
-      <Pane v-show="explorerVisible" :size="mainSizes[0]">
+      <Pane id="test-tree" v-show="explorerVisible" :size="mainSizes[0]">
         <Navigation />
       </Pane>
       <Pane v-show="!compactLayout || !explorerVisible" :size="mainSizes[1]">

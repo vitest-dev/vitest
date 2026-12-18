@@ -4,13 +4,7 @@ import { Dropdown, vClosePopper } from 'floating-vue'
 import { computed, useTemplateRef } from 'vue'
 import { viewport } from '~/composables/browser'
 import { browserState } from '~/composables/client'
-import {
-  detailsPanelVisible,
-  detailsPosition,
-  panels,
-  showNavigationPanel,
-  updateBrowserPanel,
-} from '~/composables/navigation'
+import { detailsPanelVisible, detailsPosition, updateBrowserPanel } from '~/composables/navigation'
 import IconButton from './IconButton.vue'
 
 const presets = [
@@ -46,14 +40,6 @@ const scale = computed(() =>
 <template>
   <div id="browser-frame" class="h-full flex flex-col">
     <div class="panel-header overflow-x-auto">
-      <IconButton
-        v-show="panels.navigation <= 15"
-        v-tooltip.bottom="'Show Navigation Panel'"
-        title="Show Navigation Panel"
-        class="rotate-180"
-        icon="i-carbon:side-panel-close"
-        @click="showNavigationPanel()"
-      />
       <span class="i-carbon:application-web text-lg text-$accent shrink-0" />
       <span class="flex-1 truncate font-semibold">Browser UI</span>
       <Dropdown placement="bottom-end">
