@@ -9,9 +9,9 @@ A property-based test often needs an input with structure, for example an expres
 
 If you already have generators of fast-check and want to keep them, see [Property-Based Tests with fast-check](/guide/recipes/property-based-seed).
 
-## A Generator Is a Function
+## Generators as Functions
 
-A generator is a function that gets a random source and returns a value:
+In this recipe, a generator is a function that gets a random source and returns a value:
 
 ```ts
 import type { RandomSource } from 'vitest'
@@ -22,17 +22,16 @@ const anyName: Gen<string> = random => random.string({ max: 8 })
 const anyAge: Gen<number> = random => random.int(0, 120)
 ```
 
-A generator for a bigger value calls the generators of its parts. To choose one of several generators, pick a generator with [`random.pick`](/api/random#pick), and then call it:
+A generator for a bigger value calls the generators of its parts. To choose one of several generators, pick one with [`random.pick`](/api/random#pick) and call it. This is the one-of of combinator libraries:
 
 ```ts
-const primitives: Gen<unknown>[] = [
-  () => null,
-  random => random.bool(),
-  random => random.int(-1000, 1000),
-  random => random.string({ max: 8 }),
-]
-
-const anyPrimitive: Gen<unknown> = random => random.pick(primitives)(random)
+const anyPrimitive: Gen<unknown> = random =>
+  random.pick<Gen<unknown>>([
+    () => null,
+    random => random.bool(),
+    random => random.int(-1000, 1000),
+    random => random.string({ max: 8 }),
+  ])(random)
 ```
 
 Shrinking moves `pick` toward the first item, so put the simplest generator first. To make some generators more frequent than others, use [`random.weighted`](/api/random#weighted) in the same way:
@@ -45,8 +44,6 @@ const anyPrimitive: Gen<unknown> = random =>
     [random => random.string({ max: 8 }), 4],
   ])(random)
 ```
-
-You do not need a library for this, because a combinator such as `oneOf` would only hide these 2 calls.
 
 ## Recursive Values
 
