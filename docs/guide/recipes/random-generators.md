@@ -75,13 +75,14 @@ function anyExpr(random: RandomSource, depth = 0): Expr {
 }
 ```
 
-- At depth 0, `random.bool(1)` is always true, so the pick chooses between a leaf and a node. At depth 1, the pick runs with the chance 0.8, at depth 2 with the chance 0.64, and so on. A cutoff such as `depth < 3` also stops the tree, but then no tree is deeper than 3, and up to the cutoff, a node has the same chance at each level.
+- At each level, the chance of a node is multiplied by `0.8`, so it is 1 at depth 0, 0.8 at depth 1, 0.64 at depth 2, and so on. This factor sets the size of the trees: a larger factor gives deeper and larger trees.
+- A cutoff such as `depth < 3` also stops the tree, but then no tree is deeper than 3, and up to the cutoff, a node has the same chance at each level.
 - Shrinking makes `bool` false, so a node can shrink to a leaf.
 - Each expression is a [span](/api/random#span) with the same label. Shrinking can then replace an expression with an expression inside it, for example `add(negate(3), 7)` with `negate(3)`.
 
 ### Measure the Size
 
-The best factor depends on how many children a node has and how many kinds of nodes there are, so measure the trees before you choose it. Run a test like this one once, and remove it when you are done:
+The factor `0.8` fits the expressions above, but the best factor depends on how many children a node has and how many kinds of nodes there are. Measure the trees before you choose it. Run a test like this one once, and remove it when you are done:
 
 ```ts
 import { test } from 'vitest'
