@@ -481,7 +481,8 @@ describe('parseStructured', () => {
     expect(() =>
       parseStructured('[{"a":[1],"b":0},[0,1,"",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",2]]'),
     ).toThrowErrorMatchingInlineSnapshot(`[TypeError: Duplicate builtin replacement: 2]`)
-    // the same entries, but through two anchors with the same path
+    // the same tree, but anchors 2 and 3 both point at `root.a`,
+    // builtins `root.a = new Set(anchor 2)` and `root.b = new Set(anchor 3)`
     expect(() =>
       parseStructured(
         '[{"a":[1],"b":0},[0,1,"",1,1,"a",1,1,"a"],[],[1,"a","Set",2,1,"b","Set",3]]',
