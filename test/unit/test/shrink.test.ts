@@ -190,6 +190,7 @@ describe('shrinkTape', () => {
     const huge = await shrink(generate, (value) => Math.abs(value) <= 1e300)
     const large = await shrink(generate, (value) => value < 1000)
     const tiny = await shrink(generate, (value) => value === 0 || Math.abs(value) >= 1e-300)
+    // each entry is the first value that fails and the value after shrinking
     expect({
       huge: [huge.initial, huge.shrunk],
       large: [large.initial, large.shrunk],
