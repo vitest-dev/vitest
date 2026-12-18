@@ -16,6 +16,12 @@ export interface RandomSource {
    */
   int: (min: number, max: number, options?: RandomNumberOptions) => number
   /**
+   * Returns a BigInt in `[min, max]`, for a range of any size. Each integer has the same chance.
+   * With `edgeCases`, 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1.
+   * @see {@link https://vitest.dev/api/random#bigint}
+   */
+  bigint: (min: bigint, max: bigint, options?: RandomNumberOptions) => bigint
+  /**
    * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
    * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, 1 of 16 calls returns
    * an edge case: `min`, 0 or the largest float below `max`.
@@ -180,7 +186,7 @@ export interface RandomManyOptions<T = unknown> extends RandomLengthOptions {
 }
 
 const UINT32_RANGE = 2 ** 32
-const UINT64_RANGE = 2n ** 64n
+const UINT32_RANGE_BIGINT = 2n ** 32n
 const UINT25_RANGE = 2 ** 25
 const UINT26_RANGE = 2 ** 26
 const UINT53_RANGE = 2 ** 53
@@ -518,6 +524,19 @@ export class SeededRandom implements RandomSource {
     return edge >= EDGE_START ? integerEdge(min, max, edge - EDGE_START) : value
   }
 
+  bigint = (min: bigint, max: bigint, options?: RandomNumberOptions): bigint => {
+    const edgeCases = hasEdgeCases(options, 'bigint')
+    if (typeof min !== 'bigint' || typeof max !== 'bigint' || min > max) {
+      throw new RangeError(
+        `random.bigint() expects BigInts with min <= max, received ${formatBigIntArgument(min)} and ${formatBigIntArgument(max)}.`,
+      )
+    }
+    const range = max - min + 1n
+    const edge = edgeCases ? this.readRaw(range > 1n) : 0
+    const value = bigIntegerAt(min, max, this.bigIndex(range))
+    return edge >= EDGE_START ? bigIntegerEdge(min, max, edge - EDGE_START) : value
+  }
+
   float = (min = 0, max = 1, options?: RandomNumberOptions): number => {
     const edgeCases = hasEdgeCases(options, 'float')
     if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
@@ -816,24 +835,42 @@ export class SeededRandom implements RandomSource {
     return items
   }
 
-  // A range of more than 2^32 values needs 2 raw values. The range can have more values than a
-  // number can count, so the index is a BigInt.
+  // The range of safe integers can have more values than a number can count, so the index is a
+  // BigInt.
   private largeInt(min: number, max: number): number {
     const lower = BigInt(min)
     const upper = BigInt(max)
-    const range = upper - lower + 1n
-    const bucket = UINT64_RANGE / range
-    const limit = bucket * range
-    let value = this.uint64()
-    // values above the last full bucket are drawn again, so each result has the same chance
-    while (value >= limit) {
-      value = this.uint64()
-    }
-    return Number(bigIntegerAt(lower, upper, value / bucket))
+    return Number(bigIntegerAt(lower, upper, this.bigIndex(upper - lower + 1n)))
   }
 
-  private uint64(): bigint {
-    return (BigInt(this.uint32()) << 32n) | BigInt(this.uint32())
+  // An integer in `[0, count)`. A count of more than 2^32 reads as many raw values as it needs,
+  // the first one as the highest bits.
+  private bigIndex(count: bigint): bigint {
+    if (count <= UINT32_RANGE_BIGINT) {
+      return BigInt(this.itemIndex(Number(count)))
+    }
+    let words = 2
+    let size = UINT32_RANGE_BIGINT * UINT32_RANGE_BIGINT
+    while (size < count) {
+      size *= UINT32_RANGE_BIGINT
+      words++
+    }
+    const bucket = size / count
+    const limit = bucket * count
+    let value = this.uintWords(words)
+    // values above the last full bucket are drawn again, so each result has the same chance
+    while (value >= limit) {
+      value = this.uintWords(words)
+    }
+    return value / bucket
+  }
+
+  private uintWords(words: number): bigint {
+    let value = 0n
+    for (let i = 0; i < words; i++) {
+      value = (value << 32n) | BigInt(this.uint32())
+    }
+    return value
   }
 
   // an integer in `[0, count)`
@@ -1144,6 +1181,29 @@ function integerEdge(min: number, max: number, offset: number): number {
     edges[count++] = far
   }
   return edges[Math.floor((offset * count) / EDGE_RANGE)]
+}
+
+// the edges of `integerEdge` for a BigInt range
+function bigIntegerEdge(min: bigint, max: bigint, offset: number): bigint {
+  const values: bigint[] = []
+  for (const value of [0n, 1n, -1n]) {
+    if (min <= value && max >= value) {
+      values.push(value)
+    }
+  }
+  const near = max <= -min ? max : min
+  const far = near === max ? min : max
+  if (near > 1n || near < -1n) {
+    values.push(near)
+  }
+  if (far !== near && (far > 1n || far < -1n)) {
+    values.push(far)
+  }
+  return values[Math.floor((offset * values.length) / EDGE_RANGE)]
+}
+
+function formatBigIntArgument(value: unknown): string {
+  return typeof value === 'bigint' ? `${value}n` : String(value)
 }
 
 // 0 if the range contains it, then `min` and the largest float below `max`, ordered by their

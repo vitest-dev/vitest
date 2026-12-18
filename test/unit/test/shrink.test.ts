@@ -184,6 +184,15 @@ describe('shrinkTape', () => {
     expect(shrunk).toEqual([501])
   })
 
+  test('moves a BigInt toward 0', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.bigint(-(2n ** 100n), 2n ** 100n - 1n),
+      (value) => value < 10n ** 28n,
+    )
+    expect(initial).toBeGreaterThanOrEqual(10n ** 28n)
+    expect(shrunk).toMatchInlineSnapshot(`10000000032415500127025758209n`)
+  })
+
   test('removes any character of a string of random length', async () => {
     const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789 '
     const { initial, shrunk } = await shrink(
