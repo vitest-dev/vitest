@@ -90,9 +90,6 @@ catalogs:
     fast-check:
       specifier: ^4.11.0
       version: 4.11.0
-    flatted:
-      specifier: ^3.6.1
-      version: 3.6.1
     knip:
       specifier: ^6.53.0
       version: 6.53.0
@@ -575,9 +572,6 @@ importers:
       birpc:
         specifier: 'catalog:'
         version: 4.2.0
-      flatted:
-        specifier: 'catalog:'
-        version: 3.6.1
       ivya:
         specifier: ^1.8.2
         version: 1.8.2
@@ -821,9 +815,6 @@ importers:
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
-      flatted:
-        specifier: 'catalog:'
-        version: 3.6.1
       pathe:
         specifier: 'catalog:'
         version: 2.0.3
@@ -1079,9 +1070,6 @@ importers:
       cac:
         specifier: 'catalog:'
         version: 6.7.14(patch_hash=b7b8e200ef45329524610394d295f90ff31a3cc1ef49af8e40f176b137c28199)
-      flatted:
-        specifier: 'catalog:'
-        version: 3.6.1
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -6810,9 +6798,6 @@ packages:
   find-up-simple@1.0.1:
     resolution: {integrity: sha512-afd4O7zpqHeRyg4PfDQsXmlDe2PfdHtJt6Akt8jOWaApLOZk5JXs6VMR29lz03pRe9mpykrRCYIYxaJYcfpncQ==}
     engines: {node: '>=18'}
-
-  flatted@3.6.1:
-    resolution: {integrity: sha512-y+dSAAo8rcx1/R6Z3XbZkNN2bou7nx+EhemVqSpklBZdLCxJbtCG4WnuGXrDanpFht8umbN0+4BLlf8wtDoLhg==}
 
   floating-vue@5.4.0:
     resolution: {integrity: sha512-hb5y5N8sXs9Dy4iZfWBKLzf3FkUkqhbkQREhRulAEvIihMlSGxc/7pXGrIDetoqXm/RRHNVjvN6lql9IhMM+tQ==}
@@ -14983,8 +14968,6 @@ snapshots:
       safe-regex2: 5.1.1
 
   find-up-simple@1.0.1: {}
-
-  flatted@3.6.1: {}
 
   floating-vue@5.4.0(vue@3.5.47(typescript@5.9.3)):
     dependencies:
