@@ -34,7 +34,6 @@
     "@vitest/utils": "workspace:*",
     "@vitest/web-worker": "workspace:^",
     "@vueuse/integrations": "^14.4.0",
-    "fast-check": "catalog:",
     "http-client": "file:./projects/http-client",
     "immutable": "5.2.1",
     "loupe": "catalog:",

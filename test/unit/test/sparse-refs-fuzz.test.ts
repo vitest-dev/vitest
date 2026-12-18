@@ -1,9 +1,9 @@
+import type { RandomSource } from 'vitest'
 import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
-import fc from 'fast-check'
 import { expect, test } from 'vitest'
 
 // A value is generated as a plain description and built afterwards, so each check gets fresh objects
-// and fast-check can print and shrink a failing case.
+// and the shrunk description can be printed.
 type Key = string
 type Spec =
   | { kind: 'primitive'; value: unknown }
@@ -23,99 +23,148 @@ type Spec =
 
 // an edit points a container at an object after building, which adds cycles and shared objects
 type Edit = [container: number, key: Key, target: number]
+type Graph = [spec: Spec, edits: Edit[]]
 
 const ERROR_KEYS = ['name', 'message', 'stack', 'cause', 'errors']
 
-const KEY_ARBITRARY = fc.oneof(
-  fc.constantFrom(
-    '',
-    '0',
-    '1',
-    'a',
-    'constructor',
-    'toString',
-    'hasOwnProperty',
-    '__proto__',
-    'size',
-  ),
-  fc.string({ maxLength: 3 }),
-)
+const KEYS = ['', '0', '1', 'a', 'constructor', 'toString', 'hasOwnProperty', '__proto__', 'size']
 
-const PRIMITIVE_ARBITRARY = fc.oneof(
-  fc.constantFrom(
-    undefined,
-    null,
-    true,
-    false,
-    0,
-    -0,
-    NaN,
-    Infinity,
-    -Infinity,
-    '',
-    '0',
-    'undefined',
-  ),
-  fc.double(),
-  fc.string(),
-  fc.bigInt(),
-)
+const PRIMITIVES = [
+  undefined,
+  null,
+  true,
+  false,
+  0,
+  -0,
+  Number.NaN,
+  Infinity,
+  -Infinity,
+  '',
+  '0',
+  'undefined',
+]
 
-const { spec: SPEC_ARBITRARY } = fc.letrec<{ spec: Spec }>((tie) => ({
-  spec: fc.oneof(
-    { depthSize: 'small', withCrossShrink: true },
-    PRIMITIVE_ARBITRARY.map((value): Spec => ({ kind: 'primitive', value })),
-    fc.record({
-      kind: fc.constant('object' as const),
-      nullPrototype: fc.boolean(),
-      entries: fc.array(fc.tuple(KEY_ARBITRARY, tie('spec')), { maxLength: 4 }),
-    }),
-    fc.record({
-      kind: fc.constant('array' as const),
-      items: fc.array(tie('spec'), { maxLength: 4 }),
-    }),
-    fc.record({
-      kind: fc.constant('map' as const),
-      entries: fc.array(fc.tuple(tie('spec'), tie('spec')), { maxLength: 3 }),
-    }),
-    fc.record({
-      kind: fc.constant('set' as const),
-      items: fc.array(tie('spec'), { maxLength: 3 }),
-    }),
-    fc.record({
-      kind: fc.constant('date' as const),
-      time: fc.oneof(fc.constant(Number.NaN), fc.integer({ min: -8.64e15, max: 8.64e15 })),
-    }),
-    fc.record({
-      kind: fc.constant('regexp' as const),
-      source: fc.constantFrom('a+', 'x', '[/]\\d', '^$'),
-      flags: fc.constantFrom('', 'gi', 'u', 'ms'),
-    }),
-    fc.record(
-      {
-        kind: fc.constant('error' as const),
-        type: fc.constantFrom('Error' as const, 'TypeError' as const, 'RangeError' as const),
-        message: fc.string(),
-        cause: tie('spec'),
-        entries: fc.array(
-          fc.tuple(
-            KEY_ARBITRARY.filter((key) => !ERROR_KEYS.includes(key)),
-            tie('spec'),
-          ),
-          { maxLength: 2 },
+// A generator is a function of the random source, so generators compose as plain functions.
+type Gen<T> = (random: RandomSource) => T
+
+// generators and combinators that know nothing about this test
+const gen = {
+  // picks one of the generators, and shrinking moves toward the first one
+  oneOf<T>(...gens: Gen<T>[]): Gen<T> {
+    return (random) => random.pick(gens)(random)
+  },
+  constantFrom<T>(...values: T[]): Gen<T> {
+    return (random) => random.pick(values)
+  },
+  signed(g: Gen<number>): Gen<number> {
+    return (random) => (random.bool() ? -1 : 1) * g(random)
+  },
+  // `nodes` get the generator of their children. A node is less likely at each level, so the tree
+  // stays small, and a node can shrink to a node inside it.
+  tree<T>(label: string, leaves: Gen<T>[], nodes: (child: Gen<T>) => Gen<T>[]): Gen<T> {
+    const atDepth =
+      (depth: number): Gen<T> =>
+      (random) =>
+        random.span(label, () =>
+          random.bool(0.8 ** depth)
+            ? gen.oneOf(...leaves, ...nodes(atDepth(depth + 1)))(random)
+            : gen.oneOf(...leaves)(random),
+        )
+    return atDepth(0)
+  },
+  // a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
+  double(): Gen<number> {
+    return gen.oneOf(
+      (random) => random.int(-1000, 1000, { edgeCases: true }),
+      (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
+      gen.signed(
+        gen.constantFrom(
+          Number.MAX_VALUE,
+          Number.MIN_VALUE,
+          Number.MAX_SAFE_INTEGER,
+          Number.EPSILON,
         ),
-      },
-      { requiredKeys: ['kind', 'type', 'message', 'entries'] },
-    ),
-  ),
-}))
+      ),
+      gen.signed(
+        (random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true }),
+      ),
+    )
+  },
+  bigInt(maxDigits = 80): Gen<bigint> {
+    return (random) => {
+      const digits = random.string({ min: 1, max: maxDigits }, '0123456789')
+      return random.bool() ? -BigInt(digits) : BigInt(digits)
+    }
+  },
+}
 
-const GRAPH_ARBITRARY = fc.tuple(
-  SPEC_ARBITRARY,
-  fc.array(fc.tuple(fc.nat(), KEY_ARBITRARY, fc.nat()), { maxLength: 4 }),
+// generators of the inputs of this test
+const anyKey: Gen<Key> = gen.oneOf(gen.constantFrom(...KEYS), (random) => random.string({ max: 3 }))
+
+const anyString: Gen<string> = (random) => random.string({ max: 10 })
+
+const anyPrimitive = gen.oneOf<unknown>(
+  gen.constantFrom(...PRIMITIVES),
+  gen.double(),
+  anyString,
+  gen.bigInt(),
 )
 
-function buildGraph([spec, edits]: [Spec, Edit[]]): unknown {
+const anySpec: Gen<Spec> = gen.tree<Spec>(
+  'spec',
+  [(random) => ({ kind: 'primitive', value: anyPrimitive(random) })],
+  (child) => [
+    (random) => ({
+      kind: 'object',
+      nullPrototype: random.bool(),
+      entries: random.many('entries', () => [anyKey(random), child(random)], { max: 4 }),
+    }),
+    (random) => ({ kind: 'array', items: random.many('items', () => child(random), { max: 4 }) }),
+    (random) => ({
+      kind: 'map',
+      entries: random.many('entries', () => [child(random), child(random)], { max: 3 }),
+    }),
+    (random) => ({ kind: 'set', items: random.many('items', () => child(random), { max: 3 }) }),
+    (random) => ({
+      kind: 'date',
+      time: random.bool(0.1) ? Number.NaN : random.int(-8.64e15, 8.64e15, { edgeCases: true }),
+    }),
+    (random) => ({
+      kind: 'regexp',
+      source: random.pick(['a+', 'x', '[/]\\d', '^$']),
+      flags: random.pick(['', 'gi', 'u', 'ms']),
+    }),
+    (random) => ({
+      kind: 'error',
+      type: random.pick(['Error', 'TypeError', 'RangeError'] as const),
+      message: anyString(random),
+      ...(random.bool() ? { cause: child(random) } : {}),
+      entries: random
+        .many('entries', (): [Key, Spec] => [anyKey(random), child(random)], { max: 2 })
+        .filter(([key]) => !ERROR_KEYS.includes(key)),
+    }),
+  ],
+)
+
+const anyGraph: Gen<Graph> = (random) => [
+  anySpec(random),
+  random.many('edits', (): Edit => [random.int(0, 31), anyKey(random), random.int(0, 31)], {
+    max: 4,
+  }),
+]
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+
+const anyJson: Gen<Json> = gen.tree<Json>(
+  'json',
+  [() => null, (random) => random.bool(), gen.double(), anyString],
+  (child) => [
+    (random) => random.many('items', () => child(random)),
+    (random) => Object.fromEntries(random.many('entries', () => [anyKey(random), child(random)])),
+  ],
+)
+
+function buildGraph([spec, edits]: Graph): unknown {
   // build the tree, collecting its objects
   const containers: object[] = []
   const targets: object[] = []
@@ -318,35 +367,27 @@ function withNull(value: Map<unknown, unknown> | Set<unknown>) {
     : new Set([...value].map(toNull))
 }
 
+const options = { repeats: 99, shrink: true }
+
 test.for([false, true])(
   'round-trips cycles, shared objects, special values and builtins (keepUndefined: %s)',
-  (keepUndefined) => {
-    fc.assert(
-      fc.property(GRAPH_ARBITRARY, (graph) => {
-        const value = buildGraph(graph)
-        const text = stringifyStructured(value, { keepUndefined })
-        expect(findDifference(value, parseStructured(text), !keepUndefined)).toBeUndefined()
-      }),
-    )
+  options,
+  (keepUndefined, { random }) => {
+    const value = buildGraph(anyGraph(random))
+    const text = stringifyStructured(value, { keepUndefined })
+    expect(findDifference(value, parseStructured(text), !keepUndefined)).toBeUndefined()
   },
 )
 
-test('leaves the input unchanged', () => {
-  fc.assert(
-    fc.property(GRAPH_ARBITRARY, (graph) => {
-      const value = buildGraph(graph)
-      stringifyStructured(value)
-      expect(findDifference(buildGraph(graph), value, false)).toBeUndefined()
-    }),
-  )
+test('leaves the input unchanged', options, ({ random }) => {
+  const graph = anyGraph(random)
+  const value = buildGraph(graph)
+  stringifyStructured(value)
+  expect(findDifference(buildGraph(graph), value, false)).toBeUndefined()
 })
 
-test('plain JSON has no side lists', () => {
-  fc.assert(
-    fc.property(fc.jsonValue(), (generated) => {
-      // `jsonValue` can give -0, which JSON writes as 0
-      const value = JSON.parse(JSON.stringify(generated))
-      expect(stringifyStructured(value)).toBe(JSON.stringify([value]))
-    }),
-  )
+test('plain JSON has no side lists', options, ({ random }) => {
+  // a generated double can be -0, NaN or ±Infinity, which JSON writes as 0 or null
+  const value = JSON.parse(JSON.stringify(anyJson(random)))
+  expect(stringifyStructured(value)).toBe(JSON.stringify([value]))
 })
