@@ -20,11 +20,11 @@ export interface RandomSource {
    * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, 1 of 16 calls returns
    * an edge case: `min`, 0 or the largest float below `max`.
    *
-   * With `spread: 'magnitude'`, each power of two in the range has the same chance, so that
-   * `float(-Number.MAX_VALUE, Number.MAX_VALUE, { spread: 'magnitude' })` returns very large, very
-   * small and subnormal floats. With `edgeCases` too, the edge cases also include -0,
-   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER`, `Number.MAX_VALUE` and their
-   * negatives.
+   * With `spread: 'magnitude'`, each interval between two powers of two, such as `[0.5, 1)`, has
+   * the same chance, so that `float(-Number.MAX_VALUE, Number.MAX_VALUE, { spread: 'magnitude' })`
+   * returns very large, very small and subnormal floats. Use it for test inputs, not for
+   * probabilities. With `edgeCases` too, the edge cases also include -0, `Number.MIN_VALUE`,
+   * `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomFloatOptions) => number
@@ -166,8 +166,9 @@ export interface RandomNumberOptions {
 export interface RandomFloatOptions extends RandomNumberOptions {
   /**
    * How the floats spread over the range. With `'uniform'`, each part of the range has a chance
-   * by its size, like `Math.random()`. With `'magnitude'`, each power of two in the range has the
-   * same chance, so that very large and very small floats are as common as floats near 1.
+   * by its size, like `Math.random()`. With `'magnitude'`, each interval between two powers of
+   * two, such as `[0.5, 1)`, has the same chance, so that very large and very small floats are as
+   * common as floats near 1.
    * The range can then be larger than `Number.MAX_VALUE`.
    * @default 'uniform'
    */
@@ -220,8 +221,6 @@ const MAGNITUDE_EDGES = [
   -Number.EPSILON,
   Number.MAX_SAFE_INTEGER,
   -Number.MAX_SAFE_INTEGER,
-  Number.MAX_VALUE,
-  -Number.MAX_VALUE,
 ]
 
 let hexBytes: string[] | undefined

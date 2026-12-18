@@ -331,7 +331,7 @@ describe('createRandomSource', () => {
     )
   })
 
-  test('float() without `spread: magnitude` returns the same values in every version', () => {
+  test('float() without `spread: magnitude` returns the same values as before the option', () => {
     const random = createRandomSource(RUN_SEED)
     expect([
       random.float(),
@@ -341,7 +341,7 @@ describe('createRandomSource', () => {
     ]).toEqual([0.870254774404272, 1.6744928763277445, 0.3857691953849554, -8.288230131238768])
   })
 
-  test('float() with `spread: magnitude` gives each power of two the same chance', () => {
+  test('float() with `spread: magnitude` gives each interval between two powers of two the same chance', () => {
     const random = createRandomSource(RUN_SEED)
     const options = { spread: 'magnitude' } as const
     let huge = 0
@@ -353,11 +353,28 @@ describe('createRandomSource', () => {
       tiny += value > 0 && value < 1e-300 ? 1 : 0
       subnormal += value > 0 && value < 2 ** -1022 ? 1 : 0
     }
-    // 2 * 2098 powers of two and 0: 2 * 27 of them are above 1e300, 2 * 78 below 1e-300 and
-    // 2 * 52 subnormal
-    expect(huge).toBeGreaterThan(80)
-    expect(tiny).toBeGreaterThan(250)
-    expect(subnormal).toBeGreaterThan(150)
+    // 2 * 2098 intervals and 0: 2 * 27 of them are above 1e300, 2 * 78 below 1e-300 and 2 * 52
+    // subnormal, so about 129, 372 and 248 of the values
+    expect({ huge, tiny, subnormal }).toMatchInlineSnapshot(`
+      {
+        "huge": 132,
+        "subnormal": 247,
+        "tiny": 344,
+      }
+    `)
+
+    // the exponents of [0, 1) are -1074 to -1, and each quarter of them has a quarter of the floats
+    const quarters = [0, 0, 0, 0]
+    for (let i = 0; i < 20_000; i++) {
+      const value = random.float(0, 1, options)
+      if (value > 0) {
+        quarters[Math.min(3, Math.floor(-Math.log2(value) / 268.5))]++
+      }
+    }
+    for (const count of quarters) {
+      expect(count).toBeGreaterThan(4_500)
+      expect(count).toBeLessThan(5_500)
+    }
 
     // the powers of two come from the bounds
     const values = Array.from({ length: 10_000 }, () => random.float(1e6, 1e9, options))
@@ -379,6 +396,10 @@ describe('createRandomSource', () => {
       [1.5, 1.5000001],
       [-3, 2 ** 1000],
       [-Number.MAX_VALUE, Number.MAX_VALUE],
+      [-1, 0],
+      [-1, 1],
+      [-0.5, 0.25],
+      [-(2 ** 1023), 2 ** 1023],
     ]
     for (const [min, max] of ranges) {
       for (const edgeCases of [false, true]) {
