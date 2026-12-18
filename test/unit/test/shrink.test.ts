@@ -184,6 +184,35 @@ describe('shrinkTape', () => {
     expect(shrunk).toEqual([501])
   })
 
+  test('shrinks a float with `spread: magnitude` toward 0', async () => {
+    const generate = (random: RandomSource) =>
+      random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { spread: 'magnitude' })
+    const huge = await shrink(generate, (value) => Math.abs(value) <= 1e300)
+    const large = await shrink(generate, (value) => value < 1000)
+    const tiny = await shrink(generate, (value) => value === 0 || Math.abs(value) >= 1e-300)
+    // each entry is the first value that fails and the value after shrinking
+    expect({
+      huge: [huge.initial, huge.shrunk],
+      large: [large.initial, large.shrunk],
+      tiny: [tiny.initial, tiny.shrunk],
+    }).toMatchInlineSnapshot(`
+      {
+        "huge": [
+          -2.0427435980976682e+306,
+          1.3393857589828342e+300,
+        ],
+        "large": [
+          9.179656337790345e+125,
+          1024,
+        ],
+        "tiny": [
+          -3.1353505e-317,
+          5e-324,
+        ],
+      }
+    `)
+  })
+
   test('removes any character of a string of random length', async () => {
     const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789 '
     const { initial, shrunk } = await shrink(
