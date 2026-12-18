@@ -1350,9 +1350,6 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
-      flatted:
-        specifier: 'catalog:'
-        version: 3.6.1
       inline-dep:
         specifier: file:./deps/vite-ssr-resolve/inline-dep
         version: file:test/e2e/deps/vite-ssr-resolve/inline-dep
@@ -1618,6 +1615,9 @@ importers:
       '@vueuse/integrations':
         specifier: ^14.4.0
         version: 14.4.0(axios@1.13.4(debug@4.4.3(supports-color@10.2.2)))(change-case@5.4.4)(focus-trap@8.2.4)(vue@3.5.47(typescript@7.0.2))
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
       http-client:
         specifier: file:./projects/http-client
         version: file:test/unit/projects/http-client
