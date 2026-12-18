@@ -45,43 +45,46 @@ const PRIMITIVES = [
 ]
 
 // A generator is a function of the random source, so generators compose as plain functions.
-// `oneOf` picks one of them, and shrinking moves toward the first one.
 type Gen<T> = (random: RandomSource) => T
 
-function oneOf<T>(...gens: Gen<T>[]): Gen<T> {
-  return (random) => random.pick(gens)(random)
+// combinators, which know nothing about this test
+const gen = {
+  // picks one of the generators, and shrinking moves toward the first one
+  oneOf<T>(...gens: Gen<T>[]): Gen<T> {
+    return (random) => random.pick(gens)(random)
+  },
+  constantFrom<T>(...values: T[]): Gen<T> {
+    return (random) => random.pick(values)
+  },
+  signed(g: Gen<number>): Gen<number> {
+    return (random) => (random.bool() ? -1 : 1) * g(random)
+  },
+  // `nodes` get the generator of their children. A node is less likely at each level, so the tree
+  // stays small, and a node can shrink to a node inside it.
+  tree<T>(label: string, leaves: Gen<T>[], nodes: (child: Gen<T>) => Gen<T>[]): Gen<T> {
+    const atDepth =
+      (depth: number): Gen<T> =>
+      (random) =>
+        random.span(label, () =>
+          random.bool(0.8 ** depth)
+            ? gen.oneOf(...leaves, ...nodes(atDepth(depth + 1)))(random)
+            : gen.oneOf(...leaves)(random),
+        )
+    return atDepth(0)
+  },
 }
 
-function constantFrom<T>(...values: T[]): Gen<T> {
-  return (random) => random.pick(values)
-}
-
-function signed(gen: Gen<number>): Gen<number> {
-  return (random) => (random.bool() ? -1 : 1) * gen(random)
-}
-
-// `nodes` get the generator of their children. A node is less likely at each level, so the tree
-// stays small, and a node can shrink to a node inside it.
-function tree<T>(label: string, leaves: Gen<T>[], nodes: (child: Gen<T>) => Gen<T>[]): Gen<T> {
-  const atDepth =
-    (depth: number): Gen<T> =>
-    (random) =>
-      random.span(label, () =>
-        random.bool(0.8 ** depth)
-          ? oneOf(...leaves, ...nodes(atDepth(depth + 1)))(random)
-          : oneOf(...leaves)(random),
-      )
-  return atDepth(0)
-}
-
-const anyKey: Gen<Key> = oneOf(constantFrom(...KEYS), (random) => random.string({ max: 3 }))
+// generators of the inputs of this test
+const anyKey: Gen<Key> = gen.oneOf(gen.constantFrom(...KEYS), (random) => random.string({ max: 3 }))
 
 // a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
-const anyDouble: Gen<number> = oneOf(
+const anyDouble: Gen<number> = gen.oneOf(
   (random) => random.int(-1000, 1000, { edgeCases: true }),
   (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
-  signed(constantFrom(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON)),
-  signed((random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })),
+  gen.signed(
+    gen.constantFrom(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON),
+  ),
+  gen.signed((random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })),
 )
 
 const anyBigInt: Gen<bigint> = (random) => {
@@ -91,9 +94,14 @@ const anyBigInt: Gen<bigint> = (random) => {
 
 const anyString: Gen<string> = (random) => random.string({ max: 10 })
 
-const anyPrimitive = oneOf<unknown>(constantFrom(...PRIMITIVES), anyDouble, anyString, anyBigInt)
+const anyPrimitive = gen.oneOf<unknown>(
+  gen.constantFrom(...PRIMITIVES),
+  anyDouble,
+  anyString,
+  anyBigInt,
+)
 
-const anySpec: Gen<Spec> = tree<Spec>(
+const anySpec: Gen<Spec> = gen.tree<Spec>(
   'spec',
   [(random) => ({ kind: 'primitive', value: anyPrimitive(random) })],
   (child) => [
@@ -138,7 +146,7 @@ const anyGraph: Gen<Graph> = (random) => [
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-const anyJson: Gen<Json> = tree<Json>(
+const anyJson: Gen<Json> = gen.tree<Json>(
   'json',
   [() => null, (random) => random.bool(), anyDouble, anyString],
   (child) => [
