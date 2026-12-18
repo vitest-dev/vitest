@@ -1,11 +1,20 @@
-import type { ManualMockedModule, MockedModule, ModuleMockContext } from '@vitest/mocker'
+import type {
+  AutospiedModule,
+  ManualMockedModule,
+  MockedModule,
+  MockedModuleType,
+  ModuleMockContext,
+} from '@vitest/mocker'
+import type { Mock } from '@vitest/spy'
 import type { EvaluatedModuleNode } from 'vite/module-runner'
+import type { MockFactory } from '../../types/mocker'
 import type { BareModuleMockerOptions } from './bareModuleMocker'
 import type { VitestModuleRunner } from './moduleRunner'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
 import vm from 'node:vm'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
+import { cleanUrl } from '@vitest/utils/helpers'
 import { distDir } from '../../paths'
 import { BareModuleMocker } from './bareModuleMocker'
 import { injectQuery } from './utils'
@@ -14,6 +23,7 @@ const spyModulePath = resolve(distDir, 'spy.js')
 
 export interface VitestMockerOptions extends BareModuleMockerOptions {
   context?: vm.Context
+  setupFiles: string[]
 }
 
 interface FactoryContext {
@@ -33,6 +43,13 @@ export class VitestMocker extends BareModuleMocker {
   private factoryContexts = new AsyncLocalStorage<FactoryContext[]>()
   private pendingFactories = new Map<string, PendingFactory>()
   private waitListeners = new Set<() => void>()
+  // modules imported by the current test file, directly or through a cached module
+  private fileModules = new WeakSet<EvaluatedModuleNode>()
+  // ids and urls of modules mocked by the current test file
+  private fileMocks = new Map<string, string>()
+  // automocks and `__mocks__` files of setup files, reused by the next test files
+  private setupMocks = new Map<string, { url: string; type: MockedModuleType | undefined }>()
+  private automockSpies = new WeakMap<EvaluatedModuleNode, Mock[]>()
 
   constructor(
     public moduleRunner: VitestModuleRunner,
@@ -81,12 +98,139 @@ export class VitestMocker extends BareModuleMocker {
   }
 
   protected invalidateModuleById(id: string): void {
+    // modules that imported a reused setup mock keep using it
+    if (this.setupMocks.has(id)) {
+      return
+    }
     const mockId = this.getMockPath(id)
     this.pendingFactories.delete(mockId)
     const node = this.evaluatedModules.getModuleById(mockId)
     if (node) {
       this.evaluatedModules.invalidateModule(node)
       node.mockedExports = undefined
+      this.automockSpies.delete(node)
+    }
+  }
+
+  public trackImport(node: EvaluatedModuleNode): void {
+    const filepath = this.options.getCurrentTestFilepath()
+    // modules imported before the test file, like a custom runner, still get its mocks
+    if (!filepath) {
+      return
+    }
+    if (node.file === filepath) {
+      // the setup files have run, so a setup mock they didn't register again is removed
+      this.setupMocks.forEach((_, id) => {
+        if (!this.getDependencyMock(id)) {
+          this.unmockPath(id)
+        }
+      })
+    }
+    const queue = [node]
+    while (queue.length) {
+      const node = queue.pop()!
+      if (this.fileModules.has(node)) {
+        continue
+      }
+      this.fileModules.add(node)
+      // a module cached by a previous test file brings its dependencies with it
+      node.imports.forEach((id) => {
+        const dependency = this.evaluatedModules.getModuleById(id)
+        if (dependency) {
+          queue.push(dependency)
+        }
+      })
+    }
+  }
+
+  public mockPath(
+    originalId: string,
+    id: string,
+    url: string,
+    external: string | null,
+    mockType: MockedModuleType | undefined,
+    factory: MockFactory | undefined,
+    importer?: string,
+  ): void {
+    // a factory can depend on the state of the setup file, which is new for every test file
+    const isSetupMock = !factory && !!importer && this.options.setupFiles.includes(importer)
+    const isReused = isSetupMock && this.setupMocks.get(id)?.type === mockType
+    if (!isReused) {
+      this.setupMocks.delete(id)
+    }
+    super.mockPath(originalId, id, url, external, mockType, factory)
+    if (isReused) {
+      return
+    }
+    if (isSetupMock) {
+      this.setupMocks.set(id, { url, type: mockType })
+    } else {
+      this.fileMocks.set(id, url)
+    }
+    // modules cached by previous test files don't exist in an isolated worker,
+    // so they have to be evaluated again with the mock
+    this.resetImporters(id, url, (node) => this.fileModules.has(node))
+  }
+
+  public unmockPath(id: string): void {
+    const setupMock = this.setupMocks.get(id)
+    this.setupMocks.delete(id)
+    super.unmockPath(id)
+    if (setupMock) {
+      this.fileMocks.set(id, setupMock.url)
+      this.resetImporters(id, setupMock.url, (node) => this.fileModules.has(node))
+    }
+  }
+
+  public reset(): void {
+    // modules that imported a mock of this test file should not leak it to the next test file
+    for (const [id, url] of this.fileMocks) {
+      this.resetImporters(id, url, () => false)
+    }
+    this.fileMocks.clear()
+    this.fileModules = new WeakSet()
+    // a reused automock starts the next test file without calls and implementations
+    for (const id of this.setupMocks.keys()) {
+      const node = this.evaluatedModules.getModuleById(this.getMockPath(id))
+      if (node) {
+        this.automockSpies.get(node)?.forEach((spy) => spy.mockReset())
+      }
+    }
+    super.reset()
+  }
+
+  private resetImporters(
+    id: string,
+    url: string,
+    isUsedByFile: (node: EvaluatedModuleNode) => boolean,
+  ): void {
+    // the original module, its mock placeholder and the "importActual" module share the file
+    const nodes = new Set(this.evaluatedModules.getModulesByFile(cleanUrl(id)))
+    const urlNode = this.evaluatedModules.getModuleByUrl(url)
+    if (urlNode) {
+      nodes.add(urlNode)
+    }
+    const queue = [...nodes].flatMap((node) => [...node.importers])
+    const visited = new Set<string>()
+    while (queue.length) {
+      const importerId = queue.pop()!
+      if (visited.has(importerId)) {
+        continue
+      }
+      visited.add(importerId)
+      const node = this.evaluatedModules.getModuleById(importerId)
+      if (!node) {
+        continue
+      }
+      if (node.evaluated && !isUsedByFile(node)) {
+        // the code is kept: the module can be fetched concurrently,
+        // and mocks don't change its code, only what it imports
+        node.evaluated = false
+        node.promise = undefined
+        node.exports = undefined
+        node.imports.clear()
+      }
+      node.importers.forEach((importer) => queue.push(importer))
     }
   }
 
@@ -221,7 +365,7 @@ export class VitestMocker extends BareModuleMocker {
     mockId: string,
     evaluatedNode: EvaluatedModuleNode,
     callstack: string[],
-    type: 'automock' | 'autospy',
+    mock: AutomockedModule | AutospiedModule,
   ) {
     const Object = this.primitives.Object
     // we have to define a separate object that will copy all properties into itself
@@ -238,7 +382,10 @@ export class VitestMocker extends BareModuleMocker {
     node.mockedExports = exports
 
     const mod = await this.moduleRunner.cachedRequest(url, node, callstack, undefined, true)
-    this.mockObject(mod, exports, type)
+    this.mockObject(mod, exports, mock.type)
+    if (this.setupMocks.has(mock.id)) {
+      this.automockSpies.set(node, collectSpies(exports))
+    }
     return exports
   }
 
@@ -355,7 +502,7 @@ export class VitestMocker extends BareModuleMocker {
           }
         }
         return this.resolveMockOnce(mockId, [...callstack, mockId], () =>
-          this.resolveAutomock(url, mockId, evaluatedNode, callstack, mock.type),
+          this.resolveAutomock(url, mockId, evaluatedNode, callstack, mock),
         )
       }
       if (
@@ -385,6 +532,24 @@ export class VitestMocker extends BareModuleMocker {
 
     return this.requestWithMockedModule(url, evaluatedNode, callstack, mock)
   }
+}
+
+function collectSpies(value: any, spies: Mock[] = [], seen = new Set<unknown>()): Mock[] {
+  const isSpy = typeof value === 'function' && value._isMockFunction === true
+  if (seen.has(value) || !(isSpy || (typeof value === 'object' && value !== null))) {
+    return spies
+  }
+  seen.add(value)
+  if (isSpy) {
+    spies.push(value)
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(value, key)
+    if (descriptor && 'value' in descriptor) {
+      collectSpies(descriptor.value, spies, seen)
+    }
+  }
+  return spies
 }
 
 declare module 'vite/module-runner' {
