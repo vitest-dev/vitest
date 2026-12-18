@@ -5,7 +5,7 @@ defineProps<{
 </script>
 
 <template>
-  <button type="button" class="dark:op75 bg-gray-200 dark:bg-#111 hover:op100 rounded-1 p-0.5">
-    <span :class="icon" class="dark:op85 hover:op100 block op65" />
+  <button type="button" class="op70 hover:op100 hover:bg-active rounded p-1">
+    <span :class="icon" class="block" />
   </button>
 </template>

@@ -67,6 +67,7 @@
     "@flakiness/vitest": "catalog:",
     "@iconify-json/carbon": "catalog:",
     "@iconify-json/logos": "catalog:",
+    "@jridgewell/trace-mapping": "catalog:",
     "@types/codemirror": "^5.60.18",
     "@types/d3-selection": "^3.0.14",
     "@unocss/reset": "catalog:",

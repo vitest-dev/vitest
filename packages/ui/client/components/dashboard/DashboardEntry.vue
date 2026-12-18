@@ -1,19 +1,41 @@
 <script setup lang="ts">
-// const { tail = false } = defineProps<{ tail?: boolean }>()
+defineProps<{
+  icon?: string
+  interactive?: boolean
+}>()
 </script>
 
 <template>
-  <div class="p-2 text-center flex">
-    <div>
-      <div class="text-4xl min-w-2em">
-        <slot name="body" />
-      </div>
-      <div>
-        <slot name="header" />
-      </div>
-    </div>
-    <!--
-    <div v-if="!tail" data-testid="tail" my-0 op50 w-2px bg-current origin-center rotate-0 translate-x-3 />
--->
-  </div>
+  <component
+    :is="interactive ? 'button' : 'div'"
+    :type="interactive ? 'button' : undefined"
+    class="entry flex flex-col items-center justify-center gap-2 border border-base bg-base rounded-md transition-colors"
+  >
+    <span class="flex gap-2 items-center text-2xl font-mono leading-none">
+      <span v-if="icon" :class="icon" aria-hidden="true" />
+      <slot name="body" />
+    </span>
+    <span class="text-muted text-13px">
+      <slot name="header" />
+    </span>
+  </component>
 </template>
+
+<style scoped>
+.entry {
+  flex: 1 0 6.5rem;
+  padding: clamp(12px, 3cqi, 20px) 10px;
+}
+
+@container (max-width: 410px) {
+  .entry {
+    flex-basis: 40%;
+  }
+}
+
+button.entry:hover,
+button.entry[aria-pressed='true'] {
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+  background-color: color-mix(in srgb, currentColor 6%, var(--background-color));
+}
+</style>

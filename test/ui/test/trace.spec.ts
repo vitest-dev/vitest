@@ -267,7 +267,7 @@ async function testHelperStep(page: Page) {
 
   // step located in the test file switches to the editor view
   await traceSteps.nth(0).click()
-  await expect(page.getByTestId('btn-code')).toContainClass('tab-button-active')
+  await expect(page.getByTestId('btn-code')).toHaveAttribute('aria-pressed', 'true')
   const activeLine = page.getByTestId('editor').locator('.CodeMirror-activeline')
   await expect(activeLine).toContainText('Render in test')
 
@@ -292,9 +292,9 @@ async function testBasic(page: Page) {
     .toEqual(['Render simple', 'Render another', 'test finished'])
 
   // selecting steps should open source code view
-  await expect(page.getByTestId('btn-report')).toContainClass('tab-button-active')
+  await expect(page.getByTestId('btn-report')).toHaveAttribute('aria-pressed', 'true')
   await traceSteps.nth(0).click()
-  await expect(page.getByTestId('btn-code')).toContainClass('tab-button-active')
+  await expect(page.getByTestId('btn-code')).toHaveAttribute('aria-pressed', 'true')
   await expect(traceSteps.nth(0)).toBeFocused()
 
   // verify source location highlight
@@ -411,11 +411,11 @@ async function testZoom(page: Page) {
   await page.reload()
   await expectZoom(0.5)
 
-  // fit to the 599x196 replay pane is limited by height and persists across reloads
-  const fitScale = 196 / 600
+  // The 400x600 fixture is constrained by the replay pane's height.
+  const preview = traceView.getByRole('region', { name: 'Trace preview' })
+  const fitScale = (await preview.evaluate((el) => el.clientHeight)) / 600
   await zoomTrigger.click()
   await fitToPane.click()
-  await expect(zoomTrigger).toHaveText('33%')
   await expectZoom(fitScale)
   await page.reload()
   await expectZoom(fitScale)

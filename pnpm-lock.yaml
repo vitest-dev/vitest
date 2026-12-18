@@ -849,6 +849,9 @@ importers:
       '@iconify-json/logos':
         specifier: 'catalog:'
         version: 1.2.21
+      '@jridgewell/trace-mapping':
+        specifier: 'catalog:'
+        version: 0.3.31
       '@types/codemirror':
         specifier: ^5.60.18
         version: 5.60.18
