@@ -47,7 +47,7 @@ const PRIMITIVES = [
 // A generator is a function of the random source, so generators compose as plain functions.
 type Gen<T> = (random: RandomSource) => T
 
-// combinators, which know nothing about this test
+// generators and combinators that know nothing about this test
 const gen = {
   // picks one of the generators, and shrinking moves toward the first one
   oneOf<T>(...gens: Gen<T>[]): Gen<T> {
@@ -72,33 +72,42 @@ const gen = {
         )
     return atDepth(0)
   },
+  // a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
+  double(): Gen<number> {
+    return gen.oneOf(
+      (random) => random.int(-1000, 1000, { edgeCases: true }),
+      (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
+      gen.signed(
+        gen.constantFrom(
+          Number.MAX_VALUE,
+          Number.MIN_VALUE,
+          Number.MAX_SAFE_INTEGER,
+          Number.EPSILON,
+        ),
+      ),
+      gen.signed(
+        (random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true }),
+      ),
+    )
+  },
+  bigInt(maxDigits = 80): Gen<bigint> {
+    return (random) => {
+      const digits = random.string({ min: 1, max: maxDigits }, '0123456789')
+      return random.bool() ? -BigInt(digits) : BigInt(digits)
+    }
+  },
 }
 
 // generators of the inputs of this test
 const anyKey: Gen<Key> = gen.oneOf(gen.constantFrom(...KEYS), (random) => random.string({ max: 3 }))
 
-// a random exponent reaches huge and tiny values, which a uniform `random.float()` almost never gives
-const anyDouble: Gen<number> = gen.oneOf(
-  (random) => random.int(-1000, 1000, { edgeCases: true }),
-  (random) => random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true }),
-  gen.signed(
-    gen.constantFrom(Number.MAX_VALUE, Number.MIN_VALUE, Number.MAX_SAFE_INTEGER, Number.EPSILON),
-  ),
-  gen.signed((random) => random.float(1, 2) * 2 ** random.int(-1074, 1023, { edgeCases: true })),
-)
-
-const anyBigInt: Gen<bigint> = (random) => {
-  const digits = random.string({ min: 1, max: 80 }, '0123456789')
-  return random.bool() ? -BigInt(digits) : BigInt(digits)
-}
-
 const anyString: Gen<string> = (random) => random.string({ max: 10 })
 
 const anyPrimitive = gen.oneOf<unknown>(
   gen.constantFrom(...PRIMITIVES),
-  anyDouble,
+  gen.double(),
   anyString,
-  anyBigInt,
+  gen.bigInt(),
 )
 
 const anySpec: Gen<Spec> = gen.tree<Spec>(
@@ -148,7 +157,7 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 const anyJson: Gen<Json> = gen.tree<Json>(
   'json',
-  [() => null, (random) => random.bool(), anyDouble, anyString],
+  [() => null, (random) => random.bool(), gen.double(), anyString],
   (child) => [
     (random) => random.many('items', () => child(random)),
     (random) => Object.fromEntries(random.many('entries', () => [anyKey(random), child(random)])),
