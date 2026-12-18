@@ -122,7 +122,3 @@ fast-check shrinks a value: each arbitrary has a shrinker that returns simpler v
 - A plain function needs no shrinker. `map`, a loop that draws again and a value that depends on an earlier value all shrink, because the same code runs again.
 - A shrunk value is always a value that the generator can make, so a filter or a rule in the generator is never broken.
 - The structure that shrinking sees comes from `span` and `many`, and the simple values come from the first item of `pick` and from numbers near 0. Without spans, removing one number can shift the meaning of all the numbers after it.
-
-## A Fixed Seed in the Config
-
-If the config sets [`seed`](/config/seed) to a fixed number, every run of CI checks the same inputs, and the generators find nothing new. Use a seed that changes, for example the commit hash. See [Seeds in CI](/config/seed#seeds-in-ci).
