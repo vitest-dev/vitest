@@ -4,20 +4,21 @@ import type {
   NormalizedBrowserTraceData,
 } from '@vitest/utils/trace'
 import type { RunnerTestCase, TestArtifact } from 'vitest'
-import { groupTraceAttempts } from '@vitest/utils/trace'
-import { useLocalStorage } from '@vueuse/core'
-import { computed, ref, shallowRef, watch, watchEffect } from 'vue'
+import { getTraceAttemptKey, groupTraceAttempts } from '@vitest/utils/trace'
+import { useElementSize, useLocalStorage } from '@vueuse/core'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { getProjectConfigByName } from '~/utils/task'
 import { getRepeatSeed } from '../../../vitest/src/utils/random.ts'
 import { formatAttemptLabel, getRepeatRun } from '../../../vitest/src/utils/tasks.ts'
-import { browserState, client, config } from './client'
-import { detailsPosition } from './navigation'
-import { selectedTest, selectedTraceAttempt, selectedTraceStep } from './params'
+import { iframeRunning, iframeTest } from './browser'
+import { browserState, client, config, selectedTask } from './client'
+import { clickOnTask, detailsPosition } from './navigation'
+import { layoutMode, selectedTest, selectedTraceAttempt, selectedTraceStep } from './params'
 
-export interface TraceSelection {
+interface TraceSelection {
   test: RunnerTestCase
   attemptKey?: string
-  selectedStepIndex: number
+  selectedStepIndex: number | 'live'
 }
 
 export interface TraceEditorMarker {
@@ -28,40 +29,81 @@ export interface TraceEditorMarker {
   active?: boolean
 }
 
-export const activeTraceView = ref<TraceSelection>()
+const activeTraceView = ref<TraceSelection>()
+
+const runnerTest = computed(() => {
+  const current = iframeTest.value
+  const task = current && client.state.idMap.get(current.testId)
+  return task?.type === 'test' ? task : undefined
+})
+
+const runnerTrace = computed(() => {
+  const test = runnerTest.value
+  const attemptKey = iframeTest.value?.attemptKey
+  if (!test || !attemptKey || layoutMode.value === 'trace') {
+    return
+  }
+  // A passing retry in failure-only mode has no recording of its own.
+  if (getTraceData(test.artifacts).some((trace) => getTraceAttemptKey(trace) === attemptKey)) {
+    return { test, attemptKey, selectedStepIndex: 'live' } satisfies TraceSelection
+  }
+})
+
+// The provider needs the tester visible and able to receive input for the whole run.
+export const visibleTraceView = computed(() => {
+  if (iframeRunning.value) {
+    return runnerTrace.value
+  }
+  if (activeTraceView.value || selectedTask.value?.type === 'test') {
+    return activeTraceView.value
+  }
+  return runnerTrace.value
+})
+
+export const showingLiveBrowser = computed(
+  () => !visibleTraceView.value || visibleTraceView.value.selectedStepIndex === 'live',
+)
 
 export const showTraceSelectorHighlight = useLocalStorage(
   'vitest-ui_trace-selector-highlight',
   true,
 )
 
-export function getTraceAttemptMap(
-  artifacts: TestArtifact[],
-): Map<string, NormalizedBrowserTraceData> {
-  return groupTraceAttempts(
-    artifacts.flatMap((artifact) =>
-      artifact.type === 'internal:browserTrace' ? [artifact.data as BrowserTraceData] : [],
-    ),
+function getTraceData(artifacts: TestArtifact[]) {
+  return artifacts.flatMap((artifact) =>
+    artifact.type === 'internal:browserTrace' ? [artifact.data as BrowserTraceData] : [],
   )
 }
 
-export function getSelectedTrace(
-  selection: TraceSelection,
-): NormalizedBrowserTraceData | undefined {
-  const attempts = getTraceAttemptMap(selection.test.artifacts)
-  return selection.attemptKey ? attempts.get(selection.attemptKey) : [...attempts.values()][0]
-}
+const activeTraceTest = computed(() => visibleTraceView.value?.test)
+export const activeTraceAttempts = computed(() =>
+  groupTraceAttempts(getTraceData(activeTraceTest.value?.artifacts ?? [])),
+)
+export const selectedTrace = computed<NormalizedBrowserTraceData | undefined>(() => {
+  const key = visibleTraceView.value?.attemptKey
+  const attempts = activeTraceAttempts.value
+  return key ? attempts.get(key) : attempts.values().next().value
+})
+export const selectedTraceEntry = computed(() => {
+  const index = visibleTraceView.value?.selectedStepIndex
+  return typeof index === 'number' ? selectedTrace.value?.entries[index] : undefined
+})
 
-export function getTraceEditorMarkersForFile(
-  selection: TraceSelection,
-  file: string,
-): TraceEditorMarker[] {
-  const trace = getSelectedTrace(selection)
-  return getTraceEditorMarkers(trace?.entries ?? [])
+export const hasLiveStep = computed(() => {
+  const selection = visibleTraceView.value
+  const live = runnerTrace.value
+  return (
+    showingLiveBrowser.value ||
+    (!!live && selection?.test === live.test && selection.attemptKey === live.attemptKey)
+  )
+})
+
+export function getTraceEditorMarkersForFile(file: string): TraceEditorMarker[] {
+  return getTraceEditorMarkers(selectedTrace.value?.entries ?? [])
     .filter((marker) => marker.file === file)
     .map((marker) => ({
       ...marker,
-      active: marker.stepIndex === selection.selectedStepIndex,
+      active: marker.stepIndex === visibleTraceView.value?.selectedStepIndex,
     }))
 }
 
@@ -113,12 +155,13 @@ export function getTraceEntryClass(entry: BrowserTraceEntry) {
 
 export function openTrace(test: RunnerTestCase) {
   if (activeTraceView.value?.test !== test) {
-    setActiveTrace({ test, selectedStepIndex: 0 })
+    const live = runnerTrace.value
+    setActiveTrace(live?.test === test ? live : { test, selectedStepIndex: 0 })
   }
 }
 
 function setActiveTrace(selection: TraceSelection) {
-  if (!activeTraceView.value) {
+  if (!browserState && !activeTraceView.value) {
     detailsPosition.value = 'bottom'
   }
   activeTraceView.value = selection
@@ -132,21 +175,45 @@ export function closeTrace() {
   selectedTraceStep.value = null
 }
 
-export function selectActiveTraceStep(index: number) {
-  const selection = activeTraceView.value
+export function returnToLiveBrowser() {
+  if (runnerTest.value) {
+    clickOnTask(runnerTest.value)
+  }
+  if (runnerTrace.value) {
+    setActiveTrace(runnerTrace.value)
+  } else {
+    closeTrace()
+  }
+}
+
+// Following the runner shouldn't navigate the explorer until a recording is inspected.
+function inspectTrace() {
+  if (iframeRunning.value) {
+    return
+  }
+  const selection = visibleTraceView.value
+  if (selection && !activeTraceView.value) {
+    clickOnTask(selection.test)
+  }
+  return selection
+}
+
+export function selectActiveTraceStep(index: TraceSelection['selectedStepIndex']) {
+  const selection = inspectTrace()
   if (selection) {
-    selection.selectedStepIndex = index
-    selectedTraceStep.value = index
+    setActiveTrace({ ...selection, selectedStepIndex: index })
   }
 }
 
 export function selectActiveTraceAttempt(attemptKey: string) {
-  const selection = activeTraceView.value
+  const selection = inspectTrace()
   if (selection) {
+    const live = runnerTrace.value
     setActiveTrace({
       ...selection,
       attemptKey,
-      selectedStepIndex: 0,
+      selectedStepIndex:
+        live?.test === selection.test && live.attemptKey === attemptKey ? 'live' : 0,
     })
   }
 }
@@ -168,7 +235,7 @@ watch(
       const test = selectedTestTask.value
       if (test) {
         // Auto-open trace view when selecting a trace-enabled test.
-        setActiveTrace({ test, selectedStepIndex: 0 })
+        openTrace(test)
         return
       }
     }
@@ -179,25 +246,44 @@ watch(
   { flush: 'sync' },
 )
 
-// Keep the pane attached to the latest test object after reruns, and reset the
-// attempt selection because retries/repeats belong to one run.
-watchEffect(() => {
+// Keep an explicitly selected test attached to its own attempt when the runner moves on.
+watch(runnerTrace, (live, previous) => {
   const active = activeTraceView.value
-  const testId = selectedTest.value
-  if (active && testId && active.test.id === testId) {
-    const test = selectedTestTask.value
-    if (test && active.test !== test) {
-      // Rerun produced a fresh test object; reset attempt selection.
-      setActiveTrace({ test, selectedStepIndex: 0 })
-    }
+  if (!active) {
+    return
+  }
+  if (live?.test === active.test && active.attemptKey !== live.attemptKey) {
+    setActiveTrace(live)
+  } else if (
+    previous?.test === active.test &&
+    live?.test !== active.test &&
+    active.selectedStepIndex === 'live'
+  ) {
+    const attempts = groupTraceAttempts(getTraceData(active.test.artifacts))
+    const count = attempts.get(previous.attemptKey)?.entries.length ?? 0
+    setActiveTrace({ ...active, selectedStepIndex: Math.max(0, count - 1) })
   }
 })
 
-// A test shows the trace view once it has recorded a trace. 'on' mode also
-// streams steps while the test runs, so it opens before any trace is recorded.
+// A rerun replaces the test object and its recordings.
+watch(selectedTestTask, (test) => {
+  if (
+    test &&
+    (activeTraceView.value?.test.id === test.id || iframeTest.value?.testId === test.id)
+  ) {
+    openTrace(test)
+  } else if (!test && browserState) {
+    closeTrace()
+  }
+})
+
+// Outside the browser, 'on' mode opens the viewer before the first step arrives.
 function hasTraceView(test: RunnerTestCase): boolean {
   if (test.artifacts.some((artifact) => artifact.type === 'internal:browserTrace')) {
     return true
+  }
+  if (browserState && layoutMode.value !== 'trace') {
+    return false
   }
   const project = getProjectConfigByName(config.value, test.file.projectName)
   const traceView =
@@ -249,13 +335,13 @@ export function initializeTraceView() {
       return false
     }
 
-    const attempts = getTraceAttemptMap(test.artifacts)
+    const attempts = groupTraceAttempts(getTraceData(test.artifacts))
     const selectedAttemptKey =
       attemptKey != null && attempts.has(attemptKey) ? attemptKey : undefined
-    const selectedTrace = selectedAttemptKey
+    const attempt = selectedAttemptKey
       ? attempts.get(selectedAttemptKey)
-      : [...attempts.values()][0]
-    const selectedStepIndex = parseTraceStep(step, selectedTrace?.entries.length ?? 0)
+      : attempts.values().next().value
+    const selectedStepIndex = parseTraceStep(step, attempt?.entries.length ?? 0)
     setActiveTrace({
       test,
       attemptKey: selectedAttemptKey,
@@ -270,41 +356,51 @@ export function initializeTraceView() {
 }
 
 function parseTraceStep(value: unknown, entryCount: number): number {
+  if (value === 'live') {
+    return Math.max(0, entryCount - 1)
+  }
   const step = typeof value === 'number' ? value : Number(value)
   return Number.isInteger(step) && step >= 0 && step < entryCount ? step : 0
 }
 
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]
-const traceZoomLevel = useLocalStorage('vitest-ui_trace-zoom', 1)
+// With no manual zoom, frame the recording like the live browser.
+const traceZoomLevel = useLocalStorage('vitest-ui_trace-zoom', 0, { writeDefaults: false })
 const traceZoomFitContainer = shallowRef<HTMLElement>()
+const previewSize = useElementSize(traceZoomFitContainer)
+const fitLevel = computed(() => {
+  const viewport = selectedTraceEntry.value?.snapshot?.viewport
+  if (!viewport || !previewSize.width.value || !previewSize.height.value) {
+    return 1
+  }
+  return Math.min(
+    previewSize.width.value / viewport.width,
+    previewSize.height.value / viewport.height,
+    1,
+  )
+})
 
 export function useTraceZoom() {
-  const level = traceZoomLevel
+  const autoFit = browserState && layoutMode.value !== 'trace'
+  const level = computed(() => traceZoomLevel.value || (autoFit ? fitLevel.value : 1))
   const percent = computed(() => `${Math.round(level.value * 100)}%`)
   const nextIn = computed(() => ZOOM_LEVELS.find((l) => l > level.value + 1e-3))
   const nextOut = computed(() => ZOOM_LEVELS.findLast((l) => l < level.value - 1e-3))
 
   function zoomIn() {
-    level.value = nextIn.value ?? level.value
+    traceZoomLevel.value = nextIn.value ?? level.value
   }
 
   function zoomOut() {
-    level.value = nextOut.value ?? level.value
+    traceZoomLevel.value = nextOut.value ?? level.value
   }
 
   function resetZoom() {
-    level.value = 1
+    traceZoomLevel.value = 1
   }
 
   function fit() {
-    const el = traceZoomFitContainer.value
-    const selection = activeTraceView.value
-    const viewport =
-      selection &&
-      getSelectedTrace(selection)?.entries[selection.selectedStepIndex]?.snapshot?.viewport
-    if (el && viewport) {
-      level.value = Math.min(el.offsetWidth / viewport.width, el.offsetHeight / viewport.height, 1)
-    }
+    traceZoomLevel.value = autoFit ? 0 : fitLevel.value
   }
 
   function setFitContainer(el: unknown) {
@@ -319,10 +415,10 @@ const traceSnapshotViewMode = useLocalStorage<'dom' | 'aria'>(
   'dom',
 )
 
-export function useTraceSnapshotViewMode(getTrace: () => BrowserTraceData | undefined) {
+export function useTraceSnapshotViewMode() {
   const snapshotViewMode = traceSnapshotViewMode
   const hasAriaSnapshot = computed(
-    () => !!getTrace()?.entries.some((entry) => entry.snapshot?.ariaSnapshot != null),
+    () => !!selectedTrace.value?.entries.some((entry) => entry.snapshot?.ariaSnapshot != null),
   )
   const showAriaSnapshot = computed(
     () => snapshotViewMode.value === 'aria' && hasAriaSnapshot.value,
