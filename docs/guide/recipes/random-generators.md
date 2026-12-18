@@ -80,34 +80,7 @@ function anyExpr(random: RandomSource, depth = 0): Expr {
 - Shrinking makes `bool` false, so a node can shrink to a leaf.
 - Each expression is a [span](/api/random#span) with the same label. Shrinking can then replace an expression with an expression inside it, for example `add(negate(3), 7)` with `negate(3)`.
 
-### Measure the Size
-
-The factor `0.8` fits the expressions above, but the best factor depends on how many children a node has and how many kinds of nodes there are. Measure the trees before you choose it. Run a test like this one once, and remove it when you are done:
-
-```ts
-import { test } from 'vitest'
-
-function size(expr: Expr): number {
-  switch (expr.type) {
-    case 'number': return 1
-    case 'negate': return 1 + size(expr.operand)
-    default: return 1 + size(expr.left) + size(expr.right)
-  }
-}
-
-test('size of the expressions', ({ random }) => {
-  const sizes = Array.from({ length: 10_000 }, () => size(anyExpr(random))).sort((a, b) => a - b)
-  console.log({
-    mean: sizes.reduce((a, b) => a + b) / sizes.length,
-    median: sizes[sizes.length / 2],
-    max: sizes.at(-1),
-  })
-})
-```
-
-For the expressions above, the factor `0.5` gives about 2.6 nodes on average, and `0.8` gives about 3.7. Compare the result with the size of the inputs that you want, or with the inputs of the fast-check generator that you replace. In a port of a fast-check test with 7 kinds of nodes, the factor `0.5` gave trees of half the size of those of fast-check, and `0.8` gave trees of about the same size.
-
-To check in every run that some inputs are deep, add [`expect.sometimes`](/guide/seeded-tests/many-seeds#check-that-the-seeds-reach-a-case) to the test, for example `expect.sometimes(size(expr) >= 10, 'a large expression')`.
+To choose the factor, count the nodes of some generated values. For the expressions above, `0.5` gives about 2.6 nodes on average, and `0.8` gives about 3.7. To check that the repeats of a test reach large values, add [`expect.sometimes`](/guide/seeded-tests/many-seeds#check-that-the-seeds-reach-a-case), for example `expect.sometimes(countNodes(expr) >= 10, 'a large expression')`.
 
 ## Where to Put a Span
 
@@ -139,6 +112,8 @@ Two places do not help:
 | `arb.filter(f)`                   | Build a valid value, or draw again in a loop. See [When You Cannot Build It](/guide/seeded-tests/random-values#when-you-cannot-build-it)                          |
 
 A uniform `random.float(min, max)` almost never returns a very large or a very small float, so use `spread: 'magnitude'` when the code under test must handle any number.
+
+fast-check sets the size of its values with the `size` and `depthSize` options, which have defaults. `random` has no size setting, because the factor in your generator decides the size. When you port a recursive generator, compare the size of its values with those of the fast-check generator. In one port, the factor `0.5` gave trees of half the size, and `0.8` gave trees of about the same size.
 
 ### Shrinking
 
