@@ -461,6 +461,8 @@ function createTree(random: RandomSource, depth = 0): TreeNode {
 
 If a test fails for a deep tree, shrinking can replace the root with the child node that has the failure, and so remove the other branches in a single step.
 
+The cutoff `depth < 3` is the simplest way to stop the tree. To get some deeper trees too, make a node less likely at each level instead. See [Recursive Values](/guide/recipes/random-generators#recursive-values).
+
 The output of shrinking shows the value that `fn` returned, not the calls inside it. A long value shows only its first properties:
 
 ```

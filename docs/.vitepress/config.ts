@@ -799,6 +799,11 @@ export default ({ mode }: { mode: string }) => {
                     version: '5.2.0',
                   },
                   {
+                    text: 'Generators for Property-Based Tests',
+                    link: '/guide/recipes/random-generators',
+                    version: '5.2.0',
+                  },
+                  {
                     text: 'Seeded Data in a Shared Database',
                     link: '/guide/recipes/seeded-database',
                     version: '5.2.0',
