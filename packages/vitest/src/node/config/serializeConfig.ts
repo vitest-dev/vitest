@@ -154,7 +154,7 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       nodeLoader: config.experimental.nodeLoader ?? true,
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
       // browser mode records its own trace through `browser.traceView`
-      traceTimeline: !!config.experimental.traceTimeline && !config.browser.enabled,
+      traceTimeline: (config.experimental.traceTimeline ?? true) && !config.browser.enabled,
     },
     tags: config.tags || [],
     tagsFilter: config.tagsFilter,

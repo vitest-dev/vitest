@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { editFile, runInlineTests, runVitest } from '../../test-utils'
+import { editFile, redactTraceTimes, runInlineTests, runVitest } from '../../test-utils'
 import { readInlineSnapshots } from './utils'
 
 test('domain inline snapshot with poll', async () => {
@@ -96,7 +96,7 @@ test('domain inline snapshot with poll', async () => {
   editFile(testFile, (s) => s.replace('name=a\n', 'name=a-changed\n'))
 
   result = await runVitest({ root, update: 'none' })
-  expect(result.stderr).toMatchInlineSnapshot(`
+  expect(redactTraceTimes(result.stderr)).toMatchInlineSnapshot(`
     "
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
 
@@ -120,6 +120,11 @@ test('domain inline snapshot with poll', async () => {
 
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:6:3
+
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvInlineSnapshot()  <time>  <time>  basic.test.ts:9:24
 
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
 
@@ -391,7 +396,7 @@ test('throwing', async () => {
       update: 'all',
     },
   )
-  expect(result.stderr).toMatchInlineSnapshot(`
+  expect(redactTraceTimes(result.stderr)).toMatchInlineSnapshot(`
     "
     ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
 
@@ -408,6 +413,11 @@ test('throwing', async () => {
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:7:3
 
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvInlineSnapshot()  <time>  <time>  basic.test.ts:10:38
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
 
      FAIL  basic.test.ts > hanging
@@ -423,6 +433,11 @@ test('throwing', async () => {
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:15:3
 
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvInlineSnapshot()  <time>  <time>  basic.test.ts:18:38
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
 
      FAIL  basic.test.ts > throwing
@@ -437,6 +452,11 @@ test('throwing', async () => {
 
     Caused by: Error: Matcher did not succeed in time.
      ❯ basic.test.ts:23:3
+
+
+    Trace:
+      step  start  duration  location
+      expect.poll().toMatchKvInlineSnapshot()  <time>  <time>  basic.test.ts:26:38
 
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
 
