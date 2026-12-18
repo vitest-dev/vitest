@@ -147,7 +147,7 @@ With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case
 
 By default, each part of the range has a chance by its size. In `float(0, 1)`, a float below `0.001` is returned in 1 of 1000 calls, and a float below `1e-300` almost never. Code that formats, parses or serializes numbers often fails only for very large, very small or subnormal floats.
 
-With `spread: 'magnitude'`, each interval between two powers of two has the same chance: a float in `[0.5, 1)` is as likely as a float in `[2 ** -1000, 2 ** -999)`. Positive and negative floats have their own intervals, and 0 has the same chance as one interval. An interval that `min` or `max` cuts has the same chance as a whole one, so `float(-1, 1, { spread: 'magnitude' })` returns exactly `-1` in about 1 of 2150 calls.
+With `spread: 'magnitude'`, each interval between two powers of two has the same chance: a float in `[0.5, 1)` is as likely as a float in `[2 ** -1000, 2 ** -999)`.
 
 Then the range can be larger than `Number.MAX_VALUE`, so this call returns any finite float below `Number.MAX_VALUE`:
 
