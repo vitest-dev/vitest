@@ -113,7 +113,7 @@ Two places do not help:
 
 A uniform `random.float(min, max)` almost never returns a very large or a very small float, so use `spread: 'magnitude'` when the code under test must handle any number.
 
-fast-check sets the size of its values with the `size` and `depthSize` options, which have defaults. `random` has no size setting, because the factor in your generator decides the size. When you port a recursive generator, compare the size of its values with those of the fast-check generator. In one port, the factor `0.5` gave trees of half the size, and `0.8` gave trees of about the same size.
+fast-check sets the size of its values with the `size` and `depthSize` options, which have defaults. `random` has no size setting, because the factor in your generator decides the size. When you port a recursive generator, compare the size of its values with those of the fast-check generator.
 
 ### Shrinking
 
