@@ -18,6 +18,7 @@ export interface TestSpecificationOptions {
 export interface SpecificationDocblock {
   environment: ContextTestEnvironment
   tags: string[]
+  isolate?: boolean
 }
 
 export class TestSpecification {

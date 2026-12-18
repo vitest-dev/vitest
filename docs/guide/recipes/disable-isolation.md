@@ -47,7 +47,7 @@ A test file is safe to deisolate when it does not:
 - register listeners on `process` or other long-lived emitters
 - depend on a fresh module instance for `vi.mock` factories
 
-If any of those apply, isolation is doing real work and should stay on.
+If any of those apply, isolation is doing real work and should stay on. If only a few files are affected, add a [`// @vitest-isolate true`](/config/isolate#vitest-isolate) comment to them instead of moving them to a separate project.
 
 ## Verifying it's safe
 
@@ -58,7 +58,7 @@ vitest --shuffle --run --project='Unit tests'
 vitest --shuffle --run --project='Unit tests'
 ```
 
-If the second run produces different results, you have order-dependent tests. Either fix the offender or leave isolation enabled for that file.
+If the second run produces different results, you have order-dependent tests. Either fix the offender or enable isolation for that file with `// @vitest-isolate true`.
 
 ## Per-pool isolation
 

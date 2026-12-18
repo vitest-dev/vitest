@@ -576,6 +576,7 @@ test('the environment comment is read when filtering and reused by the run', asy
         "name": "node",
         "options": null,
       },
+      "isolate": undefined,
       "tags": [],
     }
   `)
