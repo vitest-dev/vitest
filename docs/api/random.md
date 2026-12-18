@@ -133,7 +133,7 @@ Returns a BigInt in `[min, max]`, like [`int`](#int), for a range of any size. B
 const amount = random.bigint(-(2n ** 128n), 2n ** 128n)
 ```
 
-For a range of safe integers, it returns the same integers as `int`. The `edgeCases` option and [shrinking](/guide/seeded-tests/shrinking) work as for `int`.
+For a range of safe integers, it returns the same integers as `int`. With `edgeCases`, it returns the same edge cases as `int`: `min`, `max`, 0, 1 or -1 in 1 of 16 calls. [Shrinking](/guide/seeded-tests/shrinking) moves the BigInt toward 0, as for `int`.
 
 ## float
 
