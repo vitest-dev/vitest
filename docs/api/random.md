@@ -158,7 +158,7 @@ const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, {
 })
 ```
 
-With `edgeCases: true` too, the edge cases also include -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives, if the range contains them. -0 is an edge case only if `min` is below 0 or is -0.
+When `edgeCases: true` is set, the edge cases also include -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives, if the range contains them. -0 is an edge case only if `min` is below 0 or is -0.
 
 ::: warning
 Use `spread: 'magnitude'` for the inputs of the code that you test. Do not use it for a probability or give it to a library in place of `Math.random()`: `random.float(0, 1, { spread: 'magnitude' }) < 0.3` is true in about 99.8% of the calls.

@@ -23,7 +23,7 @@ export interface RandomSource {
    * With `spread: 'magnitude'`, each interval between two powers of two, such as `[0.5, 1)`, has
    * the same chance, so that `float(-Number.MAX_VALUE, Number.MAX_VALUE, { spread: 'magnitude' })`
    * returns very large, very small and subnormal floats. Use it for test inputs, not for
-   * probabilities. With `edgeCases` too, the edge cases also include -0, `Number.MIN_VALUE`,
+   * probabilities. When `edgeCases` is set, the edge cases also include -0, `Number.MIN_VALUE`,
    * `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives.
    * @see {@link https://vitest.dev/api/random#float}
    */
