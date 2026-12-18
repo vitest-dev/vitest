@@ -461,6 +461,8 @@ function createTree(random: RandomSource, depth = 0): TreeNode {
 
 If a test fails for a deep tree, shrinking can replace the root with the child node that has the failure, and so remove the other branches in a single step.
 
+The cutoff `depth < 3` is the simplest way to stop the tree. To get some deeper trees too, make a node less likely at each level instead. See [Recursive Values](/guide/recipes/random-generators#recursive-values).
+
 The output of shrinking shows the value that `fn` returned, not the calls inside it. A long value shows only its first properties:
 
 ```
@@ -496,7 +498,7 @@ Treat the generated value as read-only. In this example, `toReversed()` returns 
 
 The label names the value in the output of shrinking and in [`examples`](/api/test#examples). In a test with examples, `draw` returns the value of the example with its label and does not call the adapter.
 
-See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed) for the adapter of fast-check.
+See [Property-Based Tests with fast-check](/guide/recipes/property-based-seed) for the adapter of fast-check.
 
 If no adapter accepts `source`, `draw` returns `source` as it is. The value is then a default that an example can replace:
 

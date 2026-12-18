@@ -127,7 +127,7 @@ Yes, when it has repeats: it runs the code with many generated inputs, which is 
 
 ### Can I use fast-check or faker with the seed of Vitest? {#can-i-use-fast-check-or-faker-with-the-seed-of-vitest}
 
-Yes. See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed) and [Reproducible Fake Data](/guide/recipes/reproducible-fake-data).
+Yes. See [Property-Based Tests with fast-check](/guide/recipes/property-based-seed) and [Reproducible Fake Data](/guide/recipes/reproducible-fake-data).
 
 ### Is shrinking safe for a test that writes to a database? {#is-shrinking-safe-for-a-test-that-writes-to-a-database}
 
