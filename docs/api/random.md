@@ -121,6 +121,20 @@ Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: tru
 
 [Shrinking](/guide/seeded-tests/shrinking) moves the integer toward 0.
 
+## bigint
+
+```ts
+function bigint(min: bigint, max: bigint, options?: RandomNumberOptions): bigint
+```
+
+Returns a BigInt in `[min, max]`, like [`int`](#int), for a range of any size. Both `min` and `max` are possible results, and each integer has the same chance. A range of more than 2<sup>32</sup> values reads as many 32-bit numbers as it needs.
+
+```ts
+const amount = random.bigint(-(2n ** 128n), 2n ** 128n)
+```
+
+For a range of safe integers, it returns the same integers as `int`. The `edgeCases` option and [shrinking](/guide/seeded-tests/shrinking) work as for `int`.
+
 ## float
 
 ```ts

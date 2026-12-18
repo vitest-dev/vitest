@@ -217,6 +217,105 @@ describe('createRandomSource', () => {
     expect(aboveUint32).toBeGreaterThan(990)
   })
 
+  test('bigint() returns the same integers as int() for a range of safe integers', () => {
+    const { MIN_SAFE_INTEGER: lowest, MAX_SAFE_INTEGER: highest } = Number
+    const ranges = [
+      [7, 7],
+      [1, 6],
+      [-3, 5],
+      [0, 2 ** 32 - 1],
+      [lowest, highest],
+    ]
+    for (const [min, max] of ranges) {
+      const random = createRandomSource(RUN_SEED)
+      const big = createRandomSource(RUN_SEED)
+      for (let i = 0; i < 100; i++) {
+        expect(big.bigint(BigInt(min), BigInt(max))).toBe(BigInt(random.int(min, max)))
+      }
+    }
+  })
+
+  test('bigint() supports a range above 2^64, with as many raw values as it needs', () => {
+    const min = -(2n ** 100n)
+    const max = 2n ** 100n
+    const random = createRandomSource(RUN_SEED)
+    let above64 = 0
+    for (let i = 0; i < 1_000; i++) {
+      const value = random.bigint(min, max)
+      expect(value).toBeGreaterThanOrEqual(min)
+      expect(value).toBeLessThanOrEqual(max)
+      above64 += value > 2n ** 64n || value < -(2n ** 64n) ? 1 : 0
+    }
+    expect(above64).toBeGreaterThan(990)
+    // a range of 2^96 values reads 3 raw values, the first one as the highest bits
+    expect(replay([]).bigint(0n, 2n ** 96n - 1n)).toBe(0n)
+    expect(replay([0, 0, 1]).bigint(0n, 2n ** 96n - 1n)).toBe(1n)
+    expect(replay([1, 0, 0]).bigint(0n, 2n ** 96n - 1n)).toBe(2n ** 64n)
+    // one more value needs a 4th raw value
+    const extra = replay([0, 0, 0, 0, 42])
+    expect(extra.bigint(0n, 2n ** 96n)).toBe(0n)
+    expect(extra.uint32()).toBe(42)
+    // the raw values above the last full bucket are drawn again
+    const max32 = 2 ** 32 - 1
+    expect(replay([max32, max32, max32]).bigint(0n, 2n ** 64n)).toBe(0n)
+  })
+
+  test('bigint() orders the integers by their distance from 0', () => {
+    const big = 2n ** 80n
+    const bucket = 2n ** 96n / (2n * big + 1n)
+    const at = (index: bigint) => {
+      const raw = index * bucket
+      return replay([
+        Number((raw >> 64n) & 0xffffffffn),
+        Number((raw >> 32n) & 0xffffffffn),
+        Number(raw & 0xffffffffn),
+      ]).bigint(-big, big)
+    }
+    expect([0n, 1n, 2n, 3n, 4n].map(at)).toEqual([0n, 1n, -1n, 2n, -2n])
+    expect(at(2n * big)).toBe(-big)
+    expect(at(2n * big - 1n)).toBe(big)
+    expect(replay([]).bigint(big, 2n * big)).toBe(big)
+    expect(replay([]).bigint(-2n * big, -big)).toBe(-big)
+  })
+
+  test('bigint() with `edgeCases` returns an edge case for the top raw values, ordered by their distance from 0', () => {
+    const options = { edgeCases: true }
+    const edges = (count: number, min: bigint, max: bigint) =>
+      Array.from({ length: count }, (_, index) =>
+        replay([EDGE_START + Math.ceil((index * 2 ** 28) / count)]).bigint(min, max, options),
+      )
+    expect(edges(5, -(2n ** 70n), 2n ** 80n)).toEqual([0n, 1n, -1n, -(2n ** 70n), 2n ** 80n])
+    expect(edges(2, 2n ** 70n, 2n ** 80n)).toEqual([2n ** 70n, 2n ** 80n])
+    expect(edges(2, -1n, 0n)).toEqual([0n, -1n])
+    expect(replay([EDGE_START - 1]).bigint(5n, 10n, options)).toBe(5n)
+
+    const random = createRandomSource(RUN_SEED)
+    const min = -(2n ** 100n)
+    const max = 2n ** 90n
+    const all = new Set([min, max, 0n, 1n, -1n])
+    let count = 0
+    for (let i = 0; i < 64_000; i++) {
+      count += all.has(random.bigint(min, max, options)) ? 1 : 0
+    }
+    expect(count).toBeGreaterThan(3_700)
+    expect(count).toBeLessThan(4_300)
+  })
+
+  test('bigint() rejects invalid arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    // @ts-expect-error the arguments are BigInts
+    expect(() => random.bigint(1, 2n)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.bigint() expects BigInts with min <= max, received 1 and 2n.]`,
+    )
+    expect(() => random.bigint(3n, 1n)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.bigint() expects BigInts with min <= max, received 3n and 1n.]`,
+    )
+    // @ts-expect-error the option is a boolean
+    expect(() => random.bigint(0n, 1n, { edgeCases: 'yes' })).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.bigint() expects a boolean "edgeCases" option, received "yes".]`,
+    )
+  })
+
   test('float() returns values in [min, max)', () => {
     const random = createRandomSource(RUN_SEED)
     for (let i = 0; i < 1_000; i++) {
@@ -547,6 +646,7 @@ describe('createRandomSource', () => {
     expect(random().int(5, 10)).toBe(5)
     expect(random().int(-5, 10)).toBe(0)
     expect(random().int(-10, -5)).toBe(-5)
+    expect(random().bigint(-5n, 10n)).toBe(0n)
     expect(random().float(2, 3)).toBeLessThan(2 + 2 ** -27)
     expect(Math.abs(random().float(-2, 3))).toBeLessThan(2 ** -24)
     expect(random().bool(0.99)).toBe(false)
