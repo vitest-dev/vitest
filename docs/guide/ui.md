@@ -104,10 +104,26 @@ Because everything is inlined, you can open `<outputDir>/index.html` directly in
 `singleFile` has two caveats:
 
 - The file can grow very large because everything is embedded inline. It can be slow to open, memory-hungry, or exceed the size limits of artifact viewers and static hosts.
-- Coverage HTML reports are not inlined yet and remain as separate files.
+- The coverage report is embedded only when the coverage `html` reporter also uses `singleFile`. Otherwise it is copied into `<outputDir>/coverage` as separate files.
 
-Prefer the default multi-file report when the suite has many or large attachments, or when you need coverage included in the bundle.
+Prefer the default multi-file report when the suite has many or large attachments.
 :::
+
+To include the coverage report in the same file, enable `singleFile` on the coverage `html` reporter as well:
+
+```ts [vitest.config.ts]
+export default defineConfig({
+  test: {
+    reporters: [
+      ['html', { singleFile: true }],
+    ],
+    coverage: {
+      enabled: true,
+      reporter: [['html', { singleFile: true }]],
+    },
+  },
+})
+```
 
 ### View Reports from CI
 

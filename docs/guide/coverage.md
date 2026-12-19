@@ -577,6 +577,8 @@ export default defineConfig({
 })
 ```
 
+When the [HTML reporter](/guide/reporters#html-reporter) also uses `singleFile`, the coverage report is embedded into its `index.html`. See [Share as a Single File](/guide/ui#share-as-a-single-file).
+
 ## Vitest UI
 
 You can check your coverage report in [Vitest UI](/guide/ui) and [HTML reporter](/guide/reporters#html-reporter).
