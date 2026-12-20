@@ -308,7 +308,10 @@ body {
           else if (
             cacheRunModules &&
             req.method === 'GET' &&
-            req.headers['sec-fetch-dest'] === 'script' &&
+            (
+              req.headers['sec-fetch-dest'] === 'script' ||
+              (req.headers['sec-fetch-dest'] === 'empty' && server.moduleGraph.getModuleByUrl(url) != null)
+            ) &&
             !versionRegexp.test(url) &&
             !manualMockRegexp.test(url) &&
             !cacheOutlivesProcess() &&
