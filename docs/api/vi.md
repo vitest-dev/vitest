@@ -1623,6 +1623,52 @@ await vi.waitUntil(() => db.users.findByName('alice'), { message: 'user saved' }
 
 If `vi.useFakeTimers` is used, `vi.waitUntil` automatically calls `vi.advanceTimersByTime(interval)` in every check callback. See [Automatic Advancing](/guide/mocking/timers#automatic-advancing) for details.
 
+### vi.mark <Version>5.2.0</Version> {#vi-mark}
+
+```ts
+interface MarkOptions {
+  stack?: string
+  kind?: TraceEntryKind // 'action' | 'expect' | 'mark' | 'lifecycle'
+}
+
+function mark(name: string, options?: MarkOptions): Promise<void>
+function mark<T>(name: string, body: () => T | Promise<T>, options?: MarkOptions): Promise<T>
+```
+
+Adds a named step to the [trace timeline](/config/tracetimeline) of the current test, so a failure shows which phase of your own code it happened in.
+
+Without `body`, `vi.mark` records a point in time. With `body`, it records a group around `body` and returns what `body` returns. Steps that run inside `body`, such as `vi.waitFor` or another `vi.mark`, are nested under the group. If `body` throws, the group ends as failed and the error is rethrown, so the steps after it don't run.
+
+```ts
+import { expect, test, vi } from 'vitest'
+
+test('finds new user in search', async () => {
+  await vi.mark('seed', async () => {
+    await api.post('/users', { name: 'alice' })
+    await vi.waitUntil(() => db.users.findByName('alice'))
+  })
+  await vi.mark('search is ready')
+  await expect.poll(() => search.query('alice')).toHaveLength(1)
+})
+```
+
+```
+Trace:
+  step                           start  duration  location
+  seed                            +1ms     214ms  search.test.ts:4:12
+  └── vi.waitUntil()            +172ms      42ms  search.test.ts:6:14
+  search is ready               +215ms         -  search.test.ts:8:12
+  expect.poll().toHaveLength()  +215ms    1001ms  search.test.ts:9:50
+```
+
+Always `await` the returned promise, also for a point mark, because browser mode records it asynchronously.
+
+Pass `options.stack` to override the step location, for example to point at the caller of a wrapper library. A `vi.mark` inside a [`vi.defineHelper`](#vi-definehelper) helper already points at the line that called the helper. Pass `options.kind` to categorize the step in the trace viewer. The terminal timeline doesn't show it.
+
+When the trace timeline is off or `vi.mark` is called outside a test, it records nothing, and the group form still runs `body`. On Node.js versions before 24, Vitest can't tell which test is running while several [concurrent tests](/api/test#test-concurrent) run at the same time, so `vi.mark` records nothing in that case, the same as `vi.waitFor` steps.
+
+In [browser mode](/guide/browser/), `vi.mark` is the same as [`page.mark`](/api/browser/context#mark), and it records into the [browser trace](/guide/browser/trace-view).
+
 ### vi.hoisted {#vi-hoisted}
 
 ```ts

@@ -25,6 +25,11 @@ export function getTraceAttempt(test: Test): TraceAttempt | undefined {
   return attempts.get(test)
 }
 
+export function getCurrentTraceAttempt(): TraceAttempt | undefined {
+  const test = getCurrentTest()
+  return test && isCurrentTestDefinite() ? attempts.get(test) : undefined
+}
+
 export function createTraceRangeId(): string {
   return random().toString(36).slice(2)
 }
@@ -44,8 +49,7 @@ export function startPromiseTraceRange(
   name: string,
   source: Error,
 ): <T>(promise: Promise<T>) => Promise<T> {
-  const test = getCurrentTest()
-  const attempt = test && isCurrentTestDefinite() ? attempts.get(test) : undefined
+  const attempt = getCurrentTraceAttempt()
   if (!attempt) {
     return (promise) => promise
   }

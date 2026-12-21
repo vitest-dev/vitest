@@ -1,5 +1,6 @@
 import type { BirpcReturn } from 'birpc'
 import type { EvaluatedModules } from 'vite/module-runner'
+import type { Mark } from '../integrations/mark'
 import type { SerializedConfig } from '../runtime/config'
 import type { GetterTracker } from '../runtime/getter-tracker'
 import type { CurrentContextStore } from '../runtime/runner/test-state'
@@ -89,6 +90,11 @@ export interface WorkerGlobalState {
    * @internal
    */
   getCurrentAttempt?: (test: Test) => { retryIndex: number; repeatIndex: number } | undefined
+  /**
+   * browser mode replaces `vi.mark` with `page.mark`
+   * @internal
+   */
+  mark?: Mark
   /**
    * Module ids and file paths loaded by the current test file. Only set when
    * `experimental.recordDependencies` is enabled.

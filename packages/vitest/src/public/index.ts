@@ -39,6 +39,7 @@ export type {
   WhenOptions,
 } from '../integrations/mock/when'
 export { Snapshots } from '../integrations/snapshot/chai'
+export type { Mark, MarkOptions, TraceEntryKind } from '../integrations/mark'
 export { vi, vitest } from '../integrations/vi'
 export type { VitestUtils } from '../integrations/vi'
 export type {

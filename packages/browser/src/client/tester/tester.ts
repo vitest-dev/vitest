@@ -155,6 +155,7 @@ getBrowserState().browserTraceAttempts = new Map()
 getBrowserState().iframeId = iframeId
 
 registerPageMarkHandler((name, options) => page.mark(name, options))
+getWorkerState().mark = page.mark
 
 if (isEmbedded) {
   channel.postMessage({

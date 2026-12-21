@@ -514,3 +514,229 @@ test('experimental.traceTimeline still works and is deprecated', async () => {
     ]
   `)
 })
+
+test('vi.mark records point marks and groups', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      test('fail', async () => {
+        const seeded = await vi.mark('seed', async () => {
+          await vi.waitUntil(() => true)
+          await vi.mark('inside', () => {})
+          return 'alice'
+        })
+        await vi.mark('search is ready')
+        await vi.mark('custom', { kind: 'action' })
+        await expect.poll(() => seeded, { timeout: 100 }).toBe('bob')
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "expected 'alice' to be 'bob' // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                  start    duration  location
+    seed                  +<time>  <time>    basic.test.ts:5:33
+    ├── vi.waitUntil()    +<time>  <time>    basic.test.ts:6:20
+    └── inside            +<time>  <time>    basic.test.ts:7:20
+    search is ready       +<time>  -         basic.test.ts:10:18
+    custom                +<time>  -         basic.test.ts:11:18
+    expect.poll().toBe()  +<time>  <time>    basic.test.ts:12:59",
+    ]
+  `)
+})
+
+test('vi.mark ends a group as failed and rethrows', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      test('fail', async () => {
+        await vi.mark('passes', () => {})
+        await vi.mark('outer', async () => {
+          await vi.mark('throws', () => {
+            throw new Error('boom')
+          })
+        })
+        await vi.mark('never reached')
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "boom",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step        start    duration  location
+    passes      +<time>  <time>    basic.test.ts:5:18
+    outer       +<time>  <time>    basic.test.ts:6:18
+    └── throws  +<time>  <time>    basic.test.ts:7:20",
+    ]
+  `)
+})
+
+test('vi.mark inside vi.defineHelper points at the caller', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'helper.ts': /* ts */ `
+      import { vi } from 'vitest'
+
+      export const login = vi.defineHelper(async (user: string) => {
+        await vi.mark('login', async () => {
+          await vi.waitUntil(() => user)
+        })
+        await vi.mark('logged in')
+      })
+
+      export async function plainLogin(user: string) {
+        await vi.mark('plain login', () => user)
+      }
+    `,
+      'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { login, plainLogin } from './helper'
+
+      test('fail', async () => {
+        await login('alice')
+        await plainLogin('alice')
+        expect(1).toBe(2)
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "expected 1 to be 2 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                start    duration  location
+    login               +<time>  <time>    basic.test.ts:6:15
+    └── vi.waitUntil()  +<time>  <time>    basic.test.ts:6:15
+    logged in           +<time>  -         basic.test.ts:6:9
+    plain login         +<time>  <time>    helper.ts:12:18",
+    ]
+  `)
+})
+
+test('vi.mark records into each concurrent test', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { test, vi } from 'vitest'
+
+      test.concurrent('a', async ({ expect }) => {
+        await vi.mark('a group', () => vi.mark('a point'))
+        expect(1).toBe(2)
+      })
+
+      test.concurrent('b', async ({ expect }) => {
+        await vi.mark('b group', () => vi.mark('b point'))
+        expect(1).toBe(2)
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "a": [
+          "expected 1 to be 2 // Object.is equality",
+        ],
+        "b": [
+          "expected 1 to be 2 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  if (!tracksCurrentTask) {
+    // marks can't tell which concurrent test they belong to
+    expect(extractTimelines(stderr)).toMatchInlineSnapshot(`[]`)
+    return
+  }
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step         start    duration  location
+    a group      +<time>  <time>    basic.test.ts:5:18
+    └── a point  +<time>  -         basic.test.ts:5:43",
+      "Trace:
+    step         start    duration  location
+    b group      +<time>  <time>    basic.test.ts:10:18
+    └── b point  +<time>  -         basic.test.ts:10:43",
+    ]
+  `)
+})
+
+test('vi.mark runs the body without the timeline', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      test('fail', async () => {
+        await vi.mark('point')
+        const value = await vi.mark('group', () => 1)
+        expect(value).toBe(2)
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+      traceTimeline: false,
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "expected 1 to be 2 // Object.is equality",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`[]`)
+})
