@@ -825,6 +825,11 @@ export default ({ mode }: { mode: string }) => {
                     version: '5.2.0',
                   },
                   {
+                    text: 'Explaining an Async Test Failure',
+                    link: '/guide/recipes/explain-async-failure',
+                    version: '5.2.0',
+                  },
+                  {
                     text: 'Code That Depends on the Date',
                     link: '/guide/recipes/date-dependent-code',
                     version: '5.2.0',
