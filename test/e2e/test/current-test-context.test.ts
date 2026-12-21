@@ -748,3 +748,54 @@ test('counts global expect assertions of work started outside of tests on the ru
     }
   `)
 })
+
+test('TestRunner.tracksConcurrentTask reflects async context tracking', async () => {
+  const { stderr, errorTree } = await runInlineTests({
+    'basic.test.ts': /* ts */ `
+      import { expect, test, TestRunner } from 'vitest'
+
+      const expected = ${tracksCurrentTask}
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+      expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+
+      test('sequential', async () => {
+        expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+        await sleep(10)
+        expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+        if (expected) {
+          expect(TestRunner.getCurrentTest()?.name).toBe('sequential')
+        }
+      })
+
+      test.concurrent('first', async () => {
+        expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+        await sleep(30)
+        expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+        if (expected) {
+          expect(TestRunner.getCurrentTest()?.name).toBe('first')
+        }
+      })
+
+      test.concurrent('second', async () => {
+        expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+        await sleep(10)
+        expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+        if (expected) {
+          expect(TestRunner.getCurrentTest()?.name).toBe('second')
+        }
+      })
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "first": "passed",
+        "second": "passed",
+        "sequential": "passed",
+      },
+    }
+  `)
+})
