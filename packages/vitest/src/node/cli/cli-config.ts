@@ -96,6 +96,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
     argument: '<pattern>',
     shorthand: 't',
   },
+  preParse: {
+    description:
+      'Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)',
+  },
   dir: {
     description: 'Base directory to scan for the test files',
     argument: '<path>',
@@ -217,13 +221,13 @@ export const cliOptionsConfig: VitestCLIOptions = {
         subcommands: {
           perFile: {
             description:
-              'Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches` and `--coverage.thresholds.statements` for the actual thresholds (default: `false`). Object form is available in config files only.',
+              'Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches`, `--coverage.thresholds.statements` and `--coverage.thresholds.mcdc` for the actual thresholds (default: `false`). Object form is available in config files only.',
             subcommands: null,
             argument: '<boolean>',
           },
           autoUpdate: {
             description:
-              'Update threshold values: "lines", "functions", "branches" and "statements" to configuration file when current coverage is above the configured thresholds (default: `false`)',
+              'Update threshold values: "lines", "functions", "branches", "statements" and "mcdc" to configuration file when current coverage is above the configured thresholds (default: `false`)',
             argument: '<boolean|function>',
             subcommands: null,
             transform(value) {
@@ -256,6 +260,11 @@ export const cliOptionsConfig: VitestCLIOptions = {
               'Threshold for statements. Visit [istanbuljs](https://github.com/istanbuljs/nyc#coverage-thresholds) for more information. This option is not available for custom providers',
             argument: '<number>',
           },
+          mcdc: {
+            description:
+              'Threshold for MC/DC conditions. Checked only when the coverage has MC/DC data, see `--coverage.mcdc`. This option is not available for custom providers',
+            argument: '<number>',
+          },
           100: {
             description: 'Shortcut to set all coverage thresholds to 100 (default: `false`)',
           },
@@ -266,6 +275,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
           'Array of class method names to ignore for coverage. Visit [istanbuljs](https://github.com/istanbuljs/nyc#ignoring-methods) for more information. This option is only available for the istanbul providers (default: `[]`)',
         argument: '<name>',
         array: true,
+      },
+      mcdc: {
+        description:
+          'Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. This option is only available for the istanbul provider (default: `false`)',
       },
       processingConcurrency: {
         description:
@@ -299,6 +312,11 @@ export const cliOptionsConfig: VitestCLIOptions = {
           },
           functions: {
             description: 'High and low watermarks for functions in the format of `<high>,<low>`',
+            argument: '<watermarks>',
+            transform: watermarkTransform,
+          },
+          mcdc: {
+            description: 'Low and high watermarks for MC/DC in the format of `<low>,<high>`',
             argument: '<watermarks>',
             transform: watermarkTransform,
           },
@@ -579,9 +597,23 @@ export const cliOptionsConfig: VitestCLIOptions = {
   },
   replaySeed: {
     description:
-      'Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test',
+      'Runs the selected tests once with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the shrunk input of a failed test',
     argument: '<seed>',
     string: true,
+  },
+  shrink: {
+    description:
+      'Shrinks the random values of a failed test to a simpler input that fails in the same way. The value is the time limit of shrinking for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn shrinking off also for tests that turn it on (default: `false`)',
+    argument: '[time]',
+    transform(value) {
+      if (value === 'true' || value === 'yes' || value === true) {
+        return true
+      }
+      if (value === 'false' || value === 'no' || value === false) {
+        return false
+      }
+      return value
+    },
   },
   inspect: {
     description: 'Enable Node.js inspector (default: `127.0.0.1:9229`)',
@@ -1012,10 +1044,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)',
       },
-      preParse: {
-        description:
-          'Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)',
-      },
+      preParse: null,
       diagnostics: {
         description:
           'Print performance hints after the run when a configuration change would make it significantly faster. Hints never suggest changing options that were set explicitly. (default: `true`)',

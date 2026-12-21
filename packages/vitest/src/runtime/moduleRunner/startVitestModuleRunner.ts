@@ -38,6 +38,10 @@ export interface ContextModuleRunnerOptions {
 const cwd = process.cwd()
 const isWindows = process.platform === 'win32'
 
+// vm pools fetch every module again for each test file, but the worker already reuses
+// the module's compiled script (`vmInlineScriptCache`), so its text is read only once
+const vmModuleFiles = new Map<string, ReturnType<typeof splitSourceMap>>()
+
 export function startVitestModuleRunner(options: ContextModuleRunnerOptions): VitestModuleRunner {
   const traces = options.traces
   const state = (): WorkerGlobalState => getSafeWorkerState() || options.state
@@ -73,6 +77,17 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
           externalModulesExecutor: options.externalModulesExecutor,
         }
       : undefined
+
+  const moduleFiles = vm ? vmModuleFiles : undefined
+
+  const withModuleCode = (result: FetchCachedFileSystemResult) => {
+    let content = moduleFiles?.get(result.tmp)
+    if (!content) {
+      content = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
+      moduleFiles?.set(result.tmp, content)
+    }
+    return { ...content, ...result }
+  }
 
   // A fresh worker pays one sequential `fetch` round-trip per module in its
   // test files' import graphs, even when the server has already processed
@@ -235,8 +250,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
             if (warmResult) {
               if ('tmp' in warmResult) {
                 try {
-                  const { code, sourceMap } = splitSourceMap(readFileSync(warmResult.tmp, 'utf-8'))
-                  return { code, sourceMap, ...warmResult }
+                  return withModuleCode(warmResult)
                 } catch {
                   // the tmp file is gone — fall back to a live fetch
                 }
@@ -251,8 +265,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
             rpc().fetch(id, importer, environment(), options, otelCarrier),
           )
           if ('cached' in result) {
-            const { code, sourceMap } = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
-            return { code, sourceMap, ...result }
+            return withModuleCode(result)
           }
           return result
         } catch (cause: any) {

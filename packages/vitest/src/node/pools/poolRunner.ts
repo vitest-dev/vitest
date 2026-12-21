@@ -16,7 +16,7 @@ import type {
 import { EventEmitter } from 'node:events'
 import { createDefer } from '@vitest/utils/helpers'
 import { createBirpc } from 'birpc'
-import { createMethodsRPC } from './rpc'
+import { createMethodsRPC, createModuleFetcher, prewarmModuleGraph } from './rpc'
 
 enum RunnerState {
   IDLE = 'idle',
@@ -45,6 +45,14 @@ interface StopOptions {
 const START_TIMEOUT = 60_000
 const STOP_TIMEOUT = 60_000
 
+// the Vite environments of the builtin test environments, custom ones are only known in the worker
+const builtinViteEnvironments: Record<string, string> = {
+  node: 'ssr',
+  'edge-runtime': 'ssr',
+  jsdom: 'client',
+  'happy-dom': 'client',
+}
+
 /** @experimental */
 export class PoolRunner {
   /** Exposed to test runner as `VITEST_POOL_ID`. Value is between 1-`maxWorkers`. */
@@ -54,6 +62,7 @@ export class PoolRunner {
   public environment: ContextTestEnvironment
 
   private _lastTestFiles: string[]
+  private _prewarming: Promise<void> | undefined
   private _state: RunnerState = RunnerState.IDLE
   private _operationLock: DeferPromise<void> | null = null
   private _terminatePromise: DeferPromise<void> = createDefer()
@@ -110,6 +119,7 @@ export class PoolRunner {
       createMethodsRPC(this.project, {
         collect: options.method === 'collect',
         cacheFs: worker.cacheFs,
+        prewarming: () => this._prewarming,
       }),
       {
         eventNames: ['onCancel'],
@@ -158,6 +168,28 @@ export class PoolRunner {
     return span
   }
 
+  /**
+   * Transforms the import graph of the test files while the worker starts.
+   * The vm pools do it from the worker.
+   */
+  prewarm(files: string[]): void {
+    const viteEnvironment = builtinViteEnvironments[this.environment.name]
+    const environment = viteEnvironment && this.project.vite.environments[viteEnvironment]
+    if (
+      !environment ||
+      (this.worker.name !== 'forks' && this.worker.name !== 'threads') ||
+      this.project.config.experimental.viteModuleRunner === false ||
+      // a single non-isolated worker receives all test files in one task
+      (this.project.config.isolate === false && this.project.config.maxWorkers === 1)
+    ) {
+      return
+    }
+    const fetchModule = createModuleFetcher(this.project, this.worker.cacheFs ?? false)
+    this._prewarming = prewarmModuleGraph(this.project, environment, files, (url, importer) =>
+      fetchModule(url, importer, environment),
+    ).catch(() => {})
+  }
+
   request(method: 'run' | 'collect', context: WorkerExecuteContext): void {
     this._lastTestFiles = context.files.map((f) => f.filepath)
     this._otel?.files.push(...this._lastTestFiles)
@@ -174,7 +206,7 @@ export class PoolRunner {
     return activeContext ? this._traces.getContextCarrier(activeContext) : undefined
   }
 
-  async start(options: { workerId: number }): Promise<void> {
+  async start(options: { workerId: number; memoryLimit?: number | null }): Promise<void> {
     // Wait for any ongoing operation to complete
     if (this._operationLock) {
       await this._operationLock
@@ -223,6 +255,7 @@ export class PoolRunner {
         __vitest_worker_request__: true,
         options: {
           reportMemory: this.worker.reportMemory ?? false,
+          memoryLimit: options.memoryLimit ?? null,
         },
         context: {
           environment: {
@@ -316,9 +349,9 @@ export class PoolRunner {
           })
         }),
         STOP_TIMEOUT,
-      ).finally(() => {
-        stopSpan.end()
-      })
+      )
+        .catch((error) => stopSpan.recordException(error))
+        .finally(() => stopSpan.end())
 
       this._eventEmitter.removeAllListeners()
       this._offCancel()
@@ -331,13 +364,8 @@ export class PoolRunner {
         { context: this._otel?.workerContext },
         () => this.worker.stop(),
       )
-
-      this._state = RunnerState.STOPPED
-    } catch (error) {
-      // Ensure we transition to stopped state even on error
-      this._state = RunnerState.STOPPED
-      throw error
     } finally {
+      this._state = RunnerState.STOPPED
       this._lastTestFiles = []
       this._operationLock.resolve()
       this._operationLock = null

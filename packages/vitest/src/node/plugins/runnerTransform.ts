@@ -59,9 +59,6 @@ export function ModuleRunnerTransform(): VitePlugin {
     configEnvironment: {
       order: 'post',
       handler(name, config) {
-        if (name === '__vitest__') {
-          return
-        }
         // In browser mode the `client` environment (and any other environment
         // consumed by the browser) is browser-managed: don't apply node-runner
         // externalization / `optimizeDeps` to it (that would discard the browser
@@ -70,9 +67,11 @@ export function ModuleRunnerTransform(): VitePlugin {
           return
         }
 
-        const optimizerOptions =
-          name === '__vitest_vm__' ? undefined : testConfig?.deps?.optimizer?.[name]
-        config.optimizeDeps = resolveOptimizerConfig(optimizerOptions, config.optimizeDeps)
+        if (name !== '__vitest__') {
+          const optimizerOptions =
+            name === '__vitest_vm__' ? undefined : testConfig?.deps?.optimizer?.[name]
+          config.optimizeDeps = resolveOptimizerConfig(optimizerOptions, config.optimizeDeps)
+        }
 
         if (name === '__vitest_vm__') {
           return

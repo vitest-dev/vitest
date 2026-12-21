@@ -277,15 +277,12 @@ describe('deepClone', () => {
   })
 })
 
-describe("resetModules doesn't resets only user modules", () => {
+describe('resetModules resets all modules except mocks', () => {
   const moduleCache = new EvaluatedModules()
   const modules = [
     ['/some-module.ts', true],
     ['/@fs/some-path.ts', true],
-    ['/node_modules/vitest/dist/index.js', false],
-    ['/node_modules/vitest-virtual-da9876a/dist/index.js', false],
-    ['/node_modules/some-module@vitest/dist/index.js', false],
-    ['/packages/vitest/dist/index.js', false],
+    ['/node_modules/vitest/dist/index.js', true],
     ['mock:/some-module.ts', false],
     ['mock:/@fs/some-path.ts', false],
   ] as const

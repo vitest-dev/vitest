@@ -8,6 +8,8 @@ import type { TestProject } from '../project'
 import type { ResolveSnapshotPathHandlerContext } from '../types/config'
 import { fileURLToPath } from 'node:url'
 import { cleanUrl } from '@vitest/utils/helpers'
+import { normalize } from 'pathe'
+import { distDir } from '../../paths'
 import { isBuiltin, toBuiltin } from '../../utils/modules'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
 import { getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
@@ -17,6 +19,7 @@ interface MethodsOptions {
   cacheFs?: boolean
   // do not report files
   collect?: boolean
+  prewarming?: () => Promise<void> | undefined
 }
 
 // externalize verdicts served during this session, shared with fresh workers
@@ -32,35 +35,32 @@ interface MethodsOptions {
 // drops the verdicts on a server restart, since environments are recreated.
 const warmExternals = new WeakMap<DevEnvironment, Record<string, FetchResult>>()
 
-export function createMethodsRPC(
-  project: TestProject,
-  methodsOptions: MethodsOptions = {},
-): RuntimeRPC {
-  const vitest = project.vitest
-  const cacheFs = methodsOptions.cacheFs ?? false
+type ModuleFetcher = (
+  url: string,
+  importer: string | undefined,
+  environment: DevEnvironment,
+  options?: FetchFunctionOptions,
+  otelCarrier?: OTELCarrier,
+  accountModuleDuration?: boolean,
+) => Promise<FetchResult | FetchCachedFileSystemResult>
+
+const normalizedDistDir = normalize(distDir)
+
+export function createModuleFetcher(project: TestProject, cacheFs: boolean): ModuleFetcher {
   project.vitest.state.metadata[project.name] ??= {
     duration: {},
   }
 
-  function getEnvironment(environmentName: string): DevEnvironment {
-    const environment = project.vite.environments[environmentName]
-    if (!environment) {
-      throw new Error(`The environment ${environmentName} was not defined in the Vite config.`)
-    }
-    return environment
-  }
-
-  async function fetchModule(
-    url: string,
-    importer: string | undefined,
-    environment: DevEnvironment,
-    options?: FetchFunctionOptions,
-    otelCarrier?: OTELCarrier,
-    // per-module durations are only recorded for direct worker fetches: the
-    // graph prewarm fetches whole levels concurrently, so its per-module wall
-    // times measure the queue position, not the module's own transform cost
+  return async function fetchModule(
+    url,
+    importer,
+    environment,
+    options,
+    otelCarrier,
+    // the prewarm's concurrent fetches inflate durations. The vm pools skip
+    // them since their worker fetches the modules again
     accountModuleDuration = true,
-  ): Promise<FetchResult | FetchCachedFileSystemResult> {
+  ) {
     const state = project.vitest.state
     const start = performance.now()
 
@@ -88,6 +88,22 @@ export function createMethodsRPC(
         return result
       })
   }
+}
+
+export function createMethodsRPC(
+  project: TestProject,
+  methodsOptions: MethodsOptions = {},
+): RuntimeRPC {
+  const vitest = project.vitest
+  const fetchModule = createModuleFetcher(project, methodsOptions.cacheFs ?? false)
+
+  function getEnvironment(environmentName: string): DevEnvironment {
+    const environment = project.vite.environments[environmentName]
+    if (!environment) {
+      throw new Error(`The environment ${environmentName} was not defined in the Vite config.`)
+    }
+    return environment
+  }
 
   return {
     async fetch(url, importer, environmentName, options, otelCarrier) {
@@ -98,6 +114,10 @@ export function createMethodsRPC(
       if (!environment) {
         throw new Error(`The environment ${environmentName} was not defined in the Vite config.`)
       }
+
+      // a snapshot taken mid-prewarm would leave the worker fetching most
+      // modules one by one, so serve it once the whole graph is ready
+      await methodsOptions.prewarming?.()
 
       const warm: Record<string, FetchResult | FetchCachedFileSystemResult> = Object.create(null)
 
@@ -160,130 +180,9 @@ export function createMethodsRPC(
     },
     async prewarmModuleGraph(environmentName, files) {
       const environment = getEnvironment(environmentName)
-      const moduleGraph = environment.moduleGraph
-
-      function getNodeMocks(node: EnvironmentModuleNode) {
-        return getStaticMocks(environment, node.id!, node.transformResult)
-      }
-
-      const resolvedMocks = new Map<string, Promise<StaticMockedModules>>()
-      function resolveNodeMocks(node: EnvironmentModuleNode): Promise<StaticMockedModules> {
-        let mocks = resolvedMocks.get(node.id!)
-        if (!mocks) {
-          mocks = resolveStaticMocks(environment, project.config, node.id!, getNodeMocks(node))
-          resolvedMocks.set(node.id!, mocks)
-        }
-        return mocks
-      }
-
-      // `import()` targets load on demand; a hoisted file's imports are all
-      // rewritten to `import()`, so none of them count
-      function getDynamicOnlyIds(node: EnvironmentModuleNode): Set<string> | undefined {
-        const result = node.transformResult
-        if (!result?.dynamicDeps?.length || getNodeMocks(node)) {
-          return undefined
-        }
-        const staticDeps = new Set(result.deps)
-        const dynamicOnly = new Set(result.dynamicDeps.filter((dep) => !staticDeps.has(dep)))
-        if (!dynamicOnly.size) {
-          return undefined
-        }
-        const ids = new Set<string>()
-        for (const child of node.importedModules) {
-          if (child.id != null && dynamicOnly.has(child.url)) {
-            ids.add(child.id)
-          }
-        }
-        return ids
-      }
-
-      async function load(
-        url: string,
-        importer: string | undefined,
-      ): Promise<EnvironmentModuleNode | undefined> {
-        try {
-          const fetchResult = await fetchModule(
-            url,
-            importer,
-            environment,
-            undefined,
-            undefined,
-            false,
-          )
-          if ('id' in fetchResult) {
-            return moduleGraph.getModuleById(fetchResult.id)
-          }
-        } catch {
-          // the worker's own fetch will surface the error with the proper import context
-        }
-        return undefined
-      }
-
-      async function walkNode(node: EnvironmentModuleNode, skip: Set<string>): Promise<void> {
-        const dynamicOnly = getDynamicOnlyIds(node)
-        const children: Promise<void>[] = []
-        for (const child of node.importedModules) {
-          if (child.id == null || skip.has(child.id) || dynamicOnly?.has(child.id)) {
-            continue
-          }
-          skip.add(child.id)
-          if (child.transformResult) {
-            children.push(walkNode(child, skip))
-          } else {
-            children.push(
-              load(child.url, node.id ?? undefined).then(
-                (loaded) => loaded && walkNode(loaded, skip),
-              ),
-            )
-          }
-        }
-        if (children.length) {
-          await Promise.all(children)
-        }
-      }
-
-      async function walkRoot(root: EnvironmentModuleNode, setupMocks: Set<string>): Promise<void> {
-        const { replaced, redirects } = await resolveNodeMocks(root)
-        const skip = new Set([...setupMocks, ...replaced, root.id!])
-        await Promise.all([
-          walkNode(root, skip),
-          ...redirects.map(async (redirect) => {
-            const loaded = await load(redirect, root.id ?? undefined)
-            if (loaded && !skip.has(loaded.id!)) {
-              skip.add(loaded.id!)
-              await walkNode(loaded, skip)
-            }
-          }),
-        ])
-      }
-
-      async function loadRoots(file: string): Promise<EnvironmentModuleNode[]> {
-        const nodes = moduleGraph.getModulesByFile(file)
-        if (nodes?.size) {
-          return Promise.all(
-            Array.from(nodes, async (node) =>
-              node.transformResult ? node : load(node.url, undefined),
-            ),
-          ).then((roots) => roots.filter((root) => root != null))
-        }
-        const root = await load(file, undefined)
-        return root ? [root] : []
-      }
-
-      const setupRoots = await Promise.all(project.config.setupFiles.map(loadRoots))
-      // mocks from setup files apply to every test file of the project
-      const setupMocks = new Set<string>()
-      for (const root of setupRoots.flat()) {
-        ;(await resolveNodeMocks(root)).replaced.forEach((id) => setupMocks.add(id))
-      }
-
-      await Promise.all([
-        ...setupRoots.flat().map((root) => walkRoot(root, new Set())),
-        ...files.map(async (file) => {
-          const roots = await loadRoots(file)
-          await Promise.all(roots.map((root) => walkRoot(root, setupMocks)))
-        }),
-      ])
+      await prewarmModuleGraph(project, environment, files, (url, importer) =>
+        fetchModule(url, importer, environment, undefined, undefined, false),
+      )
     },
     async resolve(id, importer, environmentName) {
       const environment = project.vite.environments[environmentName]
@@ -423,4 +322,142 @@ export function createMethodsRPC(
       moduleNode.importers.add(importerNode)
     },
   }
+}
+
+/**
+ * Transforms the import graphs of the test files (and the setup files) ahead
+ * of the worker, skipping what the worker won't request: mocked modules and
+ * dynamic-only imports.
+ */
+export async function prewarmModuleGraph(
+  project: TestProject,
+  environment: DevEnvironment,
+  files: string[],
+  fetchModule: (
+    url: string,
+    importer: string | undefined,
+  ) => Promise<FetchResult | FetchCachedFileSystemResult>,
+): Promise<void> {
+  const moduleGraph = environment.moduleGraph
+
+  function getNodeMocks(node: EnvironmentModuleNode) {
+    return getStaticMocks(environment, node.id!, node.transformResult)
+  }
+
+  const resolvedMocks = new Map<string, Promise<StaticMockedModules>>()
+  function resolveNodeMocks(node: EnvironmentModuleNode): Promise<StaticMockedModules> {
+    let mocks = resolvedMocks.get(node.id!)
+    if (!mocks) {
+      mocks = resolveStaticMocks(environment, project.config, node.id!, getNodeMocks(node))
+      resolvedMocks.set(node.id!, mocks)
+    }
+    return mocks
+  }
+
+  // `import()` targets load on demand; a hoisted file's imports are all
+  // rewritten to `import()`, so none of them count
+  function getDynamicOnlyIds(node: EnvironmentModuleNode): Set<string> | undefined {
+    const result = node.transformResult
+    if (!result?.dynamicDeps?.length || getNodeMocks(node)) {
+      return undefined
+    }
+    const staticDeps = new Set(result.deps)
+    const dynamicOnly = new Set(result.dynamicDeps.filter((dep) => !staticDeps.has(dep)))
+    if (!dynamicOnly.size) {
+      return undefined
+    }
+    const ids = new Set<string>()
+    for (const child of node.importedModules) {
+      if (child.id != null && dynamicOnly.has(child.url)) {
+        ids.add(child.id)
+      }
+    }
+    return ids
+  }
+
+  async function load(
+    url: string,
+    importer: string | undefined,
+  ): Promise<EnvironmentModuleNode | undefined> {
+    try {
+      const fetchResult = await fetchModule(url, importer)
+      if ('id' in fetchResult) {
+        return moduleGraph.getModuleById(fetchResult.id)
+      }
+    } catch {
+      // the worker's own fetch will surface the error with the proper import context
+    }
+    return undefined
+  }
+
+  async function walkNode(node: EnvironmentModuleNode, skip: Set<string>): Promise<void> {
+    const dynamicOnly = getDynamicOnlyIds(node)
+    const children: Promise<void>[] = []
+    for (const child of node.importedModules) {
+      if (
+        child.id == null ||
+        skip.has(child.id) ||
+        dynamicOnly?.has(child.id) ||
+        // the worker imports Vitest natively. Mostly matters in the Vitest
+        // monorepo and its CI, where vitest isn't inside node_modules
+        child.id.startsWith(normalizedDistDir)
+      ) {
+        continue
+      }
+      skip.add(child.id)
+      if (child.transformResult) {
+        children.push(walkNode(child, skip))
+      } else {
+        children.push(
+          load(child.url, node.id ?? undefined).then((loaded) => loaded && walkNode(loaded, skip)),
+        )
+      }
+    }
+    if (children.length) {
+      await Promise.all(children)
+    }
+  }
+
+  async function walkRoot(root: EnvironmentModuleNode, setupMocks: Set<string>): Promise<void> {
+    const { replaced, redirects } = await resolveNodeMocks(root)
+    const skip = new Set([...setupMocks, ...replaced, root.id!])
+    await Promise.all([
+      walkNode(root, skip),
+      ...redirects.map(async (redirect) => {
+        const loaded = await load(redirect, root.id ?? undefined)
+        if (loaded && !skip.has(loaded.id!)) {
+          skip.add(loaded.id!)
+          await walkNode(loaded, skip)
+        }
+      }),
+    ])
+  }
+
+  async function loadRoots(file: string): Promise<EnvironmentModuleNode[]> {
+    const nodes = moduleGraph.getModulesByFile(file)
+    if (nodes?.size) {
+      return Promise.all(
+        Array.from(nodes, async (node) =>
+          node.transformResult ? node : load(node.url, undefined),
+        ),
+      ).then((roots) => roots.filter((root) => root != null))
+    }
+    const root = await load(normalizeResolvedIdToUrl(environment, file), undefined)
+    return root ? [root] : []
+  }
+
+  const setupRoots = await Promise.all(project.config.setupFiles.map(loadRoots))
+  // mocks from setup files apply to every test file of the project
+  const setupMocks = new Set<string>()
+  for (const root of setupRoots.flat()) {
+    ;(await resolveNodeMocks(root)).replaced.forEach((id) => setupMocks.add(id))
+  }
+
+  await Promise.all([
+    ...setupRoots.flat().map((root) => walkRoot(root, new Set())),
+    ...files.map(async (file) => {
+      const roots = await loadRoots(file)
+      await Promise.all(roots.map((root) => walkRoot(root, setupMocks)))
+    }),
+  ])
 }

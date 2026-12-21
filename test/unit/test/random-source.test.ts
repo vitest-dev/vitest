@@ -1,5 +1,21 @@
-import { createRandomSource, deriveSeed } from '@vitest/utils/random-source'
+import type { RandomSource } from '@vitest/utils/random-source'
+import v8 from 'node:v8'
+import vm from 'node:vm'
+import {
+  addRandomAdapter,
+  createRandomSource,
+  deriveSeed,
+  forkVitestRandom,
+  getRandomStates,
+  trackRandomStates,
+} from '@vitest/utils/random-source'
 import { describe, expect, test } from 'vitest'
+
+// node exposes no public gc hook, but the flag can be flipped just long
+// enough to grab one from a throwaway context
+v8.setFlagsFromString('--expose-gc')
+const gc = vm.runInNewContext('gc')
+v8.setFlagsFromString('--no-expose-gc')
 
 const RUN_SEED = '0000000000000000'
 // the first raw value of this seed is 0
@@ -53,11 +69,11 @@ describe('createRandomSource', () => {
     ])
   })
 
-  test('next() takes 53 bits from 2 raw values', () => {
+  test('float() takes 53 bits from 2 raw values', () => {
     const raw = createRandomSource(RUN_SEED)
     const high = raw.uint32() >>> 5
     const low = raw.uint32() >>> 6
-    expect(createRandomSource(RUN_SEED).next()).toBe((high * 2 ** 26 + low) / 2 ** 53)
+    expect(createRandomSource(RUN_SEED).float()).toBe((high * 2 ** 26 + low) / 2 ** 53)
   })
 
   test('accepts upper case seeds', () => {
@@ -201,6 +217,105 @@ describe('createRandomSource', () => {
     expect(aboveUint32).toBeGreaterThan(990)
   })
 
+  test('bigint() returns the same integers as int() for a range of safe integers', () => {
+    const { MIN_SAFE_INTEGER: lowest, MAX_SAFE_INTEGER: highest } = Number
+    const ranges = [
+      [7, 7],
+      [1, 6],
+      [-3, 5],
+      [0, 2 ** 32 - 1],
+      [lowest, highest],
+    ]
+    for (const [min, max] of ranges) {
+      const random = createRandomSource(RUN_SEED)
+      const big = createRandomSource(RUN_SEED)
+      for (let i = 0; i < 100; i++) {
+        expect(big.bigint(BigInt(min), BigInt(max))).toBe(BigInt(random.int(min, max)))
+      }
+    }
+  })
+
+  test('bigint() supports a range above 2^64, with as many raw values as it needs', () => {
+    const min = -(2n ** 100n)
+    const max = 2n ** 100n
+    const random = createRandomSource(RUN_SEED)
+    let above64 = 0
+    for (let i = 0; i < 1_000; i++) {
+      const value = random.bigint(min, max)
+      expect(value).toBeGreaterThanOrEqual(min)
+      expect(value).toBeLessThanOrEqual(max)
+      above64 += value > 2n ** 64n || value < -(2n ** 64n) ? 1 : 0
+    }
+    expect(above64).toBeGreaterThan(990)
+    // a range of 2^96 values reads 3 raw values, the first one as the highest bits
+    expect(replay([]).bigint(0n, 2n ** 96n - 1n)).toBe(0n)
+    expect(replay([0, 0, 1]).bigint(0n, 2n ** 96n - 1n)).toBe(1n)
+    expect(replay([1, 0, 0]).bigint(0n, 2n ** 96n - 1n)).toBe(2n ** 64n)
+    // one more value needs a 4th raw value
+    const extra = replay([0, 0, 0, 0, 42])
+    expect(extra.bigint(0n, 2n ** 96n)).toBe(0n)
+    expect(extra.uint32()).toBe(42)
+    // the raw values above the last full bucket are drawn again
+    const max32 = 2 ** 32 - 1
+    expect(replay([max32, max32, max32]).bigint(0n, 2n ** 64n)).toBe(0n)
+  })
+
+  test('bigint() orders the integers by their distance from 0', () => {
+    const big = 2n ** 80n
+    const bucket = 2n ** 96n / (2n * big + 1n)
+    const at = (index: bigint) => {
+      const raw = index * bucket
+      return replay([
+        Number((raw >> 64n) & 0xffffffffn),
+        Number((raw >> 32n) & 0xffffffffn),
+        Number(raw & 0xffffffffn),
+      ]).bigint(-big, big)
+    }
+    expect([0n, 1n, 2n, 3n, 4n].map(at)).toEqual([0n, 1n, -1n, 2n, -2n])
+    expect(at(2n * big)).toBe(-big)
+    expect(at(2n * big - 1n)).toBe(big)
+    expect(replay([]).bigint(big, 2n * big)).toBe(big)
+    expect(replay([]).bigint(-2n * big, -big)).toBe(-big)
+  })
+
+  test('bigint() with `edgeCases` returns an edge case for the top raw values, ordered by their distance from 0', () => {
+    const options = { edgeCases: true }
+    const edges = (count: number, min: bigint, max: bigint) =>
+      Array.from({ length: count }, (_, index) =>
+        replay([EDGE_START + Math.ceil((index * 2 ** 28) / count)]).bigint(min, max, options),
+      )
+    expect(edges(5, -(2n ** 70n), 2n ** 80n)).toEqual([0n, 1n, -1n, -(2n ** 70n), 2n ** 80n])
+    expect(edges(2, 2n ** 70n, 2n ** 80n)).toEqual([2n ** 70n, 2n ** 80n])
+    expect(edges(2, -1n, 0n)).toEqual([0n, -1n])
+    expect(replay([EDGE_START - 1]).bigint(5n, 10n, options)).toBe(5n)
+
+    const random = createRandomSource(RUN_SEED)
+    const min = -(2n ** 100n)
+    const max = 2n ** 90n
+    const all = new Set([min, max, 0n, 1n, -1n])
+    let count = 0
+    for (let i = 0; i < 64_000; i++) {
+      count += all.has(random.bigint(min, max, options)) ? 1 : 0
+    }
+    expect(count).toBeGreaterThan(3_700)
+    expect(count).toBeLessThan(4_300)
+  })
+
+  test('bigint() rejects invalid arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    // @ts-expect-error the arguments are BigInts
+    expect(() => random.bigint(1, 2n)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.bigint() expects BigInts with min <= max, received 1 and 2n.]`,
+    )
+    expect(() => random.bigint(3n, 1n)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.bigint() expects BigInts with min <= max, received 3n and 1n.]`,
+    )
+    // @ts-expect-error the option is a boolean
+    expect(() => random.bigint(0n, 1n, { edgeCases: 'yes' })).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.bigint() expects a boolean "edgeCases" option, received "yes".]`,
+    )
+  })
+
   test('float() returns values in [min, max)', () => {
     const random = createRandomSource(RUN_SEED)
     for (let i = 0; i < 1_000; i++) {
@@ -211,10 +326,26 @@ describe('createRandomSource', () => {
     expect(() => random.float(1, Number.POSITIVE_INFINITY)).toThrowErrorMatchingInlineSnapshot(
       `[RangeError: random.float() expects finite numbers with min <= max, received 1 and Infinity.]`,
     )
-    // @ts-expect-error the range is required
-    expect(() => random.float()).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.float() expects finite numbers with min <= max, received undefined and undefined.]`,
+  })
+
+  test('float() returns a value in [0, 1) without arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    const explicit = createRandomSource(RUN_SEED)
+    for (let i = 0; i < 1_000; i++) {
+      const value = random.float()
+      expect(value).toBe(explicit.float(0, 1))
+      expect(value).toBeGreaterThanOrEqual(0)
+      expect(value).toBeLessThan(1)
+    }
+    expect(random.float(0.5)).toBe(explicit.float(0.5, 1))
+    expect(random.float(undefined, 10)).toBe(explicit.float(0, 10))
+    // `min` is above the default of `max`
+    expect(() => random.float(2)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.float() expects finite numbers with min <= max, received 2 and 1.]`,
     )
+    // code that accepts a function like `Math.random` calls it without arguments
+    const { float } = createRandomSource(RUN_SEED)
+    expect(float()).toBe(createRandomSource(RUN_SEED).float(0, 1))
   })
 
   test('int() and float() reject an `edgeCases` option that is not a boolean', () => {
@@ -437,6 +568,68 @@ describe('createRandomSource', () => {
     )
   })
 
+  test('getRandomStates() has the state of random and of each tracked fork that returned values', () => {
+    const random = createRandomSource(RUN_SEED)
+    trackRandomStates(random)
+    const network = random.fork('network')
+    random.fork('disk')
+    const delay = network.fork('delay')
+    delay.bool()
+    expect([...getRandomStates(random).keys()]).toEqual(['[]', '["network","delay"]'])
+    network.int(0, 10)
+    expect([...getRandomStates(random).keys()]).toEqual([
+      '[]',
+      '["network"]',
+      '["network","delay"]',
+    ])
+  })
+
+  test('getRandomStates() is the same only after the same count of values', () => {
+    function readValues(count: number) {
+      const random = createRandomSource(RUN_SEED)
+      trackRandomStates(random)
+      const network = random.fork('network')
+      for (let i = 0; i < count; i++) {
+        network.uint32()
+      }
+      return getRandomStates(random)
+    }
+    expect(readValues(3)).toEqual(readValues(3))
+    expect(readValues(3)).not.toEqual(readValues(4))
+  })
+
+  test('getRandomStates() of a source without tracking has only its own state', () => {
+    const random = createRandomSource(RUN_SEED)
+    random.fork('network').uint32()
+    expect([...getRandomStates(random).keys()]).toEqual(['[]'])
+
+    const released = createRandomSource(RUN_SEED)
+    trackRandomStates(released)
+    released.fork('network').uint32()
+    trackRandomStates(released, false)
+    released.fork('disk').uint32()
+    expect([...getRandomStates(released).keys()]).toEqual(['[]'])
+  })
+
+  test('a source that tracks its forks keeps their states, but not the forks', async () => {
+    const random = createRandomSource(RUN_SEED)
+    trackRandomStates(random)
+    // a simulation makes a fork for each message
+    const forks = Array.from({ length: 100 }, (_, i) => {
+      const fork = random.fork(`message:${i}`)
+      fork.uint32()
+      return new WeakRef(fork)
+    })
+    let alive = forks.length
+    for (let attempt = 0; attempt < 10 && alive > 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      gc()
+      alive = forks.filter((fork) => fork.deref()).length
+    }
+    expect(alive).toBe(0)
+    expect(getRandomStates(random).size).toBe(101)
+  })
+
   test('methods work without the object', () => {
     const { int, pick } = createRandomSource(RUN_SEED)
     const random = createRandomSource(RUN_SEED)
@@ -448,11 +641,12 @@ describe('createRandomSource', () => {
     expect(createRandomSource(FIRST_VALUE_ZERO).uint32()).toBe(0)
 
     const random = () => createRandomSource(FIRST_VALUE_ZERO)
-    // the first raw value gives the high bits of next()
-    expect(random().next()).toBeLessThan(2 ** -27)
+    // the first raw value gives the high bits of a float
+    expect(random().float()).toBeLessThan(2 ** -27)
     expect(random().int(5, 10)).toBe(5)
     expect(random().int(-5, 10)).toBe(0)
     expect(random().int(-10, -5)).toBe(-5)
+    expect(random().bigint(-5n, 10n)).toBe(0n)
     expect(random().float(2, 3)).toBeLessThan(2 + 2 ** -27)
     expect(Math.abs(random().float(-2, 3))).toBeLessThan(2 ** -24)
     expect(random().bool(0.99)).toBe(false)
@@ -467,6 +661,374 @@ describe('createRandomSource', () => {
     expect(random().sample(['leader', 'follower', 'candidate'], 1)).toEqual(['leader'])
     expect(random().shuffle(['leader', 'follower'])).toEqual(['leader', 'follower'])
     expect(Array.from(random().bytes(4))).toEqual([0, 0, 0, 0])
+    expect(random().many('items', () => 'item')).toEqual([])
+  })
+
+  test('span() returns the result of the function', () => {
+    const random = createRandomSource(RUN_SEED)
+    const user = random.span('user', () => ({ id: random.uuid(), age: random.int(18, 99) }))
+    const plain = createRandomSource(RUN_SEED)
+    expect(user).toEqual({ id: plain.uuid(), age: plain.int(18, 99) })
+  })
+
+  test('span() and many() reject an async function', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.span('user', async () => random.uuid())).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.span("user") expects a function that is not async.]`,
+    )
+    expect(() =>
+      random.many('users', async () => random.uuid(), { min: 1 }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("users") expects a function that is not async.]`,
+    )
+  })
+
+  test('many() returns between min and max items with their index', () => {
+    const random = createRandomSource(RUN_SEED)
+    const lengths = new Set<number>()
+    for (let i = 0; i < 1000; i++) {
+      const items = random.many('items', (index) => index, { min: 2, max: 6 })
+      expect(items).toEqual(Array.from({ length: items.length }, (_, index) => index))
+      lengths.add(items.length)
+    }
+    expect([...lengths].sort()).toEqual([2, 3, 4, 5, 6])
+  })
+
+  test('many() returns the larger of min + 5 and 2 * min items on average', () => {
+    const random = createRandomSource(RUN_SEED)
+    const average = (options: { min?: number; max?: number }) => {
+      let total = 0
+      for (let i = 0; i < 20_000; i++) {
+        total += random.many('items', () => 'item', options).length
+      }
+      return total / 20_000
+    }
+    expect(average({})).toBeCloseTo(5, 0)
+    expect(average({ min: 1 })).toBeCloseTo(6, 0)
+    expect(average({ min: 10 })).toBeCloseTo(20, 0)
+    expect(average({ max: 20 })).toBeCloseTo(5, 0)
+    // at most the middle of `min` and `max`
+    expect(average({ max: 4 })).toBeCloseTo(2, 1)
+    expect(average({ max: 1 })).toBeCloseTo(0.5, 1)
+    expect(average({ min: 2, max: 6 })).toBeCloseTo(4, 1)
+    expect(average({ min: 3, max: 3 })).toBe(3)
+  })
+
+  test('many() rejects invalid options', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() =>
+      random.many('items', () => 1, { min: 3, max: 2 }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.many("items") expects integers with 0 <= min <= max, received 3 and 2.]`,
+    )
+  })
+
+  test('many() with `unique` returns only different items', () => {
+    const random = createRandomSource(RUN_SEED)
+    for (let i = 0; i < 1000; i++) {
+      const ids = random.many('ids', () => random.int(0, 9), { unique: true })
+      expect(new Set(ids).size).toBe(ids.length)
+    }
+    // a function returns the value that must be different
+    const users = random.many(
+      'users',
+      (index) => ({
+        id: index,
+        team: random.pick(['red', 'green', 'blue']),
+      }),
+      { min: 2, unique: (user) => user.team },
+    )
+    expect(users.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(users.map((user) => user.team)).size).toBe(users.length)
+    expect(users.map((user) => user.id)).toEqual(users.map((_, index) => index))
+  })
+
+  test('many() with `unique` reads 1 more item after a duplicate', () => {
+    const more = 2 ** 32 - 1
+    const one = Math.floor(2 ** 32 / 10)
+    // 0, then 0 again, then 1, and then the value that ends the array
+    const random = replay([more, 0, more, 0, more, one, 0])
+    const indexes: number[] = []
+    const ids = random.many(
+      'ids',
+      (index) => {
+        indexes.push(index)
+        return random.int(0, 9)
+      },
+      { unique: true },
+    )
+    expect(ids).toEqual([0, 1])
+    expect(indexes).toEqual([0, 1, 1])
+  })
+
+  test('many() with `unique` stops after too many duplicates', () => {
+    const random = createRandomSource(RUN_SEED)
+    let calls = 0
+    const ids = random.many(
+      'ids',
+      () => {
+        calls++
+        return 7
+      },
+      { unique: true },
+    )
+    expect(ids).toEqual([7])
+    // 1 item and 4 duplicates
+    expect(calls).toBe(5)
+    expect(() =>
+      random.many('ids', () => 7, { min: 2, unique: true }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: random.many("ids") needs 2 unique items, but 5 calls of the function returned only 1.]`,
+    )
+    expect(() =>
+      // @ts-expect-error the option is a boolean or a function
+      random.many('ids', () => 7, { unique: 'id' }),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("ids") expects a boolean or a function as the "unique" option, received string.]`,
+    )
+  })
+
+  test('string() returns characters of the alphabet', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(random.string(12)).toMatch(/^[ -~]{12}$/)
+    expect(random.string(8, 'ab')).toMatch(/^[ab]{8}$/)
+    expect(random.string(0)).toBe('')
+    // a character with 2 code units stays whole
+    expect(random.string(4, '😀🎉')).toMatch(/^(?:😀|🎉){4}$/u)
+    // a string alphabet is split into code points, so a skin tone is a character of its own
+    expect(new Set(random.string(200, '👍🏽'))).toEqual(new Set(['👍', '🏽']))
+    // in an array, each item is one character
+    expect(random.string(4, ['👍🏽', '🇺🇸', 'GET'])).toMatch(/^(?:👍🏽|🇺🇸|GET){4}$/u)
+    expect(random.string(3, ['👍🏽'])).toHaveLength(12)
+    const counts = countValues(30_000, () => random.string(1, 'abc'))
+    expect([...counts.keys()].sort()).toEqual(['a', 'b', 'c'])
+    for (const count of counts.values()) {
+      expect(count).toBeGreaterThan(9_500)
+      expect(count).toBeLessThan(10_500)
+    }
+    // the default alphabet has each printable ASCII character
+    const characters = new Set(random.string(5_000))
+    expect(characters.size).toBe(95)
+    expect([...characters].sort().join('')).toMatch(/^ .*~$/)
+  })
+
+  test('string() with a range returns a string of random length', () => {
+    const random = createRandomSource(RUN_SEED)
+    const plain = createRandomSource(RUN_SEED)
+    const lengths = new Set<number>()
+    for (let i = 0; i < 1_000; i++) {
+      const text = random.string({ min: 1, max: 4 }, 'abc')
+      // the same values as `many` with `pick`
+      const items = plain.many('text', () => plain.pick(['a', 'b', 'c']), { min: 1, max: 4 })
+      expect(text).toBe(items.join(''))
+      lengths.add(text.length)
+    }
+    expect([...lengths].sort()).toEqual([1, 2, 3, 4])
+    // raw values of 0 give the shortest string of the first character
+    expect(replay([]).string({ min: 2 }, 'abc')).toBe('aa')
+    expect(replay([]).string(3, 'abc')).toBe('aaa')
+    expect(replay([]).string(3)).toBe('   ')
+    expect(replay([]).string(2, ['GET', 'POST'])).toBe('GETGET')
+  })
+
+  test('string() rejects invalid arguments', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.string(-1)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects a length of 0 or more, received -1.]`,
+    )
+    expect(() => random.string(1.5)).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects a length of 0 or more, received 1.5.]`,
+    )
+    // @ts-expect-error the length is required
+    expect(() => random.string()).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a length or an object with "min" or "max", received undefined.]`,
+    )
+    expect(() => random.string({ min: 3, max: 2 })).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects integers with 0 <= min <= max, received 3 and 2.]`,
+    )
+    expect(() => random.string(3, '')).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, [])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() cannot make a string from an empty alphabet.]`,
+    )
+    expect(() => random.string(3, ['a', ''])).toThrowErrorMatchingInlineSnapshot(
+      `[RangeError: random.string() expects characters of the alphabet that are not empty, received an empty string at index 1.]`,
+    )
+    // @ts-expect-error the items of the alphabet are strings
+    expect(() => random.string(3, ['a', 1])).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects strings in the alphabet, received number at index 1.]`,
+    )
+    // @ts-expect-error the alphabet is a string or an array
+    expect(() => random.string(3, 5)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.string() expects a string or an array of strings as the alphabet, received number.]`,
+    )
+  })
+
+  test('many() rejects arguments that are not the function and then the options', () => {
+    const random = createRandomSource(RUN_SEED)
+    expect(() =>
+      // @ts-expect-error the function is the second argument
+      random.many('items', { max: 2 }, () => 1),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("items") expects a function as the second argument, received object.]`,
+    )
+    // @ts-expect-error the function is missing
+    expect(() => random.many('items')).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("items") expects a function as the second argument, received undefined.]`,
+    )
+    // @ts-expect-error the options are an object
+    expect(() => random.many('items', () => 1, 3)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many("items") expects an object with the options, received number.]`,
+    )
+  })
+
+  test('subset() returns items in their original order, and each count has the same chance', () => {
+    const random = createRandomSource(RUN_SEED)
+    const items = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    const counts = countValues(55_000, () => {
+      const subset = random.subset(items)
+      expect(subset.every((item, index) => index === 0 || item > subset[index - 1])).toBe(true)
+      return subset.length
+    })
+    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    for (const count of counts.values()) {
+      expect(count).toBeGreaterThan(4_700)
+      expect(count).toBeLessThan(5_300)
+    }
+    expect(random.subset([])).toEqual([])
+    // raw values of 0 select no item
+    expect(replay([]).subset(items)).toEqual([])
+    // 1 rate, and then 1 decision for each item
+    const subset = createRandomSource(RUN_SEED).subset(items)
+    const plain = createRandomSource(RUN_SEED)
+    const rate = plain.float()
+    expect(subset).toEqual(items.filter(() => plain.bool(rate)))
+  })
+
+  test('many() rejects a call without a label', () => {
+    const random = createRandomSource(RUN_SEED)
+    // @ts-expect-error the label is missing
+    expect(() => random.many(() => 1)).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: random.many() expects a string label, received function.]`,
+    )
+  })
+})
+
+describe('draw', () => {
+  // the generator of another library
+  class Die {
+    constructor(readonly sides: number) {}
+  }
+
+  addRandomAdapter({
+    label: 'dice',
+    test: (value): value is Die => value instanceof Die,
+    generate: (die, random) => ({ value: random.int(1, die.sides) }),
+  })
+
+  test('returns the value of the adapter that accepts the source', () => {
+    const random = createRandomSource(RUN_SEED)
+    const plain = createRandomSource(RUN_SEED)
+    expect(random.draw('roll', new Die(6))).toBe(plain.int(1, 6))
+    expect(random.draw('roll', new Die(20))).toBe(plain.int(1, 20))
+  })
+
+  test('returns a source that no adapter accepts, and reads no numbers', () => {
+    const random = createRandomSource(RUN_SEED)
+    const options = { retries: 3 }
+    expect(random.draw('retries', 5)).toBe(5)
+    expect(random.draw('options', options)).toBe(options)
+    expect(random.uint32()).toBe(createRandomSource(RUN_SEED).uint32())
+  })
+
+  test('the last registered adapter that accepts the source makes the value', () => {
+    class Coin {}
+    addRandomAdapter({
+      label: 'coin',
+      test: (value): value is Coin => value instanceof Coin,
+      generate: () => ({ value: 'heads' }),
+    })
+    addRandomAdapter({
+      label: 'fair coin',
+      test: (value): value is Coin => value instanceof Coin,
+      generate: (_, random) => ({ value: random.bool() ? 'heads' : 'tails' }),
+    })
+    const random = createRandomSource(RUN_SEED)
+    const plain = createRandomSource(RUN_SEED)
+    expect(random.draw('toss', new Coin())).toBe(plain.bool() ? 'heads' : 'tails')
+    expect(random.draw('roll', new Die(6))).toBe(plain.int(1, 6))
+  })
+
+  test('rejects an adapter that returns a promise or no value', () => {
+    class Delayed {}
+    class Empty {}
+    addRandomAdapter({
+      label: 'delayed',
+      test: (value): value is Delayed => value instanceof Delayed,
+      // @ts-expect-error `generate` cannot be async
+      generate: async () => ({ value: 1 }),
+    })
+    addRandomAdapter({
+      label: 'empty',
+      test: (value): value is Empty => value instanceof Empty,
+      // @ts-expect-error `generate` returns an object with a value
+      generate: () => undefined,
+    })
+    const random = createRandomSource(RUN_SEED)
+    expect(() => random.draw('delay', new Delayed())).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "delayed" returned a promise from generate() in random.draw("delay"). generate() cannot be async.]`,
+    )
+    expect(() => random.draw('nothing', new Empty())).toThrowErrorMatchingInlineSnapshot(
+      `[TypeError: The random adapter "empty" returned undefined from generate() in random.draw("nothing"). Return an object with a "value" property.]`,
+    )
+  })
+
+  test('addRandomAdapter() rejects an object that is not an adapter', () => {
+    const adapter = {
+      label: 'dice',
+      test: (value: unknown): value is Die => value instanceof Die,
+      generate: (die: Die, random: RandomSource) => ({ value: random.int(1, die.sides) }),
+    }
+    const invalid = [
+      null,
+      { ...adapter, label: undefined },
+      { ...adapter, label: Die },
+      { ...adapter, test: undefined },
+      { ...adapter, generate: undefined },
+      { ...adapter, shrink: [] },
+    ]
+    for (const value of invalid) {
+      // @ts-expect-error the values are not adapters
+      expect(() => addRandomAdapter(value)).toThrow(
+        new TypeError(
+          'vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".',
+        ),
+      )
+    }
+  })
+
+  test('an adapter replaces the adapter with the same label', () => {
+    class Card {}
+    let tests = 0
+    // a setup file registers its adapter for each test file
+    for (const suit of ['hearts', 'spades']) {
+      addRandomAdapter({
+        label: 'cards',
+        test: (value): value is Card => {
+          tests++
+          return value instanceof Card
+        },
+        generate: (_, random) => ({ value: `${random.int(1, 10)} of ${suit}` }),
+      })
+    }
+    const random = createRandomSource(RUN_SEED)
+    expect(random.draw('card', new Card())).toBe(
+      `${createRandomSource(RUN_SEED).int(1, 10)} of spades`,
+    )
+    tests = 0
+    expect(random.draw('retries', 5)).toBe(5)
+    expect(tests).toBe(1)
   })
 })
 
@@ -483,5 +1045,64 @@ test('a label must be a string', () => {
   // @ts-expect-error null is not a label
   expect(() => random.fork(null)).toThrowErrorMatchingInlineSnapshot(
     `[TypeError: random.fork() expects a string label, received null.]`,
+  )
+  // @ts-expect-error a number is not a label
+  expect(() => random.span(5, () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.span() expects a string label, received number.]`,
+  )
+  // @ts-expect-error a boolean is not a label
+  expect(() => random.many(true, () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.many() expects a string label, received boolean.]`,
+  )
+  // @ts-expect-error a value without a label
+  expect(() => random.draw(5)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.draw() expects a string label, received number.]`,
+  )
+})
+
+test('a label cannot start with `$`', () => {
+  const random = createRandomSource(RUN_SEED)
+  expect(() => random.span('$user', () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.span() expects a label that does not start with "$", received "$user".]`,
+  )
+  expect(() => random.many('$users', () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.many() expects a label that does not start with "$", received "$users".]`,
+  )
+  expect(() => random.fork('$network')).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.fork() expects a label that does not start with "$", received "$network".]`,
+  )
+  expect(() => random.draw('$retries', 5)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.draw() expects a label that does not start with "$", received "$retries".]`,
+  )
+})
+
+test('a label cannot start with `vitest:`', () => {
+  const random = createRandomSource(RUN_SEED)
+  expect(() => random.span('vitest:item', () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.span() expects a label that does not start with "vitest:", received "vitest:item".]`,
+  )
+  expect(() => random.many('vitest:item', () => 0)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.many() expects a label that does not start with "vitest:", received "vitest:item".]`,
+  )
+  expect(() => random.fork('vitest:globals')).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.fork() expects a label that does not start with "vitest:", received "vitest:globals".]`,
+  )
+  expect(() => random.draw('vitest:item', 5)).toThrowErrorMatchingInlineSnapshot(
+    `[TypeError: random.draw() expects a label that does not start with "vitest:", received "vitest:item".]`,
+  )
+})
+
+test('forkVitestRandom creates a fork with a `vitest:` label', () => {
+  const random = createRandomSource(RUN_SEED)
+  trackRandomStates(random)
+  forkVitestRandom(random, 'vitest:globals').int(0, 9)
+  expect([...getRandomStates(random).keys()]).toMatchInlineSnapshot(`
+    [
+      "[]",
+      "["vitest:globals"]",
+    ]
+  `)
+  expect(() => forkVitestRandom(random, 'vitest:globals')).toThrowErrorMatchingInlineSnapshot(
+    `[Error: random.fork("vitest:globals") was already called on the random source with the seed 0000000000000000. Use a different label for each fork.]`,
   )
 })

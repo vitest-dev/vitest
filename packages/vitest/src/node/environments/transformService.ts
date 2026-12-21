@@ -452,6 +452,10 @@ export class ModuleTransformService {
         const stale =
           !moduleNode ||
           moduleNode.id !== id ||
+          // Vite keeps an import that did not resolve as written
+          (url[0] !== '/' &&
+            ((await environment.pluginContainer.resolveId(url, cachedModule.id).catch(() => null))
+              ?.id ?? id) !== id) ||
           // the resolver trusts /@fs/ urls without checking that the file exists
           (url.startsWith('/@fs/') && moduleNode.file != null && !existsSync(moduleNode.file))
         if (stale) {

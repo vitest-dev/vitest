@@ -320,7 +320,12 @@ test('fixtures can use random, and a user fixture with the same name replaces it
       })
     `,
   })
-  expect(stderr).toBe('')
+  expect(stderr).toMatchInlineSnapshot(`
+    "stderr | fixtures.test.js
+    The "random" fixture replaces \`random\` of the test context. Vitest 6 will not allow this. Rename the fixture.
+
+    "
+  `)
   expect(testTree()).toMatchInlineSnapshot(`
     {
       "fixtures.test.js": {
@@ -352,11 +357,58 @@ test('a user fixture named random gets the built-in value again on each retry', 
       })
     `,
   })
-  expect(stderr).toBe('')
+  expect(stderr).toMatchInlineSnapshot(`
+    "stderr | retry.test.js
+    The "random" fixture replaces \`random\` of the test context. Vitest 6 will not allow this. Rename the fixture.
+
+    "
+  `)
   expect(testTree()).toMatchInlineSnapshot(`
     {
       "retry.test.js": {
         "backs off after a failed request": "passed",
+      },
+    }
+  `)
+})
+
+test('a user fixture named random prints a warning each time it is defined or overridden', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'dice.test.js': /* js */ `
+      import { describe, expect, test as baseTest } from 'vitest'
+
+      const test = baseTest.extend({ random: async ({}, use) => use(() => 0.5) })
+      const diceTest = test.extend('roll', ({ random }) => Math.ceil(random() * 6))
+
+      diceTest('rolls a 3', ({ roll }) => {
+        expect(roll).toBe(3)
+      })
+
+      describe('a loaded die', () => {
+        diceTest.override('random', () => () => 0.99)
+
+        diceTest('rolls a 6', ({ roll }) => {
+          expect(roll).toBe(6)
+        })
+      })
+    `,
+  })
+  expect(stderr).toMatchInlineSnapshot(`
+    "stderr | dice.test.js
+    The "random" fixture replaces \`random\` of the test context. Vitest 6 will not allow this. Rename the fixture.
+
+    stderr | dice.test.js
+    The "random" fixture replaces \`random\` of the test context. Vitest 6 will not allow this. Rename the fixture.
+
+    "
+  `)
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "dice.test.js": {
+        "a loaded die": {
+          "rolls a 6": "passed",
+        },
+        "rolls a 3": "passed",
       },
     }
   `)

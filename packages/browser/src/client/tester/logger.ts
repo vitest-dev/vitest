@@ -1,4 +1,4 @@
-import { format } from 'vitest/internal/browser'
+import { format, isShrinkSearchRun } from 'vitest/internal/browser'
 import { getConfig } from '../utils'
 import { rpc } from './rpc'
 import { getBrowserRunner } from './runner'
@@ -124,6 +124,9 @@ function sendLog(type: 'stdout' | 'stderr', content: string, disableStack?: bool
   // @ts-expect-error untyped global
   const state = globalThis.__vitest_worker__
   const task = state?.current
+  if (isShrinkSearchRun(task)) {
+    return
+  }
   const taskId = task?.id ?? unknownTestId
   const origin =
     getConfig().printConsoleTrace && !disableStack

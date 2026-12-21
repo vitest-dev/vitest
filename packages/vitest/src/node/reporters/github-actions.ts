@@ -12,6 +12,7 @@ import { getFullName, getTasks } from '../../utils/tasks'
 import { getShownError, groupTaskErrors } from './renderers/failures'
 import {
   formatSeedDetails,
+  getExampleDetails,
   getReplaySeed,
   getRunSeeds,
   getSeedDetails,
@@ -162,14 +163,16 @@ export class GithubActionsReporter implements Reporter {
         }
 
         const title = getFullName(task, ' > ')
-        // identical errors, and seeds that fail at the same place, share 1 annotation
+        // identical errors, and seeds that fail at the same place, share a single annotation
         for (const group of groupTaskErrors([task])) {
           const attempts = group.sources.map(({ attempt }) => attempt)
           const replaySeed = task.type === 'test' ? getReplaySeed(task, attempts) : undefined
           const seedDetails =
-            task.type === 'test' && replaySeed
-              ? getSeedDetails(this.ctx, task, attempts, replaySeed)
-              : []
+            task.type !== 'test'
+              ? []
+              : replaySeed
+                ? getSeedDetails(this.ctx, task, attempts, replaySeed)
+                : getExampleDetails(this.ctx, task, attempts)
           projectErrors.push({
             project,
             title: project.name ? `[${project.name}] ${title}` : title,
@@ -301,6 +304,7 @@ interface SummaryData {
     error: string | undefined
     notReproduced: boolean
     command: string
+    note: string | undefined
   }>
 }
 
@@ -369,13 +373,15 @@ function collectSummaryData(testModules: ReadonlyArray<TestModule>, vitest: Vite
         }
       }
 
-      // 1 entry for each place where the test failed, with a link to the place
+      // one entry for each place where the test failed, with a link to the place
       const blocks = test.task.result?.state === 'fail' ? getTestSeedBlocks(vitest, test.task) : []
       for (const { errorIndex, details } of blocks) {
-        const command = details.find(({ key }) => key === 'Replay')?.value
-        if (!command) {
+        const replay = details.find(({ key }) => key === 'Replay')
+        if (!replay) {
           continue
         }
+        // the value of a long tape has a note after the command
+        const command = replay.copy ?? replay.value
         const error = test.task.result?.errors?.[errorIndex]
         const frame = error?.stacks?.[0]
         summaryData.failedSeeds.push({
@@ -385,6 +391,7 @@ function collectSummaryData(testModules: ReadonlyArray<TestModule>, vitest: Vite
           error: error && `${error.name}: ${error.message}`.split('\n')[0],
           notReproduced: details.some(({ key }) => key === 'Reproduced'),
           command,
+          note: replay.copy ? replay.value.slice(replay.copy.length).trim() : undefined,
         })
       }
 
@@ -447,7 +454,7 @@ function mdLink(text: string, url: string | null): string {
 function mdCode(text: string): string {
   const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
   const fence = '`'.repeat(longest + 1)
-  // markdown removes 1 space at each end, which keeps a backtick at an end apart from the fence
+  // markdown removes one space at each end, which keeps a backtick at an end apart from the fence
   const padded = text.startsWith('`') || text.endsWith('`') ? ` ${text} ` : text
   return `${fence}${padded}${fence}`
 }
@@ -551,7 +558,8 @@ function renderSummary(
     for (const test of summaryData.failedSeeds.slice(0, MAX_FAILED_SEEDS)) {
       const error = test.error ? `: ${mdCode(test.error)}` : ''
       const reproduced = test.notReproduced ? ' (not reproduced)' : ''
-      summary += `\n- ${mdLink(mdCode(test.testName), fileLinkCreator(test.path, test.line))}${error}${reproduced}\n\n  \`\`\`sh\n  ${test.command}\n  \`\`\`\n`
+      const note = test.note ? `\n  ${test.note}\n` : ''
+      summary += `\n- ${mdLink(mdCode(test.testName), fileLinkCreator(test.path, test.line))}${error}${reproduced}\n\n  \`\`\`sh\n  ${test.command}\n  \`\`\`\n${note}`
     }
     const more = summaryData.failedSeeds.length - MAX_FAILED_SEEDS
     if (more > 0) {

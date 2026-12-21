@@ -102,33 +102,30 @@ test('--shard=4/4', async () => {
 test.each([
   { shard: '1/2', files: '1.test.js, 2.test.js' },
   { shard: '2/2', files: '3.test.js' },
-])(
-  '--shard=$shard with experimental.preParse reports only the shard files',
-  async ({ shard, files }) => {
-    const events: string[] = []
-    const { stderr, exitCode, results } = await runVitest({
-      shard,
-      experimental: { preParse: true },
-      reporters: [
-        {
-          onTestRunStart(specifications) {
-            events.push(`start: ${getFileNames(specifications)}`)
-          },
-          onTestRunEnd(testModules, _errors, reason) {
-            events.push(`end: ${getFileNames(testModules)} (${reason})`)
-          },
+])('--shard=$shard with preParse reports only the shard files', async ({ shard, files }) => {
+  const events: string[] = []
+  const { stderr, exitCode, results } = await runVitest({
+    shard,
+    preParse: true,
+    reporters: [
+      {
+        onTestRunStart(specifications) {
+          events.push(`start: ${getFileNames(specifications)}`)
         },
-      ],
-    })
+        onTestRunEnd(testModules, _errors, reason) {
+          events.push(`end: ${getFileNames(testModules)} (${reason})`)
+        },
+      },
+    ],
+  })
 
-    expect(stderr).toBe('')
-    expect(events).toEqual([`start: ${files}`, `end: ${files} (passed)`])
-    expect(getFileNames(results)).toBe(files)
-    expect(exitCode).toBe(0)
-  },
-)
+  expect(stderr).toBe('')
+  expect(events).toEqual([`start: ${files}`, `end: ${files} (passed)`])
+  expect(getFileNames(results)).toBe(files)
+  expect(exitCode).toBe(0)
+})
 
-test('--shard with experimental.preParse splits only the files that run', async () => {
+test('--shard with preParse splits only the files that run', async () => {
   const structure = {
     'math.test.js': `
       import { test } from 'vitest'
@@ -148,7 +145,7 @@ test('--shard with experimental.preParse splits only the files that run', async 
     `,
   }
   const config = {
-    experimental: { preParse: true },
+    preParse: true,
     tags: [{ name: 'unstable' }],
     tagsFilter: ['!unstable'],
   }

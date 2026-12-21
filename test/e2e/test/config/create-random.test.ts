@@ -224,3 +224,24 @@ test('createRandom rejects labels that are not strings', async () => {
     }
   `)
 })
+
+test('createRandom rejects labels that start with `vitest:`', async () => {
+  const { errorTree } = await runInlineTests({
+    'labels.test.js': /* js */ `
+      import { test, vi } from 'vitest'
+
+      test('uses the label of the fake random functions', () => {
+        vi.createRandom('vitest:globals')
+      })
+    `,
+  })
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "labels.test.js": {
+        "uses the label of the fake random functions": [
+          "createRandom() expects labels that do not start with "vitest:", received "vitest:globals".",
+        ],
+      },
+    }
+  `)
+})

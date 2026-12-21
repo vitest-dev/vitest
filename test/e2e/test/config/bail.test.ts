@@ -1,7 +1,7 @@
 import type { TestUserConfig } from 'vitest/node'
 import { playwright } from '@vitest/browser-playwright'
 import { expect, test } from 'vitest'
-import { runVitest } from '#test-utils'
+import { runInlineTests, runVitest, StableTestFileOrderSorter } from '#test-utils'
 
 const configs: TestUserConfig[] = []
 const pools: TestUserConfig[] = [
@@ -115,3 +115,34 @@ for (const config of configs) {
     },
   )
 }
+
+test.for(['forks', 'threads'] as const)(
+  'bail stops a non-isolated worker before it imports the next file (%s)',
+  async (pool) => {
+    const { testTree } = await runInlineTests(
+      {
+        'a.test.js': `test('a', () => { expect(1).toBe(2) })`,
+        'b.test.js': `test('b', () => {})`,
+        'c.test.js': `test('c', () => {})`,
+      },
+      {
+        globals: true,
+        bail: 1,
+        pool,
+        isolate: false,
+        maxWorkers: 1,
+        sequence: { sequencer: StableTestFileOrderSorter },
+      },
+    )
+
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "a.test.js": {
+          "a": "failed",
+        },
+        "b.test.js": {},
+        "c.test.js": {},
+      }
+    `)
+  },
+)

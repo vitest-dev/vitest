@@ -356,7 +356,7 @@ Example terminal output for a passing test suite:
 
 ### JUnit Reporter
 
-Outputs a report of the test results in JUnit XML format. A test that failed with [seeds](/guide/seeded-tests#seeds-in-reports) also has the seeds and a replay command. By default it is written to `.vitest/junit/output.xml`. To write it elsewhere, use the [`outputFile`](/config/outputfile) configuration option or the reporter's own `outputFile` option. To print it to the terminal instead, set the reporter's [`stdout`](#reporter-output) option.
+Outputs a report of the test results in JUnit XML format. By default it is written to `.vitest/junit/output.xml`. To write it elsewhere, use the [`outputFile`](/config/outputfile) configuration option or the reporter's own `outputFile` option. To print it to the terminal instead, set the reporter's [`stdout`](#reporter-output) option.
 
 :::code-group
 
@@ -390,6 +390,29 @@ AssertionError: expected 5 to be 4 // Object.is equality
         </testcase>
     </testsuite>
 </testsuites>
+```
+
+A test that failed with [seeds](/guide/seeded-tests/failed-seeds) has a `vitest.seed` property for each failed seed, and the seed details at the end of its first `<failure>`. The test suite has the seed of the run in `vitest.runSeed`. A shortened example:
+
+```xml
+<testsuite name="src/queue.test.ts" tests="1" failures="1" errors="0" skipped="0">
+    <properties>
+        <property name="vitest.runSeed" value="0">
+        </property>
+    </properties>
+    <testcase classname="src/queue.test.ts" name="the queue keeps every job">
+        <properties>
+            <property name="vitest.seed" value="46f01f11a800ae42">
+            </property>
+        </properties>
+        <failure message="expected [ 63 ] to deeply equal [ 575, 63 ]" type="AssertionError">
+AssertionError: expected [ 63 ] to deeply equal [ 575, 63 ]
+
+     Failed  71 of 100 runs
+     Replay  vitest run src/queue.test.ts -t &apos;^the queue keeps every job$&apos; --seed 0 --replay-seed 46f01f11a800ae42
+        </failure>
+    </testcase>
+</testsuite>
 ```
 
 The output XML contains nested `testsuites` → `testsuite` → `testcase` tags. You can customize the reporter's behaviour with the following options:
@@ -465,7 +488,7 @@ export default defineConfig({
 
 ### JSON Reporter
 
-Generates a report of the test results in a JSON format compatible with Jest's `--json` option. A test that failed with [seeds](/guide/seeded-tests#seeds-in-reports) also has `failedSeeds`. By default it is written to `.vitest/json/output.json`. To write it elsewhere, use the [`outputFile`](/config/outputfile) configuration option or the reporter's own `outputFile` option. To print it to the terminal instead, set the reporter's [`stdout`](#reporter-output) option.
+Generates a report of the test results in a JSON format compatible with Jest's `--json` option. By default it is written to `.vitest/json/output.json`. To write it elsewhere, use the [`outputFile`](/config/outputfile) configuration option or the reporter's own `outputFile` option. To print it to the terminal instead, set the reporter's [`stdout`](#reporter-output) option.
 
 :::code-group
 
@@ -535,6 +558,28 @@ Example of a JSON report:
 Since Vitest 3, the JSON reporter includes coverage information in `coverageMap` if coverage is enabled.
 :::
 
+The report has the seed of the run in `runSeed`. A test that failed with [seeds](/guide/seeded-tests/failed-seeds) has a `failedSeeds` list in its assertion result, with one entry for each failed seed:
+
+```json
+{
+  "seed": "46f01f11a800ae42",
+  "repeatIndex": 0,
+  "runs": 2,
+  "reproducedRuns": 2,
+  "command": "vitest run src/queue.test.ts -t '^the queue keeps every job$' --seed 0 --replay-seed 46f01f11a800ae42",
+  "failureIndex": 0
+}
+```
+
+| Field                       | Meaning                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `seed`                      | The failed seed                                                                           |
+| `repeatIndex`               | The index of the repeat that used the seed                                                |
+| `runs`, `reproducedRuns`    | The count of runs of the seed, and the count of runs that failed with the same error      |
+| `command`                   | The replay command                                                                        |
+| `failureIndex`              | The index of the error in `failureMessages`                                               |
+| `tape`, `example`, `shrink` | The shrunk input and the numbers of [shrinking](/guide/seeded-tests/shrinking), if it ran |
+
 The `meta` field in each assertion result can be filtered via the `filterMeta` reporter option. It receives the key and value of each field and should return a falsy value to exclude the field from the report:
 
 ```ts
@@ -575,7 +620,7 @@ export default defineConfig({
 
 ### TAP Reporter
 
-Outputs a report following [Test Anything Protocol](https://testanything.org/) (TAP). A test that failed with [seeds](/guide/seeded-tests#seeds-in-reports) also has comments with the seeds and a replay command.
+Outputs a report following [Test Anything Protocol](https://testanything.org/) (TAP).
 
 :::code-group
 
@@ -614,6 +659,13 @@ not ok 1 - __tests__/test-file-1.test.ts # time=14.00ms {
         ok 2 - 4 - 2 should equal 2 # time=1.00ms
     }
 }
+```
+
+A test that failed with [seeds](/guide/seeded-tests/failed-seeds) has comments with the seed details after its error:
+
+```bash
+        # failed: 71 of 100 runs
+        # replay: vitest run src/queue.test.ts -t '^the queue keeps every job$' --seed 0 --replay-seed 46f01f11a800ae42
 ```
 
 ### TAP Flat Reporter
@@ -710,7 +762,7 @@ export default defineConfig({
 })
 ```
 
-The GitHub Actions reporter automatically generates a [Job Summary](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/) with an overview of your test results. The summary includes test file and test case statistics and the run seed, highlights flaky tests that required retries, and lists the replay commands of tests that failed with [seeds](/guide/seeded-tests#seeds-in-reports).
+The GitHub Actions reporter automatically generates a [Job Summary](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/) with an overview of your test results. The summary includes test file and test case statistics and the run seed, highlights flaky tests that required retries, and lists the replay commands of tests that failed with [seeds](/guide/seeded-tests/failed-seeds#seeds-in-reports).
 
 <img alt="GitHub Actions Job Summary" img-dark src="/github-actions-job-summary-dark.png">
 <img alt="GitHub Actions Job Summary" img-light src="/github-actions-job-summary-light.png">

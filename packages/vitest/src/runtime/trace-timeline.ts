@@ -14,9 +14,11 @@ export interface TraceAttempt {
 const attempts = new WeakMap<Test, TraceAttempt>()
 // `vi.useFakeRandom()` replaces `Math.random`
 const random = Math.random
+// `vi.useFakeTimers()` replaces `performance`
+const now = performance.now.bind(performance)
 
 export function startTraceAttempt(test: Test, options: { retry: number; repeats: number }): void {
-  attempts.set(test, { ...options, startTime: performance.now(), entries: [] })
+  attempts.set(test, { ...options, startTime: now(), entries: [] })
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
@@ -33,7 +35,7 @@ export function recordTraceEntry(
   source: Error,
 ): void {
   attempt.entries.push({
-    entry: { ...entry, startTime: performance.now() - attempt.startTime },
+    entry: { ...entry, startTime: now() - attempt.startTime },
     source,
   })
 }

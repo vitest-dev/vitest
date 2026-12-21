@@ -186,7 +186,6 @@ export class TestProject {
   // a property, like `provide`, so that it works when destructured in the global setup
   /**
    * Returns a random source with the same values as `vi.createRandom` with the same labels in this project.
-   * @experimental
    */
   createRandom = (label: string, ...labels: string[]): RandomSource => {
     return createLabelRandom(this.vitest.config.seed, this.name, [label, ...labels])

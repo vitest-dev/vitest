@@ -1,7 +1,7 @@
 {
   "name": "@vitest/monorepo",
   "type": "module",
-  "version": "5.2.0-beta.1",
+  "version": "5.2.0-beta.3",
   "private": true,
   "packageManager": "pnpm@11.29.0",
   "description": "Next generation testing framework powered by Vite",
@@ -43,10 +43,10 @@
     "test:browser:playwright": "pnpm -C test/browser run test:playwright"
   },
   "devDependencies": {
-    "@rollup/plugin-commonjs": "^29.0.3",
-    "@rollup/plugin-json": "^6.1.0",
+    "@rollup/plugin-commonjs": "^29.1.0",
+    "@rollup/plugin-json": "^6.2.0",
     "@rollup/plugin-node-resolve": "^16.0.3",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@types/semver": "catalog:",
     "@typescript/typescript6": "catalog:",
     "bumpp": "^12.3.0",
@@ -61,7 +61,7 @@
     "semver": "catalog:",
     "tinyglobby": "catalog:",
     "typescript": "^7.0.2",
-    "unplugin-isolated-decl": "^0.17.0",
+    "unplugin-isolated-decl": "^0.17.1",
     "unplugin-oxc": "^0.6.2",
     "vite": "catalog:",
     "vitest": "workspace:*",

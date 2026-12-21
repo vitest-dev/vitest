@@ -48,6 +48,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
   public moduleExecutionInfo: ModuleExecutionInfo
   private _otel: Traces
   private _callstacks: WeakMap<EvaluatedModuleNode, string[]>
+  private _transport: VitestTransport
 
   constructor(private vitestOptions: VitestModuleRunnerOptions) {
     const options = vitestOptions
@@ -65,6 +66,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
       options.evaluator,
     )
     this._callstacks = callstacks
+    this._transport = transport
     this._otel = vitestOptions.traces || new Traces({ enabled: false })
     this.moduleExecutionInfo = options.getWorkerState().moduleExecutionInfo
     this.mocker =
@@ -73,7 +75,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         spyModule: options.spyModule,
         context: options.vm?.context,
         traces: this._otel,
-        resolveId: options.transport.resolveId,
+        resolveId: (id, importer) => transport.resolveId(id, importer),
         get root() {
           return options.getWorkerState().config.root
         },
@@ -116,7 +118,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         },
       },
       async (span) => {
-        const result = await this.vitestOptions.transport.resolveId(rawId)
+        const result = await this._transport.resolveId(rawId)
         if (result) {
           span.setAttributes({
             'vitest.module.url': result.url,

@@ -9,6 +9,7 @@ import {
   runVitestCli,
   StableTestFileOrderSorter,
   useFS,
+  useTmpFS,
 } from '../../test-utils'
 
 test('importing files in restricted fs works correctly', async () => {
@@ -64,6 +65,88 @@ test.for(['vmThreads', 'vmForks'] as const)(
 
     expect(stderr).toBe('')
     expect(exitCode).toBe(0)
+  },
+)
+
+// the second test file must not see the module file that the first one overwrote
+test.for([
+  ['vmThreads', true],
+  ['vmForks', true],
+  ['vmForks', false],
+] as const)(
+  '%s reads a module file once per worker (fsModuleCache: %s)',
+  async ([pool, fsModuleCache]) => {
+    const testFile = `
+    import { writeFileSync } from 'node:fs'
+    import { expect, test } from 'vitest'
+    import './dep.js'
+
+    test('reads the module file once', () => {
+      const modules = globalThis.__vitest_worker__.evaluatedModules.idToModuleMap.values()
+      const dep = [...modules].find(m => m.id.endsWith('/dep.js'))
+      expect(dep.meta.code).not.toBe('export const value = 2')
+      writeFileSync(dep.meta.tmp, 'export const value = 2')
+    })
+  `
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'dep.js': 'export const value = 1',
+        'a.test.js': testFile,
+        'b.test.js': testFile,
+      },
+      { pool, maxWorkers: 1, fsModuleCache },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.js": {
+        "reads the module file once": "passed",
+      },
+      "b.test.js": {
+        "reads the module file once": "passed",
+      },
+    }
+  `)
+  },
+)
+
+// https://github.com/vitest-dev/vitest/issues/12209
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s supports import() inside runtime-generated functions',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'dep.js': `export const answer = 42`,
+        'run.js': `
+          const AsyncFunction = (async function () {}).constructor
+          export const runSync = new Function('specifier', 'return import(specifier)')
+          export const runAsync = new AsyncFunction('specifier', 'return await import(specifier)')
+        `,
+        'basic.test.js': `
+          import { expect, test } from 'vitest'
+          import { runAsync, runSync } from './run.js'
+
+          test.for(['runSync', 'runAsync'])('%s', async (name) => {
+            const run = name === 'runSync' ? runSync : runAsync
+            expect((await run('node:path')).posix.basename('/a/b')).toBe('b')
+            expect((await run('./dep.js')).answer).toBe(42)
+            expect((await run(new URL('./dep.js', import.meta.url).href)).answer).toBe(42)
+          })
+        `,
+      },
+      { pool },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.js": {
+          "runAsync": "passed",
+          "runSync": "passed",
+        },
+      }
+    `)
   },
 )
 
@@ -785,6 +868,95 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s reuses a worker when GC brings heap below vmMemoryLimit',
+  async (pool) => {
+    const testFile = `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      import { dirname, join } from 'node:path'
+      import { threadId } from 'node:worker_threads'
+      import { expect, test } from 'vitest'
+
+      test('runs in the same worker across files', () => {
+        const log = join(dirname(expect.getState().testPath), 'workers.log')
+        appendFileSync(log, process.pid + ':' + threadId + '\\n')
+        // Keep more than vmMemoryLimit alive until the context is released.
+        globalThis.garbage = new Array(20_000_000).fill(0)
+        expect(new Set(readFileSync(log, 'utf8').trim().split('\\n')).size).toBe(1)
+      })
+    `
+    const { stderr, exitCode } = await runInlineTests(
+      {
+        'a.test.js': testFile,
+        'b.test.js': testFile,
+        'c.test.js': testFile,
+      },
+      {
+        pool,
+        maxWorkers: 1,
+        vmMemoryLimit: '100MB',
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+  },
+)
+
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s recycles a worker when live heap stays near vmMemoryLimit',
+  async (pool) => {
+    const testFile = `
+      import { expect, test } from 'vitest'
+
+      test('runs at most 3 files per worker', () => {
+        // \`process\` is shared by every file on a worker
+        const position = (process.filesOnWorker = (process.filesOnWorker ?? 0) + 1)
+        // normally 2 files per worker, or 3 if V8 collects garbage before the heap check
+        expect(position).toBeLessThanOrEqual(3)
+        if (position === 1) {
+          // kept live for the worker's lifetime (over half of vmMemoryLimit after GC)
+          process.retained = new Array(15_000_000).fill(0)
+        }
+        globalThis.garbage = new Array(20_000_000).fill(0)
+      })
+    `
+    const { stderr, exitCode } = await runInlineTests(
+      Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${i}.test.js`, testFile])),
+      {
+        pool,
+        maxWorkers: 1,
+        vmMemoryLimit: '200MB',
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+  },
+)
+
+test('vmThreads collects garbage in several workers at once', async () => {
+  const testFile = `
+    import { expect, test } from 'vitest'
+
+    test('keeps more than vmMemoryLimit alive', () => {
+      globalThis.garbage = new Array(20_000_000).fill(0)
+      expect(globalThis.garbage.length).toBe(20_000_000)
+    })
+  `
+  const { stderr, exitCode } = await runInlineTests(
+    Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i}.test.js`, testFile])),
+    {
+      pool: 'vmThreads',
+      maxWorkers: 4,
+      vmMemoryLimit: '100MB',
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+})
+
 // changing V8 flags at runtime invalidates the module code cache shared across
 // files on a worker: via the context's `node:v8` the cache is cleared up front,
 // via anything else (here the worker realm's binding) the rejection is caught
@@ -967,6 +1139,29 @@ test('prewarm follows __mocks__ redirects and setup file mocks', async () => {
   `)
 })
 
+test('prewarm registers files that the server did not see yet under their url', async () => {
+  const { root } = useTmpFS({
+    'dep.js': `export const dep = 'dep'`,
+    'basic.test.js': `
+      import { test } from 'vitest'
+      import { dep } from './dep.js'
+
+      test('stub', () => dep)
+    `,
+  })
+
+  const ctx = await createVitest('test', { root, watch: false, reporters: [] })
+  onTestFinished(() => ctx.close())
+  const project = ctx.getRootProject()
+  const testFile = resolve(root, 'basic.test.js')
+  await createMethodsRPC(project).prewarmModuleGraph('ssr', [testFile])
+
+  const transformed = [...project.vite.environments.ssr.moduleGraph.idToModuleMap.values()]
+    .filter((mod) => mod.transformResult && mod.file?.startsWith(resolve(root)))
+    .map((mod) => mod.url)
+  expect(transformed.sort()).toEqual(['/basic.test.js', '/dep.js'])
+})
+
 // Node 25+ exposes `localStorage` and `sessionStorage` as accessors with a
 // setter, so reading the lazy global must not make it read-only
 test.for(['vmThreads', 'vmForks'] as const)(
@@ -992,5 +1187,52 @@ test.for(['vmThreads', 'vmForks'] as const)(
 
     expect(stderr).not.toContain('Cannot')
     expect(exitCode).toBe(0)
+  },
+)
+
+test.for(['vmThreads', 'vmForks'] as const)(
+  'setup file mocks still apply in a threads project running next to a %s project',
+  async (pool) => {
+    const files: Record<string, string> = {
+      'setup.js': `
+        import { vi } from 'vitest'
+        vi.mock('./src/dep.js', () => ({ value: () => 'mocked' }))
+      `,
+      'src/dep.js': `export const value = () => 'real'`,
+      'src/other.js': ``,
+    }
+    for (let i = 0; i < 4; i++) {
+      files[`src/shared-${i}.test.js`] = `
+        import { expect, test } from 'vitest'
+        import { value } from './dep.js'
+        test('sees the setup mock', () => {
+          expect(value()).toBe('mocked')
+        })
+      `
+      files[`src/isolated-${i}.vm.test.js`] = `
+        import { expect, test, vi } from 'vitest'
+        import { value } from './dep.js'
+        vi.mock('./other.js', () => ({}))
+        test('sees the setup mock', () => {
+          expect(value()).toBe('mocked')
+        })
+      `
+    }
+    files['vitest.config.js'] = `
+      export default {
+        test: {
+          environment: 'jsdom',
+          setupFiles: ['./setup.js'],
+          projects: [
+            { extends: true, test: { name: 'vm', include: ['src/*.vm.test.js'], pool: '${pool}', sequence: { groupOrder: 0 } } },
+            { extends: true, test: { name: 'shared', include: ['src/shared-*.test.js'], pool: 'threads', isolate: false, sequence: { groupOrder: 1 } } },
+          ],
+        },
+      }
+    `
+    const { stderr, testTree } = await runInlineTests(files, { maxWorkers: 1 })
+
+    expect(stderr).toBe('')
+    expect(Object.keys(testTree()).length).toBe(8)
   },
 )

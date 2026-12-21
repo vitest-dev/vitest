@@ -7,8 +7,8 @@ import 'splitpanes/dist/splitpanes.css'
 import '@unocss/reset/tailwind.css'
 import 'codemirror/lib/codemirror.css'
 import 'codemirror-theme-vars/base.css'
-import './styles/main.css'
 import 'floating-vue/dist/style.css'
+import './styles/main.css'
 import 'uno.css'
 
 export const directives: Record<string, Directive> = {

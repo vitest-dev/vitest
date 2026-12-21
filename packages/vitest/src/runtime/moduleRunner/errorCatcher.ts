@@ -1,6 +1,6 @@
 import type { WorkerGlobalState } from '../../types/worker'
 import { serializeValue } from '@vitest/utils/serialize'
-import { getCurrentTask } from '../runner/test-state'
+import { getCurrentTask, getLastShrinkSearchRun } from '../runner/test-state'
 
 // Store globals in case tests overwrite them
 const processListeners = process.listeners.bind(process)
@@ -32,6 +32,11 @@ export function listenForErrors(state: () => WorkerGlobalState): void {
       if (task && task !== task.file) {
         error.VITEST_CONTEXT_TASK_TYPE = task.type
         error.VITEST_CONTEXT_TASK_NAME = task.name
+      }
+      const hiddenRun = getLastShrinkSearchRun(worker.filepath)
+      if (hiddenRun) {
+        error.VITEST_HIDDEN_RUN = hiddenRun.name
+        error.VITEST_HIDDEN_RUN_ID = hiddenRun.id
       }
       if (worker.filepath) {
         error.VITEST_TEST_PATH = worker.filepath

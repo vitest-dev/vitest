@@ -103,3 +103,14 @@ html:not(.dark) .VPContent kbd {
   position: relative;
   top: -1px;
 }
+
+/* the "new" badge of a sidebar item, see `markNewItems` */
+.VPSidebarItem .new-page-nowrap {
+  white-space: nowrap;
+}
+
+.VPSidebarItem .new-page-badge {
+  margin-left: 6px;
+  vertical-align: 1px;
+  transform: none;
+}

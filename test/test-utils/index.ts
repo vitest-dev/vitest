@@ -597,6 +597,13 @@ export function resolvePath(baseUrl: string, path: string) {
   return resolve(dirname(filename), path)
 }
 
+export function readModuleCacheFolders(cachePath: string): string[] {
+  return fs
+    .readdirSync(cachePath, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => resolve(cachePath, entry.name))
+}
+
 export type TestFsStructure = Record<
   string,
   | string

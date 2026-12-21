@@ -29,13 +29,13 @@ This works, but it becomes tedious because you have to write the argument-matchi
 
 ## Pattern
 
-`vi.when` takes a spy and lets you define argument-specific behaviors.
+`vi.when` takes an existing spy and lets you define argument-specific behaviors on top of its existing implementation.
 
 Call `.calledWith(...args)` to declare which arguments to match. This creates a _behavior_.
 
 Then attach an _action_ by calling a `then*` method. The action determines what happens when the behavior matches.
 
-Multiple behaviors can be chained on the same spy:
+Multiple behaviors can be registered within the same `vi.when` chain:
 
 ```ts
 import { test, vi } from 'vitest'
@@ -75,11 +75,11 @@ import { test, vi } from 'vitest'
 import { readConfig } from './config.ts'
 
 test('retries after an initial failure', async () => {
-  const fetchInstance = vi.fn<() => Promise<unknown>>()
+  const fetchInstance = vi.fn<(url: string) => Promise<unknown>>()
 
   vi.when(fetchInstance)
     .calledWith('/data/config.json')
-    .thenResolve(new Response('{ debug: true }'))
+    .thenResolve(new Response('{ "debug": true }'))
     // ↳ indefinite fallback
     .thenReject(new Error('network error'), { times: 1 })
     // ↳ applied first and consumed after one call
@@ -149,7 +149,9 @@ expect(getRole('user@example.com')).toBe('user')
 
 ## Handling unmatched calls
 
-By default, when the spy is called with arguments that match no registered behavior, it falls back to the spy's original implementation. If the spy has no original implementation, it returns `undefined`.
+By default, unmatched calls fall through to the spy's normal behavior, including any queued `*Once` implementations, its configured mock implementation, or the original method if it was created with `vi.spyOn`. An empty `vi.fn()` returns `undefined`.
+
+Matching conditional behaviors do not consume the spy's queued implementations.
 
 There are three ways to handle this differently:
 
@@ -159,7 +161,7 @@ There are three ways to handle this differently:
 
 ### `onUnmatched: 'throw'`
 
-Pass `{ onUnmatched: 'throw' }` to throw whenever the spy is called with unregistered arguments:
+Pass `{ onUnmatched: 'throw' }` to throw whenever no registered behavior applies to the call, including when matching behaviors have run out of actions:
 
 ```ts
 vi.when(db.findById, { onUnmatched: 'throw' })
@@ -167,7 +169,7 @@ vi.when(db.findById, { onUnmatched: 'throw' })
   .thenResolve({ id: 1, name: 'Ella' })
 
 await expect(db.findById(1)).resolves.toMatchObject({ name: 'Ella' })
-await expect(db.findById(3)).rejects.toThrow(
+expect(() => db.findById(3)).toThrow(
   'vi.when: no behavior defined when called with [3]',
 )
 ```
@@ -194,7 +196,7 @@ test('returns a placeholder for unknown ids', async () => {
 })
 ```
 
-The function is called with the same arguments as the spy and its return value is used directly as the spy's result. If it throws or returns a rejected promise, that error propagates to the caller just as it would from any action.
+The function receives the same arguments and `this` value as the spy, and its return value becomes the spy's result. If it throws or returns a rejected promise, that error propagates to the caller.
 
 ### Asymmetric matcher as catch-all
 
@@ -209,6 +211,37 @@ vi.when(db.findById)
   .calledWith(expect.any(Number))
   .thenReject(new Error('user not found'))
 ```
+
+## Stacking chains
+
+Multiple `vi.when` chains can be registered on the same spy. Unlike behaviors within a chain, which are matched in registration order, chains are evaluated in reverse registration order: the most recently registered chain is checked first.
+
+If no behavior applies and `onUnmatched` is set to `'passthrough'` (the default), Vitest checks the next older chain. If none of the chains handle the call, the spy falls through to its normal behavior.
+
+```ts
+const spy = vi.fn((_key: string) => 'default')
+
+vi.when(spy)
+  .calledWith('theme')
+  .thenReturn('light')
+  .calledWith('language')
+  .thenReturn('en')
+
+vi.when(spy)
+  .calledWith('theme')
+  .thenReturnOnce('dark')
+
+expect(spy('language')).toBe('en')
+expect(spy('theme')).toBe('dark')
+expect(spy('theme')).toBe('light')
+expect(spy('unknown')).toBe('default')
+```
+
+Each chain maintains its own consumption and exhaustion state. A behavior shadowed by a newer chain is not consumed.
+
+::: warning Unmatched Call Precedence
+The `onUnmatched` option applies to each chain individually. If a newer chain has a custom `onUnmatched` function or is configured to throw, it handles the unmatched call instead of delegating to older chains.
+:::
 
 ## Asserting that all behaviors were called
 
@@ -236,7 +269,7 @@ In this example, if `loadDashboard` only calls `findById(1)`, the test fails wit
 AssertionError: expected all behaviors to have been exhausted, but some remain:
 
   calledWith(2)
-    ✗ thenReturn({ id: 2, name: 'Gracie' })  never called
+    ✗ thenResolve({ id: 2, name: 'Gracie' }, { times: 1 })  1 remaining (out of 1)
 ```
 
 ::: warning Caveat
@@ -249,19 +282,28 @@ Indefinite actions (no `times` limit) satisfy exhaustion checks after being used
 
 `vi.when` supports the [Explicit Resource Management](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Resource_management) protocol.
 
-Declare the chain with `using` to scope behaviors to the current block and restore the spy automatically when execution leaves it.
+Declare the chain with `using` to remove its behaviors when execution leaves the block. Disposing of a chain does not reset the spy, clear its call history, restore a previous implementation, or remove behaviors registered by other chains.
+
+This also makes it possible to temporarily override behaviors registered by another `vi.when` chain without having to recreate them afterwards.
 
 ```ts
-const spy = vi.fn(() => 'original')
+const spy = vi.fn((_key: string) => 'default')
 
-test('with mocked behavior', () => {
-  using w = vi.when(spy).calledWith('hello').thenReturn('mocked')
-  expect(spy('hello')).toBe('mocked')
-}) // ← restored here
+vi.when(spy)
+  .calledWith('theme')
+  .thenReturn('light')
 
-test('without mocked behavior', () => {
-  expect(spy('hello')).toBe('original')
-})
+expect(spy('theme')).toBe('light')
+
+{
+  using w = vi.when(spy)
+    .calledWith('theme')
+    .thenReturn('dark')
+
+  expect(spy('theme')).toBe('dark')
+}
+
+expect(spy('theme')).toBe('light')
 ```
 
 ## See also

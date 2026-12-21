@@ -6,6 +6,7 @@ test('module is processed and scoped', async () => {
   expect(styles.module).toMatch(/_module_\w+_\w/)
   expect(styles.someRandomValue).toBeUndefined()
   const element = document.createElement('div')
+  document.body.append(element)
   element.className = 'module main'
   const computedStatic = window.getComputedStyle(element)
   expect(computedStatic.display).toBe('block')
@@ -17,6 +18,7 @@ test('module is processed and scoped', async () => {
   `)
 
   const mangledElement = document.createElement('div')
+  document.body.append(mangledElement)
 
   mangledElement.className = `${styles.module} ${styles.main}`
   const computedModules = window.getComputedStyle(mangledElement)

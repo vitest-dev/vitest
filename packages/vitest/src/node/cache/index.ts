@@ -54,7 +54,7 @@ export class VitestCache {
 
   /** @internal */
   async _load(): Promise<void> {
-    await Promise.all([this._results.read(), this._modules.ensureCacheIntegrity()])
+    await Promise.all([this._results.read(), this._modules.removeOutdatedCaches()])
   }
 
   /** @internal */

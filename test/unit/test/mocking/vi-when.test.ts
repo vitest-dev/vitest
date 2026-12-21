@@ -3,92 +3,50 @@ import * as a from '../../src/mockedA'
 
 vi.mock('../../src/mockedA')
 
-interface FnData {
-  args: [a: string, b: number]
-  value: number
-  entries: { args: FnData['args']; value: FnData['value'] }[]
-}
-
-type Fn = (...args: FnData['args']) => FnData['value']
+type Fn = (a: string, b: number) => number
 
 describe('vi.when()', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  describe('basic usage', () => {
+  describe('matching and actions', () => {
     test('returns provided value when arguments match', () => {
       const spy = vi.fn<Fn>()
 
-      const entries: FnData['entries'] = [
-        { args: ['a', 0], value: 97 },
-        { args: ['b', 1], value: 99 },
-      ]
-
-      const w = vi
-        .when(spy)
-        .calledWith(...entries[0].args)
-        .thenReturn(entries[0].value)
-        .calledWith(...entries[1].args)
-        .thenReturn(entries[1].value)
+      const w = vi.when(spy).calledWith('a', 0).thenReturn(97).calledWith('b', 1).thenReturn(99)
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...entries[0].args)).toBe(entries[0].value)
+      expect(spy('a', 0)).toBe(97)
 
-      expect(spy).toHaveBeenLastCalledWith(...entries[0].args)
-      expect(spy).toHaveLastReturnedWith(entries[0].value)
+      expect(spy).toHaveBeenLastCalledWith('a', 0)
+      expect(spy).toHaveLastReturnedWith(97)
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...entries[1].args)).toBe(entries[1].value)
+      expect(spy('b', 1)).toBe(99)
 
-      expect(spy).toHaveBeenLastCalledWith(...entries[1].args)
-      expect(spy).toHaveLastReturnedWith(entries[1].value)
+      expect(spy).toHaveBeenLastCalledWith('b', 1)
+      expect(spy).toHaveLastReturnedWith(99)
 
       expect(spy).toHaveBeenCalledTimes(2)
 
       expect(w).toHaveBeenExhausted()
     })
 
-    test("falls through to original implementation when arguments don't match", () => {
-      const spy = vi.fn<Fn>((a, b) => b * a.charCodeAt(0))
-
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenReturn(value)
-
-      expect(w).not.toHaveBeenExhausted()
-
-      expect(spy('b', 1)).toBe(98)
-
-      expect(spy).not.toHaveBeenLastCalledWith(...args)
-      expect(spy).not.toHaveLastReturnedWith(value)
-
-      expect(spy).toHaveBeenCalledOnce()
-
-      expect(w).not.toHaveBeenExhausted()
-    })
-
     test('returns provided value when arguments match using asymmetric matchers', () => {
       const spy = vi.fn<Fn>(() => Number.NaN)
 
-      const args: FnData['args'] = [expect.stringContaining('--'), expect.any(Number)]
-      const value: FnData['value'] = 0
-
       const w = vi
         .when(spy)
-        .calledWith(...args)
-        .thenReturn(value)
+        .calledWith(expect.stringContaining('--'), expect.any(Number))
+        .thenReturn(0)
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy('a--z', Number.NEGATIVE_INFINITY)).toBe(value)
-      expect(spy('z--a', Number.POSITIVE_INFINITY)).toBe(value)
+      expect(spy('a--z', Number.NEGATIVE_INFINITY)).toBe(0)
+      expect(spy('z--a', Number.POSITIVE_INFINITY)).toBe(0)
 
       expect(w).toHaveBeenExhausted()
 
@@ -96,45 +54,35 @@ describe('vi.when()', () => {
       expect(spy('z__a', Number.NEGATIVE_INFINITY)).toBe(Number.NaN)
     })
 
-    test('throws when using `toThrow`', () => {
+    test('throws when using `thenThrow`', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
       const error = new TypeError('Expected second argument > 0')
 
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenThrow(error)
+      const w = vi.when(spy).calledWith('a', 0).thenThrow(error)
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(() => spy(...args)).toThrow(error)
+      expect(() => spy('a', 0)).toThrow(error)
 
-      expect(spy).toHaveBeenLastCalledWith(...args)
+      expect(spy).toHaveBeenLastCalledWith('a', 0)
 
       expect(spy).toHaveBeenCalledOnce()
 
       expect(w).toHaveBeenExhausted()
     })
 
-    test('resolves a promise when using `toResolve`', async () => {
+    test('resolves a promise when using `thenResolve`', async () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenResolve(value)
+      const w = vi.when(spy).calledWith('a', 0).thenResolve(97)
 
       expect(w).not.toHaveBeenExhausted()
 
-      await expect(spy(...args)).resolves.toBe(value)
+      await expect(spy('a', 0)).resolves.toBe(97)
 
-      expect(spy).toHaveBeenLastCalledWith(...args)
-      expect(spy).toHaveLastResolvedWith(value)
+      expect(spy).toHaveBeenLastCalledWith('a', 0)
+      expect(spy).toHaveLastResolvedWith(97)
 
       expect(spy).toHaveBeenCalledOnce()
 
@@ -142,134 +90,43 @@ describe('vi.when()', () => {
     })
 
     test('resolves with an unwrapped value for an async function', async () => {
-      const spy = vi.fn<(...args: FnData['args']) => Promise<FnData['value']>>()
+      const spy = vi.fn<(a: string, b: number) => Promise<number>>()
 
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenResolve(value)
-        .thenResolveOnce(value)
+      const w = vi.when(spy).calledWith('a', 0).thenResolve(97).thenResolveOnce(98)
 
       expect(w).not.toHaveBeenExhausted()
 
-      await expect(spy(...args)).resolves.toBe(value)
-      await expect(spy(...args)).resolves.toBe(value)
+      await expect(spy('a', 0)).resolves.toBe(98)
+      await expect(spy('a', 0)).resolves.toBe(97)
 
       expect(spy).toHaveBeenCalledTimes(2)
 
       expect(w).toHaveBeenExhausted()
     })
 
-    test('rejects a promise when using `toReject`', async () => {
+    test('rejects a promise when using `thenReject`', async () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
       const error = new TypeError('Expected second argument > 0')
 
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenReject(error)
+      const w = vi.when(spy).calledWith('a', 0).thenReject(error)
 
       expect(w).not.toHaveBeenExhausted()
 
-      await expect(spy(...args)).rejects.toThrow(error)
+      await expect(spy('a', 0)).rejects.toThrow(error)
 
-      expect(spy).toHaveBeenLastCalledWith(...args)
+      expect(spy).toHaveBeenLastCalledWith('a', 0)
 
       expect(spy).toHaveBeenCalledOnce()
 
       expect(w).toHaveBeenExhausted()
     })
-
-    test.runIf(Symbol.dispose)('disposes of its mock', () => {
-      const firstSpy = vi.fn<Fn>((a, b) => b * a.charCodeAt(0))
-      const secondSpy = vi.fn<Fn>()
-
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      {
-        using w = vi
-          .when(firstSpy)
-          .calledWith(...args)
-          .thenReturn(value)
-
-        expect(w).not.toHaveBeenExhausted()
-
-        expect(firstSpy(...args)).toBe(value)
-        expect(w).toHaveBeenExhausted()
-      }
-
-      expect(firstSpy(...args)).toBe(0)
-
-      {
-        using w = vi
-          .when(secondSpy)
-          .calledWith(...args)
-          .thenReturn(value)
-
-        expect(w).not.toHaveBeenExhausted()
-
-        expect(secondSpy(...args)).toBe(value)
-        expect(w).toHaveBeenExhausted()
-      }
-
-      expect(secondSpy(...args)).toBe(undefined)
-    })
   })
 
-  describe('non-matching behavior', () => {
-    test('falls through to original implementation when `onUnmatched` is set to "passthrough"', () => {
-      const spy = vi.fn<Fn>((a, b) => b * a.charCodeAt(0))
-
-      vi.when(spy, { onUnmatched: 'passthrough' }).calledWith('a', 0).thenReturn(97)
-
-      expect(spy('b', 1)).toBe(98)
-    })
-
-    test('throws when `onUnmatched` is set to "throw"', () => {
-      const spy = vi.fn<Fn>()
-
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      vi.when(spy, { onUnmatched: 'throw' })
-        .calledWith(...args)
-        .thenReturn(value)
-
-      expect(spy(...args)).toBe(value)
-      expect(() => spy('b', 1)).toThrowErrorMatchingInlineSnapshot(
-        `[Error: vi.when: no behavior defined when called with ["b", 1]]`,
-      )
-    })
-
-    test('calls the provided function when `onUnmatched` is a function', () => {
-      const spy = vi.fn<Fn>()
-      const fallback = vi.fn<Fn>(() => 0)
-
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      vi.when(spy, { onUnmatched: fallback })
-        .calledWith(...args)
-        .thenReturn(value)
-
-      expect(spy(...args)).toBe(value)
-      expect(spy('b', 1)).toBe(0)
-      expect(fallback).toHaveBeenCalledWith('b', 1)
-    })
-  })
-
-  describe('exhausting behaviors', () => {
+  describe('behavior resolution', () => {
     test('returns the provided value as described by the `times` option', async () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const values: FnData['value'][] = [97, 98, 99]
       const throwError = new TypeError('[throw] Expected second argument > 0')
       const rejectError = new TypeError('[reject] Expected second argument > 0')
 
@@ -277,48 +134,48 @@ describe('vi.when()', () => {
 
       const w = vi
         .when(spy)
-        .calledWith(...args)
-        .thenReturn(values[0])
-        .calledWith(...args)
-        .thenReturn(values[1], { times })
-        .calledWith(...args)
+        .calledWith('a', 0)
+        .thenReturn(97)
+        .calledWith('a', 0)
+        .thenReturn(98, { times })
+        .calledWith('a', 0)
         .thenThrow(throwError, { times })
-        .calledWith(...args)
-        .thenResolve(values[2], { times })
-        .calledWith(...args)
+        .calledWith('a', 0)
+        .thenResolve(99, { times })
+        .calledWith('a', 0)
         .thenReject(rejectError, { times })
 
       expect(w).not.toHaveBeenExhausted()
 
       for (let i = 0; i < times; i += 1) {
-        await expect(spy(...args)).rejects.toThrow(rejectError)
+        await expect(spy('a', 0)).rejects.toThrow(rejectError)
         expect(w).not.toHaveBeenExhausted()
       }
 
       expect(spy).toHaveBeenCalledTimes(times)
 
       for (let i = 0; i < times; i += 1) {
-        await expect(spy(...args)).resolves.toBe(values[2])
+        await expect(spy('a', 0)).resolves.toBe(99)
         expect(w).not.toHaveBeenExhausted()
       }
 
       expect(spy).toHaveBeenCalledTimes(times * 2)
 
       for (let i = 0; i < times; i += 1) {
-        expect(() => spy(...args)).toThrow(throwError)
+        expect(() => spy('a', 0)).toThrow(throwError)
         expect(w).not.toHaveBeenExhausted()
       }
 
       expect(spy).toHaveBeenCalledTimes(times * 3)
 
       for (let i = 0; i < times; i += 1) {
-        expect(spy(...args)).toBe(values[1])
+        expect(spy('a', 0)).toBe(98)
         expect(w).not.toHaveBeenExhausted()
       }
 
       expect(spy).toHaveBeenCalledTimes(times * 4)
 
-      expect(spy(...args)).toBe(values[0])
+      expect(spy('a', 0)).toBe(97)
       expect(w).toHaveBeenExhausted()
 
       expect(spy).toHaveBeenCalledTimes(times * 4 + 1)
@@ -327,125 +184,490 @@ describe('vi.when()', () => {
     test('multiple behaviors can be chained on a single `calledWith` call', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const values: FnData['value'][] = [97, 98]
-
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenReturn(values[0])
-        .thenReturn(values[1], { times: 2 })
+      const w = vi.when(spy).calledWith('a', 0).thenReturn(97).thenReturn(98, { times: 2 })
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...args)).toBe(values[1])
+      expect(spy('a', 0)).toBe(98)
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...args)).toBe(values[1])
+      expect(spy('a', 0)).toBe(98)
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...args)).toBe(values[0])
+      expect(spy('a', 0)).toBe(97)
       expect(w).toHaveBeenExhausted()
 
       expect(spy).toHaveBeenCalledTimes(3)
     })
 
-    test('groups behaviors based on asymmetric matchers correctly', () => {
+    test('groups behaviors with equivalent asymmetric matchers', () => {
       const spy = vi.fn<Fn>()
-
-      const value: FnData['value'] = 0
-      const once: FnData['value'] = 1
 
       const w = vi
         .when(spy)
         .calledWith(expect.stringContaining('--'), expect.any(Number))
-        .thenReturn(value)
+        .thenReturn(0)
         .calledWith(expect.stringContaining('--'), expect.any(Number))
-        .thenReturnOnce(once)
+        .thenReturnOnce(1)
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy('a--z', 0)).toBe(once)
+      expect(spy('a--z', 0)).toBe(1)
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy('a--z', 1)).toBe(value)
+      expect(spy('a--z', 1)).toBe(0)
       expect(w).toHaveBeenExhausted()
     })
 
-    test('`*Once` behaviors are sugar syntax for `times: 1`', async () => {
+    test('`*Once` actions are syntactic sugar for `times: 1`', async () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const values: FnData['value'][] = [97, 98, 99]
       const throwError = new TypeError('[throw] Expected second argument > 0')
       const rejectError = new TypeError('[reject] Expected second argument > 0')
 
       const w = vi
         .when(spy)
-        .calledWith(...args)
-        .thenReturn(values[0])
-        .thenReturnOnce(values[1])
+        .calledWith('a', 0)
+        .thenReturn(97)
+        .thenReturnOnce(98)
         .thenThrowOnce(throwError)
-        .thenResolveOnce(values[2])
+        .thenResolveOnce(99)
         .thenRejectOnce(rejectError)
 
       expect(w).not.toHaveBeenExhausted()
 
-      await expect(spy(...args)).rejects.toThrow(rejectError)
+      await expect(spy('a', 0)).rejects.toThrow(rejectError)
       expect(w).not.toHaveBeenExhausted()
 
-      await expect(spy(...args)).resolves.toBe(values[2])
+      await expect(spy('a', 0)).resolves.toBe(99)
       expect(w).not.toHaveBeenExhausted()
 
-      expect(() => spy(...args)).toThrow(throwError)
+      expect(() => spy('a', 0)).toThrow(throwError)
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...args)).toBe(values[1])
+      expect(spy('a', 0)).toBe(98)
       expect(w).not.toHaveBeenExhausted()
 
-      expect(spy(...args)).toBe(values[0])
+      expect(spy('a', 0)).toBe(97)
       expect(w).toHaveBeenExhausted()
 
       expect(spy).toHaveBeenCalledTimes(5)
     })
 
-    test('resolves behaviors in a LIFO-style manner', () => {
+    test('resolves actions in reverse registration order', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const values: FnData['value'][] = [97, 98, 99]
+      const w = vi.when(spy).calledWith('a', 0).thenReturn(97).thenReturnOnce(98).thenReturn(99)
 
-      const w = vi
+      expect(spy('a', 0)).toBe(99)
+      expect(spy('a', 0)).toBe(99)
+      expect(spy('a', 0)).toBe(99)
+
+      expect(w).not.toHaveBeenExhausted()
+    })
+  })
+
+  describe('non-matching behavior', () => {
+    test.each([
+      { name: 'by default', options: undefined },
+      { name: 'with explicit passthrough', options: { onUnmatched: 'passthrough' as const } },
+    ])('falls through to the original implementation $name', ({ options }) => {
+      const spy = vi.fn<Fn>((a, b) => b * a.charCodeAt(0))
+
+      const w = vi.when(spy, options).calledWith('a', 0).thenReturn(97)
+
+      expect(w).not.toHaveBeenExhausted()
+
+      expect(spy('b', 1)).toBe(98)
+
+      expect(spy).toHaveBeenCalledExactlyOnceWith('b', 1)
+      expect(spy).toHaveLastReturnedWith(98)
+      expect(w).not.toHaveBeenExhausted()
+
+      expect(spy('a', 0)).toBe(97)
+      expect(w).toHaveBeenExhausted()
+    })
+
+    test('throws when `onUnmatched` is set to "throw"', () => {
+      const spy = vi.fn<Fn>()
+
+      vi.when(spy, { onUnmatched: 'throw' }).calledWith('a', 0).thenReturn(97)
+
+      expect(spy('a', 0)).toBe(97)
+      expect(() => spy('b', 1)).toThrowErrorMatchingInlineSnapshot(
+        `[Error: vi.when: no behavior defined when called with ["b", 1]]`,
+      )
+    })
+
+    test('uses the result of a custom `onUnmatched` implementation', () => {
+      const once = () => 'once'
+
+      const spy = vi
+        .fn((_arg: string): string | undefined => 'default')
+        .mockImplementationOnce(once)
+
+      const fallback = vi
+        .fn((_arg: string): string | undefined => 'fallback')
+        .mockReturnValueOnce(undefined)
+
+      vi.when(spy, { onUnmatched: fallback }).calledWith('a').thenReturn('conditional')
+
+      expect(spy('a')).toBe('conditional')
+      expect(fallback).not.toHaveBeenCalled()
+
+      expect(spy('b')).toBeUndefined()
+      expect(spy('c')).toBe('fallback')
+
+      expect(fallback.mock.calls).toEqual([['b'], ['c']])
+      expect(spy.getMockImplementation()).toBe(once)
+    })
+
+    test('preserves "this" when calling a custom onUnmatched implementation', () => {
+      const obj = {
+        value: 'original',
+        fn(arg: string) {
+          return `${this.value}:${arg}`
+        },
+      }
+
+      const spy = vi.spyOn(obj, 'fn')
+
+      vi.when(spy, {
+        onUnmatched(this: typeof obj, arg) {
+          return `${this.value}:fallback:${arg}`
+        },
+      })
+        .calledWith('a')
+        .thenReturn('conditional')
+
+      expect(obj.fn('a')).toBe('conditional')
+      expect(obj.fn('b')).toBe('original:fallback:b')
+    })
+  })
+
+  describe('multiple chains', () => {
+    test('resolves chains in reverse registration order', () => {
+      const spy = vi.fn((_arg: string) => 'default')
+
+      const older = vi
         .when(spy)
-        .calledWith(...args)
-        .thenReturn(values[0])
-        .thenReturnOnce(values[1])
-        .thenReturn(values[2])
+        .calledWith('shared')
+        .thenReturn('older')
+        .calledWith('older only')
+        .thenReturnOnce('older')
 
-      expect(spy(...args)).toBe(values[2])
+      const newer = vi.when(spy).calledWith('shared').thenReturn('newer')
 
-      expect(spy).toHaveBeenLastCalledWith(...args)
-      expect(spy).toHaveLastReturnedWith(values[2])
+      expect(spy('shared')).toBe('newer')
+      expect(newer).toHaveBeenExhausted()
+      expect(older).not.toHaveBeenExhausted()
 
-      expect(spy(...args)).toBe(values[2])
+      expect(spy('older only')).toBe('older')
+      expect(spy('older only')).toBe('default')
+      expect(spy('neither')).toBe('default')
 
-      expect(spy).toHaveBeenLastCalledWith(...args)
-      expect(spy).toHaveLastReturnedWith(values[2])
+      expect(older).not.toHaveBeenExhausted()
+    })
 
-      expect(spy(...args)).toBe(values[2])
+    test('falls through to older behaviors when newer ones are exhausted', () => {
+      const spy = vi.fn((_arg: string) => 'default')
 
-      expect(spy).toHaveBeenLastCalledWith(...args)
-      expect(spy).toHaveLastReturnedWith(values[2])
+      const older = vi.when(spy).calledWith('a').thenReturnOnce('older')
+      const newer = vi.when(spy).calledWith('a').thenReturnOnce('newer')
 
-      expect(spy).toHaveBeenCalledTimes(3)
+      expect(spy('a')).toBe('newer')
+      expect(newer).toHaveBeenExhausted()
+      expect(older).not.toHaveBeenExhausted()
 
-      expect(w).not.toHaveBeenExhausted() // still `false` as the first two behaviors cannot be reached
+      expect(spy('a')).toBe('older')
+      expect(older).toHaveBeenExhausted()
+
+      expect(spy('a')).toBe('default')
+    })
+
+    test('calls a custom `onUnmatched` before falling through to older chains', () => {
+      const spy = vi.fn((_arg: string) => 'default')
+      const fallback = vi.fn((_arg: string) => 'fallback')
+
+      const older = vi.when(spy).calledWith('a').thenReturn('older')
+
+      vi.when(spy, { onUnmatched: fallback }).calledWith('b').thenReturn('newer')
+
+      expect(spy('b')).toBe('newer')
+      expect(fallback).not.toHaveBeenCalled()
+
+      expect(spy('a')).toBe('fallback')
+      expect(fallback).toHaveBeenCalledExactlyOnceWith('a')
+      expect(older).not.toHaveBeenExhausted()
+    })
+
+    test('throws before falling through to older chains when `onUnmatched` is set to "throw"', () => {
+      const spy = vi.fn((_arg: string) => 'default')
+
+      const older = vi.when(spy).calledWith('a').thenReturn('older')
+
+      vi.when(spy, { onUnmatched: 'throw' }).calledWith('b').thenReturn('newer')
+
+      expect(spy('b')).toBe('newer')
+
+      expect(() => spy('a')).toThrow('vi.when: no behavior defined when called with ["a"]')
+
+      expect(older).not.toHaveBeenExhausted()
+    })
+  })
+
+  describe('mock interaction', () => {
+    test('matching behaviors do not consume queued implementations', () => {
+      const spy = vi
+        .fn((_arg: string): string | undefined => 'default')
+        .mockReturnValueOnce('once-1')
+        .mockReturnValueOnce('once-2')
+
+      const w = vi.when(spy).calledWith('match').thenReturn(undefined)
+
+      expect(spy('match')).toBeUndefined()
+      expect(w).toHaveBeenExhausted()
+
+      expect(spy('miss')).toBe('once-1')
+      expect(spy('match')).toBeUndefined()
+      expect(spy('miss')).toBe('once-2')
+      expect(spy('miss')).toBe('default')
+
+      expect(spy.mock.calls).toEqual([['match'], ['miss'], ['match'], ['miss'], ['miss']])
+      expect(spy.mock.results).toEqual([
+        {
+          type: 'return',
+          value: undefined,
+        },
+        {
+          type: 'return',
+          value: 'once-1',
+        },
+        {
+          type: 'return',
+          value: undefined,
+        },
+        {
+          type: 'return',
+          value: 'once-2',
+        },
+        {
+          type: 'return',
+          value: 'default',
+        },
+      ])
+    })
+
+    test('allows changing the mock implementation after registering behaviors', () => {
+      const original = (_arg: string) => 'original'
+      const updated = (_arg: string) => 'updated'
+
+      const spy = vi.fn(original)
+
+      vi.when(spy).calledWith('a').thenReturn('conditional')
+
+      expect(spy.getMockImplementation()).toBe(original)
+
+      expect(spy('a')).toBe('conditional')
+      expect(spy('b')).toBe('original')
+
+      expect(spy.getMockImplementation()).toBe(original)
+
+      spy.mockImplementation(updated)
+
+      expect(spy.getMockImplementation()).toBe(updated)
+
+      expect(spy('a')).toBe('conditional')
+      expect(spy('b')).toBe('updated')
+
+      spy.mockReturnValueOnce('once')
+
+      expect(spy('a')).toBe('conditional')
+      expect(spy('b')).toBe('once')
+      expect(spy('b')).toBe('updated')
+
+      expect(spy.getMockImplementation()).toBe(updated)
+    })
+
+    test('removes conditional behaviors when resetting the mock', () => {
+      const spy = vi.fn((_arg: string) => 'original')
+
+      vi.when(spy).calledWith('a').thenReturn('conditional')
+
+      expect(spy('a')).toBe('conditional')
+
+      spy.mockReset()
+
+      expect(spy('a')).toBe('original')
+    })
+
+    test('preserves conditional behaviors when clearing the mock', () => {
+      const spy = vi.fn((_arg: string) => 'original')
+
+      const w = vi.when(spy).calledWith('a').thenReturn('conditional', { times: 2 })
+
+      expect(spy('a')).toBe('conditional')
+      expect(w).not.toHaveBeenExhausted()
+
+      spy.mockClear()
+
+      expect(spy).not.toHaveBeenCalled()
+
+      expect(spy('a')).toBe('conditional')
+      expect(w).toHaveBeenExhausted()
+
+      expect(spy('a')).toBe('original')
+    })
+
+    test('removes conditional behaviors when resetting all mocks', () => {
+      const spy = vi.fn<(_arg: string) => string>()
+
+      vi.when(spy).calledWith('a').thenReturn('conditional')
+
+      vi.resetAllMocks()
+
+      expect(spy('a')).toBeUndefined()
+    })
+
+    test('preserves conditional behaviors within `withImplementation`', () => {
+      const spy = vi.fn((_arg: string) => 'default').mockReturnValueOnce('once')
+
+      vi.when(spy).calledWith('a').thenReturn('conditional')
+
+      spy.withImplementation(
+        () => 'temporary',
+        () => {
+          expect(spy('a')).toBe('conditional')
+          expect(spy('b')).toBe('temporary')
+        },
+      )
+
+      expect(spy('a')).toBe('conditional')
+      expect(spy('b')).toBe('once')
+      expect(spy('b')).toBe('default')
+    })
+  })
+
+  describe.runIf(Symbol.dispose)('disposal', () => {
+    test('removes conditional behaviors without resetting the spy', () => {
+      const implementation: Fn = (a, b) => b * a.charCodeAt(0)
+      const obj = { fn: implementation }
+
+      const firstSpy = vi.fn(implementation)
+      const secondSpy = vi.fn<Fn>()
+      const objSpy = vi.spyOn(obj, 'fn')
+
+      {
+        using _first = vi.when(firstSpy).calledWith('a', 0).thenReturn(97)
+        using _second = vi.when(secondSpy).calledWith('a', 0).thenReturn(97)
+        using _obj = vi.when(objSpy).calledWith('a', 0).thenReturn(97)
+
+        expect(firstSpy('a', 0)).toBe(97)
+        expect(secondSpy('a', 0)).toBe(97)
+        expect(obj.fn('a', 0)).toBe(97)
+      }
+
+      expect(firstSpy('a', 0)).toBe(0)
+      expect(firstSpy.getMockImplementation()).toBe(implementation)
+
+      expect(secondSpy('a', 0)).toBeUndefined()
+      expect(secondSpy.getMockImplementation()).toBeUndefined()
+
+      expect(obj.fn).toBe(objSpy)
+      expect(obj.fn('a', 0)).toBe(0)
+      expect(objSpy.getMockImplementation()).toBeUndefined()
+    })
+
+    test('supports disposing chains out of order', () => {
+      const spy = vi.fn((_arg: string) => 'default')
+
+      const older = vi
+        .when(spy)
+        .calledWith('shared')
+        .thenReturn('older')
+        .calledWith('older only')
+        .thenReturn('older')
+      const newer = vi.when(spy).calledWith('shared').thenReturn('newer')
+
+      expect(spy('shared')).toBe('newer')
+      expect(spy('older only')).toBe('older')
+
+      older[Symbol.dispose]()
+
+      expect(spy('shared')).toBe('newer')
+      expect(spy('older only')).toBe('default')
+
+      newer[Symbol.dispose]()
+
+      expect(spy('shared')).toBe('default')
+      expect(spy('older only')).toBe('default')
+    })
+
+    test('preserves the current mock configuration after disposal', () => {
+      const spy = vi
+        .fn((_arg: string) => 'original')
+        .mockReturnValueOnce('once-1')
+        .mockReturnValueOnce('once-2')
+
+      {
+        using _w = vi.when(spy).calledWith('a').thenReturn('conditional')
+
+        spy.mockReturnValue('updated')
+
+        expect(spy('a')).toBe('conditional')
+        expect(spy('b')).toBe('once-1')
+      }
+
+      expect(spy('a')).toBe('once-2')
+      expect(spy('a')).toBe('updated')
+    })
+
+    test('falls back to older chains when disposing nested chains', () => {
+      const spy = vi.fn((_arg: string) => 'default')
+
+      {
+        using _older = vi.when(spy).calledWith('a').thenReturn('older')
+
+        expect(spy('a')).toBe('older')
+
+        {
+          using _newer = vi.when(spy).calledWith('a').thenReturn('newer')
+
+          expect(spy('a')).toBe('newer')
+        }
+
+        expect(spy('a')).toBe('older')
+      }
+
+      expect(spy('a')).toBe('default')
+    })
+
+    test('disposing a reset chain does not affect newer chains', () => {
+      const spy = vi.fn((_arg: string) => 'default')
+
+      const older = vi.when(spy).calledWith('a').thenReturn('older')
+
+      expect(spy('a')).toBe('older')
+
+      spy.mockReset()
+
+      expect(spy('a')).toBe('default')
+
+      const newer = vi.when(spy).calledWith('a').thenReturn('newer')
+
+      older[Symbol.dispose]()
+
+      expect(spy('a')).toBe('newer')
+
+      newer[Symbol.dispose]()
+
+      expect(spy('a')).toBe('default')
     })
   })
 
   describe('module mocks and spies', () => {
     test('works with vi.mock()', () => {
-      expect(a.mockedA()).toBe(undefined)
+      expect(a.mockedA()).toBeUndefined()
 
       const w = vi.when(a.mockedA).calledWith().thenReturnOnce('B')
 
@@ -454,43 +676,152 @@ describe('vi.when()', () => {
       expect(a.mockedA()).toBe('B')
       expect(w).toHaveBeenExhausted()
 
-      expect(a.mockedA()).toBe(undefined)
+      expect(a.mockedA()).toBeUndefined()
     })
 
-    test('works with vi.spyOn()', () => {
-      const message = 'ResizeObserver loop completed with undelivered notifications.'
-      const value = 'not undefined'
+    test('falls through to the original implementation of a `vi.spyOn()` preserving `this`', () => {
+      const obj = {
+        value: 'original',
+        fn(arg: string) {
+          return `${this.value}:${arg}`
+        },
+      }
 
-      const w = vi
-        .when(vi.spyOn(console, 'error'))
-        .calledWith(expect.objectContaining({ message }))
-        .thenReturn(value as never)
+      const spy = vi.spyOn(obj, 'fn')
+
+      vi.when(spy).calledWith('a').thenReturn('conditional')
+
+      expect(spy.getMockImplementation()).toBeUndefined()
+
+      expect(obj.fn('a')).toBe('conditional')
+      expect(obj.fn('b')).toBe('original:b')
+
+      expect(spy.mock.calls).toEqual([['a'], ['b']])
+      expect(spy.getMockImplementation()).toBeUndefined()
+    })
+
+    test('falls through to the mocked implementation of a `vi.spyOn()`', () => {
+      const obj = {
+        fn(arg: string) {
+          return `original:${arg}`
+        },
+      }
+
+      const implementation = (arg: string) => `mocked:${arg}`
+      const spy = vi.spyOn(obj, 'fn').mockImplementation(implementation)
+
+      vi.when(spy).calledWith('a').thenReturn('conditional')
+
+      expect(spy.getMockImplementation()).toBe(implementation)
+
+      expect(obj.fn('a')).toBe('conditional')
+      expect(obj.fn('b')).toBe('mocked:b')
+
+      expect(spy.mock.calls).toEqual([['a'], ['b']])
+      expect(spy.getMockImplementation()).toBe(implementation)
+    })
+
+    test('works with spies on global objects', () => {
+      const spy = vi.spyOn(Math, 'abs')
+
+      const w = vi.when(spy).calledWith(-10).thenReturn(100)
 
       expect(w).not.toHaveBeenExhausted()
 
-      expect(console.error({ message })).toBe(value)
+      expect(Math.abs(-10)).toBe(100)
       expect(w).toHaveBeenExhausted()
 
-      expect(console.error({ message: message.slice(0, 14) })).toBe(undefined)
+      expect(Math.abs(-20)).toBe(20)
+    })
+
+    test('applies conditional behaviors registered on an automocked class prototype', () => {
+      const { Example } = vi.mockObject({
+        Example: class {
+          method(arg: string) {
+            return `original:${arg}`
+          }
+        },
+      })
+
+      const first = new Example()
+      const second = new Example()
+
+      const w = vi.when(Example.prototype.method).calledWith('a').thenReturn('conditional')
+
+      expect(w).not.toHaveBeenExhausted()
+
+      expect(first.method('a')).toBe('conditional')
+      expect(second.method('a')).toBe('conditional')
+
+      expect(first.method('b')).toBeUndefined()
+      expect(second.method('b')).toBeUndefined()
+
+      expect(w).toHaveBeenExhausted()
+
+      vi.mocked(Example.prototype.method).mockReturnValue('default').mockReturnValueOnce('once')
+
+      expect(first.method('a')).toBe('conditional')
+      expect(second.method('b')).toBe('once')
+      expect(first.method('b')).toBe('default')
+    })
+
+    test('respects implementation precedence on automocked class instances', () => {
+      const { Example } = vi.mockObject({
+        Example: class {
+          method(arg: string) {
+            return `original:${arg}`
+          }
+        },
+      })
+
+      const first = new Example()
+      const second = new Example()
+
+      const w = vi
+        .when(Example.prototype.method)
+        .calledWith('a')
+        .thenReturn('prototype conditional')
+        .calledWith('b')
+        .thenReturn('prototype only', { times: 2 })
+
+      vi.mocked(Example.prototype.method).mockReturnValue('prototype default')
+
+      vi.when(first.method).calledWith('a').thenReturn('instance conditional')
+
+      vi.mocked(first.method).mockReturnValueOnce('instance once')
+
+      expect(first.method('a')).toBe('instance conditional')
+      expect(second.method('a')).toBe('prototype conditional')
+
+      expect(first.method('b')).toBe('instance once')
+      expect(first.method('b')).toBe('prototype only')
+      expect(first.method('c')).toBe('prototype default')
+
+      vi.mocked(first.method).mockReturnValue('instance default')
+
+      expect(first.method('a')).toBe('instance conditional')
+      expect(first.method('b')).toBe('instance default')
+
+      expect(w).not.toHaveBeenExhausted()
+
+      expect(second.method('b')).toBe('prototype only')
+      expect(w).toHaveBeenExhausted()
+
+      expect(second.method('b')).toBe('prototype default')
     })
   })
 
-  describe('state snapshots', () => {
+  describe('diagnostics', () => {
     test('multiple `calledWith` stacks', () => {
       const spy = vi.fn<Fn>()
 
-      const entries: FnData['entries'] = [
-        { args: ['a', 0], value: 97 },
-        { args: ['b', 1], value: 99 },
-      ]
-
       const w = vi
         .when(spy)
-        .calledWith(...entries[0].args)
-        .thenReturn(entries[0].value)
-        .thenReturnOnce(entries[0].value)
-        .calledWith(...entries[1].args)
-        .thenReturn(entries[1].value)
+        .calledWith('a', 0)
+        .thenReturn(97)
+        .thenReturnOnce(97)
+        .calledWith('b', 1)
+        .thenReturn(99)
 
       let d = w._getDiagnostics()
 
@@ -516,7 +847,7 @@ describe('vi.when()', () => {
             ✗ thenReturn(99)  never called]
       `)
 
-      spy(...entries[0].args)
+      spy('a', 0)
 
       d = w._getDiagnostics()
 
@@ -542,7 +873,7 @@ describe('vi.when()', () => {
             ✗ thenReturn(99)  never called]
       `)
 
-      spy(...entries[0].args)
+      spy('a', 0)
 
       d = w._getDiagnostics()
 
@@ -560,7 +891,7 @@ describe('vi.when()', () => {
             ✗ thenReturn(99)  never called]
       `)
 
-      spy(...entries[1].args)
+      spy('b', 1)
 
       d = w._getDiagnostics()
 
@@ -576,14 +907,7 @@ describe('vi.when()', () => {
     test('points out unreachable actions', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
-
-      const w = vi
-        .when(spy)
-        .calledWith(...args)
-        .thenReturn(value)
-        .thenReturn(value + 1)
+      const w = vi.when(spy).calledWith('a', 0).thenReturn(97).thenReturn(98)
 
       let d = w._getDiagnostics()
 
@@ -594,7 +918,7 @@ describe('vi.when()', () => {
           ✗ thenReturn(98)  never called"
       `)
 
-      spy(...args)
+      spy('a', 0)
 
       d = w._getDiagnostics()
 
@@ -609,19 +933,15 @@ describe('vi.when()', () => {
     test('prints different return methods correctly', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-      const value: FnData['value'] = 97
       const error = new TypeError('Expected second argument > 0')
-
-      const times = 2
 
       const w = vi
         .when(spy)
-        .calledWith(...args)
-        .thenReturn(value, { times })
-        .thenThrow(error, { times })
-        .thenResolve(value, { times })
-        .thenReject(error, { times })
+        .calledWith('a', 0)
+        .thenReturn(97, { times: 2 })
+        .thenThrow(error, { times: 2 })
+        .thenResolve(97, { times: 2 })
+        .thenReject(error, { times: 2 })
 
       const d = w._getDiagnostics()
 
@@ -637,13 +957,10 @@ describe('vi.when()', () => {
     test('formats asymmetric matchers correctly', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = [expect.stringContaining('--'), expect.any(Number)]
-      const value: FnData['value'] = 0
-
       const w = vi
         .when(spy)
-        .calledWith(...args)
-        .thenReturn(value)
+        .calledWith(expect.stringContaining('--'), expect.any(Number))
+        .thenReturn(0)
 
       const d = w._getDiagnostics()
 
@@ -652,9 +969,7 @@ describe('vi.when()', () => {
           ✗ thenReturn(0)  never called"
       `)
     })
-  })
 
-  describe('edge cases', () => {
     test('is not exhausted when no behaviors are registered', () => {
       const spy = vi.fn<Fn>()
 
@@ -671,9 +986,7 @@ describe('vi.when()', () => {
     test('is not exhausted when a behavior with no actions is registered', () => {
       const spy = vi.fn<Fn>()
 
-      const args: FnData['args'] = ['a', 0]
-
-      const w = vi.when(spy).calledWith(...args)
+      const w = vi.when(spy).calledWith('a', 0)
 
       let d = w._getDiagnostics()
 
@@ -682,7 +995,7 @@ describe('vi.when()', () => {
 
       expect(w).not.toHaveBeenExhausted()
 
-      spy(...args)
+      spy('a', 0)
 
       d = w._getDiagnostics()
 
@@ -691,7 +1004,9 @@ describe('vi.when()', () => {
 
       expect(w).not.toHaveBeenExhausted()
     })
+  })
 
+  describe('validation', () => {
     test('throws when not used with a mock', () => {
       expect(() => {
         vi.when(() => {})
@@ -700,15 +1015,9 @@ describe('vi.when()', () => {
       )
     })
 
-    test('throws error when `times` option is not greater than 0', () => {
+    test.each([0, -1])('throws when the `times` option is %i', (times) => {
       expect(() => {
-        vi.when(vi.fn()).calledWith(0).thenReturn(0, { times: 0 })
-      }).toThrowErrorMatchingInlineSnapshot(
-        `[RangeError: vi.when: \`times\` option must be greater than 0]`,
-      )
-
-      expect(() => {
-        vi.when(vi.fn()).calledWith(0).thenReturn(0, { times: -1 })
+        vi.when(vi.fn()).calledWith(0).thenReturn(0, { times })
       }).toThrowErrorMatchingInlineSnapshot(
         `[RangeError: vi.when: \`times\` option must be greater than 0]`,
       )
