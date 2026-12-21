@@ -474,9 +474,9 @@ describe('createRandomSource', () => {
     // subnormal, so about 121, 349 and 232 of the values, plus the edge cases
     expect({ huge, tiny, subnormal }).toMatchInlineSnapshot(`
       {
-        "huge": 246,
-        "subnormal": 365,
-        "tiny": 477,
+        "huge": 253,
+        "subnormal": 345,
+        "tiny": 432,
       }
     `)
 
@@ -535,11 +535,10 @@ describe('createRandomSource', () => {
 
   test('float() with `edgeCases` orders the intervals by their distance from 0, positive before negative', () => {
     const options = { edgeCases: true }
-    // 0, then 1074 + 2 + 1 intervals above 0 and 1074 + 1 + 1 below 0. The first raw value is the
-    // one of the edge case.
+    // 0, then 1074 + 2 + 1 intervals above 0 and 1074 + 1 + 1 below 0, below the edge cases
     const count = 1 + 1077 + 1076
     const at = (index: number, ...rest: number[]) =>
-      replay([0, Math.floor(2 ** 32 / count) * index, ...rest]).float(-3, 5, options)
+      replay([Math.ceil((index * EDGE_START) / count), ...rest]).float(-3, 5, options)
     expect(Array.from({ length: 5 }, (_, index) => at(index))).toEqual([
       0,
       Number.MIN_VALUE,

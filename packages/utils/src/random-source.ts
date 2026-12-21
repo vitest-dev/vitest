@@ -909,55 +909,42 @@ export class SeededRandom implements RandomSource {
     return value
   }
 
-  // One raw value selects 0 or an interval between two powers of two, with its sign. The result
-  // is 0 for 0, `step + 1` for the positive interval `step` and `-(step + 1)` for the negative
-  // one. The intervals are ordered by their distance from 0, positive before negative, so that a
-  // smaller raw value gives a float nearer to 0.
-  private magnitudeStep(zero: boolean, positives: number, negatives: number): number {
-    let index = this.itemIndex((zero ? 1 : 0) + positives + negatives)
-    if (zero) {
-      if (index === 0) {
-        return 0
-      }
-      index--
-    }
-    // both sides take turns until the smaller side ends
-    const paired = Math.min(positives, negatives)
-    const negative = index < 2 * paired ? (index & 1) === 1 : negatives > positives
-    const step = index < 2 * paired ? index >>> 1 : index - paired
-    return negative ? -(step + 1) : step + 1
-  }
-
-  // a uniform float of an interval between two powers of two follows the raw value of the interval
+  // The first raw value selects an edge case for its top 1/16, and 0 or an interval between two
+  // powers of two for the rest, so that a smaller raw value gives a float nearer to 0. The next
+  // raw values select a uniform float of the interval.
   private magnitudeFloat(min: number, max: number): number {
-    const edge = this.uint32()
+    const first = this.uint32()
+    if (first >= EDGE_START) {
+      // the 2 raw values of the uniform float below
+      this.skip()
+      this.skip()
+      return floatEdge(min, max, first - EDGE_START)
+    }
     const below = nextDown(max)
     // the exponents of the floats on each side: the floats from 2^low up to below 2^(high + 1)
     const positiveLow = min > 0 ? exponentOf(min) : MIN_EXPONENT
     const negativeLow = max > 0 ? MIN_EXPONENT : exponentOf(-below)
-    const step = this.magnitudeStep(
+    const step = magnitudeStep(
+      first,
       min <= 0 && max > 0,
       below > 0 ? exponentOf(below) - positiveLow + 1 : 0,
       min < 0 ? exponentOf(-min) - negativeLow + 1 : 0,
     )
-    let value: number
     if (step === 0) {
-      // the 2 raw values of the uniform float below
       this.skip()
       this.skip()
-      value = 0
-    } else if (step > 0) {
+      return 0
+    }
+    if (step > 0) {
       const exponent = positiveLow + step - 1
       const lower = Math.max(min, 2 ** exponent)
       const upper = Math.min(max, 2 ** (exponent + 1))
-      value = this.uniformFloat(lower, upper, upper - lower)
-    } else {
-      const exponent = negativeLow - step - 1
-      const lower = Math.max(min, -nextDown(2 ** (exponent + 1)))
-      const upper = Math.min(max, -nextDown(2 ** exponent))
-      value = this.uniformFloat(lower, upper, upper - lower)
+      return this.uniformFloat(lower, upper, upper - lower)
     }
-    return edge >= EDGE_START ? floatEdge(min, max, edge - EDGE_START) : value
+    const exponent = negativeLow - step - 1
+    const lower = Math.max(min, -nextDown(2 ** (exponent + 1)))
+    const upper = Math.min(max, -nextDown(2 ** exponent))
+    return this.uniformFloat(lower, upper, upper - lower)
   }
 
   private floatIn(min: number, max: number, range: number): number {
@@ -1277,6 +1264,23 @@ function formatBigIntArgument(value: unknown): string {
 // The edges in `[min, max)`, ordered by their distance from 0, positive before negative. -0 is an
 // edge only if `min` is negative or -0. This runs only for an edge case, so the array is new for
 // each call.
+// The result is 0 for 0, `step + 1` for the positive interval `step` and `-(step + 1)` for the
+// negative one. The intervals are ordered by their distance from 0, positive before negative.
+function magnitudeStep(raw: number, zero: boolean, positives: number, negatives: number): number {
+  let index = Math.floor((raw * ((zero ? 1 : 0) + positives + negatives)) / EDGE_START)
+  if (zero) {
+    if (index === 0) {
+      return 0
+    }
+    index--
+  }
+  // both sides take turns until the smaller side ends
+  const paired = Math.min(positives, negatives)
+  const negative = index < 2 * paired ? (index & 1) === 1 : negatives > positives
+  const step = index < 2 * paired ? index >>> 1 : index - paired
+  return negative ? -(step + 1) : step + 1
+}
+
 function floatEdge(min: number, max: number, offset: number): number {
   const values: number[] = []
   for (const value of [...FLOAT_EDGES, min, nextDown(max)]) {
