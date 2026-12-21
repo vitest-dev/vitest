@@ -158,7 +158,7 @@ Like [`int`](#int), `float` also returns one of these exact edge case values in 
 - 0, and -0 if `min` is below 0 or is -0
 - `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives
 
-With `edgeCases: true`, `max - min` can be larger than `Number.MAX_VALUE`. For example, this call returns any finite float below `Number.MAX_VALUE`:
+With `edgeCases: true`, `max - min` can be larger than `Number.MAX_VALUE`. For example, this call can return any finite float except `Number.MAX_VALUE`:
 
 ```ts
 const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
