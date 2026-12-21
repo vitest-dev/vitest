@@ -24,7 +24,7 @@ import {
 test('a request to a child process that closed its channel rejects', async () => {
   const child = spawn(
     process.execPath,
-    ['-e', 'process.disconnect(); setTimeout(() => {}, 10_000)'],
+    ['-e', 'process.disconnect(); setTimeout(() => {}, 60_000)'],
     {
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     },
@@ -110,10 +110,9 @@ describe('real child process pipe errors and stdio backpressure', () => {
         'const fs = require("node:fs")',
         'const { spawn } = require("node:child_process")',
         `const pidsFile = ${JSON.stringify(pidsFile)}`,
-        'fs.appendFileSync(pidsFile, process.pid + "\\n")',
         'const mode = process.env.FAKE_HOST_MODE',
         'if (mode === "grandchild-stderr") {',
-        '  const child = spawn(process.execPath, ["-e", "setInterval(() => process.stderr.write(\\"AFTER-FLUSH\\\\n\\"), 100)"], { stdio: ["ignore", "ignore", "inherit"] })',
+        '  const child = spawn(process.execPath, ["-e", "setInterval(() => process.stderr.write(\\"AFTER-FLUSH\\\\n\\"), 100)"], { detached: process.platform === "win32", stdio: ["ignore", "ignore", "inherit"] })',
         '  fs.appendFileSync(pidsFile, child.pid + "\\n")',
         '  fs.writeSync(2, "STARTUP-TAIL-STDERR\\n")',
         '  process.reallyExit(1)',
@@ -148,7 +147,7 @@ describe('real child process pipe errors and stdio backpressure', () => {
         // Already exited.
       }
     }
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   })
 
   function createHarness(customErrorStream?: Writable) {

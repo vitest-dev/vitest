@@ -327,10 +327,9 @@ test('keeps stdout, stderr, and stdin working across files in one host', async (
       `,
       '3-later-file.test.ts': `
         ${RECORD_PID}
-        import { execFileSync } from 'node:child_process'
         import { Socket } from 'node:net'
         import { expect, test } from 'vitest'
-        test('later file gets a fresh paused process.stdin and child inherits pipe', async () => {
+        test('later file gets a fresh paused process.stdin that does not end', async () => {
           const stdin = process.stdin
           expect(stdin).toBeInstanceOf(Socket)
           expect(stdin.readableFlowing).toBe(null)
@@ -341,7 +340,13 @@ test('keeps stdout, stderr, and stdin working across files in one host', async (
           await new Promise((r) => setTimeout(r, 150))
           expect(ended).toBe(false)
           stdin.pause()
-
+        })
+      `,
+      '4-inherit.test.ts': `
+        ${RECORD_PID}
+        import { execFileSync } from 'node:child_process'
+        import { expect, test } from 'vitest'
+        test('child process inheriting stdin gets the same pipe after earlier files read stdin', () => {
           const name = execFileSync(process.execPath, ['-p', 'process.stdin.constructor.name'], {
             stdio: ['inherit', 'pipe', 'pipe'],
             encoding: 'utf8',
