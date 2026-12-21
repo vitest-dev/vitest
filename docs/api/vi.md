@@ -1575,7 +1575,7 @@ test('Element exists in a DOM', async () => {
 })
 ```
 
-The `message` option describes what the callback waits for. If the wait fails, Vitest adds the message to the start of the error. The message also names the step in the [trace timeline](/config/experimental#experimental-tracetimeline).
+The `message` option describes what the callback waits for. If the wait fails, Vitest adds the message to the start of the error. The message also names the step in the [trace timeline](/config/tracetimeline).
 
 ```ts
 await vi.waitFor(() => server.ping(), { message: 'server started' })
@@ -1614,7 +1614,7 @@ test('Element render correctly', async () => {
 })
 ```
 
-Like `vi.waitFor`, `vi.waitUntil` accepts a `message` option that prefixes the error and names the step in the [trace timeline](/config/experimental#experimental-tracetimeline).
+Like `vi.waitFor`, `vi.waitUntil` accepts a `message` option that prefixes the error and names the step in the [trace timeline](/config/tracetimeline).
 
 ```ts
 await vi.waitUntil(() => db.users.findByName('alice'), { message: 'user saved' })

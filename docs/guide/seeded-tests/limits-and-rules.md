@@ -59,7 +59,7 @@ On all versions, a concurrent test cannot use [`fakeTimers`](/api/test#faketimer
 ### Projects and Browser Mode {#projects-and-browser-mode}
 
 - Each project gets other values. In browser mode, each [browser instance](/config/browser/instances) is a separate project.
-- After [shrinking](/guide/seeded-tests/shrinking), the screenshot and the [trace](/config/experimental#experimental-tracetimeline) of the failure show the failed seed, not the shrunk input.
+- After [shrinking](/guide/seeded-tests/shrinking), the screenshot and the [trace](/config/tracetimeline) of the failure show the failed seed, not the shrunk input.
 
 ## Rules {#rules}
 

@@ -77,6 +77,7 @@ const PROJECT_CLI_OVERRIDES = [
   'fsModuleCache',
   'fsModuleCachePath',
   'openTelemetry',
+  'traceTimeline',
 ] as const
 
 /**
