@@ -1,11 +1,10 @@
 import type { BrowserTraceData, BrowserTraceEntry } from '@vitest/utils/trace'
-import type { Test } from './runner/types'
+import type { Test, TestTryOptions } from './runner/types'
 import { recordArtifact } from './runner/artifact'
-import { getCurrentTest, isCurrentTestDefinite } from './runner/test-state'
+import { getCurrentContext, getCurrentTest, isCurrentTestDefinite } from './runner/test-state'
 
 export interface TraceAttempt {
-  retry: number
-  repeats: number
+  options: TestTryOptions
   startTime: number
   // `.stack` is formatted on first access, so passing attempts never pay for it
   entries: { entry: BrowserTraceEntry; source: Error }[]
@@ -17,12 +16,15 @@ const random = Math.random
 // `vi.useFakeTimers()` replaces `performance`
 const now = performance.now.bind(performance)
 
-export function startTraceAttempt(test: Test, options: { retry: number; repeats: number }): void {
-  attempts.set(test, { ...options, startTime: now(), entries: [] })
+export function startTraceAttempt(test: Test, options: TestTryOptions): void {
+  attempts.set(test, { options, startTime: now(), entries: [] })
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
-  return attempts.get(test)
+  const attempt = attempts.get(test)
+  // an attempt that timed out keeps running while the next one starts
+  const runningAttempt = getCurrentContext()?.attempt
+  return runningAttempt && runningAttempt !== attempt?.options ? undefined : attempt
 }
 
 export function createTraceRangeId(): string {
@@ -45,7 +47,7 @@ export function startPromiseTraceRange(
   source: Error,
 ): <T>(promise: Promise<T>) => Promise<T> {
   const test = getCurrentTest()
-  const attempt = test && isCurrentTestDefinite() ? attempts.get(test) : undefined
+  const attempt = test && isCurrentTestDefinite() ? getTraceAttempt(test) : undefined
   if (!attempt) {
     return (promise) => promise
   }
@@ -74,6 +76,7 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
     ...entry,
     stack: source.stack,
   }))
-  const data: BrowserTraceData = { retry: attempt.retry, repeats: attempt.repeats, entries }
+  const { retry, repeats } = attempt.options
+  const data: BrowserTraceData = { retry, repeats, entries }
   await recordArtifact(test, { type: 'internal:browserTrace', data })
 }
