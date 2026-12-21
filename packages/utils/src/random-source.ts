@@ -10,21 +10,25 @@ export interface RandomSource {
    */
   uint32: () => number
   /**
-   * Returns an integer in `[min, max]`. Each integer has the same chance. With `edgeCases`,
-   * 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1.
+   * Returns an integer in `[min, max]`. Each integer has the same chance. With `edgeCases`, each
+   * interval between two powers of two has the same chance, and 1 of 16 calls returns an edge
+   * case: `min`, `max`, 0, 1 or -1.
    * @see {@link https://vitest.dev/api/random#int}
    */
   int: (min: number, max: number, options?: RandomNumberOptions) => number
   /**
    * Returns a BigInt in `[min, max]`, for a range of any size. Each integer has the same chance.
-   * With `edgeCases`, 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1.
+   * With `edgeCases`, it spreads the BigInts and returns the edge cases as `int` does.
    * @see {@link https://vitest.dev/api/random#bigint}
    */
   bigint: (min: bigint, max: bigint, options?: RandomNumberOptions) => bigint
   /**
    * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
-   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, 1 of 16 calls returns
-   * an edge case: `min`, 0 or the largest float below `max`.
+   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, each interval between
+   * two powers of two has the same chance, so that very large, very small and subnormal floats
+   * are common, and the range can be larger than `Number.MAX_VALUE`. 1 of 16 calls then returns
+   * an edge case: `min`, the largest float below `max`, 0, -0, `Number.MIN_VALUE`,
+   * `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomNumberOptions) => number
@@ -156,8 +160,10 @@ export type RandomGenerated<C> = undefined extends C
 
 export interface RandomNumberOptions {
   /**
-   * Returns an edge case such as `min`, `max` or 0 in 1 of 16 calls. Bugs often occur at these
-   * values. Without it, each value has the same chance.
+   * Spreads the values by their size, so that each interval between two powers of two has the
+   * same chance, and returns an edge case such as `min`, `max` or 0 in 1 of 16 calls. Bugs often
+   * occur at these values. Use it for test inputs, not for probabilities. Without it, each value
+   * has the same chance.
    * @default false
    */
   edgeCases?: boolean
@@ -190,17 +196,27 @@ const UINT32_RANGE_BIGINT = 2n ** 32n
 const UINT25_RANGE = 2 ** 25
 const UINT26_RANGE = 2 ** 26
 const UINT53_RANGE = 2 ** 53
-// with `edgeCases`, `int` and `float` return an edge case for the top 1/16 of the raw values
+// with `edgeCases`, `int`, `bigint` and `float` return an edge case for the top 1/16 of a raw value
 const EDGE_RANGE = 2 ** 28
 const EDGE_START = UINT32_RANGE - EDGE_RANGE
-// `float` takes 27 bits from the first raw value and 26 bits from the second one; with
-// `edgeCases`, the first raw value is below EDGE_START
-const FLOAT_INDEXES = (EDGE_START / 32) * UINT26_RANGE
+// the exponent of Number.MIN_VALUE
+const MIN_EXPONENT = -1074
+// with `edgeCases`, the edge cases of `float` besides `min` and the largest float below `max`
+const FLOAT_EDGES = [
+  0,
+  -0,
+  Number.MIN_VALUE,
+  -Number.MIN_VALUE,
+  Number.EPSILON,
+  -Number.EPSILON,
+  Number.MAX_SAFE_INTEGER,
+  -Number.MAX_SAFE_INTEGER,
+]
 
 let hexBytes: string[] | undefined
 let asciiUnits: string[] | undefined
 let floatView: DataView | undefined
-// the edge cases of a single call of `int` or `float`, reused so that a call creates no array
+// the edge cases of a single call of `int`, reused so that a call creates no array
 const edges = [0, 0, 0, 0, 0]
 // Numbers are exact only up to 2^53 and BigInt is slow, so 64-bit values are two 32-bit
 // halves: `high` and `low`. `mix64` and `multiply64` return their result in these variables,
@@ -269,6 +285,18 @@ export function createRandomSource(seed: string): RandomSource {
 }
 
 export const ITEM_LABEL = 'vitest:item'
+
+/**
+ * An integer in `[min, max]` with the edge cases of `random.int()`, but otherwise uniform, so that
+ * fake dates spread over the whole range. The raw values are the ones that `int` reads with
+ * `edgeCases`.
+ */
+export function uniformIntWithEdges(random: RandomSource, min: number, max: number): number {
+  // `int(0, 0)` reads a raw value that a tape records as 0, as `int` does for a single integer
+  const edge = max > min ? random.uint32() : random.int(0, 0)
+  const value = random.int(min, max)
+  return edge >= EDGE_START ? integerEdge(min, max, edge - EDGE_START) : value
+}
 
 /**
  * A fork for Vitest itself. `random.fork()` does not accept a label that starts with `vitest:`.
@@ -519,8 +547,7 @@ export class SeededRandom implements RandomSource {
     // The edge cases have their own raw value, so that their share is the same for each range.
     // The integer is always read, so that a call reads the same count of raw values.
     const edge = edgeCases ? this.readRaw(range > 1) : 0
-    const value =
-      range > UINT32_RANGE ? this.largeInt(min, max) : integerAt(min, max, this.itemIndex(range))
+    const value = edgeCases ? this.magnitudeInt(min, max) : this.uniformInt(min, max)
     return edge >= EDGE_START ? integerEdge(min, max, edge - EDGE_START) : value
   }
 
@@ -533,7 +560,9 @@ export class SeededRandom implements RandomSource {
     }
     const range = max - min + 1n
     const edge = edgeCases ? this.readRaw(range > 1n) : 0
-    const value = bigIntegerAt(min, max, this.bigIndex(range))
+    const value = edgeCases
+      ? this.magnitudeBigInt(min, max)
+      : bigIntegerAt(min, max, this.bigIndex(range))
     return edge >= EDGE_START ? bigIntegerEdge(min, max, edge - EDGE_START) : value
   }
 
@@ -544,21 +573,19 @@ export class SeededRandom implements RandomSource {
         `random.float() expects finite numbers with min <= max, received ${min} and ${max}.`,
       )
     }
+    if (edgeCases) {
+      return min === max ? min : this.magnitudeFloat(min, max)
+    }
     const range = max - min
     if (!Number.isFinite(range)) {
       throw new RangeError(
-        `random.float() supports a range of at most Number.MAX_VALUE, received ${min} and ${max}.`,
+        `random.float() supports a range of at most Number.MAX_VALUE, received ${min} and ${max}. Use { edgeCases: true } for a larger range.`,
       )
     }
     if (range === 0) {
       return min
     }
-    let value = this.floatIn(min, max, range, edgeCases)
-    // rounding can give `max` if the range is small compared to `min`
-    while (value >= max) {
-      value = this.floatIn(min, max, range, edgeCases)
-    }
-    return value
+    return this.uniformFloat(min, max, range)
   }
 
   bool = (probability = 0.5): boolean => {
@@ -888,15 +915,129 @@ export class SeededRandom implements RandomSource {
     return Math.floor(value / bucket)
   }
 
-  private floatIn(min: number, max: number, range: number, edgeCases: boolean): number {
+  private uniformInt(min: number, max: number): number {
+    const range = max - min + 1
+    return range > UINT32_RANGE
+      ? this.largeInt(min, max)
+      : integerAt(min, max, this.itemIndex(range))
+  }
+
+  private uniformFloat(min: number, max: number, range: number): number {
+    let value = this.floatIn(min, max, range)
+    // rounding can give `max` if the range is small compared to `min`
+    while (value >= max) {
+      value = this.floatIn(min, max, range)
+    }
+    return value
+  }
+
+  // One raw value selects 0 or an interval between two powers of two, with its sign. The result
+  // is 0 for 0, `step + 1` for the positive interval `step` and `-(step + 1)` for the negative
+  // one. The intervals are ordered by their distance from 0, positive before negative, so that a
+  // smaller raw value gives a number nearer to 0.
+  private magnitudeStep(zero: boolean, positives: number, negatives: number): number {
+    let index = this.itemIndex((zero ? 1 : 0) + positives + negatives)
+    if (zero) {
+      if (index === 0) {
+        return 0
+      }
+      index--
+    }
+    // both sides take turns until the smaller side ends
+    const paired = Math.min(positives, negatives)
+    const negative = index < 2 * paired ? (index & 1) === 1 : negatives > positives
+    const step = index < 2 * paired ? index >>> 1 : index - paired
+    return negative ? -(step + 1) : step + 1
+  }
+
+  // the intervals are `[2^k, 2^(k + 1))` and `(-2^(k + 1), -2^k]`
+  private magnitudeInt(min: number, max: number): number {
+    const positiveLow = min > 0 ? exponentOf(min) : 0
+    const negativeLow = max < 0 ? exponentOf(-max) : 0
+    const step = this.magnitudeStep(
+      min <= 0 && max >= 0,
+      max > 0 ? exponentOf(max) - positiveLow + 1 : 0,
+      min < 0 ? exponentOf(-min) - negativeLow + 1 : 0,
+    )
+    if (step === 0) {
+      // the raw value of the integer below
+      this.skip()
+      return 0
+    }
+    if (step > 0) {
+      const exponent = positiveLow + step - 1
+      return this.uniformInt(Math.max(min, 2 ** exponent), Math.min(max, 2 ** (exponent + 1) - 1))
+    }
+    const exponent = negativeLow - step - 1
+    return this.uniformInt(Math.max(min, 1 - 2 ** (exponent + 1)), Math.min(max, -(2 ** exponent)))
+  }
+
+  // the same intervals and raw values as `magnitudeInt`
+  private magnitudeBigInt(min: bigint, max: bigint): bigint {
+    const positiveLow = min > 0n ? bigExponentOf(min) : 0
+    const negativeLow = max < 0n ? bigExponentOf(-max) : 0
+    const step = this.magnitudeStep(
+      min <= 0n && max >= 0n,
+      max > 0n ? bigExponentOf(max) - positiveLow + 1 : 0,
+      min < 0n ? bigExponentOf(-min) - negativeLow + 1 : 0,
+    )
+    if (step === 0) {
+      this.skip()
+      return 0n
+    }
+    let lower: bigint
+    let upper: bigint
+    if (step > 0) {
+      const exponent = BigInt(positiveLow + step - 1)
+      lower = 1n << exponent
+      upper = (1n << (exponent + 1n)) - 1n
+    } else {
+      const exponent = BigInt(negativeLow - step - 1)
+      lower = 1n - (1n << (exponent + 1n))
+      upper = -(1n << exponent)
+    }
+    lower = lower > min ? lower : min
+    upper = upper < max ? upper : max
+    return bigIntegerAt(lower, upper, this.bigIndex(upper - lower + 1n))
+  }
+
+  // a uniform float of an interval between two powers of two follows the raw value of the interval
+  private magnitudeFloat(min: number, max: number): number {
+    const edge = this.uint32()
+    const below = nextDown(max)
+    // the exponents of the floats on each side: the floats from 2^low up to below 2^(high + 1)
+    const positiveLow = min > 0 ? exponentOf(min) : MIN_EXPONENT
+    const negativeLow = max > 0 ? MIN_EXPONENT : exponentOf(-below)
+    const step = this.magnitudeStep(
+      min <= 0 && max > 0,
+      below > 0 ? exponentOf(below) - positiveLow + 1 : 0,
+      min < 0 ? exponentOf(-min) - negativeLow + 1 : 0,
+    )
+    let value: number
+    if (step === 0) {
+      // the 2 raw values of the uniform float below
+      this.skip()
+      this.skip()
+      value = 0
+    } else if (step > 0) {
+      const exponent = positiveLow + step - 1
+      const lower = Math.max(min, 2 ** exponent)
+      const upper = Math.min(max, 2 ** (exponent + 1))
+      value = this.uniformFloat(lower, upper, upper - lower)
+    } else {
+      const exponent = negativeLow - step - 1
+      const lower = Math.max(min, -nextDown(2 ** (exponent + 1)))
+      const upper = Math.min(max, -nextDown(2 ** exponent))
+      value = this.uniformFloat(lower, upper, upper - lower)
+    }
+    return edge >= EDGE_START ? floatEdge(min, max, edge - EDGE_START) : value
+  }
+
+  private floatIn(min: number, max: number, range: number): number {
     const first = this.uint32()
     const second = this.uint32()
-    if (edgeCases && first >= EDGE_START) {
-      return floatEdge(min, max, first - EDGE_START)
-    }
-    const indexes = edgeCases ? FLOAT_INDEXES : UINT53_RANGE
     if (min >= 0 || max <= 0) {
-      const offset = (((first >>> 5) * UINT26_RANGE + (second >>> 6)) / indexes) * range
+      const offset = (((first >>> 5) * UINT26_RANGE + (second >>> 6)) / UINT53_RANGE) * range
       if (min >= 0) {
         return min + offset
       }
@@ -906,7 +1047,7 @@ export class SeededRandom implements RandomSource {
     // The range contains 0. The lowest bit selects the sign, and the other bits the distance
     // from 0, so that a smaller index gives a float nearer to 0. Both sides have the same
     // distances up to `paired`, and only the larger side has the distances above it.
-    const offset = (((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (indexes / 2)) * range
+    const offset = (((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (UINT53_RANGE / 2)) * range
     const paired = Math.min(max, -min)
     if (offset >= 2 * paired) {
       return max > -min ? offset - paired : paired - offset
@@ -1206,25 +1347,41 @@ function formatBigIntArgument(value: unknown): string {
   return typeof value === 'bigint' ? `${value}n` : String(value)
 }
 
-// 0 if the range contains it, then `min` and the largest float below `max`, ordered by their
-// distance from 0
+// The edges in `[min, max)`, ordered by their distance from 0, positive before negative. -0 is an
+// edge only if `min` is negative or -0. This runs only for an edge case, so the array is new for
+// each call.
 function floatEdge(min: number, max: number, offset: number): number {
-  let count = 0
-  if (min <= 0 && max > 0) {
-    edges[count++] = 0
+  const values: number[] = []
+  for (const value of [...FLOAT_EDGES, min, nextDown(max)]) {
+    if (
+      value >= min &&
+      value < max &&
+      (isNegative(min) || !isNegative(value)) &&
+      !values.some((other) => Object.is(other, value))
+    ) {
+      values.push(value)
+    }
   }
-  const below = nextDown(max)
-  const belowFirst =
-    Math.abs(below) < Math.abs(min) || (Math.abs(below) === Math.abs(min) && below > min)
-  const near = belowFirst ? below : min
-  const far = belowFirst ? min : below
-  if (near !== 0) {
-    edges[count++] = near
-  }
-  if (far !== near && far !== 0) {
-    edges[count++] = far
-  }
-  return edges[Math.floor((offset * count) / EDGE_RANGE)]
+  values.sort((a, b) => Math.abs(a) - Math.abs(b) || Number(isNegative(a)) - Number(isNegative(b)))
+  return values[Math.floor((offset * values.length) / EDGE_RANGE)]
+}
+
+function isNegative(value: number): boolean {
+  return value < 0 || Object.is(value, -0)
+}
+
+// the integer `e` with `2^e <= value < 2^(e + 1)`, for a finite `value` above 0
+function exponentOf(value: number): number {
+  const view = (floatView ??= new DataView(new ArrayBuffer(8)))
+  view.setFloat64(0, value)
+  const biased = view.getUint16(0) >>> 4
+  // a subnormal float times 2^52 is a normal float
+  return biased > 0 ? biased - 1023 : exponentOf(value * 2 ** 52) - 52
+}
+
+// `exponentOf` for a BigInt above 0
+function bigExponentOf(value: bigint): number {
+  return value.toString(2).length - 1
 }
 
 // the largest float below `value`

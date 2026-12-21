@@ -553,9 +553,9 @@ describe('RandomTape', () => {
         args: [-5, 5, { edgeCases: true }],
         result: 0,
         simplest: true,
-        reads: 5,
+        reads: 6,
       },
-      { path: ['network'], method: 'bool', args: [], result: false, simplest: true, reads: 6 },
+      { path: ['network'], method: 'bool', args: [], result: false, simplest: true, reads: 7 },
     ])
   })
 
@@ -650,9 +650,9 @@ describe('RandomTape', () => {
     // the values of the seed after these calls are the same as without a tape
     expect(random.uint32()).toBe(plain.uint32())
     const [record] = tape.getRecords()
-    expect(record.length).toBe(13)
+    expect(record.length).toBe(14)
     // the 1 value of `sample` before the last item
-    expect(record.values.slice(0, 12).filter((value) => value !== 0)).toHaveLength(1)
+    expect(record.values.slice(0, 13).filter((value) => value !== 0)).toHaveLength(1)
   })
 
   test('a tape without "record" keeps no values, and "maxReportedCalls" limits the reports, not the count', () => {

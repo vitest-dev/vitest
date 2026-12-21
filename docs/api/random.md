@@ -109,14 +109,14 @@ const port = random.int(1024, 65535)
 ```
 
 ::: warning
-With `edgeCases: true`, 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1, if the range contains it. Bugs often occur at these values, but in a large range, a uniform choice almost never selects them. Use it for the inputs of the code that you test:
+With `edgeCases: true`, the integers spread by their size: each interval between two powers of two, such as `[2, 4)` or `[512, 1024)`, has the same chance, and so has 0. Also, 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1, if the range contains it. Bugs often occur at small integers and at these values, but in a large range, a uniform choice almost never selects them. Use it for the inputs of the code that you test:
 
 ```ts
-// 0, 1 or 1000 is the size in about 1 of 16 repeats
+// the size is below 32 in about half of the repeats, and 0, 1 or 1000 in about 1 of 4
 const size = random.int(0, 1000, { edgeCases: true })
 ```
 
-Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: true }) <= 5` is true in about 8% of the calls, not in 5%. For a probability, use [`bool`](#bool). For a seed of another library, use [`uint32`](#uint32).
+Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: true }) <= 5` is true in about 37% of the calls, not in 5%. For a probability, use [`bool`](#bool). For a seed of another library, use [`uint32`](#uint32).
 :::
 
 [Shrinking](/guide/seeded-tests/shrinking) moves the integer toward 0.
@@ -133,7 +133,7 @@ Returns a BigInt in `[min, max]`, like [`int`](#int), for a range of any size. B
 const amount = random.bigint(-(2n ** 128n), 2n ** 128n)
 ```
 
-For a range of safe integers, it returns the same integers as `int`. With `edgeCases`, it returns the same edge cases as `int`: `min`, `max`, 0, 1 or -1 in 1 of 16 calls. [Shrinking](/guide/seeded-tests/shrinking) moves the BigInt toward 0, as for `int`.
+For a range of safe integers, it returns the same integers as `int`, also with `edgeCases`. With `edgeCases`, the BigInts spread by their size as for `int`, so that `bigint(-(2n ** 128n), 2n ** 128n, { edgeCases: true })` returns small and medium BigInts as often as BigInts near 2<sup>128</sup>. [Shrinking](/guide/seeded-tests/shrinking) moves the BigInt toward 0, as for `int`.
 
 ## float
 
@@ -150,8 +150,18 @@ const price = random.float(0.5, 100)
 Give `float` to a library that accepts a function in place of `Math.random()`, for example the `randomizer` of faker. Then the library reads its numbers from the random source, and [shrinking](/guide/seeded-tests/shrinking) can simplify its values. See [Reproducible Fake Data](/guide/recipes/reproducible-fake-data).
 
 ::: warning
-With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, 0 if the range contains it, or the largest float below `max`, for example `0.9999999999999999` for `float(0, 1)`.
+With `edgeCases: true`, as for [`int`](#int), the floats spread by their size: a float in `[0.5, 1)` is as likely as a float in `[2 ** -1000, 2 ** -999)`. Code that formats, parses or serializes numbers often fails only for very large, very small or subnormal floats, but a uniform choice almost never returns them. Then the range can be larger than `Number.MAX_VALUE`, so this call returns any finite float below `Number.MAX_VALUE`:
+
+```ts
+const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
+```
+
+Also, 1 of 16 calls returns an edge case: `min`, the largest float below `max`, and 0, -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives, if the range contains them. -0 is an edge case only if `min` is below 0 or is -0.
+
+Do not use it for a probability or give it to a library in place of `Math.random()`: `random.float(0, 1, { edgeCases: true }) < 0.3` is true in about 98% of the calls.
 :::
+
+[Shrinking](/guide/seeded-tests/shrinking) moves the float toward 0, or toward the float nearest to 0 if the range does not contain 0. `float` never returns `NaN`, `Infinity` or `-Infinity`.
 
 ## bool
 

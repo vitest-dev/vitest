@@ -106,32 +106,56 @@ describe('createRandomSource', () => {
 
   test('int() with `edgeCases` returns an edge case in 1 of 16 calls, for each size of the range', () => {
     const random = createRandomSource(RUN_SEED)
-    const counts = countValues(64_000, () => random.int(1, 6, { edgeCases: true }))
-    expect([...counts.keys()].sort()).toEqual([1, 2, 3, 4, 5, 6])
-    // 1 and 6 are the edge cases: (15/16) / 6 + (1/16) / 2 of the calls
-    for (const edge of [1, 6]) {
-      expect(counts.get(edge)).toBeGreaterThan(11_500)
-      expect(counts.get(edge)).toBeLessThan(12_500)
-    }
-    for (const value of [2, 3, 4, 5]) {
-      expect(counts.get(value)).toBeGreaterThan(9_500)
-      expect(counts.get(value)).toBeLessThan(10_500)
-    }
-
-    const { MIN_SAFE_INTEGER: lowest, MAX_SAFE_INTEGER: highest } = Number
+    // a range inside one interval between two powers of two is uniform apart from the edge cases
     const ranges = [
-      [0, 2 ** 31 - 1],
-      [-(2 ** 31), 2 ** 31 - 1],
-      [lowest, highest],
+      [2 ** 20, 2 ** 21 - 1],
+      [2 ** 40, 2 ** 41 - 1],
+      [-(2 ** 41) + 1, -(2 ** 40)],
     ]
     for (const [min, max] of ranges) {
-      const edges = new Set([min, max, 0, 1, -1])
       let count = 0
       for (let i = 0; i < 64_000; i++) {
-        count += edges.has(random.int(min, max, { edgeCases: true })) ? 1 : 0
+        const value = random.int(min, max, { edgeCases: true })
+        count += value === min || value === max ? 1 : 0
       }
       expect(count).toBeGreaterThan(3_700)
       expect(count).toBeLessThan(4_300)
+    }
+  })
+
+  test('int() and bigint() with `edgeCases` give each interval between two powers of two the same chance', () => {
+    const random = createRandomSource(RUN_SEED)
+    // the bit lengths of |value| for 0 and for both signs: 0, 1 and 32 + 32 lengths
+    const counts = new Map<string, number>()
+    for (let i = 0; i < 65_000; i++) {
+      const value = random.int(-(2 ** 31), 2 ** 31 - 1, { edgeCases: true })
+      const key = `${Math.sign(value)}:${Math.abs(value).toString(2).length}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    // (15/16) / 65 of the calls for each interval, about 940. The edge cases `min` and `max` add to
+    // the longest intervals.
+    for (let bits = 2; bits <= 30; bits++) {
+      for (const sign of [1, -1]) {
+        expect(counts.get(`${sign}:${bits}`)).toBeGreaterThan(800)
+        expect(counts.get(`${sign}:${bits}`)).toBeLessThan(1_100)
+      }
+    }
+
+    const ranges = [
+      [-5, 5],
+      [1, 6],
+      [1000, 1010],
+      [-(2 ** 31), 2 ** 31 - 1],
+      [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+    ]
+    for (const [min, max] of ranges) {
+      const numbers = createRandomSource(RUN_SEED)
+      const bigints = createRandomSource(RUN_SEED)
+      for (let i = 0; i < 1_000; i++) {
+        expect(BigInt(numbers.int(min, max, { edgeCases: true }))).toBe(
+          bigints.bigint(BigInt(min), BigInt(max), { edgeCases: true }),
+        )
+      }
     }
   })
 
@@ -157,12 +181,41 @@ describe('createRandomSource', () => {
       )
     expect(edges(5, (random) => random.int(-3, 5, options))).toEqual([0, 1, -1, -3, 5])
     expect(edges(2, (random) => random.int(1, 6, options))).toEqual([1, 6])
-    expect(edges(3, (random) => random.float(-2, 3, options))).toEqual([0, -2, 2.9999999999999996])
-    expect(edges(2, (random) => random.float(0, 1, options))).toEqual([0, 0.9999999999999999])
+    expect(edges(8, (random) => random.float(-2, 3, options))).toEqual([
+      0,
+      -0,
+      Number.MIN_VALUE,
+      -Number.MIN_VALUE,
+      Number.EPSILON,
+      -Number.EPSILON,
+      -2,
+      2.9999999999999996,
+    ])
+    expect(edges(4, (random) => random.float(0, 1, options))).toEqual([
+      0,
+      Number.MIN_VALUE,
+      Number.EPSILON,
+      0.9999999999999999,
+    ])
     expect(edges(2, (random) => random.float(-10, -1, options))).toEqual([-1.0000000000000002, -10])
-    // the first raw value of `int` selects the edge case, and the second one the integer
+    expect(
+      edges(10, (random) => random.float(-Number.MAX_VALUE, Number.MAX_VALUE, options)),
+    ).toEqual([
+      0,
+      -0,
+      Number.MIN_VALUE,
+      -Number.MIN_VALUE,
+      Number.EPSILON,
+      -Number.EPSILON,
+      Number.MAX_SAFE_INTEGER,
+      -Number.MAX_SAFE_INTEGER,
+      1.7976931348623155e308,
+      -Number.MAX_VALUE,
+    ])
+    // the first raw value of `int` selects the edge case, the second one the interval between two
+    // powers of two, and the third one the integer of the interval
     expect(replay([EDGE_START - 1, 0]).int(1, 6, options)).toBe(1)
-    expect(replay([0, 2 ** 32 - 5]).int(1, 6, options)).toBe(6)
+    expect(replay([0, 2 ** 32 - 5, 2 ** 32 - 5]).int(1, 6, options)).toBe(6)
     expect(replay([EDGE_START, 2 ** 31]).int(1, 6, options)).toBe(1)
     // without the option, the top raw values give the same results as the other raw values
     expect(replay([EDGE_START]).int(0, 2)).toBe(2)
@@ -289,13 +342,14 @@ describe('createRandomSource', () => {
     expect(edges(2, -1n, 0n)).toEqual([0n, -1n])
     expect(replay([EDGE_START - 1]).bigint(5n, 10n, options)).toBe(5n)
 
+    // a range inside one interval between two powers of two is uniform apart from the edge cases
     const random = createRandomSource(RUN_SEED)
-    const min = -(2n ** 100n)
-    const max = 2n ** 90n
-    const all = new Set([min, max, 0n, 1n, -1n])
+    const min = 2n ** 100n
+    const max = 2n ** 101n - 1n
     let count = 0
     for (let i = 0; i < 64_000; i++) {
-      count += all.has(random.bigint(min, max, options)) ? 1 : 0
+      const value = random.bigint(min, max, options)
+      count += value === min || value === max ? 1 : 0
     }
     expect(count).toBeGreaterThan(3_700)
     expect(count).toBeLessThan(4_300)
@@ -426,8 +480,107 @@ describe('createRandomSource', () => {
     expect(() =>
       random.float(-Number.MAX_VALUE, Number.MAX_VALUE),
     ).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.float() supports a range of at most Number.MAX_VALUE, received -1.7976931348623157e+308 and 1.7976931348623157e+308.]`,
+      `[RangeError: random.float() supports a range of at most Number.MAX_VALUE, received -1.7976931348623157e+308 and 1.7976931348623157e+308. Use { edgeCases: true } for a larger range.]`,
     )
+  })
+
+  test('float() with `edgeCases` gives each interval between two powers of two the same chance', () => {
+    const random = createRandomSource(RUN_SEED)
+    const options = { edgeCases: true }
+    let huge = 0
+    let tiny = 0
+    let subnormal = 0
+    for (let i = 0; i < 10_000; i++) {
+      const value = Math.abs(random.float(-Number.MAX_VALUE, Number.MAX_VALUE, options))
+      huge += value > 1e300 ? 1 : 0
+      tiny += value > 0 && value < 1e-300 ? 1 : 0
+      subnormal += value > 0 && value < 2 ** -1022 ? 1 : 0
+    }
+    // 2 * 2098 intervals and 0: 2 * 27 of them are above 1e300, 2 * 78 below 1e-300 and 2 * 52
+    // subnormal, so about 121, 349 and 232 of the values, plus the edge cases
+    expect({ huge, tiny, subnormal }).toMatchInlineSnapshot(`
+      {
+        "huge": 246,
+        "subnormal": 365,
+        "tiny": 477,
+      }
+    `)
+
+    // the exponents of [0, 1) are -1074 to -1, and each quarter of them has a quarter of the floats
+    const quarters = [0, 0, 0, 0]
+    for (let i = 0; i < 20_000; i++) {
+      const value = random.float(0, 1, options)
+      if (value > 0) {
+        quarters[Math.min(3, Math.floor(-Math.log2(value) / 268.5))]++
+      }
+    }
+    for (const count of quarters) {
+      // about 4700, and the edge cases add up to about 600
+      expect(count).toBeGreaterThan(4_400)
+      expect(count).toBeLessThan(5_600)
+    }
+
+    // the powers of two come from the bounds
+    const values = Array.from({ length: 10_000 }, () => random.float(1e6, 1e9, options))
+    expect(values.filter((value) => value < 1e7).length).toBeGreaterThan(2_500)
+    const fractions = Array.from({ length: 10_000 }, () => random.float(0, 1, options))
+    expect(fractions.filter((value) => value < 1e-300).length).toBeGreaterThan(500)
+  })
+
+  test('float() with `edgeCases` returns finite values in [min, max), also for a range above Number.MAX_VALUE', () => {
+    const random = createRandomSource(RUN_SEED)
+    const ranges = [
+      [0, 1],
+      [-0, 1],
+      [1e6, 1e9],
+      [-10, -1],
+      [-10, 0],
+      [-1e-310, Number.MIN_VALUE],
+      [0, Number.MIN_VALUE],
+      [1.5, 1.5000001],
+      [-3, 2 ** 1000],
+      [-Number.MAX_VALUE, Number.MAX_VALUE],
+      [-1, 0],
+      [-1, 1],
+      [-0.5, 0.25],
+      [-(2 ** 1023), 2 ** 1023],
+    ]
+    for (const [min, max] of ranges) {
+      for (let i = 0; i < 4_000; i++) {
+        const value = random.float(min, max, { edgeCases: true })
+        expect(value).toBeGreaterThanOrEqual(min)
+        expect(value).toBeLessThan(max)
+        // -0 only if min is negative or -0
+        if (Object.is(value, -0)) {
+          expect(min < 0 || Object.is(min, -0)).toBe(true)
+        }
+      }
+    }
+    expect(random.float(5, 5, { edgeCases: true })).toBe(5)
+  })
+
+  test('float() with `edgeCases` orders the intervals by their distance from 0, positive before negative', () => {
+    const options = { edgeCases: true }
+    // 0, then 1074 + 2 + 1 intervals above 0 and 1074 + 1 + 1 below 0. The first raw value is the
+    // one of the edge case.
+    const count = 1 + 1077 + 1076
+    const at = (index: number, ...rest: number[]) =>
+      replay([0, Math.floor(2 ** 32 / count) * index, ...rest]).float(-3, 5, options)
+    expect(Array.from({ length: 5 }, (_, index) => at(index))).toEqual([
+      0,
+      Number.MIN_VALUE,
+      -Number.MIN_VALUE,
+      2 * Number.MIN_VALUE,
+      -2 * Number.MIN_VALUE,
+    ])
+    expect([at(2 * 1074 + 1), at(2 * 1074 + 2), at(count - 1)]).toEqual([1, -1, 4])
+    // the next raw values select the float of the interval
+    expect(at(2 * 1074 + 3, 2 ** 31, 0)).toBe(3)
+    expect(at(2 * 1074 + 4, 2 ** 31, 0)).toBe(-2.5)
+    // without 0 in the range, the first float is the one nearest to 0
+    expect(replay([]).float(-Number.MAX_VALUE, Number.MAX_VALUE, options)).toBe(0)
+    expect(replay([]).float(1e6, 1e9, options)).toBe(1e6)
+    expect(replay([]).float(-10, -1, options)).toBe(-1.0000000000000002)
   })
 
   test('bool() returns true with the given probability', () => {

@@ -1,6 +1,7 @@
 import type { RandomSource } from '@vitest/utils/random-source'
 import type { Suite, Test, TestOptions } from './types'
 import { getType } from '@vitest/utils/helpers'
+import { uniformIntWithEdges } from '@vitest/utils/random-source'
 import { recordRandomCall } from '@vitest/utils/random-tape'
 import { tracksCurrentTask } from './test-state'
 
@@ -17,7 +18,6 @@ interface TimeRange {
 }
 
 const DAY = 24 * 60 * 60 * 1000
-const EDGE_CASES = { edgeCases: true }
 
 // the options are not on the task, because the task is sent to the main process and the options
 // can hold dates
@@ -122,7 +122,7 @@ function getUTCTime(year: number, month: number, day: number): number {
   return new Date(0).setUTCFullYear(year, month, day)
 }
 
-// UTC fields give the same time in every time zone, and the edge cases of `int` give the first and
+// UTC fields give the same time in every time zone, and the edge cases give the first and
 // the last month, day and millisecond. A field stays inside the range only while the fields
 // before it are at the bound of the range
 export function getSeededStartTime(random: RandomSource, range: TimeRange): number {
@@ -133,32 +133,32 @@ export function getSeededStartTime(random: RandomSource, range: TimeRange): numb
     () => {
       const min = new Date(range.min)
       const max = new Date(range.max)
-      const year = random.int(min.getUTCFullYear(), max.getUTCFullYear(), EDGE_CASES)
+      const year = uniformIntWithEdges(random, min.getUTCFullYear(), max.getUTCFullYear())
       let atMin = year === min.getUTCFullYear()
       let atMax = year === max.getUTCFullYear()
-      const month = random.int(
+      const month = uniformIntWithEdges(
+        random,
         atMin ? min.getUTCMonth() : 0,
         atMax ? max.getUTCMonth() : 11,
-        EDGE_CASES,
       )
       atMin &&= month === min.getUTCMonth()
       atMax &&= month === max.getUTCMonth()
       const monthStart = getUTCTime(year, month, 1)
       const days = (getUTCTime(year, month + 1, 1) - monthStart) / DAY
-      const day = random.int(
+      const day = uniformIntWithEdges(
+        random,
         atMin ? min.getUTCDate() : 1,
         atMax ? max.getUTCDate() : days,
-        EDGE_CASES,
       )
       atMin &&= day === min.getUTCDate()
       atMax &&= day === max.getUTCDate()
       const dayStart = monthStart + (day - 1) * DAY
       return (
         dayStart +
-        random.int(
+        uniformIntWithEdges(
+          random,
           atMin ? range.min - dayStart : 0,
           atMax ? range.max - dayStart : DAY - 1,
-          EDGE_CASES,
         )
       )
     },
