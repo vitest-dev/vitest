@@ -586,7 +586,12 @@ export class SeededRandom implements RandomSource {
     if (range === 0) {
       return min
     }
-    return this.uniformFloat(min, max, range)
+    let value = this.floatIn(min, max, range)
+    // rounding can give `max` if the range is small compared to `min`
+    while (value >= max) {
+      value = this.floatIn(min, max, range)
+    }
+    return value
   }
 
   bool = (probability = 0.5): boolean => {
@@ -916,15 +921,6 @@ export class SeededRandom implements RandomSource {
     return Math.floor(value / bucket)
   }
 
-  private uniformFloat(min: number, max: number, range: number): number {
-    let value = this.floatIn(min, max, range)
-    // rounding can give `max` if the range is small compared to `min`
-    while (value >= max) {
-      value = this.floatIn(min, max, range)
-    }
-    return value
-  }
-
   // A raw value below the edge cases selects 0 or an interval between two powers of two, so that
   // a smaller raw value gives a float nearer to 0. The next raw values select a uniform float of
   // the interval.
@@ -944,16 +940,41 @@ export class SeededRandom implements RandomSource {
       this.skip()
       return 0
     }
-    if (step > 0) {
-      const exponent = positiveLow + step - 1
-      const lower = Math.max(min, 2 ** exponent)
-      const upper = Math.min(max, 2 ** (exponent + 1))
-      return this.uniformFloat(lower, upper, upper - lower)
+    return step > 0
+      ? this.intervalFloat(min, max, positiveLow + step - 1, false)
+      : this.intervalFloat(min, max, negativeLow - step - 1, true)
+  }
+
+  // The floats from 2^exponent up to below 2^(exponent + 1) are the multiples of `unit` there. Each
+  // one in the range has the same chance, and a smaller raw value gives a float nearer to 0.
+  private intervalFloat(min: number, max: number, exponent: number, negative: boolean): number {
+    const unitExponent = Math.max(exponent - 52, MIN_EXPONENT)
+    const unit = 2 ** unitExponent
+    // the multiples in the range, from `near` up to below `far` units away from 0
+    let near = 2 ** (exponent - unitExponent)
+    let far = 2 * near
+    if (negative) {
+      near = Math.max(near, Math.floor(-max / unit) + 1)
+      far = Math.min(far, Math.floor(-min / unit) + 1)
+    } else {
+      near = Math.max(near, Math.ceil(min / unit))
+      far = Math.min(far, Math.ceil(max / unit))
     }
-    const exponent = negativeLow - step - 1
-    const lower = Math.max(min, -nextDown(2 ** (exponent + 1)))
-    const upper = Math.min(max, -nextDown(2 ** exponent))
-    return this.uniformFloat(lower, upper, upper - lower)
+    const count = far - near
+    const bucket = Math.floor(UINT53_RANGE / count)
+    const limit = bucket * count
+    let index = this.uint53()
+    // values above the last full bucket are drawn again, so each float has the same chance
+    while (index >= limit) {
+      index = this.uint53()
+    }
+    const value = (near + Math.floor(index / bucket)) * unit
+    return negative ? -value : value
+  }
+
+  // 27 bits of the first raw value and 26 bits of the second one
+  private uint53(): number {
+    return (this.uint32() >>> 5) * UINT26_RANGE + (this.uint32() >>> 6)
   }
 
   private floatIn(min: number, max: number, range: number): number {
