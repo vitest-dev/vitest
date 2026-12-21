@@ -10,25 +10,26 @@ export interface RandomSource {
    */
   uint32: () => number
   /**
-   * Returns an integer in `[min, max]`. Each integer has the same chance. With `edgeCases`, each
-   * interval between two powers of two has the same chance, and 1 of 16 calls returns an edge
-   * case: `min`, `max`, 0, 1 or -1.
+   * Returns an integer in `[min, max]`. Each integer has the same chance. With `edgeCases`, the
+   * integers spread by their size: each interval between two powers of two has the same chance,
+   * and 1 of 16 calls picks one of the exact values `min`, `max`, 0, 1 or -1.
    * @see {@link https://vitest.dev/api/random#int}
    */
   int: (min: number, max: number, options?: RandomNumberOptions) => number
   /**
    * Returns a BigInt in `[min, max]`, for a range of any size. Each integer has the same chance.
-   * With `edgeCases`, it spreads the BigInts and returns the edge cases as `int` does.
+   * With `edgeCases`, it spreads the BigInts by their size and picks the exact values as `int`
+   * does.
    * @see {@link https://vitest.dev/api/random#bigint}
    */
   bigint: (min: bigint, max: bigint, options?: RandomNumberOptions) => bigint
   /**
    * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
-   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, each interval between
-   * two powers of two has the same chance, so that very large, very small and subnormal floats
-   * are common, and the range can be larger than `Number.MAX_VALUE`. 1 of 16 calls then returns
-   * an edge case: `min`, the largest float below `max`, 0, -0, `Number.MIN_VALUE`,
-   * `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives.
+   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, the floats spread by their
+   * size: each interval between two powers of two has the same chance, so that very large, very
+   * small and subnormal floats are common, and the range can be larger than `Number.MAX_VALUE`.
+   * 1 of 16 calls picks one of the exact values `min`, the largest float below `max`, 0, -0,
+   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomNumberOptions) => number
@@ -160,10 +161,10 @@ export type RandomGenerated<C> = undefined extends C
 
 export interface RandomNumberOptions {
   /**
-   * Spreads the values by their size, so that each interval between two powers of two has the
-   * same chance, and returns an edge case such as `min`, `max` or 0 in 1 of 16 calls. Bugs often
-   * occur at these values. Use it for test inputs, not for probabilities. Without it, each value
-   * has the same chance.
+   * Makes values for test inputs: the values spread by their size, so that each interval between
+   * two powers of two has the same chance, and 1 of 16 calls picks an exact value such as `min`,
+   * `max` or 0. Bugs often occur at these values. Do not use it for probabilities. Without it,
+   * each value has the same chance.
    * @default false
    */
   edgeCases?: boolean
