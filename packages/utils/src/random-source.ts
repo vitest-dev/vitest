@@ -22,12 +22,16 @@ export interface RandomSource {
    */
   bigint: (min: bigint, max: bigint, options?: RandomNumberOptions) => bigint
   /**
-   * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
-   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, each interval between two
-   * powers of two has the same chance, so very large, very small and subnormal floats are common.
-   * The range can then be larger than `Number.MAX_VALUE`. In 1 of 16 calls, the result is an exact
-   * value that the range contains: `min`, the largest float below `max`, 0, -0,
-   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` or their negatives.
+   * Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals
+   * `max`, returns `min`. Without arguments, it returns a float in `[0, 1)`, like `Math.random()`.
+   * `max - min` must be at most `Number.MAX_VALUE`.
+   *
+   * With `edgeCases`, `float` spreads its values by their size, so very large, very small and
+   * subnormal floats are common. Like `int`, it also returns one of these exact edge case values in
+   * 1 of 16 calls, if the range contains it: `min`, the largest float below `max`, 0, -0,
+   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives. With
+   * `edgeCases`, `max - min` can be larger than `Number.MAX_VALUE`. `float` never returns
+   * `Number.MAX_VALUE`.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomNumberOptions) => number
@@ -160,9 +164,9 @@ export type RandomGenerated<C> = undefined extends C
 export interface RandomNumberOptions {
   /**
    * Picks values that are more likely to find bugs. In 1 of 16 calls, the result is an exact
-   * value where bugs often occur, such as `min`, `max` or 0. `float` also spreads its other
-   * values by their size, so very small and very large floats appear. Use it for test inputs
-   * and not for probabilities, because the values no longer have the same chance.
+   * edge case value where bugs often occur, such as `min`, `max` or 0. `float` also spreads its
+   * other values by their size, so very small and very large floats appear. Use it for test
+   * inputs and not for probabilities, because the values no longer have the same chance.
    * @default false
    */
   edgeCases?: boolean
