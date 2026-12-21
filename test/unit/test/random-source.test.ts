@@ -470,8 +470,8 @@ describe('createRandomSource', () => {
       tiny += value > 0 && value < 1e-300 ? 1 : 0
       subnormal += value > 0 && value < 2 ** -1022 ? 1 : 0
     }
-    // 2 * 2098 intervals and 0: 2 * 27 of them are above 1e300, 2 * 78 below 1e-300 and 2 * 52
-    // subnormal, so about 121, 349 and 232 of the values, plus the edge cases
+    // 2 * 2098 intervals and 0: about 2 * 27.5 of them are above 1e300, 2 * 77.3 below 1e-300 and
+    // 2 * 52 subnormal, so about 123, 346 and 232 of the values, plus about 125 edge cases each
     expect({ huge, tiny, subnormal }).toMatchInlineSnapshot(`
       {
         "huge": 253,
@@ -489,12 +489,13 @@ describe('createRandomSource', () => {
       }
     }
     for (const count of quarters) {
-      // about 4700, and the edge cases add up to about 600
+      // about 4700, and the edge cases add about 625 to the quarter nearest to 1 and 310 to the
+      // quarter nearest to 0
       expect(count).toBeGreaterThan(4_400)
       expect(count).toBeLessThan(5_600)
     }
 
-    // the powers of two come from the bounds
+    // the intervals start at the exponent of `min`, so about 4 of the 11 intervals are below 1e7
     const values = Array.from({ length: 10_000 }, () => random.float(1e6, 1e9, options))
     expect(values.filter((value) => value < 1e7).length).toBeGreaterThan(2_500)
     const fractions = Array.from({ length: 10_000 }, () => random.float(0, 1, options))

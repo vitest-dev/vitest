@@ -24,7 +24,7 @@ export interface RandomSource {
   /**
    * Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals
    * `max`, returns `min`. Without arguments, it returns a float in `[0, 1)`, like `Math.random()`.
-   * `max - min` must be at most `Number.MAX_VALUE`.
+   * Without `edgeCases`, `max - min` must be at most `Number.MAX_VALUE`.
    *
    * With `edgeCases`, `float` spreads its values by their size, so very large, very small and
    * subnormal floats are common. Like `int`, it also returns one of these exact edge case values in
@@ -164,9 +164,10 @@ export type RandomGenerated<C> = undefined extends C
 export interface RandomNumberOptions {
   /**
    * Picks values that are more likely to find bugs. In 1 of 16 calls, the result is an exact
-   * edge case value where bugs often occur, such as `min`, `max` or 0. `float` also spreads its
-   * other values by their size, so very small and very large floats appear. Use it for test
-   * inputs and not for probabilities, because the values no longer have the same chance.
+   * edge case value where bugs often occur, such as `min`, 0 or the largest value in the range.
+   * `float` also spreads its other values by their size, so very small and very large floats
+   * appear. Use it for test inputs and not for probabilities, because the values no longer have
+   * the same chance.
    * @default false
    */
   edgeCases?: boolean
@@ -929,7 +930,7 @@ export class SeededRandom implements RandomSource {
   // the interval.
   private magnitudeFloat(min: number, max: number, first: number): number {
     const below = nextDown(max)
-    // the exponents of the floats on each side: the floats from 2^low up to below 2^(high + 1)
+    // the exponent of the float nearest to 0 on each side
     const positiveLow = min > 0 ? exponentOf(min) : MIN_EXPONENT
     const negativeLow = max > 0 ? MIN_EXPONENT : exponentOf(-below)
     const step = magnitudeStep(
