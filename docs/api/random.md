@@ -164,6 +164,14 @@ With `edgeCases: true`, `max - min` can be larger than `Number.MAX_VALUE`. For e
 const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
 ```
 
+`float` never returns `Number.MAX_VALUE`, even as an edge case, because `max` is never a result and cannot be larger than `Number.MAX_VALUE`. To test with `Number.MAX_VALUE`, add it yourself:
+
+```ts
+const value = random.bool(1 / 16)
+  ? Number.MAX_VALUE
+  : random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
+```
+
 Do not use `edgeCases` for a probability, and do not give such a `float` to a library in place of `Math.random()`, because `random.float(0, 1, { edgeCases: true }) < 0.3` is true in about 98% of the calls.
 :::
 
