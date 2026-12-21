@@ -23,11 +23,11 @@ export interface RandomSource {
   bigint: (min: bigint, max: bigint, options?: RandomNumberOptions) => bigint
   /**
    * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
-   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, the floats spread by their
-   * size: each interval between two powers of two has the same chance, so that very large, very
-   * small and subnormal floats are common, and the range can be larger than `Number.MAX_VALUE`.
-   * 1 of 16 calls picks one of the exact values `min`, the largest float below `max`, 0, -0,
-   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives.
+   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, each interval between two
+   * powers of two has the same chance, so very large, very small and subnormal floats are common.
+   * The range can then be larger than `Number.MAX_VALUE`. In 1 of 16 calls, the result is an exact
+   * value that the range contains: `min`, the largest float below `max`, 0, -0,
+   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` or their negatives.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomNumberOptions) => number
@@ -159,9 +159,10 @@ export type RandomGenerated<C> = undefined extends C
 
 export interface RandomNumberOptions {
   /**
-   * Makes values for test inputs: 1 of 16 calls picks an exact value such as `min`, `max` or 0,
-   * and `float` spreads the floats by their size. Bugs often occur at these values. Do not use it
-   * for probabilities. Without it, each value has the same chance.
+   * Picks values that are more likely to find bugs. In 1 of 16 calls, the result is an exact
+   * value where bugs often occur, such as `min`, `max` or 0. `float` also spreads its other
+   * values by their size, so very small and very large floats appear. Use it for test inputs
+   * and not for probabilities, because the values no longer have the same chance.
    * @default false
    */
   edgeCases?: boolean
@@ -559,7 +560,17 @@ export class SeededRandom implements RandomSource {
       )
     }
     if (edgeCases) {
-      return min === max ? min : this.magnitudeFloat(min, max)
+      if (min === max) {
+        return min
+      }
+      const first = this.uint32()
+      if (first >= EDGE_START) {
+        // the 2 raw values of the float that an edge case replaces
+        this.skip()
+        this.skip()
+        return floatEdge(min, max, first - EDGE_START)
+      }
+      return this.magnitudeFloat(min, max, first)
     }
     const range = max - min
     if (!Number.isFinite(range)) {
@@ -909,17 +920,10 @@ export class SeededRandom implements RandomSource {
     return value
   }
 
-  // The first raw value selects an edge case for its top 1/16, and 0 or an interval between two
-  // powers of two for the rest, so that a smaller raw value gives a float nearer to 0. The next
-  // raw values select a uniform float of the interval.
-  private magnitudeFloat(min: number, max: number): number {
-    const first = this.uint32()
-    if (first >= EDGE_START) {
-      // the 2 raw values of the uniform float below
-      this.skip()
-      this.skip()
-      return floatEdge(min, max, first - EDGE_START)
-    }
+  // A raw value below the edge cases selects 0 or an interval between two powers of two, so that
+  // a smaller raw value gives a float nearer to 0. The next raw values select a uniform float of
+  // the interval.
+  private magnitudeFloat(min: number, max: number, first: number): number {
     const below = nextDown(max)
     // the exponents of the floats on each side: the floats from 2^low up to below 2^(high + 1)
     const positiveLow = min > 0 ? exponentOf(min) : MIN_EXPONENT
