@@ -210,7 +210,7 @@
     "cac": "catalog:",
     "flatted": "catalog:",
     "happy-dom": "^21.0.4",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "local-pkg": "^1.2.1",
     "mime": "^4.1.2",
     "pathe": "catalog:",
