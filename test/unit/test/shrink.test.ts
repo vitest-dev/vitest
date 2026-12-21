@@ -184,6 +184,41 @@ describe('shrinkTape', () => {
     expect(shrunk).toEqual([501])
   })
 
+  test('shrinks a float with `edgeCases` toward 0', async () => {
+    const generate = (random: RandomSource) =>
+      random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
+    // the first value that fails is not an edge case, because an edge case shrinks only to the
+    // edge cases nearer to 0
+    const notEdge = (check: (value: number) => boolean) => (value: number) =>
+      check(value) || Math.abs(value) >= 1.7e308 || Math.abs(value) <= Number.MIN_VALUE
+    const hugeCheck = (value: number) => Math.abs(value) <= 1e300
+    const tinyCheck = (value: number) => value === 0 || Math.abs(value) >= 1e-300
+    const huge = await shrink(generate, hugeCheck, { initialCheck: notEdge(hugeCheck) })
+    const large = await shrink(generate, (value) => value < 1000)
+    const tiny = await shrink(generate, tinyCheck, { initialCheck: notEdge(tinyCheck) })
+    // each entry is the first value that fails and the value after shrinking
+    expect({
+      huge: [huge.initial, huge.shrunk],
+      large: [large.initial, large.shrunk],
+      tiny: [tiny.initial, tiny.shrunk],
+    }).toMatchInlineSnapshot(`
+      {
+        "huge": [
+          -5.50513358740652e+305,
+          1.3393857589828342e+300,
+        ],
+        "large": [
+          7.757266118869133e+73,
+          1024,
+        ],
+        "tiny": [
+          -1.110985e-317,
+          5e-324,
+        ],
+      }
+    `)
+  })
+
   test('moves a BigInt toward 0', async () => {
     const { initial, shrunk } = await shrink(
       (random) => random.bigint(-(2n ** 100n), 2n ** 100n - 1n),
