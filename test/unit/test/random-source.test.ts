@@ -418,8 +418,8 @@ describe('createRandomSource', () => {
     expect(replay([2 ** 10, 2 ** 6]).float(-2, 3)).toBe(-small)
     expect(replay([2 ** 20, 0]).float(-2, 3)).toBeGreaterThan(small)
     // only the larger side has the distances above 2
-    expect(replay([2 ** 32 - 1, 0]).float(-2, 3)).toBeGreaterThan(2.99)
-    expect(replay([2 ** 32 - 1, 0]).float(-3, 2)).toBeLessThan(-2.99)
+    expect(replay([2 ** 32 - 1, 0]).float(-2, 6)).toBeGreaterThan(5.99)
+    expect(replay([2 ** 32 - 1, 0]).float(-6, 2)).toBeLessThan(-5.99)
   })
 
   test('float() of a range below 0 starts at the float nearest to 0', () => {
@@ -429,7 +429,7 @@ describe('createRandomSource', () => {
     const small = replay([2 ** 10, 0]).float(-10, -1)
     expect(small).toBeLessThan(-1.0000000000000002)
     expect(replay([2 ** 20, 0]).float(-10, -1)).toBeLessThan(small)
-    expect(replay([2 ** 32 - 1, 2 ** 32 - 1]).float(-10, -1)).toBeLessThan(-9.99)
+    expect(replay([2 ** 32 - 1, 2 ** 32 - 1]).float(-9, -1)).toBeLessThan(-8.99)
 
     const random = createRandomSource(RUN_SEED)
     for (const edgeCases of [false, true]) {
@@ -557,7 +557,7 @@ describe('createRandomSource', () => {
     expect(replay([]).float(-10, -1, options)).toBe(-1.0000000000000002)
   })
 
-  test('float() with `edgeCases` gives each float of an interval the same chance', () => {
+  test('float() gives each float of an interval the same chance', () => {
     const options = { edgeCases: true }
     // the intervals of float(-3, 5) as in the test above, then 53 bits that select the float
     const count = 1 + 1077 + 1076
@@ -589,6 +589,25 @@ describe('createRandomSource', () => {
       -2,
       -2 - 2 * ulp,
       -3,
+    ])
+
+    // without `edgeCases`, the 53 bits are the first 2 raw values
+    const plain = (min: number, max: number, bits: number) =>
+      replay([Math.floor(bits / 2 ** 26) * 32, (bits % 2 ** 26) * 64]).float(min, max)
+    expect([0, 1, 2, 3, 4, 2 ** 53 - 1].map((bits) => plain(1, 2, bits))).toEqual([
+      1,
+      1,
+      1 + ulp,
+      1 + ulp,
+      1 + 2 * ulp,
+      2 - ulp,
+    ])
+    expect([0, 1, 2, 3, 2 ** 53 - 1].map((bits) => plain(-2, -1, bits))).toEqual([
+      -1 - ulp,
+      -1 - ulp,
+      -1 - 2 * ulp,
+      -1 - 2 * ulp,
+      -2,
     ])
   })
 

@@ -199,6 +199,7 @@ const UINT32_RANGE = 2 ** 32
 const UINT32_RANGE_BIGINT = 2n ** 32n
 const UINT25_RANGE = 2 ** 25
 const UINT26_RANGE = 2 ** 26
+const UINT52_RANGE = 2 ** 52
 const UINT53_RANGE = 2 ** 53
 // with `edgeCases`, `int`, `bigint` and `float` return an edge case for the top 1/16 of the raw values
 const EDGE_RANGE = 2 ** 28
@@ -220,6 +221,10 @@ const FLOAT_EDGES = [
 let hexBytes: string[] | undefined
 let asciiUnits: string[] | undefined
 let floatView: DataView | undefined
+// the last result of `floatStep`
+let lastStepRange = 0
+let lastStepBits = 0
+let lastStep = 0
 // the edge cases of a single call of `int`, reused so that a call creates no array
 const edges = [0, 0, 0, 0, 0]
 // Numbers are exact only up to 2^53 and BigInt is slow, so 64-bit values are two 32-bit
@@ -587,8 +592,8 @@ export class SeededRandom implements RandomSource {
       return min
     }
     let value = this.floatIn(min, max, range)
-    // rounding can give `max` if the range is small compared to `min`
-    while (value >= max) {
+    // `max - min` can round up, which can give a float outside the range
+    while (value < min || value >= max) {
       value = this.floatIn(min, max, range)
     }
     return value
@@ -960,16 +965,20 @@ export class SeededRandom implements RandomSource {
       near = Math.max(near, Math.ceil(min / unit))
       far = Math.min(far, Math.ceil(max / unit))
     }
-    const count = far - near
+    const value = (near + this.index53(far - near)) * unit
+    return negative ? -value : value
+  }
+
+  // an integer in `[0, count)` from 53 bits of 2 raw values, for `count` up to 2^53
+  private index53(count: number): number {
     const bucket = Math.floor(UINT53_RANGE / count)
     const limit = bucket * count
-    let index = this.uint53()
-    // values above the last full bucket are drawn again, so each float has the same chance
-    while (index >= limit) {
-      index = this.uint53()
+    let value = this.uint53()
+    // values above the last full bucket are drawn again, so each result has the same chance
+    while (value >= limit) {
+      value = this.uint53()
     }
-    const value = (near + Math.floor(index / bucket)) * unit
-    return negative ? -value : value
+    return Math.floor(value / bucket)
   }
 
   // 27 bits of the first raw value and 26 bits of the second one
@@ -977,24 +986,39 @@ export class SeededRandom implements RandomSource {
     return (this.uint32() >>> 5) * UINT26_RANGE + (this.uint32() >>> 6)
   }
 
+  // A uniform real number of the range, rounded down to a float. The real numbers are the
+  // multiples of a power of two `step` away from the start, so each float between two powers of
+  // two has the same chance.
   private floatIn(min: number, max: number, range: number): number {
-    const first = this.uint32()
-    const second = this.uint32()
     if (min >= 0 || max <= 0) {
-      const offset = (((first >>> 5) * UINT26_RANGE + (second >>> 6)) / UINT53_RANGE) * range
+      const step = floatStep(range, 53, MIN_EXPONENT)
+      const offset = this.index53(Math.ceil(range / step)) * step
       if (min >= 0) {
-        return min + offset
+        return floorSum(min, offset)
       }
       // a smaller index gives a float nearer to 0, and `max` is not in the range
-      return offset > 0 ? max - offset : nextDown(max)
+      const sum = max - offset
+      return sumError(max, -offset, sum) <= 0 ? nextDown(sum) : sum
     }
     // The range contains 0. The lowest bit selects the sign, and the other bits the distance
     // from 0, so that a smaller index gives a float nearer to 0. Both sides have the same
-    // distances up to `paired`, and only the larger side has the distances above it.
-    const offset = (((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (UINT53_RANGE / 2)) * range
+    // distances up to `paired`, and only the larger side has the distances above it. Half of
+    // `step` is a float, so each distance is a float.
+    const step = floatStep(range, 52, MIN_EXPONENT + 1)
+    const count = Math.ceil(range / step)
+    const bucket = Math.floor(UINT52_RANGE / count)
+    const limit = bucket * count
+    let index: number
+    let second: number
+    do {
+      index = (this.uint32() >>> 5) * UINT25_RANGE
+      second = this.uint32()
+      index += second >>> 7
+    } while (index >= limit)
+    const offset = Math.floor(index / bucket) * step
     const paired = Math.min(max, -min)
     if (offset >= 2 * paired) {
-      return max > -min ? offset - paired : paired - offset
+      return max > -min ? floorSum(offset, -paired) : floorSum(paired, -offset)
     }
     const distance = offset / 2
     return (second & 0x40) !== 0 && distance > 0 ? -distance : distance
@@ -1338,6 +1362,31 @@ function exponentOf(value: number): number {
   const biased = view.getUint16(0) >>> 4
   // a subnormal float times 2^52 is a normal float
   return biased > 0 ? biased - 1023 : exponentOf(value * 2 ** 52) - 52
+}
+
+// the smallest power of two `step` with `range / step` at most 2^bits, and at least 2^minExponent
+function floatStep(range: number, bits: number, minExponent: number): number {
+  // calls often repeat the same range
+  if (range !== lastStepRange || bits !== lastStepBits) {
+    const exponent = exponentOf(range)
+    lastStepRange = range
+    lastStepBits = bits
+    lastStep =
+      2 ** Math.max(range === 2 ** exponent ? exponent - bits : exponent + 1 - bits, minExponent)
+  }
+  return lastStep
+}
+
+// the largest float at most `a + b`
+function floorSum(a: number, b: number): number {
+  const sum = a + b
+  return sumError(a, b, sum) < 0 ? nextDown(sum) : sum
+}
+
+// `a + b - sum` without rounding, where `sum` is `a + b` rounded
+function sumError(a: number, b: number, sum: number): number {
+  const virtual = sum - a
+  return a - (sum - virtual) + (b - virtual)
 }
 
 // the largest float below `value`
