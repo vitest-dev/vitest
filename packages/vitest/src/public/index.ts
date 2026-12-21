@@ -130,7 +130,6 @@ export type {
   RandomAdapter,
   RandomDraw,
   RandomDrawable,
-  RandomFloatOptions,
   RandomGenerated,
   RandomLengthOptions,
   RandomManyOptions,

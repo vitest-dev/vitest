@@ -1,6 +1,6 @@
 import type { RunnerTestFile as File, RunnerTask as Task } from 'vitest'
 import type { Params } from './params'
-import { useLocalStorage, watchOnce } from '@vueuse/core'
+import { useLocalStorage, useMediaQuery, watchOnce } from '@vueuse/core'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { viewport } from './browser'
 import { browserState, client, config, findById } from './client'
@@ -9,6 +9,10 @@ import { showTaskSource } from './codemirror'
 import { activeFileId, columnNumber, lineNumber, selectedTest, viewMode } from './params'
 
 export const currentModule = ref<File>()
+export const compactLayout = useMediaQuery('(max-width: 700px)')
+export const explorerVisible = ref(!compactLayout.value)
+watch(compactLayout, (compact) => (explorerVisible.value = !compact))
+
 export const dashboardVisible = ref(true)
 export const coverageVisible = ref(false)
 export const disableCoverage = ref(true)
@@ -21,15 +25,13 @@ export const mainSizes = useLocalStorage<[left: number, right: number]>(
   'vitest-ui_splitpanes-mainSizes',
   [33, 67],
 )
+const defaultPreviewSize = 45
 export const detailSizes = useLocalStorage<[left: number, right: number]>(
   'vitest-ui_splitpanes-detailSizes',
-  [
-    // @ts-expect-error "browserState" is not initialised yet
-    window.__vitest_browser_runner__?.provider === 'webdriverio'
-      ? (viewport.value[0] / window.outerWidth) * 100
-      : 33,
-    67,
-  ],
+  // @ts-expect-error "browserState" is not initialised yet
+  window.__vitest_browser_runner__?.provider === 'webdriverio'
+    ? [(viewport.value[0] / window.outerWidth) * 100, 67]
+    : [defaultPreviewSize, 100 - defaultPreviewSize],
 )
 export const traceViewSplitSizes = useLocalStorage<[steps: number, iframe: number]>(
   'vitest-ui_splitpanes-traceViewSplitSizes',
@@ -101,6 +103,9 @@ export function initializeNavigation() {
 }
 
 export function showDashboard(show: boolean) {
+  if (compactLayout.value) {
+    explorerVisible.value = false
+  }
   dashboardVisible.value = show
   coverageVisible.value = false
   if (show) {
@@ -141,6 +146,9 @@ export function clickOnTask(task: Task) {
 }
 
 export function showCoverage() {
+  if (compactLayout.value) {
+    explorerVisible.value = false
+  }
   coverageVisible.value = true
   dashboardVisible.value = false
   currentModule.value = undefined
@@ -156,10 +164,11 @@ function calculateBrowserPanel() {
     const tabWidth = ((viewport.value[0] + 20) / parentWindow) * 100
     return tabWidth
   }
-  return 33
+  return defaultPreviewSize
 }
 
 export function showNavigationPanel() {
+  explorerVisible.value = true
   panels.navigation = 33
   panels.details.size = 67
   mainSizes.value = [33, 67]
@@ -181,7 +190,7 @@ export function updateBrowserPanel() {
 export function toggleDetailsPosition() {
   detailsPosition.value = detailsPosition.value === 'right' ? 'bottom' : 'right'
   // Reset to default sizes when changing orientation
-  const defaultSize = detailsPosition.value === 'bottom' ? 33 : 50
+  const defaultSize = detailsPosition.value === 'bottom' ? defaultPreviewSize : 50
   detailSizes.value = [defaultSize, 100 - defaultSize]
   panels.details.browser = defaultSize
   panels.details.main = 100 - defaultSize

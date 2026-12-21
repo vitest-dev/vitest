@@ -121,17 +121,27 @@ Do not use it for a probability or for IDs: `random.int(1, 100, { edgeCases: tru
 
 [Shrinking](/guide/seeded-tests/shrinking) moves the integer toward 0.
 
+## bigint
+
+```ts
+function bigint(min: bigint, max: bigint, options?: RandomNumberOptions): bigint
+```
+
+Returns a BigInt in `[min, max]`, like [`int`](#int), for a range of any size. Both `min` and `max` are possible results, and each integer has the same chance. A range of more than 2<sup>32</sup> values reads as many 32-bit numbers as it needs.
+
+```ts
+const amount = random.bigint(-(2n ** 128n), 2n ** 128n)
+```
+
+For a range of safe integers, it returns the same integers as `int`. With `edgeCases`, it returns the same edge cases as `int`: `min`, `max`, 0, 1 or -1 in 1 of 16 calls. [Shrinking](/guide/seeded-tests/shrinking) moves the BigInt toward 0, as for `int`.
+
 ## float
 
 ```ts
-function float(min?: number, max?: number, options?: RandomFloatOptions): number
-
-interface RandomFloatOptions extends RandomNumberOptions {
-  spread?: 'uniform' | 'magnitude' // default: 'uniform'
-}
+function float(min?: number, max?: number, options?: RandomNumberOptions): number
 ```
 
-Returns a float in `[min, max)`. If `min` equals `max`, returns `min`. By default, `float()` returns a float in `[0, 1)` with 53 random bits, like `Math.random()`.
+Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals `max`, returns `min`. By default, `float()` returns a float in `[0, 1)` with 53 random bits, like `Math.random()`. `max - min` must be at most `Number.MAX_VALUE`. For example, `random.float(-Number.MAX_VALUE, Number.MAX_VALUE)` throws.
 
 ```ts
 const price = random.float(0.5, 100)
@@ -140,31 +150,32 @@ const price = random.float(0.5, 100)
 Give `float` to a library that accepts a function in place of `Math.random()`, for example the `randomizer` of faker. Then the library reads its numbers from the random source, and [shrinking](/guide/seeded-tests/shrinking) can simplify its values. See [Reproducible Fake Data](/guide/recipes/reproducible-fake-data).
 
 ::: warning
-With `edgeCases: true`, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, 0 if the range contains it, or the largest float below `max`, for example `0.9999999999999999` for `float(0, 1)`.
-:::
+With `edgeCases: true`, `float` spreads its values by their size, so very large, very small and subnormal floats are common. For example, a float in `[0.5, 1)` is as likely as a float in `[2 ** -1000, 2 ** -999)`. This helps to find bugs in code that formats, parses or serializes numbers, because such code often fails only for these floats, and a uniform choice almost never returns them.
 
-### spread: 'magnitude' {#float-spread}
+Like [`int`](#int), `float` also returns one of these exact edge case values in 1 of 16 calls, if the range contains it:
 
-By default, each part of the range has a chance by its size. In `float(0, 1)`, a float below `0.001` is returned in 1 of 1000 calls, and a float below `1e-300` almost never. Code that formats, parses or serializes numbers often fails only for very large, very small or subnormal floats.
+- `min` and the largest float below `max`
+- 0, and -0 if `min` is below 0 or is -0
+- `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives
 
-With `spread: 'magnitude'`, each interval between two powers of two has the same chance: a float in `[0.5, 1)` is as likely as a float in `[2 ** -1000, 2 ** -999)`. Then the range can be larger than `Number.MAX_VALUE`, so this call returns any finite float below `Number.MAX_VALUE`:
+With `edgeCases: true`, `max - min` can be larger than `Number.MAX_VALUE`. For example, this call can return any finite float except `Number.MAX_VALUE`:
 
 ```ts
-const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, {
-  spread: 'magnitude',
-  edgeCases: true,
-})
+const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
 ```
 
-When `edgeCases: true` is set, the edge cases also include -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives, if the range contains them. -0 is an edge case only if `min` is below 0 or is -0.
+`float` never returns `Number.MAX_VALUE`, even as an edge case, because `max` is never a result and cannot be larger than `Number.MAX_VALUE`. To test with `Number.MAX_VALUE`, add it yourself:
 
-::: warning
-Use `spread: 'magnitude'` for the inputs of the code that you test. Do not use it for a probability or give it to a library in place of `Math.random()`: `random.float(0, 1, { spread: 'magnitude' }) < 0.3` is true in about 99.8% of the calls.
+```ts
+const value = random.bool(1 / 16)
+  ? Number.MAX_VALUE
+  : random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
+```
+
+Do not use `edgeCases` for a probability, and do not give such a `float` to a library in place of `Math.random()`, because `random.float(0, 1, { edgeCases: true }) < 0.3` is true in about 98% of the calls.
 :::
 
-[Shrinking](/guide/seeded-tests/shrinking) moves the float toward 0, or toward the float nearest to 0 if the range does not contain 0: first to a smaller power of two, then to a smaller float of that power of two.
-
-`float` never returns `NaN`, `Infinity` or `-Infinity`.
+[Shrinking](/guide/seeded-tests/shrinking) moves the float toward 0, or toward the float nearest to 0 if the range does not contain 0.
 
 ## bool
 

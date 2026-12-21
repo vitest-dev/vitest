@@ -1,41 +1,29 @@
 <script setup lang="ts">
-const { disabled = false } = defineProps<{
+defineProps<{
   label: string
-  disabled?: boolean
+  icon: string
 }>()
 const modelValue = defineModel<boolean | null>()
-
-function toggle() {
-  if (disabled) {
-    return
-  }
-
-  modelValue.value = !modelValue.value
-}
 </script>
 
 <template>
   <label
-    class="font-light text-sm checkbox w-fit flex items-center py-1 gap-y-1 mb-1px overflow-hidden"
-    :class="disabled ? 'cursor-not-allowed op50' : 'cursor-pointer'"
-    v-bind="$attrs"
-    @click.prevent="toggle"
+    class="filter flex items-center gap-1 text-xs rounded border border-base px-1.5 py-1 cursor-pointer select-none whitespace-nowrap hover:bg-active"
   >
-    <span
-      :class="[modelValue ? 'i-carbon:checkbox-checked-filled' : 'i-carbon:checkbox']"
-      class="text-lg flex-shrink-0"
-      aria-hidden="true"
-    />
-    <input v-model="modelValue" type="checkbox" :disabled="disabled" class="sr-only" />
-    <span class="flex-1 ms-2 select-none whitespace-nowrap truncate">{{ label }}</span>
+    <input v-model="modelValue" type="checkbox" class="sr-only" />
+    <span :class="icon" class="text-sm" aria-hidden="true" />
+    <span :class="{ 'text-muted': !modelValue }">{{ label }}</span>
   </label>
 </template>
 
-<style>
-.checkbox:focus-within {
-  outline: none;
-  border-color: initial;
-  /* don't add outline-none here => uno will add 2px to the outline */
-  @apply focus-base border-b-1 !mb-none;
+<style scoped>
+.filter:has(:checked) {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+.filter:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

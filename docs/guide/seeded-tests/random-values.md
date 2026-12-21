@@ -16,7 +16,7 @@ test('a time survives a round trip through ISO text', ({ random }) => {
 })
 ```
 
-`random.int(0, Date.UTC(2100, 0, 1))` returns a different time on every run, so with time the test checks moments that you would not write by hand. The source also makes floats, booleans, strings, UUIDs, arrays, and picks from a list. The [Random API](/api/random) describes all methods.
+`random.int(0, Date.UTC(2100, 0, 1))` returns a different time on every run, so with time the test checks moments that you would not write by hand. The source also makes floats, BigInts, booleans, strings, UUIDs, arrays, and picks from a list. The [Random API](/api/random) describes all methods.
 
 ## What to Assert {#what-to-assert}
 

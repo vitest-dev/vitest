@@ -184,33 +184,54 @@ describe('shrinkTape', () => {
     expect(shrunk).toEqual([501])
   })
 
-  test('shrinks a float with `spread: magnitude` toward 0', async () => {
+  test('shrinks a float with `edgeCases` toward 0', async () => {
     const generate = (random: RandomSource) =>
-      random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { spread: 'magnitude' })
-    const huge = await shrink(generate, (value) => Math.abs(value) <= 1e300)
+      random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
+    const hugeCheck = (value: number) => Math.abs(value) <= 1e300
+    const tinyCheck = (value: number) => value === 0 || Math.abs(value) >= 1e-300
+    const huge = await shrink(generate, hugeCheck)
+    // the same check, first from an ordinary float, then from the edge case
+    // Number.MAX_SAFE_INTEGER, which `initialCheck` makes the first value that fails
     const large = await shrink(generate, (value) => value < 1000)
-    const tiny = await shrink(generate, (value) => value === 0 || Math.abs(value) >= 1e-300)
+    const largeFromEdge = await shrink(generate, (value) => value < 1000, {
+      initialCheck: (value) => value !== Number.MAX_SAFE_INTEGER,
+    })
+    const tiny = await shrink(generate, tinyCheck)
     // each entry is the first value that fails and the value after shrinking
     expect({
       huge: [huge.initial, huge.shrunk],
       large: [large.initial, large.shrunk],
+      largeFromEdge: [largeFromEdge.initial, largeFromEdge.shrunk],
       tiny: [tiny.initial, tiny.shrunk],
     }).toMatchInlineSnapshot(`
       {
         "huge": [
-          -2.0427435980976682e+306,
+          -1.7976931348623157e+308,
           1.3393857589828342e+300,
         ],
         "large": [
-          9.179656337790345e+125,
+          1.3577172690940792e+181,
+          1024,
+        ],
+        "largeFromEdge": [
+          9007199254740991,
           1024,
         ],
         "tiny": [
-          -3.1353505e-317,
+          1.2541405e-316,
           5e-324,
         ],
       }
     `)
+  })
+
+  test('moves a BigInt toward 0', async () => {
+    const { initial, shrunk } = await shrink(
+      (random) => random.bigint(-(2n ** 100n), 2n ** 100n - 1n),
+      (value) => value < 10n ** 28n,
+    )
+    expect(initial).toBeGreaterThanOrEqual(10n ** 28n)
+    expect(shrunk).toMatchInlineSnapshot(`10000000032415500127025758209n`)
   })
 
   test('removes any character of a string of random length', async () => {

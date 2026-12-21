@@ -40,6 +40,7 @@ test.describe('ui', () => {
       ui: true,
       open: false,
       coverage: { enabled: true },
+      experimental: { importDurations: { limit: 10, thresholds: { danger: 0 } } },
       reporters: [],
     })
     vitest = server.vitest
@@ -214,6 +215,33 @@ test.describe('ui', () => {
     await testDashboardFilter(page)
   })
 
+  test('navigate between the dashboard, filtered tests and details in a narrow window', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 760 })
+    await page.goto(pageUrl)
+    const showTree = page.getByRole('button', { name: 'Show test tree' })
+    const hideTree = page.getByRole('button', { name: 'Hide test tree' })
+    await expect(showTree).toHaveAttribute('aria-expanded', 'false')
+    await page.getByTestId('fail-entry').click()
+    await expect(hideTree).toHaveAttribute('aria-expanded', 'true')
+    await openExplorerItem(page, 'error.test.ts')
+    await expect(page.getByTestId('report')).toBeVisible()
+    await expect(showTree).toHaveAttribute('aria-expanded', 'false')
+
+    await showTree.click()
+    await expect(page.getByRole('checkbox', { name: 'Fail', exact: true })).toBeChecked()
+    await page.getByRole('button', { name: 'Show dashboard' }).click()
+    await expect(page.getByTestId('tests-entry')).toBeVisible()
+    await page.setViewportSize({ width: 1200, height: 760 })
+    await expect(getExplorerItem(page, 'error.test.ts')).toBeVisible()
+    await hideTree.click()
+    await expect(getExplorerItem(page, 'error.test.ts')).toBeHidden()
+    await expect(page.getByTestId('tests-entry')).toBeVisible()
+    await showTree.click()
+    await expect(getExplorerItem(page, 'error.test.ts')).toBeVisible()
+  })
+
   test('annotations in the report tab', async ({ page }) => {
     await page.goto(pageUrl)
     await testAnnotationsInReport(page)
@@ -241,7 +269,66 @@ test.describe('ui', () => {
 
   test('module graph', async ({ page }) => {
     await page.goto(pageUrl)
-    await testModuleGraph(page)
+    await testModuleGraph(page, { mode: 'ui' })
+  })
+
+  test('follows source mappings in both directions in module info', async ({ page }) => {
+    await page.goto(pageUrl)
+    await openExplorerFileItem(page, 'sample.test.ts')
+    await page.getByTestId('btn-graph').click()
+    await page
+      .getByRole('region', { name: 'Import Duration Breakdown' })
+      .getByRole('button', { name: /sample\.test\.ts$/ })
+      .click()
+
+    const dialog = page.getByRole('dialog', { name: 'Module Info' })
+    const toggle = dialog.getByRole('button', { name: 'Source map', exact: true })
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await toggle.click()
+    const source = dialog.getByRole('region', { name: 'Source' })
+    const transformed = dialog.getByRole('region', { name: 'Transformed' })
+    const arrow = dialog.locator('path[marker-end]')
+    const arrowAlignment = () =>
+      arrow.evaluate((path: SVGPathElement) => {
+        const matrix = path.getScreenCTM()!
+        const start = path.getPointAtLength(0).matrixTransform(matrix)
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
+        const segments = path.closest('[role="dialog"]')!.querySelectorAll('[data-active=true]')
+        const [left, right] = Array.from(segments, (el) => el.getBoundingClientRect())
+        const [from, to] = start.x < end.x ? [left, right] : [right, left]
+        const fromY = from.top + from.height / 2
+        const toY = to.top + to.height / 2
+        const bounds = path.getBoundingClientRect()
+        if (
+          Math.abs(start.y - fromY) > 1 ||
+          Math.abs(end.y - toY) > 1 ||
+          bounds.top < Math.min(fromY, toY) - 1 ||
+          bounds.bottom > Math.max(fromY, toY) + 1
+        ) {
+          return 'misaligned'
+        }
+        return start.x < end.x ? 'right' : 'left'
+      })
+    await source.locator('.segment').filter({ hasText: 'expect' }).last().click()
+    await expect(transformed.locator('[data-active=true]')).toHaveText(
+      /__vite_ssr_import_\d+__\.expect/,
+    )
+    await expect.poll(arrowAlignment).toBe('right')
+    await transformed.locator('.segment').filter({ hasText: 'setTimeout' }).first().hover()
+    await expect(source.locator('[data-active=true]')).toHaveText(/setTimeout/)
+    await expect.poll(arrowAlignment).toBe('left')
+    await toggle.hover()
+    await expect(source.locator('[data-active=true]')).toHaveText(/expect/)
+    await source.locator('[data-active=true]').click()
+    await expect(dialog.locator('[data-active=true]')).toHaveCount(0)
+    await expect(arrow).toHaveCount(0)
+    await transformed.locator('.segment').filter({ hasText: 'setTimeout' }).first().hover()
+    await expect(source.locator('[data-active=true]')).toHaveText(/setTimeout/)
+    await toggle.hover()
+    await expect(arrow).toHaveCount(0)
+    await toggle.click()
+    await expect(arrow).toHaveCount(0)
+    await expect(dialog.locator('.CodeMirror-code')).toHaveCount(2)
   })
 })
 
@@ -255,6 +342,7 @@ test.describe('html report', () => {
         root: './fixtures/main',
         run: true,
         reporters: 'html',
+        experimental: { importDurations: { limit: 10, thresholds: { danger: 0 } } },
         coverage: {
           enabled: true,
         },
@@ -339,7 +427,7 @@ test.describe('html report', () => {
 
   test('module graph', async ({ page }) => {
     await page.goto(pageUrl)
-    await testModuleGraph(page)
+    await testModuleGraph(page, { mode: 'static' })
   })
 })
 
@@ -376,16 +464,39 @@ async function testBasic(page: Page, pageUrl: string) {
   expect(pageErrors).toEqual([])
 }
 
-async function testModuleGraph(page: Page) {
+async function testModuleGraph(page: Page, options: { mode: 'ui' | 'static' }) {
   await openExplorerFileItem(page, 'sample.test.ts')
   await page.getByTestId('btn-graph').click()
   await expect(page.locator('[data-testid=graph] text')).toBeVisible()
   await expect(page.locator('[data-testid=graph] text')).toHaveText('sample.test.ts')
 
+  const breakdown = page.getByRole('region', { name: 'Import Duration Breakdown' })
+  const toggle = page.getByRole('button', { name: /^(Show|Hide) Import Breakdown$/ })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(breakdown.locator('tbody tr').first().getByRole('cell').last()).toHaveText('100%')
+  const source = breakdown.getByRole('button', { name: /sample\.test\.ts$/ })
+  if (options.mode === 'ui') {
+    await source.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Module Info' })
+    await expect(dialog.getByText('Transformed', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(breakdown).toBeVisible()
+  } else {
+    await expect(source).toBeDisabled()
+  }
+  await page.keyboard.press('Escape')
+  await expect(breakdown).toBeHidden()
+  await expect(toggle).toBeFocused()
+
   await openExplorerFileItem(page, 'sample-browser.test.ts')
   await page.getByTestId('btn-graph').click()
   await expect(page.locator('[data-testid=graph] text')).toBeVisible()
   await expect(page.locator('[data-testid=graph] text')).toHaveText('sample-browser.test.ts')
+  await toggle.click()
+  await expect(breakdown.getByText('No import timings recorded for this file.')).toBeVisible()
+  await breakdown.getByRole('button', { name: 'Close import breakdown' }).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
 }
 
 async function testCoverage(page: Page) {
@@ -407,6 +518,12 @@ async function testAnnotationsInReport(page: Page) {
     await expect(annotations.last()).toContainText('second annotation')
     await expect(annotations.last()).toContainText('notice')
     await expect(annotations.last()).toContainText('annotated.test.ts:5:9')
+
+    const toggle = page.getByRole('button', { name: 'Annotations 2' })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(annotations.first()).toBeHidden()
+    await expect(page.getByRole('region', { name: 'Metadata' }).getByText('en-US')).toBeVisible()
   })
 
   await test.step('annotated typed test', async () => {
@@ -415,7 +532,7 @@ async function testAnnotationsInReport(page: Page) {
     const annotation = page.getByRole('note')
     await expect(annotation).toHaveCount(1)
 
-    await expect(annotation).toContainText('beware!')
+    await expect(annotation).toContainText('Missing translation: greeting')
     await expect(annotation).toContainText('warning')
     await expect(annotation).toContainText('annotated.test.ts:9:9')
   })
@@ -439,15 +556,31 @@ async function testAnnotationsInReport(page: Page) {
   await test.step('annotated image test', async () => {
     await openExplorerItem(page, 'annotated image test')
 
-    const annotation = page.getByRole('note')
-    await expect(annotation).toHaveCount(1)
+    const notes = page.getByRole('note')
+    await expect(notes).toHaveCount(3)
 
-    await expect(annotation).toContainText('image annotation')
-    await expect(annotation).toContainText('notice')
-    await expect(annotation).toContainText('annotated.test.ts:19:9')
+    await expect(notes.first()).toContainText('image annotation')
+    await expect(notes.first()).toContainText('notice')
+    await expect(notes.first()).toContainText('annotated.test.ts:19:9')
     await assertImageAttachment(page, {
       name: 'image annotation',
     })
+
+    const thumbnail = notes.last().getByRole('link')
+    await thumbnail.click()
+    const viewer = page.getByRole('dialog', { name: 'Image preview' })
+    await expect(viewer.getByRole('img', { name: 'icon preview' })).toHaveJSProperty(
+      'naturalWidth',
+      48,
+    )
+    await expect(viewer).toContainText('2 / 2')
+    await page.keyboard.press('ArrowLeft')
+    await expect(viewer.getByRole('img', { name: 'image annotation' })).toBeVisible()
+    await viewer.getByRole('button', { name: 'Next image' }).click()
+    await expect(viewer.getByRole('img', { name: 'icon preview' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await expect(thumbnail).toBeFocused()
   })
 
   await test.step('annotated with body base64', async () => {
@@ -458,7 +591,7 @@ async function testAnnotationsInReport(page: Page) {
 
     await expect(annotation).toContainText('body base64 annotation')
     await expect(annotation).toContainText('notice')
-    await expect(annotation).toContainText('annotated.test.ts:25:9')
+    await expect(annotation).toContainText('annotated.test.ts:31:9')
     await assertDownloadAttachment(page, {
       name: 'body base64 annotation',
       suggestedFilename: 'body-base64-annotation.md',
@@ -474,7 +607,7 @@ async function testAnnotationsInReport(page: Page) {
 
     await expect(annotation).toContainText('body utf-8 annotation')
     await expect(annotation).toContainText('notice')
-    await expect(annotation).toContainText('annotated.test.ts:32:9')
+    await expect(annotation).toContainText('annotated.test.ts:38:9')
     await assertDownloadAttachment(page, {
       name: 'body utf-8 annotation',
       suggestedFilename: 'body-utf-8-annotation.md',
@@ -488,15 +621,19 @@ async function testAnnotationsInCode(page: Page) {
   await page.getByTestId('btn-code').click()
 
   const annotations = page.getByRole('note')
-  await expect(annotations).toHaveCount(7)
+  await expect(annotations).toHaveCount(9)
 
   await expect(annotations.first()).toHaveText('notice: hello world')
   await expect(annotations.nth(1)).toHaveText('notice: second annotation')
-  await expect(annotations.nth(2)).toHaveText('warning: beware!')
+  await expect(annotations.nth(2)).toHaveText(
+    /warning: Missing translation: greeting\nFalling back to English\./,
+  )
   await expect(annotations.nth(3)).toHaveText(/notice: file annotation/)
   await expect(annotations.nth(4)).toHaveText('notice: image annotation')
-  await expect(annotations.nth(5)).toHaveText(/notice: body base64 annotation/)
-  await expect(annotations.nth(6)).toHaveText(/notice: body utf-8 annotation/)
+  await expect(annotations.nth(5)).toHaveText('notice: checking the icon')
+  await expect(annotations.nth(6)).toHaveText('warning: icon preview')
+  await expect(annotations.nth(7)).toHaveText(/notice: body base64 annotation/)
+  await expect(annotations.nth(8)).toHaveText(/notice: body utf-8 annotation/)
 
   await assertDownloadAttachment(page, {
     name: 'file annotation',
@@ -516,6 +653,12 @@ async function testAnnotationsInCode(page: Page) {
   await assertImageAttachment(page, {
     name: 'image annotation',
   })
+  await annotations.nth(4).getByRole('link').click()
+  const viewer = page.getByRole('dialog', { name: 'Image preview' })
+  await expect(viewer.getByRole('img', { name: 'image annotation' })).toBeVisible()
+  await expect(viewer.getByRole('button', { name: 'Next image' })).toHaveCount(0)
+  await viewer.getByRole('button', { name: 'Close image preview' }).click()
+  await expect(viewer).toBeHidden()
 }
 
 async function testConsole(page: Page) {
@@ -529,13 +672,19 @@ async function testConsole(page: Page) {
 
 async function testError(page: Page) {
   await openExplorerFileItem(page, 'error.test.ts')
-  await expect(page.getByTestId('diff')).toContainText(
+  const diff = page.getByTestId('diff')
+  await expect(diff.locator('code')).toHaveText('<style>* {border: 2px solid green};</style>')
+  await expect(diff.locator('style')).toHaveCount(0)
+  await diff.getByRole('button', { name: 'Original diff' }).click()
+  await expect(diff).toContainText(
     '- Expected + Received + <style>* {border: 2px solid green};</style>',
   )
+  await expect(diff.locator('style')).toHaveCount(0)
 
   await getExplorerItem(page, 'colored error message').click()
   await expect(page.getByTestId('report')).toHaveText(
-    'Error: this-is-blue - /node/error.test.ts:12:17',
+    'Failures 1 Error: this-is-blue - /node/error.test.ts:12:17',
+    { useInnerText: true },
   )
 
   // switch to Code tab and verify ANSI is rendered as HTML in the editor line widget
@@ -549,18 +698,34 @@ async function testError(page: Page) {
 async function testSuiteReport(page: Page) {
   const report = page.getByTestId('report')
 
+  async function select(name: string, kind: 'File' | 'Suite' | 'Test') {
+    await getExplorerItem(page, name).click()
+    await expect(
+      page.getByTestId('results-panel').locator('[aria-current="true"]:visible'),
+    ).toHaveText(name)
+    await expect(page.getByTestId('file-detail').getByText(kind, { exact: true })).toBeVisible()
+  }
+
   await expect(getExplorerItem(page, 'sample.test.ts')).toBeVisible()
   await page.getByPlaceholder('Search...').fill('suite-report')
   await expect(getExplorerItem(page, 'sample.test.ts')).toHaveCount(0)
 
-  await getExplorerItem(page, 'suite-report.test.ts').click()
+  await select('suite-report.test.ts', 'File')
+  await expect(report.getByRole('heading', { name: 'Failures 3' })).toBeVisible()
   await expect(report).toContainText('before-all-marker')
   await expect(report).toContainText('direct-child-marker')
   await expect(report).toContainText('nested-child-marker')
 
+  await report.getByRole('button', { name: 'failing child', exact: true }).click()
+  await expect(report.getByRole('heading', { name: 'Failures 1' })).toBeVisible()
+  await expect(report.getByTestId('diff').locator('.changed')).toHaveText(['Express', 'Standard'])
+
   const successfulSuite = getExplorerItem(page, 'successful suite')
-  await successfulSuite.click()
+  await select('successful suite', 'Suite')
   await expect(page.getByTestId('report')).toContainText('All tests passed in this suite')
+
+  await select('successful child', 'Test')
+  await expect(report).toContainText('The test has passed without any errors')
 
   await getExplorerItem(page, 'hook failure suite').click()
   await expect(report).toContainText('before-all-marker')
@@ -570,6 +735,23 @@ async function testSuiteReport(page: Page) {
   await expect(report).toContainText('failing child')
   await expect(report).toContainText('direct-child-marker')
   await expect(report).not.toContainText('before-all-marker')
+  const split = report.getByRole('button', { name: 'Side-by-side diff' })
+  await split.click()
+  await report.getByRole('button', { name: 'failing child', exact: true }).click()
+  await expect(page.getByTestId('file-detail').getByText('Test', { exact: true })).toBeVisible()
+  await expect(report).toContainText('direct-child-marker')
+  await expect(split).toHaveAttribute('aria-pressed', 'true')
+  await page.reload()
+  await expect(report.getByTestId('diff').locator('code')).toHaveText([
+    '{',
+    '{',
+    '"delivery": "Express shipping",',
+    '"delivery": "Standard shipping",',
+    '"items": 2,',
+    '"items": 2,',
+    '}',
+    '}',
+  ])
 
   await getExplorerItem(page, 'nested failure suite').click()
   await expect(report).toContainText('failing nested suite')
@@ -676,7 +858,7 @@ async function testFilter(page: Page, options: { mode: 'ui' | 'static' }) {
   const runningCount = options.mode === 'static' ? undefined : 0
 
   // Static reports only contain completed test results.
-  const running = summary.getByText(/RUNNING/)
+  const running = summary.getByText(/running/)
   if (options.mode === 'static') {
     await expect(running).toHaveCount(0)
   } else {
@@ -702,6 +884,8 @@ async function testFilter(page: Page, options: { mode: 'ui' | 'static' }) {
     skip: TEST_COUNTS.files.skip,
   })
   await expect(getExplorerItem(page, 'skipped.test.ts')).toBeVisible()
+  await openExplorerItem(page, 'skipped test')
+  await expect(page.getByTestId('report')).toHaveText('Skipped')
 
   // "Only Tests" mode text search excludes test file name matches
   await page.getByPlaceholder('Search...').fill('sample.test.ts')
@@ -793,9 +977,9 @@ async function expectExplorerSummary(
   page: Page,
   expected: { fail: number; running: number | undefined; pass: number; skip: number },
 ) {
-  const running = expected.running == null ? '' : `RUNNING (${expected.running}) `
+  const running = expected.running == null ? '' : `${expected.running} running `
   await expect(page.getByTestId('explorer-summary')).toHaveText(
-    `FAIL (${expected.fail}) / ${running}PASS (${expected.pass}) / SKIP (${expected.skip})`,
+    `${expected.fail} failed ${running}${expected.pass} passed ${expected.skip} skipped`,
   )
 }
 
