@@ -11,7 +11,7 @@ export interface Params {
   test: null | string
   column: null | number
   traceAttempt: null | string
-  traceStep: null | number
+  traceStep: null | number | 'live'
 }
 
 export const params = useUrlSearchParams<Params>('hash', {

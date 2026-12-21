@@ -2,35 +2,161 @@ import type { Vitest } from 'vitest/node'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect } from '@playwright/test'
+import { PlaywrightBrowserProvider } from '@vitest/browser-playwright'
 import { resolve } from 'pathe'
-import { getExplorerItem, startVitestUi, test } from './helper'
+import {
+  getExplorerItem,
+  openExplorerFileItem,
+  openExplorerItem,
+  startVitestUi,
+  test,
+} from './helper'
+
+const root = path.join(import.meta.dirname, '../fixtures/trace-stream')
+const gatesDir = path.join(root, 'node_modules/.vitest-e2e')
+
+async function startTraceStream(browserUI: boolean) {
+  await rm(gatesDir, { recursive: true, force: true })
+  await mkdir(gatesDir, { recursive: true })
+  return startVitestUi(
+    {
+      root,
+      watch: true,
+      api: { port: 0 },
+      ui: !browserUI,
+      browser: { ui: browserUI },
+      open: false,
+      standalone: true,
+    },
+    { define: { 'import.meta.env.TEST_GATE_FILE': 'true' } },
+  )
+}
+
+test('live preview in the orchestrator', async () => {
+  const { vitest } = await startTraceStream(true)
+  try {
+    const specs = await vitest.globTestSpecifications(['live.test.ts'])
+    const run = vitest.runTestSpecifications(specs)
+    const getPage = () => {
+      const provider = vitest.projects[0].browser?.provider
+      if (provider instanceof PlaywrightBrowserProvider) {
+        return provider.pages.values().next().value
+      }
+    }
+    await expect.poll(getPage).toBeDefined()
+    const page = getPage()!
+    const tester = page.locator('iframe[data-vitest]')
+    const counter = tester.contentFrame().getByRole('button')
+    const trace = page.getByTestId('trace-view')
+    const workspace = page.locator('#details-splitpanes')
+    const live = trace.getByRole('option', { name: /Live Preview/ })
+    const recorded = trace.getByTestId('trace-step').first()
+    const replay = trace.frameLocator('iframe[title="Recorded viewport"]')
+    await expect(counter).toHaveText('Clicks: 0')
+    await expect(page.getByTestId('tests-entry')).toBeHidden()
+    await expect(page.getByTestId('btn-run-all')).toBeVisible()
+    await expect(trace).toBeVisible()
+    expect(await trace.boundingBox()).toEqual(await workspace.boundingBox())
+    await expect(trace.getByTestId('trace-view-title')).toHaveText('Trace Viewer')
+    await expect(trace.getByTestId('trace-step-name')).toHaveText([
+      'Render counter',
+      'Live Preview',
+    ])
+    await expect(live).toHaveAttribute('aria-selected', 'true')
+    await expect(recorded).toBeDisabled()
+    await writeFile(resolve(gatesDir, 'counter.txt'), 'open')
+    await run
+
+    await expect(tester).toBeVisible()
+    expect(await trace.boundingBox()).toEqual(await workspace.boundingBox())
+    await openExplorerFileItem(page, 'live.test.ts')
+    await expect(page.getByTestId('file-detail')).toBeVisible()
+    await expect(trace.getByTestId('trace-step-name')).toHaveText([
+      'Render counter',
+      'click',
+      'test finished',
+      'Live Preview',
+    ])
+    const attempts = trace.getByRole('combobox', { name: 'Trace attempt' })
+    await expect(attempts).toHaveValue('1:0')
+    await expect(live).toHaveAttribute('aria-selected', 'true')
+    expect(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).has('test')).toBe(false)
+    await expect(counter).toHaveText('Clicks: 1')
+    const viewport = trace.getByRole('button', { name: 'Browser viewport' })
+    await expect(viewport).toBeVisible()
+    await counter.click()
+    await expect(counter).toHaveText('Clicks: 2')
+    const liveSize = await tester.boundingBox()
+    await live.press('Home')
+    await expect(getExplorerItem(page, 'counter')).toHaveAttribute('data-current', 'true')
+    await expect(tester).toBeHidden()
+    await expect(viewport).toBeHidden()
+    await expect(replay.getByRole('button')).toHaveText('Clicks: 0')
+    await expect
+      .poll(async () => (await replay.owner().boundingBox())?.height)
+      .toBeCloseTo(liveSize!.height, 0)
+    await trace.getByLabel('Trace snapshot view').selectOption('aria')
+    await expect(trace.getByTestId('trace-aria-snapshot')).toHaveText('- button "Clicks: 0"')
+    await recorded.press('End')
+    await expect(live).toBeFocused()
+    await expect(counter).toHaveText('Clicks: 2')
+
+    await attempts.selectOption('0:0')
+    await expect(live).toHaveCount(0)
+    await expect(tester).toBeHidden()
+    await trace.getByLabel('Trace snapshot view').selectOption('dom')
+    await attempts.selectOption('1:0')
+    await expect(live).toHaveAttribute('aria-selected', 'true')
+    await openExplorerItem(page, 'previous test')
+    await expect(trace.getByTestId('trace-view-title')).toHaveText('Trace Viewer')
+    await expect(live).toHaveCount(0)
+    await expect(replay.getByText('Previous page')).toBeVisible()
+    await trace.getByRole('button', { name: 'Return to Live Preview' }).click()
+    await expect(live).toHaveAttribute('aria-selected', 'true')
+    await expect(counter).toHaveText('Clicks: 2')
+
+    await page.getByRole('button', { name: 'Show dashboard' }).click()
+    await expect(page.getByTestId('tests-entry')).toBeVisible()
+    await expect(trace).toBeHidden()
+    await page.getByRole('button', { name: 'Show coverage' }).click()
+    const coverage = page
+      .frameLocator('#vitest-ui-coverage')
+      .getByRole('heading', { name: 'All files' })
+    await expect(coverage).toBeVisible()
+    await expect(trace).toBeHidden()
+    await expect(tester).toBeAttached()
+    await page.getByRole('button', { name: 'Show Trace Viewer' }).click()
+    await expect(counter).toHaveText('Clicks: 2')
+    expect(await trace.boundingBox()).toEqual(await workspace.boundingBox())
+    await openExplorerItem(page, 'counter')
+    await expect(counter).toHaveText('Clicks: 2')
+    await recorded.click()
+    await page.getByRole('button', { name: 'Show coverage' }).click()
+    await rm(resolve(gatesDir, 'counter.txt'))
+    const rerun = vitest.runTestSpecifications(specs)
+    await expect(live).toHaveAttribute('aria-selected', 'true')
+    await expect(counter).toBeVisible()
+    await expect(page.locator('#vitest-ui-coverage')).toBeHidden()
+    expect(await trace.boundingBox()).toEqual(await workspace.boundingBox())
+    await writeFile(resolve(gatesDir, 'counter.txt'), 'open')
+    await rerun
+    await expect(trace).toBeHidden()
+    await expect(coverage).toBeVisible()
+    await openExplorerItem(page, 'counter')
+    await expect(live).toHaveAttribute('aria-selected', 'true')
+    await expect(counter).toHaveText('Clicks: 1')
+  } finally {
+    await vitest.close()
+    await rm(gatesDir, { recursive: true, force: true })
+  }
+})
 
 test.describe('trace stream', () => {
   let vitest: Vitest | undefined
   let baseURL: string
 
-  const root = path.join(import.meta.dirname, '../fixtures/trace-stream')
-  const gatesDir = path.join(root, 'node_modules/.vitest-e2e')
-
   test.beforeAll(async () => {
-    await rm(gatesDir, { recursive: true, force: true })
-    await mkdir(gatesDir, { recursive: true })
-
-    // start standalone to hold off running tests
-    const server = await startVitestUi(
-      {
-        root,
-        watch: true,
-        ui: true,
-        open: false,
-        standalone: true,
-      },
-      {
-        define: {
-          'import.meta.env.TEST_GATE_FILE': 'true',
-        },
-      },
-    )
+    const server = await startTraceStream(false)
     vitest = server.vitest
     baseURL = server.url
   })

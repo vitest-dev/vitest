@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import type { RunnerTestFile } from 'vitest'
 import { nextTick } from 'vue'
-import { client, config, isReport, runAll, runFiles } from '~/composables/client'
+import { browserState, client, config, isReport, runAll, runFiles } from '~/composables/client'
 import { explorerTree } from '~/composables/explorer'
 import { initialized, shouldShowExpandAll } from '~/composables/explorer/state'
 import {
   clickOnTask,
   coverageEnabled,
-  coverageVisible,
   disableCoverage,
-  showDashboard,
+  showWorkspace,
+  workspaceView,
 } from '~/composables/navigation'
 import Explorer from './explorer/Explorer.vue'
 import IconButton from './IconButton.vue'
@@ -26,8 +26,8 @@ async function onRunAll(files?: RunnerTestFile[]) {
   if (coverageEnabled.value) {
     disableCoverage.value = true
     await nextTick()
-    if (coverageVisible.value) {
-      showDashboard(true)
+    if (workspaceView.value === 'coverage' && !browserState) {
+      showWorkspace('dashboard')
       await nextTick()
     }
   }

@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream'
 import { expect } from '@playwright/test'
 import { startVitest } from 'vitest/node'
-import { assertTestCounts, test } from './helper'
+import { assertTestCounts, openExplorerItem, test } from './helper'
 
 test.describe('orchestrator UI on preview provider', () => {
   test('basic', async ({ page }) => {
@@ -15,6 +15,7 @@ test.describe('orchestrator UI on preview provider', () => {
       {
         root: './fixtures/browser-preview',
         watch: true,
+        browser: { traceView: 'failure-only' },
       },
       undefined,
       {
@@ -34,12 +35,20 @@ test.describe('orchestrator UI on preview provider', () => {
     expect(res2.status()).toBe(404)
     expect(await res2.text()).toBe('Not found')
 
-    // results in dashboard
+    await expect(page.getByRole('option', { name: 'Live Preview' })).toBeVisible()
+    await page.getByRole('button', { name: 'Show dashboard' }).click()
     await assertTestCounts(page, { pass: 1, fail: 0 })
+    await expect(page.getByTestId('trace-view')).toBeHidden()
 
     // test code runs in tester iframe
+    await openExplorerItem(page, 'hello button')
     const testerFrame = page.frameLocator('iframe[data-vitest="true"]')
     await expect(testerFrame.getByRole('button')).toHaveText('hello')
+    await expect(page.getByTestId('trace-step-name')).toHaveText(['Live Preview'])
+    await expect(page.getByRole('option', { name: 'Live Preview' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
 
     // Scaling the preview must preserve the requested viewport inside the test page.
     await page.getByRole('button', { name: 'Browser viewport' }).click()
@@ -69,8 +78,8 @@ test.describe('orchestrator UI on preview provider', () => {
       },
     )
 
-    await assertTestCounts(page, { pass: 1, fail: 0 })
     await expect(page.locator('html')).toContainClass('dark')
+    await expect(page.getByTestId('trace-view')).toBeVisible()
 
     await vitest.close()
   })

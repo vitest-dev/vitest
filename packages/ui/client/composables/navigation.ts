@@ -2,7 +2,7 @@ import type { RunnerTestFile as File, RunnerTask as Task } from 'vitest'
 import type { Params } from './params'
 import { useLocalStorage, useMediaQuery, watchOnce } from '@vueuse/core'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { viewport } from './browser'
+import { iframeRunning, viewport } from './browser'
 import { browserState, client, config, findById } from './client'
 import { testRunState } from './client/state'
 import { showTaskSource } from './codemirror'
@@ -10,11 +10,22 @@ import { activeFileId, columnNumber, lineNumber, selectedTest, viewMode } from '
 
 export const currentModule = ref<File>()
 export const compactLayout = useMediaQuery('(max-width: 700px)')
-export const explorerVisible = ref(!compactLayout.value)
-watch(compactLayout, (compact) => (explorerVisible.value = !compact))
+const explorerOpen = ref(!compactLayout.value)
+watch(compactLayout, (compact) => (explorerOpen.value = !compact))
+// The compact tree covers the tester, which must receive input during a run.
+export const explorerVisible = computed({
+  get: () => explorerOpen.value && !(compactLayout.value && iframeRunning.value),
+  set: (visible: boolean) => {
+    explorerOpen.value = visible
+  },
+})
 
-export const dashboardVisible = ref(true)
-export const coverageVisible = ref(false)
+type WorkspaceView = 'dashboard' | 'coverage' | 'trace' | 'file'
+export const workspaceView = ref<WorkspaceView>('dashboard')
+// Temporarily cover a report during execution without losing the selected report.
+export const traceOnly = computed(
+  () => workspaceView.value === 'trace' || (iframeRunning.value && workspaceView.value !== 'file'),
+)
 export const disableCoverage = ref(true)
 const coverage = computed(() => config.value?.coverage)
 export const coverageConfigured = computed(() => coverage.value?.enabled)
@@ -80,37 +91,38 @@ watch(
 )
 
 export function initializeNavigation() {
+  if (browserState) {
+    workspaceView.value = 'trace'
+  }
   const file = activeFileId.value
   if (file && file.length > 0) {
     const current = findById(file)
     if (current) {
       currentModule.value = current
-      dashboardVisible.value = false
-      coverageVisible.value = false
+      workspaceView.value = 'file'
     } else {
       watchOnce(
         () => client.state.getFiles(),
         () => {
           currentModule.value = findById(file)
-          dashboardVisible.value = false
-          coverageVisible.value = false
+          workspaceView.value = 'file'
         },
       )
     }
   }
-
-  return dashboardVisible
 }
 
-export function showDashboard(show: boolean) {
+export function showWorkspace(view: WorkspaceView) {
   if (compactLayout.value) {
     explorerVisible.value = false
   }
-  dashboardVisible.value = show
-  coverageVisible.value = false
-  if (show) {
+  workspaceView.value = view
+  if (view !== 'file') {
     currentModule.value = undefined
     activeFileId.value = ''
+  }
+  if (view === 'trace') {
+    selectedTest.value = null
   }
 }
 
@@ -127,7 +139,7 @@ export function navigateTo({
   viewMode.value = view
   selectedTest.value = test
   currentModule.value = findById(file)
-  showDashboard(false)
+  showWorkspace('file')
 }
 
 export function clickOnTask(task: Task) {
@@ -143,16 +155,6 @@ export function clickOnTask(task: Task) {
       column: null,
     })
   }
-}
-
-export function showCoverage() {
-  if (compactLayout.value) {
-    explorerVisible.value = false
-  }
-  coverageVisible.value = true
-  dashboardVisible.value = false
-  currentModule.value = undefined
-  activeFileId.value = ''
 }
 
 function calculateBrowserPanel() {
