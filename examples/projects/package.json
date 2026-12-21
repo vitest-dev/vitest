@@ -16,7 +16,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/ui": "latest",
     "fastify": "^5.12.8",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "react": "^19.3.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
