@@ -1265,9 +1265,6 @@ function formatBigIntArgument(value: unknown): string {
   return typeof value === 'bigint' ? `${value}n` : String(value)
 }
 
-// The edges in `[min, max)`, ordered by their distance from 0, positive before negative. -0 is an
-// edge only if `min` is negative or -0. This runs only for an edge case, so the array is new for
-// each call.
 // The result is 0 for 0, `step + 1` for the positive interval `step` and `-(step + 1)` for the
 // negative one. The intervals are ordered by their distance from 0, positive before negative.
 function magnitudeStep(raw: number, zero: boolean, positives: number, negatives: number): number {
@@ -1285,6 +1282,9 @@ function magnitudeStep(raw: number, zero: boolean, positives: number, negatives:
   return negative ? -(step + 1) : step + 1
 }
 
+// The edges in `[min, max)`, ordered by their distance from 0, positive before negative. -0 is an
+// edge only if `min` is negative or -0. This runs only for an edge case, so the array is new for
+// each call.
 function floatEdge(min: number, max: number, offset: number): number {
   const values: number[] = []
   for (const value of [...FLOAT_EDGES, min, nextDown(max)]) {
