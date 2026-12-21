@@ -474,9 +474,9 @@ describe('createRandomSource', () => {
     // 2 * 52 subnormal, so about 123, 346 and 232 of the values, plus about 125 edge cases each
     expect({ huge, tiny, subnormal }).toMatchInlineSnapshot(`
       {
-        "huge": 253,
-        "subnormal": 345,
-        "tiny": 432,
+        "huge": 249,
+        "subnormal": 340,
+        "tiny": 426,
       }
     `)
 
@@ -550,11 +550,46 @@ describe('createRandomSource', () => {
     expect([at(2 * 1074 + 1), at(2 * 1074 + 2), at(count - 1)]).toEqual([1, -1, 4])
     // the next raw values select the float of the interval
     expect(at(2 * 1074 + 3, 2 ** 31, 0)).toBe(3)
-    expect(at(2 * 1074 + 4, 2 ** 31, 0)).toBe(-2.5)
+    expect(at(2 * 1074 + 2, 2 ** 31, 0)).toBe(-1.5)
     // without 0 in the range, the first float is the one nearest to 0
     expect(replay([]).float(-Number.MAX_VALUE, Number.MAX_VALUE, options)).toBe(0)
     expect(replay([]).float(1e6, 1e9, options)).toBe(1e6)
     expect(replay([]).float(-10, -1, options)).toBe(-1.0000000000000002)
+  })
+
+  test('float() with `edgeCases` gives each float of an interval the same chance', () => {
+    const options = { edgeCases: true }
+    // the intervals of float(-3, 5) as in the test above, then 53 bits that select the float
+    const count = 1 + 1077 + 1076
+    const at = (index: number, bits: number) =>
+      replay([
+        Math.ceil((index * EDGE_START) / count),
+        Math.floor(bits / 2 ** 26) * 32,
+        (bits % 2 ** 26) * 64,
+      ]).float(-3, 5, options)
+    const ulp = 2 ** -52
+    // [1, 2) has 2^52 floats, so 2 values of the bits select each one
+    expect([0, 1, 2, 3, 4, 2 ** 53 - 1].map((bits) => at(2 * 1074 + 1, bits))).toEqual([
+      1,
+      1,
+      1 + ulp,
+      1 + ulp,
+      1 + 2 * ulp,
+      2 - ulp,
+    ])
+    expect([0, 1, 2, 2 ** 53 - 1].map((bits) => at(2 * 1074 + 2, bits))).toEqual([
+      -1,
+      -1,
+      -1 - ulp,
+      -2 + ulp,
+    ])
+    // [-3, -2] has 2^51 + 1 floats, so 3 values of the bits select each one, up to `min`
+    expect([0, 2, 3, 3 * 2 ** 51 + 2].map((bits) => at(2 * 1074 + 4, bits))).toEqual([
+      -2,
+      -2,
+      -2 - 2 * ulp,
+      -3,
+    ])
   })
 
   test('bool() returns true with the given probability', () => {
