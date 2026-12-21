@@ -193,6 +193,69 @@ describe('shrinkTape', () => {
     expect(shrunk).toMatchInlineSnapshot(`10000000032415500127025758209n`)
   })
 
+  test('shrinks an edge case of `int` and `bigint` into the integers below the edge cases', async () => {
+    const options = { edgeCases: true }
+    const fromEdge = async <T>(
+      generate: (random: RandomSource) => T,
+      check: (value: T) => boolean,
+      words = 1,
+    ) => {
+      // the top raw value gives the last edge case, `min` or `max`
+      const initialValues = [2 ** 32 - 1, ...Array.from({ length: words - 1 }, () => 0)]
+      const { initial, shrunk } = await shrink(generate, check, { initialValues })
+      return [initial, shrunk]
+    }
+    expect(
+      await fromEdge(
+        (random) => random.int(0, 1000, options),
+        (value) => value < 900,
+      ),
+    ).toEqual([1000, 900])
+    expect(
+      await fromEdge(
+        (random) => random.int(-1000, 1000, options),
+        (value) => Math.abs(value) < 900,
+      ),
+    ).toEqual([-1000, 900])
+    // the edge case is the simplest value that fails
+    expect(
+      await fromEdge(
+        (random) => random.int(0, 1000, options),
+        (value) => value !== 1000,
+      ),
+    ).toEqual([1000, 1000])
+    expect(
+      await fromEdge(
+        (random) => random.int(0, 2 ** 31, options),
+        (value) => value < 2 ** 30,
+      ),
+    ).toEqual([2 ** 31, 2 ** 30])
+    expect(
+      await fromEdge(
+        (random) => random.int(-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, options),
+        (value) => value < 2 ** 40,
+        2,
+      ),
+    ).toMatchInlineSnapshot(`
+      [
+        -9007199254740991,
+        1100560763017,
+      ]
+    `)
+    expect(
+      await fromEdge(
+        (random) => random.bigint(-(2n ** 100n), 2n ** 100n, options),
+        (value) => value < 10n ** 28n,
+        4,
+      ),
+    ).toMatchInlineSnapshot(`
+      [
+        -1267650600228229401496703205376n,
+        10000000229947523726746451046n,
+      ]
+    `)
+  })
+
   test('removes any character of a string of random length', async () => {
     const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789 '
     const { initial, shrunk } = await shrink(

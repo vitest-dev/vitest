@@ -485,11 +485,10 @@ test('a failed test without repeats searches the start time of a now range', asy
   expect(seedLines(stderr)).toMatchInlineSnapshot(`
     "
      FAIL  invoice.test.js > an invoice is from the year of the contract
-       Original  AssertionError: expected 2025 to be 2023 // Object.is equality
-         Shrunk  to smaller random values in 10 tries (<time>)
+         Shrunk  to smaller random values in 9 tries (<time>)
          Values  crypto.randomUUID() → '00000000-0000-4000-8000-000000000000' (invoice.test.js:9:38)
-           Keep  seeds: ['24cae1deee7851bb:AQICDnZpdGVzdDpnbG9iYWxzDHZpdGVzdDpjbG9jawgAAQ52aXRlc3Q6Z2xvYmFscwQA']
-         Replay  vitest run invoice.test.js -t '^an invoice is from the year of the contract$' --seed 0 --replay-seed 24cae1deee7851bb:AQICDnZpdGVzdDpnbG9iYWxzDHZpdGVzdDpjbG9jawgAAQ52aXRlc3Q6Z2xvYmFscwQA
+           Keep  seeds: ['24cae1deee7851bb:AQICDnZpdGVzdDpnbG9iYWxzDHZpdGVzdDpjbG9jawQAAQ52aXRlc3Q6Z2xvYmFscwQA']
+         Replay  vitest run invoice.test.js -t '^an invoice is from the year of the contract$' --seed 0 --replay-seed 24cae1deee7851bb:AQICDnZpdGVzdDpnbG9iYWxzDHZpdGVzdDpjbG9jawQAAQ52aXRlc3Q6Z2xvYmFscwQA
     "
   `)
 })

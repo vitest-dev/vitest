@@ -193,6 +193,7 @@ const UINT53_RANGE = 2 ** 53
 // with `edgeCases`, `int` and `float` return an edge case for the top 1/16 of the raw values
 const EDGE_RANGE = 2 ** 28
 const EDGE_START = UINT32_RANGE - EDGE_RANGE
+const EDGE_START_BIGINT = BigInt(EDGE_START)
 // `float` takes 27 bits from the first raw value and 26 bits from the second one; with
 // `edgeCases`, the first raw value is below EDGE_START
 const FLOAT_INDEXES = (EDGE_START / 32) * UINT26_RANGE
@@ -516,12 +517,27 @@ export class SeededRandom implements RandomSource {
       )
     }
     const range = max - min + 1
-    // The edge cases have their own raw value, so that their share is the same for each range.
-    // The integer is always read, so that a call reads the same count of raw values.
-    const edge = edgeCases ? this.readRaw(range > 1) : 0
-    const value =
-      range > UINT32_RANGE ? this.largeInt(min, max) : integerAt(min, max, this.itemIndex(range))
-    return edge >= EDGE_START ? integerEdge(min, max, edge - EDGE_START) : value
+    if (!edgeCases) {
+      return range > UINT32_RANGE
+        ? this.largeInt(min, max)
+        : integerAt(min, max, this.itemIndex(range))
+    }
+    if (range === 1) {
+      this.skip()
+      return min
+    }
+    if (range > EDGE_START) {
+      const lower = BigInt(min)
+      const upper = BigInt(max)
+      return Number(this.bigIntegerWithEdges(lower, upper, upper - lower + 1n))
+    }
+    // The first raw value gives the edge cases at the top, and the integer below them, so that a
+    // smaller raw value gives a simpler result also from an edge case.
+    const first = this.uint32()
+    if (first >= EDGE_START) {
+      return integerEdge(min, max, first - EDGE_START)
+    }
+    return integerAt(min, max, this.indexBelowEdges(range, first))
   }
 
   bigint = (min: bigint, max: bigint, options?: RandomNumberOptions): bigint => {
@@ -532,9 +548,21 @@ export class SeededRandom implements RandomSource {
       )
     }
     const range = max - min + 1n
-    const edge = edgeCases ? this.readRaw(range > 1n) : 0
-    const value = bigIntegerAt(min, max, this.bigIndex(range))
-    return edge >= EDGE_START ? bigIntegerEdge(min, max, edge - EDGE_START) : value
+    if (!edgeCases) {
+      return bigIntegerAt(min, max, this.bigIndex(range))
+    }
+    if (range === 1n) {
+      this.skip()
+      return min
+    }
+    if (range <= EDGE_START_BIGINT) {
+      const first = this.uint32()
+      if (first >= EDGE_START) {
+        return bigIntegerEdge(min, max, first - EDGE_START)
+      }
+      return bigIntegerAt(min, max, BigInt(this.indexBelowEdges(Number(range), first)))
+    }
+    return this.bigIntegerWithEdges(min, max, range)
   }
 
   float = (min = 0, max = 1, options?: RandomNumberOptions): number => {
@@ -843,6 +871,30 @@ export class SeededRandom implements RandomSource {
     return Number(bigIntegerAt(lower, upper, this.bigIndex(upper - lower + 1n)))
   }
 
+  // `count` is above EDGE_START. The first raw value gives the edge cases at the top, and the
+  // highest bits of the index below them. An edge case reads all the raw values of the index
+  // too, because the search does not keep an input that reads more values. A rejected index is
+  // drawn again with a first raw value below EDGE_START, so that the edge cases keep their share.
+  private bigIntegerWithEdges(min: bigint, max: bigint, count: bigint): bigint {
+    let words = 2
+    let size = EDGE_START_BIGINT * UINT32_RANGE_BIGINT
+    while (size < count) {
+      size *= UINT32_RANGE_BIGINT
+      words++
+    }
+    const first = this.uint32()
+    let value = (BigInt(first) << BigInt(32 * (words - 1))) | this.uintWords(words - 1)
+    if (first >= EDGE_START) {
+      return bigIntegerEdge(min, max, first - EDGE_START)
+    }
+    const bucket = size / count
+    const limit = bucket * count
+    while (value >= limit) {
+      value = this.uintWords(words)
+    }
+    return bigIntegerAt(min, max, value / bucket)
+  }
+
   // An integer in `[0, count)`. A count of more than 2^32 reads as many raw values as it needs,
   // the first one as the highest bits.
   private bigIndex(count: bigint): bigint {
@@ -888,6 +940,17 @@ export class SeededRandom implements RandomSource {
     return Math.floor(value / bucket)
   }
 
+  // `itemIndex` for a first raw value below EDGE_START
+  private indexBelowEdges(count: number, first: number): number {
+    const bucket = Math.floor(EDGE_START / count)
+    const limit = bucket * count
+    let value = first
+    while (value >= limit) {
+      value = this.uint32()
+    }
+    return Math.floor(value / bucket)
+  }
+
   private floatIn(min: number, max: number, range: number, edgeCases: boolean): number {
     const first = this.uint32()
     const second = this.uint32()
@@ -913,14 +976,6 @@ export class SeededRandom implements RandomSource {
     }
     const distance = offset / 2
     return (second & 0x40) !== 0 && distance > 0 ? -distance : distance
-  }
-
-  private readRaw(used: boolean): number {
-    if (used) {
-      return this.uint32()
-    }
-    this.skip()
-    return 0
   }
 
   // A call with a single possible result reads its raw values too, so that a call reads the same count
