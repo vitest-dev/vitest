@@ -156,7 +156,7 @@ With `edgeCases: true`, the floats spread by their size: a float in `[0.5, 1)` i
 const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })
 ```
 
-Also, as for [`int`](#int), 1 of 16 calls returns an edge case: `min`, the largest float below `max`, and 0, -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives, if the range contains them. -0 is an edge case only if `min` is below 0 or is -0.
+As for [`int`](#int), 1 of 16 calls picks one of the exact values that the range contains: `min`, the largest float below `max`, 0, -0, `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives. -0 counts only if `min` is below 0 or is -0.
 
 Do not use it for a probability or give it to a library in place of `Math.random()`: `random.float(0, 1, { edgeCases: true }) < 0.3` is true in about 98% of the calls.
 :::
