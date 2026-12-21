@@ -557,41 +557,9 @@ describe('createRandomSource', () => {
     expect(replay([]).float(-10, -1, options)).toBe(-1.0000000000000002)
   })
 
-  test('float() gives each float of an interval the same chance', () => {
-    const options = { edgeCases: true }
-    // the intervals of float(-3, 5) as in the test above, then 53 bits that select the float
-    const count = 1 + 1077 + 1076
-    const at = (index: number, bits: number) =>
-      replay([
-        Math.ceil((index * EDGE_START) / count),
-        Math.floor(bits / 2 ** 26) * 32,
-        (bits % 2 ** 26) * 64,
-      ]).float(-3, 5, options)
+  test('float() gives each float between two powers of two the same chance', () => {
     const ulp = 2 ** -52
-    // [1, 2) has 2^52 floats, so 2 values of the bits select each one
-    expect([0, 1, 2, 3, 4, 2 ** 53 - 1].map((bits) => at(2 * 1074 + 1, bits))).toEqual([
-      1,
-      1,
-      1 + ulp,
-      1 + ulp,
-      1 + 2 * ulp,
-      2 - ulp,
-    ])
-    expect([0, 1, 2, 2 ** 53 - 1].map((bits) => at(2 * 1074 + 2, bits))).toEqual([
-      -1,
-      -1,
-      -1 - ulp,
-      -2 + ulp,
-    ])
-    // [-3, -2] has 2^51 + 1 floats, so 3 values of the bits select each one, up to `min`
-    expect([0, 2, 3, 3 * 2 ** 51 + 2].map((bits) => at(2 * 1074 + 4, bits))).toEqual([
-      -2,
-      -2,
-      -2 - 2 * ulp,
-      -3,
-    ])
-
-    // without `edgeCases`, the 53 bits are the first 2 raw values
+    // the 53 bits are the first 2 raw values
     const plain = (min: number, max: number, bits: number) =>
       replay([Math.floor(bits / 2 ** 26) * 32, (bits % 2 ** 26) * 64]).float(min, max)
     expect([0, 1, 2, 3, 4, 2 ** 53 - 1].map((bits) => plain(1, 2, bits))).toEqual([

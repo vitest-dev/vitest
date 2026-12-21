@@ -591,12 +591,7 @@ export class SeededRandom implements RandomSource {
     if (range === 0) {
       return min
     }
-    let value = this.floatIn(min, max, range)
-    // `max - min` can round up, which can give a float outside the range
-    while (value < min || value >= max) {
-      value = this.floatIn(min, max, range)
-    }
-    return value
+    return this.uniformFloat(min, max, range)
   }
 
   bool = (probability = 0.5): boolean => {
@@ -926,6 +921,15 @@ export class SeededRandom implements RandomSource {
     return Math.floor(value / bucket)
   }
 
+  private uniformFloat(min: number, max: number, range: number): number {
+    let value = this.floatIn(min, max, range)
+    // `max - min` can round up, which can give a float outside the range
+    while (value < min || value >= max) {
+      value = this.floatIn(min, max, range)
+    }
+    return value
+  }
+
   // A raw value below the edge cases selects 0 or an interval between two powers of two, so that
   // a smaller raw value gives a float nearer to 0. The next raw values select a uniform float of
   // the interval.
@@ -945,28 +949,16 @@ export class SeededRandom implements RandomSource {
       this.skip()
       return 0
     }
-    return step > 0
-      ? this.intervalFloat(min, max, positiveLow + step - 1, false)
-      : this.intervalFloat(min, max, negativeLow - step - 1, true)
-  }
-
-  // The floats from 2^exponent up to below 2^(exponent + 1) are the multiples of `unit` there. Each
-  // one in the range has the same chance, and a smaller raw value gives a float nearer to 0.
-  private intervalFloat(min: number, max: number, exponent: number, negative: boolean): number {
-    const unitExponent = Math.max(exponent - 52, MIN_EXPONENT)
-    const unit = 2 ** unitExponent
-    // the multiples in the range, from `near` up to below `far` units away from 0
-    let near = 2 ** (exponent - unitExponent)
-    let far = 2 * near
-    if (negative) {
-      near = Math.max(near, Math.floor(-max / unit) + 1)
-      far = Math.min(far, Math.floor(-min / unit) + 1)
-    } else {
-      near = Math.max(near, Math.ceil(min / unit))
-      far = Math.min(far, Math.ceil(max / unit))
+    if (step > 0) {
+      const exponent = positiveLow + step - 1
+      const lower = Math.max(min, 2 ** exponent)
+      const upper = Math.min(max, 2 ** (exponent + 1))
+      return this.uniformFloat(lower, upper, upper - lower)
     }
-    const value = (near + this.index53(far - near)) * unit
-    return negative ? -value : value
+    const exponent = negativeLow - step - 1
+    const lower = Math.max(min, -nextDown(2 ** (exponent + 1)))
+    const upper = Math.min(max, -nextDown(2 ** exponent))
+    return this.uniformFloat(lower, upper, upper - lower)
   }
 
   // an integer in `[0, count)` from 53 bits of 2 raw values, for `count` up to 2^53
