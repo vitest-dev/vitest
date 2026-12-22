@@ -1080,8 +1080,8 @@ importers:
         specifier: ^31.3.0
         version: 31.3.0(@noble/hashes@1.8.0)
       local-pkg:
-        specifier: ^1.2.1
-        version: 1.2.1
+        specifier: ^2.0.0
+        version: 2.0.0
       mime:
         specifier: ^4.1.2
         version: 4.1.2
