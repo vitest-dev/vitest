@@ -673,7 +673,7 @@ Repository: terkelg/prompts
 
 ## quansync
 License: MIT
-By: Anthony Fu, 三咲智子 Kevin Deng
+By: Anthony Fu, Kevin Deng
 Repository: git+https://github.com/quansync-dev/quansync.git
 
 > MIT License
