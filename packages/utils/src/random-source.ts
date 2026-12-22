@@ -578,11 +578,6 @@ export class SeededRandom implements RandomSource {
       return this.magnitudeFloat(min, max, first)
     }
     const range = max - min
-    if (!Number.isFinite(range)) {
-      throw new RangeError(
-        `random.float() supports a range of at most Number.MAX_VALUE, received ${min} and ${max}. Use { edgeCases: true } for a larger range.`,
-      )
-    }
     if (range === 0) {
       return min
     }
@@ -991,12 +986,24 @@ export class SeededRandom implements RandomSource {
     // The range contains 0. The lowest bit selects the sign, and the other bits the distance
     // from 0, so that a smaller index gives a float nearer to 0. Both sides have the same
     // distances up to `paired`, and only the larger side has the distances above it.
-    const offset = (((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (UINT53_RANGE / 2)) * range
+    const fraction = ((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (UINT53_RANGE / 2)
     const paired = Math.min(max, -min)
-    if (offset >= 2 * paired) {
-      return max > -min ? offset - paired : paired - offset
+    let distance: number
+    if (range !== Infinity) {
+      const offset = fraction * range
+      if (offset >= 2 * paired) {
+        return max > -min ? offset - paired : paired - offset
+      }
+      distance = offset / 2
+    } else {
+      // `max - min` overflows, so the distance comes from half of each bound. Halving is exact
+      // here because both bounds are large, but it rounds for subnormal bounds.
+      distance = fraction * (max / 2 - min / 2)
+      if (distance >= paired) {
+        const far = distance + (distance - paired)
+        return max > -min ? far : -far
+      }
     }
-    const distance = offset / 2
     return (second & 0x40) !== 0 && distance > 0 ? -distance : distance
   }
 

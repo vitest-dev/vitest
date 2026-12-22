@@ -27,7 +27,10 @@ function getUnserializableMessage(err: unknown) {
   return '<unserializable>'
 }
 
-// https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm
+/**
+ * Turns a thrown value into plain data that reporters can show. It never throws.
+ * The result can't be turned back into the original value, so use `stringifyStructured` for a value that must round-trip.
+ */
 export function serializeValue(val: any, seen: WeakMap<WeakKey, any> = new WeakMap()): any {
   if (!val || typeof val === 'string') {
     return val
@@ -147,3 +150,11 @@ function normalizeErrorMessage(message: string) {
       .replace(/getByTestId('__vitest_\d+__')/g, 'page')
   )
 }
+
+export type { EncodedStructured } from './sparse-refs'
+export {
+  decodeStructured,
+  encodeStructured,
+  parseStructured,
+  stringifyStructured,
+} from './sparse-refs'
