@@ -132,9 +132,6 @@ A big shutout to [@mzhubail](https://github.com/mzhubail) for implementing this 
 
 We have redesigned the public API available from `vitest/node` and are planning to remove the experimental tag in the next minor version. This release also includes brand new documentation covering all exposed methods.
 
-<img alt="Vitest API documentation" img-light src="/docs-api-light.png">
-<img alt="Vitest API documentation" img-dark src="/docs-api-dark.png">
-
 ## Breaking changes
 
 Vitest 3 has a few small breaking changes that should not affect most users, but we advise reviewing the detailed [Migration Guide](https://v3.vitest.dev/guide/migration) before upgrading.
