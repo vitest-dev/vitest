@@ -122,17 +122,15 @@ To see how files are transformed, you can open the "Module Info" view in the UI:
 
 ## File Import
 
-Some modules just take a long time to load. To identify which modules are the slowest, enable [`experimental.importDurations`](/config/experimental#experimental-importdurations) in your configuration:
+Some modules just take a long time to load. To identify which modules are the slowest, enable [`importDurations`](/config/importdurations) in your configuration:
 
 ```ts [vitest.config.ts]
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    experimental: {
-      importDurations: {
-        print: true,
-      },
+    importDurations: {
+      print: true,
     },
   },
 })
@@ -149,10 +147,10 @@ date-fns/index.js          500ms    500ms [████████████�
 src/utils/helpers.ts        10ms    120ms [████████░░░░░░░░░░░░]
 ```
 
-You can also use `--experimental.importDurations.print` from the CLI without changing your configuration:
+You can also use `--importDurations.print` from the CLI without changing your configuration:
 
 ```bash
-vitest --experimental.importDurations.print
+vitest --importDurations.print
 ```
 
 Once you've identified the slow modules, there are several strategies to speed up imports:

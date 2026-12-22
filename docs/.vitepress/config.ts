@@ -648,6 +648,11 @@ export default ({ mode }: { mode: string }) => {
                     version: '5.2.0',
                   },
                   {
+                    text: 'importDurations',
+                    link: '/config/importdurations',
+                    version: '5.2.0',
+                  },
+                  {
                     text: 'experimental',
                     link: '/config/experimental',
                   },

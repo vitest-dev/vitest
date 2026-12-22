@@ -4,10 +4,8 @@ import { describe, expect, test } from 'vitest'
 import { replaceRoot, runInlineTests } from '../../test-utils'
 
 const importDurationsConfig = {
-  experimental: {
-    importDurations: {
-      limit: 100,
-    },
+  importDurations: {
+    limit: 100,
   },
 }
 

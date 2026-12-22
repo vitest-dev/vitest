@@ -1144,9 +1144,9 @@ export abstract class BaseReporter implements Reporter {
 
     // Reused workers also keep evaluated modules alive, so every module a later
     // file would re-evaluate is saved as well. Per-module evaluation times are
-    // only collected when `experimental.importDurations` is enabled — without
+    // only collected when `importDurations` is enabled — without
     // them the spawn saving is reported as a lower bound ("at least").
-    const measuresModules = this.ctx.config.experimental.importDurations.limit > 0
+    const measuresModules = this.ctx.config.importDurations.limit > 0
     let moduleSavings = 0
     if (measuresModules) {
       // vm pools re-create the module graph per VM context regardless of
@@ -1204,7 +1204,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   private reportImportDurations() {
-    const { print, failOnDanger, thresholds } = this.ctx.config.experimental.importDurations
+    const { print, failOnDanger, thresholds } = this.ctx.config.importDurations
     if (!print && !failOnDanger) {
       return
     }
@@ -1266,7 +1266,7 @@ export abstract class BaseReporter implements Reporter {
 
     const sortedImports = allImports.sort((a, b) => b.totalTime - a.totalTime)
     const maxTotalTime = sortedImports[0].totalTime
-    const limit = this.ctx.config.experimental.importDurations.limit
+    const limit = this.ctx.config.importDurations.limit
     const topImports = sortedImports.slice(0, limit)
     const slowestImport = sortedImports[0]
 
@@ -1336,7 +1336,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   private importDurationTime(duration: number) {
-    const { thresholds } = this.ctx.config.experimental.importDurations
+    const { thresholds } = this.ctx.config.importDurations
     const color =
       duration >= thresholds.danger
         ? c.red

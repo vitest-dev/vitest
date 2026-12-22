@@ -69,6 +69,13 @@ function transformNestedBoolean(value: unknown) {
   return value
 }
 
+function transformImportDurations(value: unknown) {
+  if (typeof value === 'boolean') {
+    return { print: value }
+  }
+  return value
+}
+
 export const cliOptionsConfig: VitestCLIOptions = {
   root: {
     description: 'Root path',
@@ -912,6 +919,50 @@ export const cliOptionsConfig: VitestCLIOptions = {
       },
     },
   },
+  importDurations: {
+    description:
+      'Configure import duration collection and CLI display. Note that UI\'s "Module Graph" tab can always show import breakdown regardless of the `print` setting.',
+    argument: '',
+    transform: transformImportDurations,
+    subcommands: {
+      print: {
+        description:
+          'When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).',
+        argument: '<boolean|on-warn>',
+        transform(value) {
+          if (value === 'on-warn') {
+            return 'on-warn'
+          }
+          return value
+        },
+      },
+      limit: {
+        description:
+          'Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).',
+        argument: '<number>',
+      },
+      failOnDanger: {
+        description:
+          'Fail the test run if any import exceeds the danger threshold (default: false).',
+      },
+      thresholds: {
+        description: 'Duration thresholds in milliseconds for coloring and warnings.',
+        argument: '',
+        subcommands: {
+          warn: {
+            description:
+              'Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).',
+            argument: '<number>',
+          },
+          danger: {
+            description:
+              'Danger threshold - imports exceeding this are shown in red (default: 500).',
+            argument: '<number>',
+          },
+        },
+      },
+    },
+  },
 
   // CLI only options
   run: {
@@ -974,53 +1025,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
     subcommands: {
       openTelemetry: null,
       importDurations: {
-        description:
-          'Configure import duration collection and CLI display. Note that UI\'s "Module Graph" tab can always show import breakdown regardless of the `print` setting.',
+        description: 'Deprecated. Use `--importDurations` instead.',
         argument: '',
-        transform(value) {
-          if (typeof value === 'boolean') {
-            return { print: value }
-          }
-          return value
-        },
-        subcommands: {
-          print: {
-            description:
-              'When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).',
-            argument: '<boolean|on-warn>',
-            transform(value) {
-              if (value === 'on-warn') {
-                return 'on-warn'
-              }
-              return value
-            },
-          },
-          limit: {
-            description:
-              'Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).',
-            argument: '<number>',
-          },
-          failOnDanger: {
-            description:
-              'Fail the test run if any import exceeds the danger threshold (default: false).',
-          },
-          thresholds: {
-            description: 'Duration thresholds in milliseconds for coloring and warnings.',
-            argument: '',
-            subcommands: {
-              warn: {
-                description:
-                  'Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).',
-                argument: '<number>',
-              },
-              danger: {
-                description:
-                  'Danger threshold - imports exceeding this are shown in red (default: 500).',
-                argument: '<number>',
-              },
-            },
-          },
-        },
+        transform: transformImportDurations,
+        subcommands: null,
       },
       viteModuleRunner: {
         description:
