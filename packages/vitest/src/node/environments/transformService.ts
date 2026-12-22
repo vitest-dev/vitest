@@ -279,13 +279,17 @@ export class ModuleTransformService {
     }
     if (!importer) {
       await waitForLatestBundle(environment)
-    } else if (
-      (url.startsWith('file://') || isAbsolute(url)) &&
-      !environment.bundledDev?.memoryFiles.has(url)
-    ) {
-      // everything that is not part of the bundle was externalized when it was built
-      const externalize = url.startsWith('file://') ? url : pathToFileURL(url).href
-      return { externalize, type: 'module' }
+    } else {
+      // absolute Windows paths are requested with the `/@id/` prefix
+      const file = unwrapId(url)
+      if (
+        (file.startsWith('file://') || isAbsolute(file)) &&
+        !environment.bundledDev?.memoryFiles.has(file)
+      ) {
+        // everything that is not part of the bundle was externalized when it was built
+        const externalize = file.startsWith('file://') ? file : pathToFileURL(file).href
+        return { externalize, type: 'module' }
+      }
     }
     const result = await fetchModule(environment, url, importer, options).catch(handleRollupError)
     return this.processBundledResult(environment, result)

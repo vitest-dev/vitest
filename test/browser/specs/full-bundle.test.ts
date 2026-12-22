@@ -59,8 +59,6 @@ test.skipIf(!rolldownVersion)('recovers from a syntax error in watch mode', asyn
     {
       $viteConfig: {
         experimental: { bundledDev: true },
-        // polling doesn't report new files if the root is not watched from the start
-        server: { watch: { usePolling: false } },
       },
       watch: true,
       reporters: ['default'],
@@ -142,8 +140,6 @@ test('slow', async () => {
     {
       $viteConfig: {
         experimental: { bundledDev: true },
-        // polling doesn't report new files if the root is not watched from the start
-        server: { watch: { usePolling: false } },
       },
       watch: true,
       reporters: ['default'],
