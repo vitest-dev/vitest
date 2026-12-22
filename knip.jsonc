@@ -26,8 +26,6 @@
       // VitePress resolves these build integrations dynamically,
       // twoslash code blocks import vitest.
       "ignoreDependencies": [
-        "@iconify-json/carbon",
-        "@iconify-json/logos",
         "@unocss/reset",
         "@vitejs/plugin-vue",
         "@vueuse/core",
@@ -72,8 +70,6 @@
     },
     "packages/ui": {
       "ignoreDependencies": [
-        "@iconify-json/carbon",
-        "@iconify-json/logos",
         "uno.css",
         // CI-only reporter, enabled by VITEST_CI_FLAKINESS in vitest.config.ts
         "@flakiness/vitest",
