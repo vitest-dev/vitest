@@ -1,107 +1,59 @@
 <script setup lang="ts">
+import ProgressBar from '~/components/ProgressBar.vue'
 import { runSeeds, unhandledErrors } from '~/composables/client/state'
 import { explorerTree } from '~/composables/explorer'
 import ErrorEntry from './ErrorEntry.vue'
+
+const { summary } = explorerTree
 </script>
 
 <template>
-  <div
-    data-testid="test-files-entry"
-    class="grid grid-cols-[min-content_1fr_minmax(min-content,12rem)] items-center gap-x-2 gap-y-3 px-4 relative font-light w-80 op80"
-  >
-    <div class="i-carbon-document" />
-    <div>Files</div>
-    <div class="number" data-testid="num-files">
-      {{ explorerTree.summary.files }}
+  <div data-testid="test-files-entry" class="border border-base rounded-md bg-base p-4 text-13px">
+    <div class="flex flex-wrap gap-2 items-center">
+      <span class="i-carbon:document text-lg text-muted" />
+      <span class="font-medium">Files</span>
+      <span class="badge" data-testid="num-files">{{ summary.files }}</span>
+      <div class="flex items-center gap-1.5 ml-auto text-muted">
+        <span class="i-carbon:timer text-base" />
+        Time
+        <span class="font-mono text-$color-text" data-testid="run-time">{{ summary.time }}</span>
+      </div>
     </div>
-
-    <template v-if="explorerTree.summary.filesSuccess">
-      <div class="i-carbon-checkmark" />
-      <div>Pass</div>
-      <div class="number">
-        {{ explorerTree.summary.filesSuccess }}
-      </div>
-    </template>
-
-    <template v-if="explorerTree.summary.filesSkipped">
-      <div class="i-carbon:redo rotate-90" />
-      <div>Skip</div>
-      <div class="number text-purple-700 dark:text-purple-400">
-        {{ explorerTree.summary.filesSkipped }}
-      </div>
-    </template>
-
-    <template v-if="explorerTree.summary.filesFailed">
-      <div class="i-carbon-close" />
-      <div>Fail</div>
-      <div class="number text-red-700 dark:text-red-500">
-        {{ explorerTree.summary.filesFailed }}
-      </div>
-    </template>
-
-    <template v-if="explorerTree.summary.filesSnapshotFailed">
-      <div class="i-carbon-compare" />
-      <div>Snapshot Fail</div>
-      <div class="number text-red-700 dark:text-red-500">
-        {{ explorerTree.summary.filesSnapshotFailed }}
-      </div>
-    </template>
-
-    <template v-if="unhandledErrors.length">
-      <div class="i-carbon-checkmark-outline-error" />
-      <div>Errors</div>
-      <div class="number text-red-700 dark:text-red-500">
-        {{ unhandledErrors.length }}
-      </div>
-    </template>
-
-    <div class="i-carbon-timer" />
-    <div>Time</div>
-    <div class="number" data-testid="run-time">
-      {{ explorerTree.summary.time }}
+    <ProgressBar class="h-1.5 rounded-sm my-3 gap-0.5" />
+    <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      <span v-if="summary.filesSuccess" class="text-pass"> {{ summary.filesSuccess }} Pass </span>
+      <span v-if="summary.filesFailed" class="text-fail"> {{ summary.filesFailed }} Fail </span>
+      <span v-if="summary.filesSkipped" class="text-skip"> {{ summary.filesSkipped }} Skip </span>
+      <span v-if="summary.filesTodo" class="text-skip"> {{ summary.filesTodo }} Todo </span>
+      <span v-if="summary.filesRunning" class="text-warn">
+        {{ summary.filesRunning }} Running
+      </span>
+      <span v-if="summary.filesSnapshotFailed" class="text-fail">
+        {{ summary.filesSnapshotFailed }} Snapshot Fail
+      </span>
+      <span v-if="unhandledErrors.length" class="text-fail">
+        {{ unhandledErrors.length }} {{ unhandledErrors.length === 1 ? 'Error' : 'Errors' }}
+      </span>
+      <span v-if="runSeeds.length" class="flex items-center gap-1.5 ml-auto text-muted">
+        <span class="i-carbon:shuffle shrink-0" />
+        {{ runSeeds.length > 1 ? 'Seeds' : 'Seed' }}
+        <span class="font-mono break-all" data-testid="run-seed">{{ runSeeds.join(', ') }}</span>
+      </span>
     </div>
-
-    <template v-if="runSeeds.length">
-      <div class="i-carbon:shuffle" />
-      <div>{{ runSeeds.length > 1 ? 'Seeds' : 'Seed' }}</div>
-      <div class="number break-all" data-testid="run-seed">
-        {{ runSeeds.join(', ') }}
-      </div>
-    </template>
   </div>
-  <template v-if="unhandledErrors.length">
-    <div class="bg-red500/10 text-red500 px-3 py-2 max-w-xl m-2 rounded">
-      <h3 class="text-center mb-2">Unhandled Errors</h3>
-      <p class="text-sm font-thin mb-2" data-testid="unhandled-errors">
-        Vitest caught {{ unhandledErrors.length }} error{{
-          unhandledErrors.length > 1 ? 's' : ''
-        }}
-        during the test run.<br />
-        This might cause false positive tests. Resolve unhandled errors to make sure your tests are
-        not affected.
-      </p>
-      <details
-        data-testid="unhandled-errors-details"
-        class="scrolls unhandled-errors text-sm font-thin pe-2.5 open:max-h-52 overflow-auto"
-      >
-        <summary class="font-bold cursor-pointer">Errors</summary>
-        <ErrorEntry v-for="(e, idx) in unhandledErrors" :key="idx" :error="e" />
-      </details>
-    </div>
-  </template>
+  <div v-if="unhandledErrors.length" class="result-block text-fail">
+    <h3 class="flex items-center gap-2 font-medium">
+      <span class="i-carbon:warning-alt text-base" />
+      Unhandled Errors
+    </h3>
+    <p class="text-muted my-2" data-testid="unhandled-errors">
+      Vitest caught {{ unhandledErrors.length }} error{{ unhandledErrors.length > 1 ? 's' : '' }}
+      during the test run. This might cause false positive tests. Resolve unhandled errors to make
+      sure your tests are not affected.
+    </p>
+    <details data-testid="unhandled-errors-details" class="scrolls open:max-h-52">
+      <summary class="font-medium cursor-pointer">Errors</summary>
+      <ErrorEntry v-for="(e, idx) in unhandledErrors" :key="idx" :error="e" />
+    </details>
+  </div>
 </template>
-
-<style scoped>
-.number {
-  font-weight: 400;
-  text-align: right;
-}
-
-.unhandled-errors {
-  --cm-ttc-c-thumb: #ccc;
-}
-
-html.dark .unhandled-errors {
-  --cm-ttc-c-thumb: #444;
-}
-</style>

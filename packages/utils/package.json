@@ -1,7 +1,7 @@
 {
   "name": "@vitest/utils",
   "type": "module",
-  "version": "5.2.0-beta.1",
+  "version": "5.2.0-beta.3",
   "description": "Shared Vitest utility functions",
   "license": "MIT",
   "funding": "https://opencollective.com/vitest",
@@ -85,6 +85,11 @@
       "__vitest_source__": "./src/random-source.ts",
       "types": "./dist/random-source.d.ts",
       "default": "./dist/random-source.js"
+    },
+    "./random-tape": {
+      "__vitest_source__": "./src/random-tape.ts",
+      "types": "./dist/random-tape.d.ts",
+      "default": "./dist/random-tape.js"
     },
     "./package.json": "./package.json"
   },

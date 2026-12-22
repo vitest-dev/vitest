@@ -58,21 +58,25 @@ test('provider options, generic', () => {
     provider: 'istanbul',
     enabled: true,
     include: ['string'],
+    mcdc: true,
     watermarks: {
       statements: [80, 95],
+      mcdc: [80, 95],
     },
     thresholds: {
       '100': false,
       lines: 1,
       autoUpdate: true,
-      perFile: true,
+      perFile: { mcdc: 50 },
       statements: 100,
+      mcdc: 90,
 
       '**/some-file.ts': {
         100: false,
         lines: 12,
         branches: 12,
         functions: 12,
+        mcdc: 12,
         statements: 12,
       },
     },
@@ -181,6 +185,7 @@ test('provider module', () => {
             processingConcurrency: 1,
             excludeAfterRemap: false,
             ignoreClassMethods: [],
+            mcdc: false,
             skipFull: true,
             watermarks: {
               statements: [80, 95],
@@ -321,6 +326,7 @@ test('custom instrumenter', () => {
     coverageGlobalScope: 'globalThis',
     coverageGlobalScopeFunc: false,
     ignoreClassMethods: ['test-method'],
+    mcdc: false,
   })
 
   assertType<Coverage>({

@@ -158,31 +158,28 @@ How many times the test will run again. If set to `0` (the default), the test wi
 
 This can be useful for debugging flaky tests.
 
-Each repeat gets its own seed for [`context.random`](/api/random) and [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), so a test that uses them runs with other values each time. If a repeat that used its seed fails, Vitest prints the seed and a command that runs the test with this seed. See [Seeded Tests](/guide/seeded-tests).
+Each repeat gets its own seed for [`context.random`](/api/random) and [`vi.useFakeRandom`](/api/vi#vi-usefakerandom), so a test that uses them runs with other values each time. If a repeat that relied on randomness fails, Vitest prints the seed and a command that runs the test with this seed. See [Seeded Tests](/guide/seeded-tests/).
 
-If a repeat calls `skip()`, Vitest skips only this repeat, and the next repeats run. The test is skipped only if all of its repeats are skipped.
+If a repeat calls `skip()`, Vitest skips only that repeat, and the next repeats run. The test is skipped only if all of its repeats are skipped.
 
 ```ts
 import { expect, test } from 'vitest'
 
-test('the queue keeps the order of messages', { repeats: 99 }, async ({ random }) => {
-  const queue = new Queue()
-  const messages = random.sample(['create', 'update', 'delete', 'archive'], 3)
-
-  for (const message of messages) {
-    await queue.push(message, { delay: random.int(0, 50) })
+test('toSorted puts numbers in order', { repeats: 99 }, ({ random }) => {
+  const numbers = random.many('numbers', () => random.int(-1000, 1000))
+  const sorted = numbers.toSorted((a, b) => a - b)
+  for (let i = 1; i < sorted.length; i++) {
+    expect(sorted[i - 1]).toBeLessThanOrEqual(sorted[i])
   }
-
-  expect(await queue.drain()).toEqual(messages)
 })
 ```
 
-### seeds <Experimental /> <Version type="experimental">5.2.0</Version> {#seeds}
+### seeds <Version>5.2.0</Version> {#seeds}
 
 - **Type:** `string[]`
 - **Default:** `[]`
 
-Seeds that run before the [repeats](#repeats), for example seeds that failed before. Each seed has 16 hexadecimal digits, as Vitest prints it, and adds 1 run. A seed can be in the list only 1 time. See [Keep the Seeds That Failed](/guide/seeded-tests#keep-the-seeds-that-failed).
+Seeds that run before the [repeats](#repeats). Each seed has 16 hexadecimal digits, as Vitest prints it, and adds one run. A seed can be in the list only one time. An entry `<seed>:<tape>` runs the shrunk input that [shrinking](/guide/seeded-tests/shrinking) found for this seed. See [Keep the Seeds That Failed](/guide/seeded-tests/kept-seeds#seeds).
 
 ```ts
 import { test } from 'vitest'
@@ -192,9 +189,112 @@ test('one leader per term', { repeats: 199, seeds: ['3fa2c9e1b07d5a44'] }, async
 })
 ```
 
-The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` and without `repeats` runs its seeds and then 1 time with its own seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`. A tag cannot set `seeds`.
+The test runs 201 times: first the seed `3fa2c9e1b07d5a44`, then the 200 runs of `repeats`. A test with `seeds` that has no `repeats` runs its seeds first and then one more time with a random seed. The `repeats` of a [tag](/guide/test-tags) or of the config also apply to a test with `seeds`, but a tag cannot set `seeds`.
 
-### fakeTimers <Experimental /> <Version type="experimental">5.2.0</Version> {#faketimers}
+### examples <Version>5.2.0</Version> {#examples}
+
+- **Type:** `Record<string, unknown>[]`
+- **Default:** `[]`
+
+Inputs that you choose for the test. Each example sets the results of [`random.span`](/api/random#span), [`random.many`](/api/random#many) and [`random.draw`](/api/random#draw) by their labels, without calling their functions. Each example adds one run before the [`seeds`](#seeds) and the [repeats](#repeats):
+
+::: code-group
+
+```ts [src/chat.test.ts]
+import type { RandomSource } from 'vitest'
+import { expect, test } from 'vitest'
+import { Chat } from './chat.js'
+
+function createUser(random: RandomSource) {
+  return random.span('user', () => ({
+    name: random.pick(['Alice', 'Bob', 'Carol']),
+    online: random.bool(),
+  }))
+}
+
+test('a message reaches an offline user', {
+  repeats: 99,
+  examples: [
+    {
+      $user: [
+        { name: 'Alice', online: true },
+        { name: 'Bob', online: false },
+      ],
+      network: { delay: 51 },
+    },
+  ],
+}, async ({ random }) => {
+  const sender = createUser(random)
+  const receiver = createUser(random)
+  const network = random.fork('network')
+  const chat = new Chat({ delay: network.span('delay', () => network.int(0, 100)) })
+  await chat.send(sender, receiver, 'hello')
+  expect(await chat.inbox(receiver)).toEqual(['hello'])
+})
+```
+
+```js [src/chat.js]
+export class Chat {
+  #inboxes = new Map()
+
+  constructor({ delay }) {
+    this.delay = delay
+  }
+
+  // keeps the message also if the receiver is offline
+  async send(sender, receiver, text) {
+    await new Promise(resolve => setTimeout(resolve, this.delay))
+    const inbox = this.#inboxes.get(receiver.name) ?? []
+    this.#inboxes.set(receiver.name, [...inbox, text])
+  }
+
+  async inbox(receiver) {
+    return this.#inboxes.get(receiver.name) ?? []
+  }
+}
+```
+
+:::
+
+The keys:
+
+- A call inside another `span` or `many` gets no value from the example.
+- The values of a fork are in an object with the label of the fork, as `network` above.
+- A label that runs more than once uses `$label`, with one value for each call, as `$user` above.
+- A key that no call uses fails the test, for example after you rename a label.
+
+All other random values come from a seed that does not change, so an example tests the same input on every run.
+
+An example can hold any value, also a class instance or a function. Vitest does not copy the values, so each [retry](#retry) of an example gets the same objects. Do not change them in the test. See [Keep an Example](/guide/seeded-tests/kept-seeds#examples).
+
+::: warning
+If a test depends on a side effect of these functions, an example does not give the same run as a seed because it does not run the callback.
+:::
+
+### shrink <Version>5.2.0</Version> {#shrink}
+
+- **Type:** `boolean | number`
+- **Default:** the [`shrink`](/config/shrink) config option, which is `false`
+
+If the test fails with its seed, Vitest can shrink the input: it runs the test again with simpler random values, and shows a simpler input that fails in the same way. Shrinking is off by default. `true` turns it on for the test. See [Shrinking](/guide/seeded-tests/shrinking).
+
+```ts
+import { test } from 'vitest'
+
+test('one leader per term', { repeats: 200, shrink: true }, async ({ random }) => {
+  // ...
+})
+```
+
+`true` keeps the time limit of the config, or 10 seconds. A number is the time limit of shrinking for this test, in milliseconds. The [`--shrink <time>`](/config/shrink) and `--no-shrink` flags win over `true` and a number:
+
+```ts
+test('saves the order', { shrink: false }, async ({ random }) => {
+  // ...
+})
+```
+
+### fakeTimers <Version>5.2.0</Version> {#faketimers}
 
 - **Type:** `boolean | FakeTimersConfig`
 
@@ -202,8 +302,9 @@ Runs the test with [fake timers](/guide/mocking/timers). Vitest calls [`vi.useFa
 
 ```ts
 import { expect, test, vi } from 'vitest'
+import { debounce } from './debounce.js'
 
-test('a debounced search runs 1 time', { fakeTimers: true }, () => {
+test('a debounced search runs once', { fakeTimers: true }, () => {
   const search = vi.fn()
   const debounced = debounce(search, 300)
   debounced()
@@ -223,7 +324,7 @@ test('shows the date of the order', {
 })
 ```
 
-In the test option, `now` can also be a range. Then the clock starts at a time from the [seed](/config/seed) of the test. Each repeat tests another date, and the [replay command](/guide/seeded-tests#replay-a-seed) of a failure starts at the same date. The range includes `min` and `max`:
+In the test option, `now` can also be a range. Then the clock starts at a time from the [seed](/config/seed) of the test. Each repeat tests another date, and the [replay command](/guide/seeded-tests/failed-seeds#replay-a-seed) of a failure starts at the same date. The range includes `min` and `max`:
 
 ```ts
 test('a subscription renews in the next month', {
@@ -238,32 +339,57 @@ test('a subscription renews in the next month', {
 
 The first and the last day of a month, midnight, and the last millisecond of a day are more likely than other times, because they are [edge cases](/api/random#int). The time is the same on every machine, but local dates also depend on the [time zone](/guide/common-errors#time-zone-does-not-change-in-worker-threads).
 
+With `tickMode: 'nextTimerAsync'`, the clock goes to the next timer by itself while the test waits for a promise, as it does after [`vi.setTimerTickMode('nextTimerAsync')`](/api/vi#vi-settimertickmode). The default is `'manual'`:
+
+```ts
+test('a timeout of 1 second moves the clock by 1 second', {
+  fakeTimers: { tickMode: 'nextTimerAsync' },
+}, async () => {
+  const start = Date.now()
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  expect(Date.now() - start).toBe(1000)
+})
+```
+
 - `beforeAll` and `afterAll` hooks run with real timers. Fixtures of file and worker scope that the test uses also start with real timers.
 - The test fails if the timers are already fake when it starts, or if a fixture of file or worker scope throws before the fake clock starts. Then the test, its hooks, its retries and its repeats do not run.
 - A [concurrent](#concurrent) test cannot use the option, because concurrent tests share the timers.
-- [`vi.useFakeTimers()`](/api/vi#vi-usefaketimers) does not accept a `now` range.
 
 `false` turns off the option that the test gets from its suite or from a [tag](/guide/test-tags).
 
-### fakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#fakerandom}
+### fakeRandom <Version>5.2.0</Version> {#fakerandom}
 
 - **Type:** `boolean`
 
 `true` runs the test with the fake functions of [`vi.useFakeRandom()`](/api/vi#vi-usefakerandom), so `Math.random` and the random functions of `crypto` return values from the [seed](/config/seed) of the test. The `aroundEach`, `beforeEach` and `afterEach` hooks and the fixtures of the test also get the fake functions. After them, Vitest restores the functions that the test started with:
 
-```ts
-import { expect, test } from 'vitest'
-import { dealHands } from './cards.js'
+::: code-group
 
-test('deals every card one time', { repeats: 20, fakeRandom: true }, () => {
-  const hands = dealHands(4)
-  expect(new Set(hands.flat()).size).toBe(52)
+```ts [src/cards.test.ts]
+import { expect, test } from 'vitest'
+import { shuffleDeck } from './cards.js'
+
+test('a shuffled deck has every card', { repeats: 20, fakeRandom: true }, () => {
+  expect(new Set(shuffleDeck()).size).toBe(52)
 })
 ```
 
+```js [src/cards.js]
+export function shuffleDeck() {
+  const deck = Array.from({ length: 52 }, (_, card) => card)
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[deck[i], deck[j]] = [deck[j], deck[i]]
+  }
+  return deck
+}
+```
+
+:::
+
 `false` runs the test with the real functions. Use it for a test in a project with [`fakeRandom.enableGlobally`](/config/fakerandom#fakerandom-enableglobally).
 
-On Node.js 24 and later, the option of a [concurrent](#concurrent) test doesn't change the functions for the other tests that run at the same time. On Node.js 22 and in browser mode, a concurrent test cannot set `true`.
+On Node.js 24 and later, the option of a [concurrent](#concurrent) test doesn't change the functions for the other tests that run at the same time. On Node.js 22 and in browser mode, a concurrent test cannot set `true`. See [Concurrent Tests](/guide/test-context#concurrent-tests).
 
 A library that kept a reference to a random function when it loaded still calls that function. To replace the functions before your modules load, set `fakeRandom.enableGlobally`.
 

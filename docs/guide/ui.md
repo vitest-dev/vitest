@@ -104,10 +104,26 @@ Because everything is inlined, you can open `<outputDir>/index.html` directly in
 `singleFile` has two caveats:
 
 - The file can grow very large because everything is embedded inline. It can be slow to open, memory-hungry, or exceed the size limits of artifact viewers and static hosts.
-- Coverage HTML reports are not inlined yet and remain as separate files.
+- The coverage report is embedded only when the coverage `html` reporter also uses `singleFile`. Otherwise it is copied into `<outputDir>/coverage` as separate files.
 
-Prefer the default multi-file report when the suite has many or large attachments, or when you need coverage included in the bundle.
+Prefer the default multi-file report when the suite has many or large attachments.
 :::
+
+To include the coverage report in the same file, enable `singleFile` on the coverage `html` reporter as well:
+
+```ts [vitest.config.ts]
+export default defineConfig({
+  test: {
+    reporters: [
+      ['html', { singleFile: true }],
+    ],
+    coverage: {
+      enabled: true,
+      reporter: [['html', { singleFile: true }]],
+    },
+  },
+})
+```
 
 ### View Reports from CI
 
@@ -153,7 +169,7 @@ Vitest UI replays recorded browser interactions when [`browser.traceView`](/guid
 
 ## Seeds
 
-The dashboard shows the run seed. The report of a test that failed with [seeds](/guide/seeded-tests) shows the seed details below each error, and a button that copies the replay command. The trace view shows the seed of the selected attempt. The Live UI and HTML reports show the same seeds as the terminal.
+The dashboard shows the run seed. The report of a test that failed with [seeds](/guide/seeded-tests/) shows the seed details below each error, and a button that copies the replay command. The trace view shows the seed of the selected attempt. The Live UI and HTML reports show the same seeds as the terminal.
 
 ## Module Graph
 
@@ -201,11 +217,15 @@ The bottom part depends on the module type. If the module is external, you will 
 <img alt="The module info view for an external module" img-light src="/ui/light-module-info-external.png">
 <img alt="The module info view for an external module" img-dark src="/ui/dark-module-info-external.png">
 
-If the module was inlined, you will see three more windows:
+If the module was inlined, you will see two windows side by side:
 
 - Source: unchanged source code of the module
 - Transformed: the transformed code that Vitest executes using Vite's [module runner](https://vite.dev/guide/api-environment-runtimes#modulerunner)
-- Source Map (v3): source map mappings
+
+If the module has a source map, the "Source map" button in the header switches both windows to a source map preview. Hover over a piece of code in either window to highlight the code it maps to in the other one, or click it to keep the mapping selected. Click the button again to return to the normal view.
+
+<img alt="The source map preview in the module info view" img-light src="/ui/light-module-info-source-map.png">
+<img alt="The source map preview in the module info view" img-dark src="/ui/dark-module-info-source-map.png">
 
 All static imports in the "Source" window show a total time it took to evaluate them by the current module. If the import was already evaluated in the module graph, it will show `0ms` because it is cached by that point.
 

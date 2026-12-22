@@ -1,7 +1,7 @@
 import { readdirSync, rmSync } from 'node:fs'
 import { resolve } from 'pathe'
 import { afterEach, describe, expect, test } from 'vitest'
-import { provider, runBrowserTests } from './utils'
+import { instances, provider, readTraceZip, runBrowserTests, runInlineBrowserTests } from './utils'
 
 const tracesFolder = resolve(import.meta.dirname, '../fixtures/trace-view/__traces__')
 const basicTestTracesFolder = resolve(tracesFolder, 'basic.test.ts')
@@ -141,6 +141,81 @@ describe.runIf(provider.name === 'playwright')('playwright tracing', () => {
     ]
   `)
   })
+
+  test('vitest does not start tracing when no test is retried with `on-first-retry`', async () => {
+    const tracingContexts: Record<string, unknown> = {}
+    const { stderr } = await runBrowserTests({
+      root: './fixtures/trace-view',
+      testNamePattern: 'a single test',
+      reporters: [
+        {
+          onTestModuleEnd({ project }) {
+            const provider = project.browser?.provider
+            if (provider && 'tracingContexts' in provider) {
+              tracingContexts[project.name] = provider.tracingContexts
+            }
+          },
+        },
+      ],
+      browser: {
+        trace: 'on-first-retry',
+      },
+    })
+
+    expect(stderr).toBe('')
+    expect(tracingContexts).toEqual({
+      chromium: new Set(),
+      firefox: new Set(),
+      webkit: new Set(),
+    })
+  })
+
+  test.for(['on', 'retain-on-failure'] as const)(
+    'resources loaded while importing the file are in the trace with `%s`',
+    async (mode) => {
+      const { errorTree, fs } = await runInlineBrowserTests(
+        {
+          'basic.test.js': /* js */ `
+            import { test } from 'vitest'
+
+            const link = document.createElement('link')
+            link.rel = 'stylesheet'
+            link.href = '/style.css'
+            await new Promise((resolve, reject) => {
+              link.onload = resolve
+              link.onerror = reject
+              document.head.append(link)
+            })
+
+            test('styled', () => {
+              throw new Error('fail')
+            })
+          `,
+          'style.css': 'body { color: red; }',
+        },
+        { browser: { trace: mode } },
+      )
+
+      expect(errorTree()).toMatchInlineSnapshot(`
+        {
+          "basic.test.js": {
+            "styled": [
+              "fail",
+            ],
+          },
+        }
+      `)
+      for (const { browser } of instances) {
+        const { network } = await readTraceZip(
+          resolve(fs.root, `__traces__/basic.test.js/${browser}-styled-0-0.trace.zip`),
+        )
+        const stylesheets = network
+          .map((event) => new URL(event.snapshot.request.url).pathname)
+          .filter((pathname) => pathname.endsWith('.css'))
+        expect(new Set(stylesheets)).toEqual(new Set(['/style.css']))
+      }
+    },
+  )
 
   test('vitest generates trace files when running with `retain-on-failure`', async () => {
     const { stderr } = await runBrowserTests({

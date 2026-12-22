@@ -68,6 +68,49 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+// the second test file must not see the module file that the first one overwrote
+test.for([
+  ['vmThreads', true],
+  ['vmForks', true],
+  ['vmForks', false],
+] as const)(
+  '%s reads a module file once per worker (fsModuleCache: %s)',
+  async ([pool, fsModuleCache]) => {
+    const testFile = `
+    import { writeFileSync } from 'node:fs'
+    import { expect, test } from 'vitest'
+    import './dep.js'
+
+    test('reads the module file once', () => {
+      const modules = globalThis.__vitest_worker__.evaluatedModules.idToModuleMap.values()
+      const dep = [...modules].find(m => m.id.endsWith('/dep.js'))
+      expect(dep.meta.code).not.toBe('export const value = 2')
+      writeFileSync(dep.meta.tmp, 'export const value = 2')
+    })
+  `
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'dep.js': 'export const value = 1',
+        'a.test.js': testFile,
+        'b.test.js': testFile,
+      },
+      { pool, maxWorkers: 1, fsModuleCache },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.js": {
+        "reads the module file once": "passed",
+      },
+      "b.test.js": {
+        "reads the module file once": "passed",
+      },
+    }
+  `)
+  },
+)
+
 // https://github.com/vitest-dev/vitest/issues/12209
 test.for(['vmThreads', 'vmForks'] as const)(
   '%s supports import() inside runtime-generated functions',
@@ -824,6 +867,95 @@ test.for(['vmThreads', 'vmForks'] as const)(
     expect(exitCode).toBe(0)
   },
 )
+
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s reuses a worker when GC brings heap below vmMemoryLimit',
+  async (pool) => {
+    const testFile = `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      import { dirname, join } from 'node:path'
+      import { threadId } from 'node:worker_threads'
+      import { expect, test } from 'vitest'
+
+      test('runs in the same worker across files', () => {
+        const log = join(dirname(expect.getState().testPath), 'workers.log')
+        appendFileSync(log, process.pid + ':' + threadId + '\\n')
+        // Keep more than vmMemoryLimit alive until the context is released.
+        globalThis.garbage = new Array(20_000_000).fill(0)
+        expect(new Set(readFileSync(log, 'utf8').trim().split('\\n')).size).toBe(1)
+      })
+    `
+    const { stderr, exitCode } = await runInlineTests(
+      {
+        'a.test.js': testFile,
+        'b.test.js': testFile,
+        'c.test.js': testFile,
+      },
+      {
+        pool,
+        maxWorkers: 1,
+        vmMemoryLimit: '100MB',
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+  },
+)
+
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s recycles a worker when live heap stays near vmMemoryLimit',
+  async (pool) => {
+    const testFile = `
+      import { expect, test } from 'vitest'
+
+      test('runs at most 3 files per worker', () => {
+        // \`process\` is shared by every file on a worker
+        const position = (process.filesOnWorker = (process.filesOnWorker ?? 0) + 1)
+        // normally 2 files per worker, or 3 if V8 collects garbage before the heap check
+        expect(position).toBeLessThanOrEqual(3)
+        if (position === 1) {
+          // kept live for the worker's lifetime (over half of vmMemoryLimit after GC)
+          process.retained = new Array(15_000_000).fill(0)
+        }
+        globalThis.garbage = new Array(20_000_000).fill(0)
+      })
+    `
+    const { stderr, exitCode } = await runInlineTests(
+      Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${i}.test.js`, testFile])),
+      {
+        pool,
+        maxWorkers: 1,
+        vmMemoryLimit: '200MB',
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+  },
+)
+
+test('vmThreads collects garbage in several workers at once', async () => {
+  const testFile = `
+    import { expect, test } from 'vitest'
+
+    test('keeps more than vmMemoryLimit alive', () => {
+      globalThis.garbage = new Array(20_000_000).fill(0)
+      expect(globalThis.garbage.length).toBe(20_000_000)
+    })
+  `
+  const { stderr, exitCode } = await runInlineTests(
+    Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i}.test.js`, testFile])),
+    {
+      pool: 'vmThreads',
+      maxWorkers: 4,
+      vmMemoryLimit: '100MB',
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+})
 
 // changing V8 flags at runtime invalidates the module code cache shared across
 // files on a worker: via the context's `node:v8` the cache is cleared up front,

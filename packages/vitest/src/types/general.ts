@@ -109,7 +109,6 @@ export interface AsyncLeak {
 
 /**
  * A seed of a failed attempt that used `context.random` or `vi.useFakeRandom()`.
- * @experimental
  */
 export interface FailedSeed {
   /** The seed, 16 hexadecimal digits. */
@@ -122,15 +121,44 @@ export interface FailedSeed {
   runs: number
   /** The runs that failed with the same error as the first run. */
   reproducedRuns: number
-  /** A command that runs the test 1 time with this seed. */
+  /** A command that runs the test once with this seed. */
   command: string
+  /** The tape of the shrunk input, or of the entry in `seeds`. */
+  tape?: string
+  /** The shrunk input as an entry of the `examples` option, if Vitest could print it. */
+  example?: string
+  /** The result of shrinking: a simpler input that fails in the same way. */
+  shrink?: {
+    /** The count of random values of the failed run. */
+    initialValues: number
+    /** The count of random values of the shrunk input. */
+    values: number
+    /** The count of shrinking runs. */
+    runs: number
+    /** How long shrinking took, in milliseconds. */
+    duration: number
+  }
 }
 
 export interface SeedDetail {
-  key: 'Failed' | 'Runs' | 'Seed' | 'Seeds' | 'Reproduced' | 'Replay'
+  key:
+    | 'Failed'
+    | 'Runs'
+    | 'Seed'
+    | 'Seeds'
+    | 'Reproduced'
+    | 'Shrunk'
+    | 'Original'
+    | 'Values'
+    | 'Keep'
+    | 'Tape'
+    | 'Replay'
+  // `Values` has one line for each random call
   value: string
   // a seed did not fail with the same error on every run
   warning?: boolean
+  // the text that the copy button of the UI copies, if it is not the value
+  copy?: string
 }
 
 export interface TestFailure {

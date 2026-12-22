@@ -18,6 +18,7 @@ import type {
 } from '../runner/types'
 import { getOwnState, GLOBAL_EXPECT, setOwnState, setState } from '@vitest/expect'
 import { processError } from '@vitest/utils/error'
+import { forkVitestRandom } from '@vitest/utils/random-source'
 import { normalize } from 'pathe'
 import { createExpect } from '../../integrations/chai/index'
 import { inject } from '../../integrations/inject'
@@ -53,6 +54,7 @@ export class TestRunner implements VitestTestRunner {
 
   private assertionsErrors = new WeakMap<Readonly<Task>, Error>()
   private benchInstances = new WeakMap<Readonly<Task>, Bench>()
+  private restoreSnapshots = new WeakMap<Readonly<Task>, () => void>()
   // tests with `fakeRandom: false` can run at the same time, so the fake comes back after the last
   private realRandomTests = 0
   private restoresFakeRandom = false
@@ -146,6 +148,7 @@ export class TestRunner implements VitestTestRunner {
   }
 
   onAfterRunTask(test: Task): void {
+    this.restoreTestSnapshots(test)
     if (this.config.logHeapUsage && typeof process !== 'undefined') {
       test.result!.heap = process.memoryUsage().heapUsed
     }
@@ -189,7 +192,8 @@ export class TestRunner implements VitestTestRunner {
   }
 
   onBeforeTryTask(test: Task, options: TestTryOptions): void {
-    if (this.config.experimental.traceTimeline && test.type === 'test') {
+    // a run of a smaller input keeps the trace of the failed attempt
+    if (this.config.experimental.traceTimeline && test.type === 'test' && !options.shrink) {
       startTraceAttempt(test, options)
     }
     clearModuleMocks(
@@ -198,6 +202,13 @@ export class TestRunner implements VitestTestRunner {
       test.type === 'test' && getTestFakes(test)?.random === true,
       test.type === 'test' && hasOwnRandomFakes(test),
     )
+    // a hidden run keeps the snapshots of the failed attempt
+    if (!options.shrink) {
+      this.restoreTestSnapshots(test)
+    } else if (!this.restoreSnapshots.has(test)) {
+      const state = this.snapshotClient.getSnapshotState(test.file.filepath)
+      this.restoreSnapshots.set(test, state.saveTestState(test.id))
+    }
     this.snapshotClient.clearTest(test.file.filepath, test.id)
     const assertionState = {
       assertionCalls: 0,
@@ -264,7 +275,7 @@ export class TestRunner implements VitestTestRunner {
             ...timers,
             now: isTimeRange(now)
               ? getSeededStartTime(
-                  getGlobalsRandom(test, this.config.seed)!.fork('vitest:clock'),
+                  forkVitestRandom(getGlobalsRandom(test, this.config.seed)!, 'vitest:clock'),
                   toTimeRange(now),
                 )
               : now,
@@ -272,6 +283,11 @@ export class TestRunner implements VitestTestRunner {
         : timers,
     )
     restores.push(() => vi.useRealTimers())
+  }
+
+  private restoreTestSnapshots(test: Task): void {
+    this.restoreSnapshots.get(test)?.()
+    this.restoreSnapshots.delete(test)
   }
 
   async onAfterRetryTask(test: Test, _options: TestTryOptions): Promise<void> {

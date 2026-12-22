@@ -1,6 +1,7 @@
 import type { ExpectStatic } from '@vitest/expect'
 import type { Awaitable, TestError } from '@vitest/utils'
 import type { RandomSource } from '@vitest/utils/random-source'
+import type { RandomTapeMismatch } from '@vitest/utils/random-tape'
 import type { Statistics } from 'tinybench'
 import type { FakeTimersConfig } from '../../integrations/mock/timers'
 import type { UserConsoleLog } from '../../types/general'
@@ -180,14 +181,156 @@ export interface TaskResultAttempt {
    * The attempt is the second run of a failed seed. Vitest runs it to check that the seed fails
    * again in the same way. It is not a retry, although it has a `retryIndex` of 1. Its errors
    * are not in the errors of the test.
-   * @experimental
    */
   replay?: true
   /**
    * The seed of the test, if the attempt used `context.random` or `vi.useFakeRandom()`.
-   * @experimental
    */
   seed?: string
+  /**
+   * The zero-based index of the entry in the `examples` option, if the attempt ran an example.
+   * An example has no `seed`.
+   */
+  example?: number
+  /**
+   * The random values of the attempt, from an entry `<seed>:<tape>` in `seeds` or
+   * from `--replay-seed <seed>:<tape>`.
+   */
+  tape?: string
+  /**
+   * The forks that read another count of random values than the `tape` has for them: the code
+   * changed after the tape was recorded, so the attempt did not run the same input.
+   */
+  tapeMismatch?: RandomTapeMismatch
+  /**
+   * The result of shrinking: the simplest random input that fails in the same way. The errors of every
+   * run of the seed are the errors of that input.
+   */
+  shrink?: TaskResultShrink
+  /**
+   * The replay of a failed seed did not fail again in the same way, so Vitest compared it with
+   * the failed run. Only the replay has it.
+   */
+  divergence?: TaskResultDivergence
+}
+
+/**
+ * How the replay of a failed seed differs from the failed run.
+ */
+export interface TaskResultDivergence {
+  /**
+   * The random sources that returned another count of values in the replay than in the failed
+   * run: `[]` for `random`, or the labels of a fork. If it is empty, both runs read the same
+   * random values.
+   */
+  sources: string[][]
+  /**
+   * If `sources` is not empty, Vitest ran the seed one more time and compared its random calls
+   * with the calls of the replay.
+   */
+  nextRun?: TaskResultNextRun
+}
+
+/**
+ * The random calls of the replay of a failed seed and of one more run of the seed.
+ */
+export interface TaskResultNextRun {
+  /** The count of random calls of each run. */
+  counts: [replay: number, nextRun: number]
+  /** The count of the first calls that are the same in both runs. */
+  same: number
+  /**
+   * The first call that is different in each run. Without it, the run with fewer calls made
+   * the same calls as the other run, or Vitest compared only the first 10000 calls. An array
+   * shows only its length.
+   */
+  calls?: [replay: TaskRandomCall, nextRun: TaskRandomCall]
+}
+
+/**
+ * The progress of shrinking for a single failed test.
+ */
+export interface TaskShrinkProgress {
+  /** The count of runs so far. */
+  runs: number
+  /** The count of random values of the simplest input so far. */
+  values: number
+  /** The count of random values of the failed attempt. */
+  initialValues: number
+}
+
+/**
+ */
+export interface TaskResultShrink {
+  /**
+   * Shrinking did not run, because the test timed out: each shrinking run can take
+   * the full timeout.
+   */
+  skipped?: 'timeout'
+  /**
+   * The random values of the shrunk input. `--replay-seed <seed>:<tape>` replays it. Only an
+   * attempt that shrunk has it.
+   */
+  tape?: string
+  /** Whether shrinking found a simpler input that fails in the same way. */
+  shrunk: boolean
+  /** Shrinking stopped at the time limit, so a simpler input can exist. */
+  timedOut: boolean
+  /** The run was cancelled during shrinking, so a simpler input can exist. */
+  cancelled?: boolean
+  /**
+   * The first line of the first error of the failed attempt. The errors of the runs of the
+   * seed are the errors of the shrunk input.
+   */
+  originalError?: string
+  /** The count of random values of the shrunk input. */
+  values: number
+  /** The count of random values of the failed attempt. */
+  initialValues: number
+  /** The count of shrinking runs. */
+  runs: number
+  /** How long shrinking took, in milliseconds. */
+  duration: number
+  /**
+   * At most 10 random values of the shrunk input in the order of the calls: the value of each
+   * outer `span`, `many` and `draw`, each other call, the call of each fake random function, and each fake
+   * timer that the seed changed. Above 10, the values that are not the simplest ones come first.
+   */
+  calls: TaskShrinkCall[]
+  /** The count of lines of the random values of the shrunk input. */
+  callCount: number
+  /** Whether the last run of the shrunk input failed in the same way. */
+  reproduced: boolean
+  /**
+   * The values of the outer `span`, `many` and `draw` calls of the shrunk input as the text of an
+   * entry of the `examples` option, if the test read every random value in them and each value
+   * has a literal. A long entry has more lines.
+   */
+  example?: string
+}
+
+/**
+ * A random call with its result.
+ */
+export interface TaskRandomCall {
+  /** The call with its arguments and its result. */
+  text: string
+  /** The stack of the call. */
+  stack?: string
+  /** The place of the call in the code, from the stack. */
+  location?: {
+    file: string
+    line: number
+    column: number
+  }
+}
+
+/**
+ * A line of the random values of the shrunk input.
+ */
+export interface TaskShrinkCall extends TaskRandomCall {
+  /** The count of equal calls that follow each other at the same place. */
+  count?: number
 }
 
 /**
@@ -198,6 +341,8 @@ export interface TaskResultAttempt {
 export interface TaskResultRepeats {
   /** The seed of the first repeat after the seeds of the `seeds` option. The next seeds come from it. */
   base: string
+  /** The count of entries in the `examples` option. They run before the seeds. */
+  examples: number
   seeds: string[]
   /** The start time of the first run of each repeat. */
   startTimes: number[]
@@ -300,6 +445,7 @@ export type TaskResultPack = [
 export interface TaskEventData {
   annotation?: TestAnnotation | undefined
   artifact?: TestArtifact | undefined
+  shrink?: TaskShrinkProgress | undefined
 }
 
 export type TaskEventPack = [
@@ -323,6 +469,7 @@ export type TaskUpdateEvent =
   | 'test-prepare'
   | 'test-finished'
   | 'test-retried'
+  | 'test-shrink'
   | 'test-cancel'
   | 'suite-prepare'
   | 'suite-finished'
@@ -436,6 +583,17 @@ export interface Test<ExtraContext = object> extends TaskPopulated {
    * @internal
    */
   seeds?: string[]
+  /**
+   * The tapes of the entries in `seeds`, at the index of their seed.
+   * @internal
+   */
+  tapes?: (string | undefined)[]
+  /**
+   * The test option that turns shrinking on or off, or the time
+   * limit of shrinking in milliseconds.
+   * @internal
+   */
+  shrink?: boolean | number
   fullTestName: string
   /**
    * An array of benchmark results generated by `context.bench` function.
@@ -685,10 +843,17 @@ export interface TestOptions {
   repeats?: number
   /**
    * Seeds that run before the repeats, for example seeds that failed before.
-   * Each seed has 16 hexadecimal digits, as Vitest prints it, and adds 1 run.
-   * @experimental
+   * Each seed has 16 hexadecimal digits, as Vitest prints it, and adds one run.
+   * An entry `<seed>:<tape>` runs the random values of a tape from the `Keep` line with this seed.
    */
   seeds?: string[]
+  /**
+   * Values for the outer `random.span` and `random.many` calls, by their labels. The values of
+   * a fork are in an object with the label of the fork, and the values of a label that runs more
+   * than once are in an array with the key `$label`. Each example adds one run before the seeds.
+   * The other random values of the run come from a seed that does not change between runs.
+   */
+  examples?: Record<string, unknown>[]
   /**
    * Whether suites and tests run concurrently.
    * Tests inherit `concurrent` from `describe()` and nested `describe()` will inherit from parent's `concurrent`.
@@ -711,11 +876,17 @@ export interface TestOptions {
    */
   fails?: boolean
   /**
+   * `true` turns on shrinking for a failed test, with the time limit
+   * of the config or 10 seconds. A number is the time limit of shrinking in milliseconds.
+   * `false` turns shrinking off, for example if each run of the test is slow or has side
+   * effects. A `--shrink <time>` or `--no-shrink` flag wins over `true` and a number.
+   */
+  shrink?: boolean | number
+  /**
    * Fake timers for each run of the test. Vitest calls `vi.useFakeTimers()` with these options
    * before the `beforeEach` hooks and `vi.useRealTimers()` after the `afterEach` hooks.
    * With a `now` range, the clock starts at a time from the seed of the test, and the range
    * includes `min` and `max`. `false` turns off the option of a suite or a tag.
-   * @experimental
    */
   fakeTimers?:
     | boolean
@@ -725,7 +896,6 @@ export interface TestOptions {
   /**
    * `true` replaces `Math.random` and the random functions of `crypto` while the test runs, as
    * `vi.useFakeRandom()` does. `false` restores the real functions while the test runs.
-   * @experimental
    */
   fakeRandom?: boolean
   /**
@@ -742,7 +912,10 @@ export interface TestOptions {
 
 export interface TestTags {}
 
-export interface TestTagDefinition extends Omit<TestOptions, 'tags' | 'shuffle' | 'seeds'> {
+export interface TestTagDefinition extends Omit<
+  TestOptions,
+  'tags' | 'shuffle' | 'seeds' | 'examples'
+> {
   /**
    * The name of the tag. This is what you use in the `tags` array in tests.
    */
@@ -759,7 +932,7 @@ export interface TestTagDefinition extends Omit<TestOptions, 'tags' | 'shuffle' 
   priority?: number
 }
 
-export interface SuiteOptions extends TestOptions {
+export interface SuiteOptions extends Omit<TestOptions, 'examples'> {
   /**
    * Whether the tasks of the suite run in a random order.
    */
@@ -1434,7 +1607,6 @@ export interface TestContext {
    * Random values from the seed of this test. `random.seed` is the seed as 16 hexadecimal
    * digits. It comes from the run seed (the `seed` option), the project, the file and the
    * full name of the test. Each attempt of the test (a retry or a repeat) starts again from the same seed.
-   * @experimental
    * @see {@link https://vitest.dev/guide/test-context#random}
    */
   readonly random: RandomSource
@@ -1716,6 +1888,12 @@ export type CancelReason = 'keyboard-input' | 'test-failure' | (string & Record<
 export interface TestTryOptions {
   retry: number
   repeats: number
+  /**
+   * The attempt is a shrinking run of a failed attempt. It records no
+   * traces or screenshots. Only the last run, which runs the shrunk input, reports its logs,
+   * annotations and artifacts.
+   */
+  shrink?: boolean
 }
 
 export interface VitestRunner {

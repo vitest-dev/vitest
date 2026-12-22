@@ -809,9 +809,7 @@ export class Vitest {
     logs.sort((log1, log2) => log1.time - log2.time)
 
     for (const log of logs) {
-      await this._testRun.log(log).catch((error) => {
-        this.state.catchError(serializeValue(error), 'Unhandled Reporter Error')
-      })
+      await this._testRun.log(log)
     }
 
     await this._testRun.updated(packs, events).catch((error) => {
@@ -916,7 +914,7 @@ export class Vitest {
           },
         )
 
-        specifications = this.config.experimental.preParse
+        specifications = this.config.preParse
           ? await this.preParseSpecifications(specifications)
           : await this._shardSpecifications(specifications)
 
@@ -1641,6 +1639,7 @@ export class Vitest {
 
       this.snapshot.clear()
       let files = Array.from(this.watcher.changedTests)
+      this.watcher.changedTests.clear()
 
       if (this.filenamePattern) {
         const filteredFiles = await this.globTestSpecifications(this.filenamePattern)
@@ -1651,8 +1650,6 @@ export class Vitest {
           return
         }
       }
-
-      this.watcher.changedTests.clear()
 
       const triggerLabel = relative(this.config.root, triggerId)
       // get file specifications and filter them if needed

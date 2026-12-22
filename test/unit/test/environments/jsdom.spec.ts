@@ -380,7 +380,8 @@ test('ssr is disabled', () => {
 
 test('innerWidth and matchMedia', () => {
   expect(window.innerWidth).toBe(1024)
-  expect(window.matchMedia).toBe(undefined)
+  expect(window.matchMedia('(max-width: 100px)').matches).toBe(false)
+  expect(window.matchMedia('(max-width: 2000px)').matches).toBe(true)
 })
 
 test('readonly window assignment throws', () => {

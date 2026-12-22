@@ -47,6 +47,7 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
         coverageGlobalScope: 'globalThis',
         coverageGlobalScopeFunc: false,
         ignoreClassMethods: this.options.ignoreClassMethods,
+        mcdc: this.options.mcdc,
       }) as Instrumenter
     } else {
       this.instrumenter = createInstrumenter({
@@ -59,6 +60,7 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
         coverageGlobalScopeFunc: false,
         ignoreClassMethods: this.options.ignoreClassMethods,
         ignoreLines: true,
+        mcdc: this.options.mcdc,
         combineSourceMaps: false,
         inputSourceMap: false,
       })

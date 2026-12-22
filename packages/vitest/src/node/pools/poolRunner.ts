@@ -206,7 +206,7 @@ export class PoolRunner {
     return activeContext ? this._traces.getContextCarrier(activeContext) : undefined
   }
 
-  async start(options: { workerId: number }): Promise<void> {
+  async start(options: { workerId: number; memoryLimit?: number | null }): Promise<void> {
     // Wait for any ongoing operation to complete
     if (this._operationLock) {
       await this._operationLock
@@ -255,6 +255,7 @@ export class PoolRunner {
         __vitest_worker_request__: true,
         options: {
           reportMemory: this.worker.reportMemory ?? false,
+          memoryLimit: options.memoryLimit ?? null,
         },
         context: {
           environment: {
@@ -348,9 +349,9 @@ export class PoolRunner {
           })
         }),
         STOP_TIMEOUT,
-      ).finally(() => {
-        stopSpan.end()
-      })
+      )
+        .catch((error) => stopSpan.recordException(error))
+        .finally(() => stopSpan.end())
 
       this._eventEmitter.removeAllListeners()
       this._offCancel()
@@ -363,13 +364,8 @@ export class PoolRunner {
         { context: this._otel?.workerContext },
         () => this.worker.stop(),
       )
-
-      this._state = RunnerState.STOPPED
-    } catch (error) {
-      // Ensure we transition to stopped state even on error
-      this._state = RunnerState.STOPPED
-      throw error
     } finally {
+      this._state = RunnerState.STOPPED
       this._lastTestFiles = []
       this._operationLock.resolve()
       this._operationLock = null

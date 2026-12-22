@@ -1,6 +1,6 @@
 ---
 title: Recipes
-description: Short patterns that solve 1 concrete problem with several features of Vitest.
+description: Short patterns that solve one concrete problem with several features of Vitest.
 outline: false
 ---
 

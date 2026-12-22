@@ -510,7 +510,7 @@ function resolveBrowserOptimizeDeps(
   }
 
   const isPackageExists = (pkg: string) => {
-    return harness.packageInstaller.isPackageExists(pkg, { paths: [root] })
+    return harness.packageInstaller.isPackageExists(pkg, root)
   }
 
   if (isPackageExists('vitest-browser-svelte')) {

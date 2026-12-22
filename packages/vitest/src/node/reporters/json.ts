@@ -45,7 +45,6 @@ export interface JsonAssertionResult {
   benchmarks: TestBenchmark[]
   /**
    * The seeds of the failed attempts that used `context.random` or `vi.useFakeRandom()`.
-   * @experimental
    */
   failedSeeds?: FailedSeed[]
 }
@@ -78,7 +77,6 @@ export interface JsonTestResults {
   coverageMap?: CoverageMap | null | undefined
   /**
    * The seed of the run. In a merged report, it is set only if all blobs have the same seed.
-   * @experimental
    */
   runSeed?: string
   // numRuntimeErrorTestSuites: number

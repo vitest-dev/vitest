@@ -242,6 +242,30 @@ test('my types work properly', () => {
 })
 ```
 
+## Seeded Tests {#seeded-tests}
+
+A test can get its random values, and the start time of fake timers, from a [seed](/guide/seeded-tests/). Each run tests new values, and Vitest prints a command that runs a failed seed again.
+
+::: code-group
+
+```ts [src/queue.test.ts]
+import { expect, test } from 'vitest'
+import { enqueue } from './queue.js'
+
+test('the queue keeps every job', { repeats: 99 }, ({ random }) => {
+  const jobs = random.many('jobs', () => random.int(0, 1000))
+  expect(enqueue(jobs)).toEqual(jobs)
+})
+```
+
+```js [src/queue.js]
+export function enqueue(jobs) {
+  return jobs.filter(size => size <= 500)
+}
+```
+
+:::
+
 ## Sharding
 
 Run tests on different machines using [`--shard`](/guide/cli#shard) and [`--reporter=blob`](/guide/reporters#blob-reporter) flags.

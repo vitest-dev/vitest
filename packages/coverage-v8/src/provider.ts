@@ -49,6 +49,14 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
   initialize(ctx: Vitest): void {
     this._initialize(ctx)
 
+    if (this.options.mcdc) {
+      ctx.logger.warn(
+        c.yellow(
+          `"coverage.mcdc" is supported only by the istanbul provider, MC/DC is not collected.`,
+        ),
+      )
+    }
+
     for (const project of ctx.projects) {
       if (project.isBrowserEnabled() && project.browser) {
         for (const [name, command] of Object.entries(commands)) {
@@ -271,13 +279,19 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           return true
         }
 
-        // SSR transformed import binding
+        // SSR transformed CJS interop import binding, e.g.
+        // const randomUUID = __vite_ssr_import_0__.default["randomUUID"];
         if (
           type === 'statement' &&
           node.type === 'VariableDeclarator' &&
           node.init &&
           node.init.type === 'MemberExpression' &&
+          node.init.computed &&
+          node.init.property.type === 'Literal' &&
           node.init.object.type === 'MemberExpression' &&
+          !node.init.object.computed &&
+          node.init.object.property.type === 'Identifier' &&
+          node.init.object.property.name === 'default' &&
           node.init.object.object.type === 'Identifier' &&
           node.init.object.object.name.startsWith('__vite_ssr_import_')
         ) {

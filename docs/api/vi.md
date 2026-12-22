@@ -835,14 +835,14 @@ interface WhenOptions {
   onUnmatched?: 'throw' | 'passthrough' | ((...args: unknown[]) => unknown)
 }
 
-interface BehaviorOptions {
+interface WhenBehaviorOptions {
   times?: number
 }
 
 function when(spy: Mock, options?: WhenOptions): When
 ```
 
-Defines per-argument behaviors on a spy, replacing its implementation for the duration of the `when` chain.
+Defines argument-specific behaviors on an existing spy without replacing its implementation. Conditional behaviors take precedence over the spy's configured implementation, including implementations queued through `mockImplementationOnce` and its shorthand methods.
 
 Call `.calledWith(...args)` on the returned object to specify which call arguments to match, then chain one or more `then*` methods to declare what the spy should return, throw, or resolve when invoked with those arguments. Arguments are matched with the same deep equality as [`toEqual`](/api/expect#toequal) and support asymmetric matchers such as `expect.any()`.
 
@@ -872,7 +872,7 @@ Available `then*` methods:
 | `thenReject(error, options?)`  | Returns a rejected `Promise` with `error`. |
 | `thenRejectOnce(error)`        | Rejects once, then falls back.             |
 
-The optional `times` option limits how many times a behavior applies before being exhausted. Behaviors registered for the same arguments are consumed last-in-first-out: the most recently registered behavior is tried first, and once exhausted, earlier ones act as fallbacks.
+The optional `times` option limits how many times an action applies before being exhausted. Actions registered for the same behavior are consumed in last-in-first-out order: the most recently registered action is used first, and once exhausted, earlier actions act as fallbacks. An action without a `times` limit applies indefinitely.
 
 ```ts
 const spy = vi.fn<(key: string) => string>()
@@ -887,11 +887,15 @@ expect(spy('theme')).toBe('dark')
 expect(spy('theme')).toBe('light') // falls back
 ```
 
-When called with arguments that match no registered behavior, the spy falls through to its original implementation by default. Use the `onUnmatched` option to change this:
+When no registered behavior applies to a call, the spy falls through to its normal behavior by default. This includes any queued implementations, its configured mock implementation, or the original method if the spy was created with `vi.spyOn`.
 
-- `'passthrough'` (**default**): delegates to the spy's original implementation
+Use the `onUnmatched` option to change this:
+
+- `'passthrough'` (**default**): continues with the next older `vi.when` chain, if any, or falls through to the spy's normal behavior
 - `'throw'`: throws an error listing the unmatched arguments
-- a function: called with the unmatched arguments; its return value is used
+- a function: called with the same arguments and `this` value as the spy; its return value is used as the result of the call
+
+If multiple `vi.when` chains are active on the same spy, Vitest checks them in reverse registration order. A chain with no applicable behavior delegates to an older chain only when `onUnmatched` is set to `'passthrough'`. A custom handler or `'throw'` handles the call instead.
 
 ```ts
 const spy = vi.fn<(id: number) => string>()
@@ -904,7 +908,29 @@ expect(spy(1)).toBe('Alice')
 expect(() => spy(99)).toThrow() // no behavior defined for 99
 ```
 
-The `When` object returned by `vi.when` supports the [`toHaveBeenExhausted` assertion](/api/expect#tohavebeenexhausted), which passes once every registered behavior has been consumed.
+Since `vi.when` does not replace the spy's implementation, you can continue to configure it using methods such as `mockImplementation`, `mockReturnValue`, and their `*Once` equivalents. These changes apply to unmatched calls without affecting registered conditional behaviors. Matching calls do not consume the spy's queued implementations.
+
+```ts
+const spy = vi.fn((_key: string) => 'default')
+  .mockReturnValueOnce('once')
+
+vi.when(spy)
+  .calledWith('theme')
+  .thenReturn('dark')
+
+expect(spy('theme')).toBe('dark')
+expect(spy('other')).toBe('once')
+expect(spy('other')).toBe('default')
+
+spy.mockReturnValue('updated')
+
+expect(spy('theme')).toBe('dark')
+expect(spy('other')).toBe('updated')
+```
+
+Calling `mockClear` preserves registered conditional behaviors and their consumption state. Calling `mockReset` removes all conditional behaviors registered on the spy.
+
+The `When` object returned by `vi.when` supports the [`toHaveBeenExhausted` assertion](/api/expect#tohavebeenexhausted), which passes once every registered action in the chain has been consumed. Finite actions must be called the specified number of times, while indefinite actions only need to be called once to satisfy the assertion and remain active afterwards.
 
 ```ts
 const spy = vi.fn()
@@ -923,10 +949,10 @@ expect(w).toHaveBeenExhausted()
 ```
 
 ::: tip
-In environments that support [Explicit Resource Management](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Resource_management), you can use `using` instead of `const` to automatically restore the spy's original implementation when the containing block exits:
+In environments that support [Explicit Resource Management](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Resource_management), you can use `using` instead of `const` to automatically remove the chain's conditional behaviors when the containing block exits. This does not affect the spy's implementation or behaviors registered by other `vi.when` chains.
 
 ```ts
-const spy = vi.fn(() => 'original')
+const spy = vi.fn((_key: string) => 'original')
 
 {
   using w = vi.when(spy)
@@ -934,7 +960,7 @@ const spy = vi.fn(() => 'original')
     .thenReturn('mocked')
 
   expect(spy('hello')).toBe('mocked')
-} // ← spy's original implementation is restored here
+} // conditional behaviors are removed here
 
 expect(spy('hello')).toBe('original')
 ```
@@ -1220,7 +1246,7 @@ Mocking `nextTick` is not supported when running Vitest inside `node:child_proce
 
 The `now` option accepts a `Date`, number, `Temporal.Instant`, or `Temporal.ZonedDateTime`. Vitest uses the moment represented by a `ZonedDateTime` as the mocked time and leaves the environment's time zone unchanged.
 
-To use fake timers only while 1 test runs, set the [`fakeTimers`](/api/test#faketimers) test option.
+To use fake timers only while a single test runs, set the [`fakeTimers`](/api/test#faketimers) test option.
 
 The implementation is based internally on [`@sinonjs/fake-timers`](https://github.com/sinonjs/fake-timers).
 
@@ -1304,72 +1330,181 @@ function useRealTimers(): Vitest
 
 When timers have run out, you may call this method to return mocked timers to its original implementations. All timers that were scheduled before will be discarded.
 
-## Fake Random Values
+## Random Values {#random-values}
 
-### vi.useFakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-usefakerandom}
+### vi.useFakeRandom <Version>5.2.0</Version> {#vi-usefakerandom}
 
 ```ts
 function useFakeRandom(): Vitest
 ```
 
-Replaces `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` with functions that return values from the [`seed`](/config/seed) option, until [`vi.useRealRandom()`](#vi-userealrandom) is called. Use it for code that calls these functions, such as a library that shuffles items or generates IDs. In your own test code, use [`context.random`](/guide/test-context#random).
+Replaces `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` with functions that return values from the [`seed`](/config/seed) option, until [`vi.useRealRandom()`](#vi-userealrandom) is called. In Node.js, it also replaces `randomBytes`, `randomFill`, `randomFillSync`, `randomInt` and `randomUUID` of `node:crypto`.
 
-The values come from these seeds:
+Use it for code that calls these functions, such as a library that shuffles items or generates IDs. In your own test code, use [`context.random`](/guide/test-context#random) and [`fakeRandom`](/api/test#fakerandom).
 
-- In a test, its hooks and its fixtures of test scope: the seed of the test. The values are those of `context.random.fork('vitest:globals')`, so a test keeps its values when you filter or shuffle tests, and each retry starts again from the first value.
-- In a fixture of file or worker scope: a seed of the fixture. So the fixture has the same values, whichever test uses it first.
-- In `beforeAll`, `afterAll` and `aroundAll` of a suite, and between its tests: a seed of the suite.
-- While a file loads, in setup files, at the top level of the file and in the modules that it imports: a seed of the project. Each file starts again from the first value.
+::: code-group
 
-```ts
+```ts [src/cards.test.ts]
 import { expect, test, vi } from 'vitest'
-import { dealHands } from './cards.js'
+import { shuffleDeck } from './cards.js'
 
-test('deals every card one time', () => {
+test('a shuffled deck has every card', () => {
   vi.useFakeRandom()
-  // `dealHands` calls `Math.random()`, so a run with the same seed deals the same hands
-  const hands = dealHands(4)
-  expect(new Set(hands.flat()).size).toBe(52)
+  // `shuffleDeck` calls `Math.random()`, so a run with the same seed shuffles in the same way
+  expect(new Set(shuffleDeck()).size).toBe(52)
 })
 ```
 
-To use the fake only while 1 test runs, set the [`fakeRandom`](/api/test#fakerandom) test option.
+```js [src/cards.js]
+export function shuffleDeck() {
+  const deck = Array.from({ length: 52 }, (_, card) => card)
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[deck[i], deck[j]] = [deck[j], deck[i]]
+  }
+  return deck
+}
+```
 
-In Node.js, it also replaces `randomBytes`, `randomFill`, `randomFillSync`, `randomInt` and `randomUUID` of `node:crypto`, also in named imports such as `import { randomUUID } from 'node:crypto'`.
+:::
 
-Some libraries keep a reference to these functions when they load. For example, lodash keeps `Math.random`, and `uuid` keeps `randomUUID` of `node:crypto`. A call to `vi.useFakeRandom()` after the library loaded does not change this reference, so the library still returns real values. To replace the functions before your modules load, set the [`fakeRandom.enableGlobally`](/config/fakerandom#fakerandom-enableglobally) option.
+- To use the fake only while a single test runs, set the [`fakeRandom`](/api/test#fakerandom) test option.
+- To replace the functions before your modules load, set [`fakeRandom.enableGlobally`](/config/fakerandom#fakerandom-enableglobally). A library that kept a reference to a real function when it loaded still returns real values.
 
-The fake cannot make these values repeatable:
+The values depend on the place of the call:
 
-- Values from libraries that keep random bytes in a pool, such as `nanoid` and `uuid`. They use the bytes of earlier calls first, so the values of a test depend on the tests before it in the same file.
-- Keys, signatures and other values that OpenSSL creates in `node:crypto` and `crypto.subtle`. Load keys from fixed data in a fixture instead.
-- Values in workers, child processes and iframes. They have their own random functions.
+| Place of the call                                                         | Seed                                                               |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| A test, its hooks and its fixtures of test scope                          | The seed of the test. Each retry starts again from the first value |
+| A fixture of file or worker scope                                         | A seed of the fixture, whichever test uses it first                |
+| `beforeAll`, `afterAll` and `aroundAll` of a suite, and between its tests | A seed of the suite                                                |
+| Setup files, the top level of a file, and the modules that it imports     | A seed of the project. Each file starts again from the first value |
 
-If the config does not set a [`seed`](/config/seed), each run gets new values, and the summary prints the seed that repeats them. For values that must be the same on every run, for example IDs in a snapshot, set `seed` in the config. Then the values repeat on every run, so do not use the fake for values that must be different on every run, such as rows in a database that keeps its data between runs.
+See [Fake Random Functions](/guide/seeded-tests/fake-random) for a guide, and [Limits and Rules](/guide/seeded-tests/limits-and-rules#fake-random-functions) for the values that the fake cannot repeat.
 
 On Node.js 24 and later, each [concurrent](/api/test#test-concurrent) test and suite gets its own values, and `vi.useFakeRandom()` and `vi.useRealRandom()` in a concurrent test or suite change the functions only for that test or suite, until it ends.
 
 ::: warning
-On Node.js 22 and in browser mode, Vitest doesn't know which concurrent test calls the functions, so their values would depend on the order of the calls. There, the fake functions throw an error in concurrent tests and suites. Use `context.random` in concurrent tests.
+On Node.js 22 and in browser mode, Vitest doesn't know which concurrent test calls the functions, so their values would depend on the order of the calls. There, the fake functions throw an error in concurrent tests and suites. Use `context.random` directly. See [Concurrent Tests](/guide/test-context#concurrent-tests).
 
 Hooks that run at the same time (see [`sequence.hooks`](/config/sequence#sequence-hooks)) share the values of their test, so the fake functions throw an error in them on every Node.js version.
 :::
 
-### vi.isFakeRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-isfakerandom}
+### vi.isFakeRandom <Version>5.2.0</Version> {#vi-isfakerandom}
 
 ```ts
 function isFakeRandom(): boolean
 ```
 
-Returns `true` if [`vi.useFakeRandom()`](#vi-usefakerandom) replaced the random functions. In a concurrent test on Node.js 24 and later, it returns `true` if the test gets the fake values.
+Returns `true` if [`vi.useFakeRandom()`](#vi-usefakerandom) replaced the random functions.
 
-### vi.useRealRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-userealrandom}
+### vi.useRealRandom <Version>5.2.0</Version> {#vi-userealrandom}
 
 ```ts
 function useRealRandom(): Vitest
 ```
 
 Restores the functions that [`vi.useFakeRandom()`](#vi-usefakerandom) replaced. To restore them before each test, set [`restoreRandom`](/config/restorerandom).
+
+### vi.createRandom <Version>5.2.0</Version> {#vi-createrandom}
+
+```ts
+function createRandom(label: string, ...labels: string[]): RandomSource
+```
+
+Returns a [random source](/api/random) for code that has no test context: suite hooks such as `beforeAll`, fixtures of file or worker scope, setup files, and the top level of a module. In a test, in its hooks and in fixtures of test scope, use [`context.random`](/guide/test-context#random) instead. In a [global setup file](/config/globalsetup), use [`project.createRandom`](/api/advanced/test-project#createrandom).
+
+The values depend only on the [`seed`](/config/seed) option, the project name and the labels. Equal labels return equal values in every file of the project, also with [`isolate: false`](/config/isolate), and each call starts again from the first value. Use different labels for values that must be different:
+
+```ts
+import { beforeAll, vi } from 'vitest'
+
+beforeAll(async () => {
+  const random = vi.createRandom('products')
+  await db.products.insertMany(
+    Array.from({ length: 20 }, () => ({ price: random.int(1, 500) })),
+  )
+})
+```
+
+To make the values different in each file or suite, add the name of the suite as a label. `beforeAll` and `afterAll` get the suite as their second argument, `task`, and `aroundAll` as its third. At the top level of a file, the task is the file:
+
+```ts
+beforeAll(async ({}, task) => {
+  // for example 'src/orders.test.ts > checkout'
+  const random = vi.createRandom('users', task.fullName)
+  // ...
+})
+```
+
+::: warning
+Do not use `import.meta.filename` as a label. It is an absolute path, so the values change from one machine to another. `task.fullName` starts with the path of the file relative to the [root](/config/root).
+:::
+
+See [Seeded Data in a Shared Database](/guide/recipes/seeded-database) for a full example.
+
+### vi.addRandomAdapter <Version>5.2.0</Version> {#vi-addrandomadapter}
+
+```ts
+function addRandomAdapter<S, C = undefined>(adapter: RandomAdapter<S, C>): void
+
+interface RandomAdapter<S, C = undefined> {
+  // the name of the adapter in error messages
+  label: string
+  // returns `true` for the generators of the library
+  test: (value: unknown) => value is S
+  // makes a value. It gets its random values only from the methods of `random`
+  generate: (source: S, random: RandomSource) => RandomGenerated<C>
+  // returns simpler candidates of a value, the best first
+  shrink?: (source: S, value: unknown, context: C) => Iterable<RandomGenerated<C>>
+}
+
+// `context` can be left out if `C` accepts `undefined`
+interface RandomGenerated<C> {
+  value: unknown
+  context: C
+}
+```
+
+Registers an adapter, so that [`random.draw`](/api/random#draw) can make values with the generators of another library. Call it in a [setup file](/config/setupfiles):
+
+```ts [vitest.setup.ts]
+import fc from 'fast-check'
+import { vi } from 'vitest'
+
+vi.addRandomAdapter({
+  label: 'fast-check',
+  test: (value): value is fc.Arbitrary<unknown> => value instanceof fc.Arbitrary,
+  generate: (arbitrary, random) => {
+    // ...
+  },
+  shrink: (arbitrary, value, context) => {
+    // ...
+  },
+})
+```
+
+See [Property-Based Tests with fast-check](/guide/recipes/property-based-seed) for the full adapter of fast-check.
+
+- `generate` and `shrink` cannot be async, and they must return the same result for the same input. To replay a [tape](/guide/seeded-tests/kept-seeds#seeds), Vitest calls `generate` again and follows the recorded shrink steps.
+- Return any data that `shrink` needs for a value in `context`. Each candidate can have its own `context` for the next `shrink` call.
+- Vitest can call `shrink` with a previous `value` and `context` without calling `generate` again. Do not change either argument or rely on side effects of `generate`.
+- With `shrink`, [shrinking](/guide/seeded-tests/shrinking) makes the value simpler only with the candidates of `shrink`. It does not change the results of the `random` methods that `generate` calls.
+- Without `shrink`, shrinking changes the results of the `random` methods that `generate` calls, as it does for the other calls in the test: `random.int()` returns numbers nearer to 0, `random.many()` returns fewer items, and so on. The value gets simpler only if `generate` builds it from these results.
+- If more than one adapter accepts a generator, the last registered adapter makes the value.
+- An adapter replaces an earlier adapter with the same `label`.
+
+The type of the result of `draw` comes from the `RandomDrawable` interface. Add the type of the generators of the library to it:
+
+```ts
+import type fc from 'fast-check'
+
+declare module 'vitest' {
+  interface RandomDrawable<T> {
+    fastCheck: fc.Arbitrary<T>
+  }
+}
+```
 
 ## Miscellaneous
 
@@ -1566,42 +1701,6 @@ const json = await vi.hoisted(async () => {
   return response.json()
 })
 ```
-
-### vi.createRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#vi-createrandom}
-
-```ts
-function createRandom(label: string, ...labels: string[]): RandomSource
-```
-
-Returns a [random source](/api/random) for code that has no test context: suite hooks such as `beforeAll`, fixtures of file or worker scope, setup files, and the top level of a module. In a test, in its hooks and in fixtures of test scope, use [`context.random`](/guide/test-context#random) instead. In a [global setup file](/config/globalsetup), use [`project.createRandom`](/api/advanced/test-project#createrandom).
-
-The values depend only on the [`seed`](/config/seed) option, the project name and the labels. They do not depend on the file or the test that calls `createRandom`, so equal labels return equal values in every file of the project, also with [`isolate: false`](/config/isolate). Each call starts again from the first value. Use different labels for values that must be different:
-
-```ts
-import { base, en, Faker } from '@faker-js/faker'
-import { beforeAll, vi } from 'vitest'
-
-beforeAll(async () => {
-  const faker = new Faker({ locale: [en, base], seed: vi.createRandom('products').uint32() })
-  await db.products.insertMany(
-    Array.from({ length: 20 }, () => ({ name: faker.commerce.productName() })),
-  )
-})
-```
-
-::: tip
-If test files share a database, the same label gives the same rows in each file. To make the values different in each file or suite, add the name of the suite as a label. `beforeAll` and `afterAll` get the suite as their second argument, `task`, and `aroundAll` as its third. At the top level of a file, the task is the file:
-
-```ts
-beforeAll(async ({}, task) => {
-  // for example 'src/orders.test.ts > checkout'
-  const random = vi.createRandom('users', task.fullName)
-  // ...
-})
-```
-
-`fullName` starts with the path of the file relative to the [root](/config/root), so the values are the same on every machine. Do not use `import.meta.filename`: it is an absolute path, so the values change from one machine to another.
-:::
 
 ### vi.setConfig
 

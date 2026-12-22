@@ -535,6 +535,15 @@ export interface InlineConfig {
   testNamePattern?: string | RegExp
 
   /**
+   * Parse test specifications before running them.
+   * This will apply `.only` flag and test name pattern across all files without running them.
+   *
+   * This option is only respected in the root configuration.
+   * @default false
+   */
+  preParse?: boolean
+
+  /**
    * Will call `.mockClear()` on all spies before each test
    * @default true
    */
@@ -561,13 +570,11 @@ export interface InlineConfig {
   /**
    * Will call `vi.useRealRandom()` before each test
    * @default false
-   * @experimental
    */
   restoreRandom?: boolean
 
   /**
    * Options for `vi.useFakeRandom()`
-   * @experimental
    */
   fakeRandom?: {
     /**
@@ -774,9 +781,16 @@ export interface InlineConfig {
    * Any string is a valid seed. A number is converted to a string.
    * `'random'` generates a new seed, which is also the default.
    * @default a new random seed on every run
-   * @experimental
    */
   seed?: number | string
+
+  /**
+   * Shrinks the random values of a failed test to a simpler input that fails in the same way.
+   * `true` turns shrinking on with a time limit of 10 seconds for each failed test. A number is
+   * the time limit in milliseconds.
+   * @default false
+   */
+  shrink?: boolean | number
 
   /**
    * Overrides Vite mode
@@ -1095,8 +1109,7 @@ export interface InlineConfig {
     recordDependencies?: boolean
 
     /**
-     * Parse test specifications before running them.
-     * This will apply `.only` flag and test name pattern across all files without running them.
+     * @deprecated Use the top-level `preParse` option instead.
      */
     preParse?: boolean
 
@@ -1308,6 +1321,7 @@ export interface ResolvedConfig extends Omit<
   | 'cache'
   | 'sequence'
   | 'seed'
+  | 'shrink'
   | 'typecheck'
   | 'runner'
   | 'pool'
@@ -1336,6 +1350,18 @@ export interface ResolvedConfig extends Omit<
    * The seed of `context.random` for every test, from the `--replay-seed` flag.
    */
   replaySeed?: string
+  /**
+   * The time limit of shrinking in milliseconds, or `undefined` if shrinking is off.
+   */
+  shrink?: number
+  /**
+   * `true` if `--shrink <time>` or `--no-shrink` set `shrink`. Then it wins over the `shrink` option of a test.
+   */
+  shrinkFromCli: boolean
+  /**
+   * The random values of every test, from a `<seed>:<tape>` value of the `--replay-seed` flag.
+   */
+  replayTape?: string
   base?: string
   diff?: string | SerializedDiffOptions
   bail?: number
@@ -1570,6 +1596,7 @@ export interface ResolvedProjectEntry {
 type NonProjectOptions =
   | 'shard'
   | 'seed'
+  | 'shrink'
   | 'watch'
   | 'run'
   | 'cache'
@@ -1597,6 +1624,7 @@ type NonProjectOptions =
   | 'watchTriggerPatterns'
   | 'tagsFilter' // CLI option only
   | 'sharedViteServer'
+  | 'preParse'
 
 export interface ServerDepsOptions {
   /**

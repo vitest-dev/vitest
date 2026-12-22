@@ -28,7 +28,7 @@ import {
   takeCoverageInsideWorker,
 } from 'vitest/internal/browser'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
-import { getTestName, isRepeatReplay } from '../../../../vitest/src/utils/tasks'
+import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
 import {
   getBrowserState,
   getBundledEntryUrl,
@@ -70,6 +70,8 @@ function createBrowserRunner(
     private sourceMapPrefetches = new Map<string, Promise<any>>()
     public method = 'run' as TestExecutionMethod
     private commands: CommandsManager
+    // a second cancel stops the run before the tests report their results
+    private cancelled = false
 
     constructor(options: BrowserRunnerOptions) {
       super(options.config)
@@ -96,11 +98,13 @@ function createBrowserRunner(
       this.testAttemptIndexMap.set(test.id, options)
       const trace = this.config.browser.trace
       const { retry, repeats } = options
+      // a run of a smaller input keeps the trace of the failed attempt
       const shouldTrace =
+        !options.shrink &&
         trace !== 'off' &&
         !(trace === 'on-all-retries' && retry === 0) &&
         !(trace === 'on-first-retry' && retry !== 1)
-      const shouldTraceView = this.config.browser.traceView.enabled
+      const shouldTraceView = !options.shrink && this.config.browser.traceView.enabled
       if (!shouldTraceView && !shouldTrace) {
         getBrowserState().activeTraceTaskIds.delete(test.id)
         getBrowserState().browserTraceAttempts.delete(test.id)
@@ -117,12 +121,15 @@ function createBrowserRunner(
       }
       getBrowserState().activeTraceTaskIds.add(test.id)
       let title = getTestName(test)
+      const { example, repeat } = getRepeatRun(test.result?.repeats, repeats)
       if (retry) {
-        const replay = repeats ? ' (replay)' : ' (replay of initial run)'
-        title += isRepeatReplay(test, retry) ? replay : ` (retry x${retry})`
+        const replay = repeat === 0 ? ' (replay of initial run)' : ' (replay)'
+        title += isSeedReplay(test, retry) ? replay : ` (retry x${retry})`
       }
-      if (repeats) {
-        title += ` (repeat x${repeats})`
+      if (example !== undefined) {
+        title += ` (example ${example + 1})`
+      } else if (repeat) {
+        title += ` (repeat x${repeat})`
       }
 
       const name = getTraceName(test, retry, repeats)
@@ -181,8 +188,8 @@ function createBrowserRunner(
           ])
         }
       }
-      if (this.config.bail && task.result?.state === 'fail') {
-        const previousFailures = await rpc().getCountOfFailedTests()
+      if (this.config.bail && !this.cancelled && task.result?.state === 'fail') {
+        const previousFailures = await rpc().getCountOfFailedTests(task.id)
         const currentFailures = 1 + previousFailures
 
         if (currentFailures >= this.config.bail) {
@@ -197,6 +204,7 @@ function createBrowserRunner(
       const lastErrorContext = task.result?.errors?.at(-1)?.__vitest_error_context__
       if (
         this.config.browser.screenshotFailures &&
+        !this.testAttemptIndexMap.get(task.id)?.shrink &&
         document.body.clientHeight > 0 &&
         task.result?.state === 'fail' &&
         task.type === 'test' &&
@@ -234,6 +242,7 @@ function createBrowserRunner(
     }
 
     cancel = (reason: CancelReason) => {
+      this.cancelled = true
       super.cancel?.(reason)
       globalChannel.postMessage({ type: 'cancel', reason })
     }
@@ -365,7 +374,7 @@ function createBrowserRunner(
       const importpath = `${prefix}${filepath}?${query}`.replace(/\/+/g, '/')
       // start tracing before the test file is imported
       const trace = this.config.browser.trace
-      if (mode === 'collect' && trace !== 'off') {
+      if (mode === 'collect' && (trace === 'on' || trace === 'retain-on-failure')) {
         await this.commands.triggerCommand('__vitest_startTracing', [])
       }
       // static imports don't wait for mocks queued by a setup file

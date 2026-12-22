@@ -5,6 +5,7 @@ import type { TraceSelection } from '~/composables/trace-view'
 import { createCache, createMirror, rebuild } from 'rrweb-snapshot'
 import { Pane, Splitpanes } from 'splitpanes'
 import { computed, ref, watch } from 'vue'
+import CopyButton from '~/components/CopyButton.vue'
 import { openLocation } from '~/composables/location'
 import { traceViewSplitSizes } from '~/composables/navigation'
 import {
@@ -18,6 +19,7 @@ import {
 const props = defineProps<{
   trace: NormalizedBrowserTraceData
   selection: TraceSelection
+  stacked: boolean
 }>()
 
 const entries = computed(() => props.trace.entries)
@@ -145,8 +147,8 @@ watch(
           top: ${rect.top}px;
           width: ${rect.width}px;
           height: ${rect.height}px;
-          background: rgba(59, 130, 246, 0.15);
-          border: 2px solid #3b82f6;
+          background: rgb(16 185 129 / 15%);
+          border: 2px solid #059669;
           box-sizing: border-box;
         `
           overlay.style.display = showTraceSelectorHighlight.value ? '' : 'none'
@@ -167,20 +169,27 @@ watch(showTraceSelectorHighlight, (show) => {
   }
 })
 
-function getStepButtonClass(step: NormalizedBrowserTraceEntry, index: number) {
-  const selected = props.selection.selectedStepIndex === index
-  // TODO: move trace step state colors to shared semantic UI shortcuts.
+function getStepIcon(step: NormalizedBrowserTraceEntry) {
   if (isTraceStepInProgress(step)) {
-    return selected
-      ? 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400'
-      : 'text-yellow-700 hover:bg-yellow-500/10 dark:text-yellow-400'
+    return 'i-carbon:circle-dash animate-spin'
   }
   if (step.status === 'fail') {
-    return selected
-      ? 'bg-red-500/20 text-red-600 dark:text-red-400'
-      : 'text-red-600 hover:bg-red-500/10 dark:text-red-400'
+    return 'i-carbon:close-outline'
   }
-  return selected ? 'bg-blue-500/20' : 'hover:bg-gray/10'
+  if (step.kind === 'expect') {
+    return 'i-carbon:checkmark-outline'
+  }
+  if (step.kind === 'mark') {
+    return 'i-carbon:bookmark'
+  }
+  if (step.kind === 'lifecycle') {
+    return 'i-carbon:flag'
+  }
+  const name = formatStepName(step)
+  if (name === 'fill' || name === 'type' || name === 'press') {
+    return 'i-carbon:keyboard'
+  }
+  return name === 'hover' ? 'i-carbon:cursor-1' : 'i-carbon:touch-1'
 }
 
 function formatTraceTime(ms: number) {
@@ -218,10 +227,10 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 </script>
 
 <template>
-  <Splitpanes class="h-full min-h-0" @resized="onSplitpanesResized">
+  <Splitpanes class="h-full min-h-0" :horizontal="stacked" @resized="onSplitpanesResized">
     <Pane :size="traceViewSplitSizes[0]" min-size="20">
       <div
-        class="h-full min-h-0 p-4 flex flex-col gap-1 overflow-auto"
+        class="steps h-full min-h-0 p-1 flex flex-col gap-0.5 scrolls"
         role="listbox"
         aria-label="Trace steps"
       >
@@ -232,8 +241,8 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
           role="option"
           data-testid="trace-step"
           :data-test-range="step.range?.phase"
-          class="relative w-full text-left px-2 py-1 rounded text-sm"
-          :class="getStepButtonClass(step, index)"
+          class="step relative w-full text-left px-2 py-1.5 rounded text-13px hover:bg-active"
+          :class="{ 'text-warn': isTraceStepInProgress(step), 'text-fail': step.status === 'fail' }"
           :style="{ paddingInlineStart: `${0.5 + step.depth}rem` }"
           :aria-selected="selection.selectedStepIndex === index"
           :tabindex="selection.selectedStepIndex === index ? 0 : -1"
@@ -242,30 +251,33 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
         >
           <span
             v-if="step.depth > 0"
-            class="absolute bottom-1 top-1 border-l border-gray/40 dark:border-gray/50"
-            :style="{ insetInlineStart: `${step.depth - 0.05}rem` }"
+            class="absolute inset-y-0 border-l border-base"
+            :style="{ insetInlineStart: `${step.depth}rem` }"
           />
           <div class="flex items-start gap-2">
-            <span class="mt-0.5 h-4 w-4 flex flex-shrink-0 items-center justify-center">
-              <span
-                v-if="isTraceStepInProgress(step)"
-                class="h-3 w-3 animate-spin rounded-full border border-current border-t-transparent"
-                :class="getTraceEntryClass(step)"
-              />
-              <span
-                v-else
-                class="h-2 w-2 rounded-full bg-current opacity-80"
-                :class="getTraceEntryClass(step)"
-              />
-            </span>
+            <span
+              :class="[getStepIcon(step), getTraceEntryClass(step)]"
+              class="mt-0.5 text-base shrink-0"
+              aria-hidden="true"
+            />
             <div class="min-w-0 flex-1">
-              <div class="truncate" data-testid="trace-step-name">
-                {{ formatStepName(step) }}
+              <div class="step-heading flex items-baseline gap-x-2">
+                <div
+                  class="step-name min-w-0 font-medium"
+                  data-testid="trace-step-name"
+                  :title="formatStepName(step)"
+                >
+                  {{ formatStepName(step) }}
+                </div>
+                <div class="step-time ml-auto font-mono text-11px text-muted whitespace-nowrap">
+                  {{ formatTraceTiming(step) }}
+                </div>
               </div>
-              <div class="text-xs opacity-60 truncate">
-                {{ formatTraceTiming(step) }}
-              </div>
-              <div v-if="step.element" class="font-mono text-xs opacity-70 truncate">
+              <div
+                v-if="step.element"
+                class="step-locator font-mono text-11px text-muted mt-0.5"
+                :title="step.element.locator"
+              >
                 {{ step.element.locator }}
               </div>
             </div>
@@ -274,29 +286,92 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
       </div>
     </Pane>
     <Pane :size="traceViewSplitSizes[1]" min-size="20">
-      <div :ref="setFitContainer" class="h-full min-h-0 flex flex-col overflow-auto">
-        <div v-if="!selectedStep" class="text-sm opacity-50 p-4">No trace step found</div>
-        <div v-else-if="!selectedStep.snapshot" class="text-sm opacity-50 p-4">
-          No snapshot captured for this trace step
-        </div>
-        <template v-else-if="showAriaSnapshot">
-          <pre
-            v-if="selectedStep.snapshot.ariaSnapshot != null"
-            data-testid="trace-aria-snapshot"
-            class="m-0 p-4 font-mono text-xs whitespace-pre"
-            >{{ selectedStep.snapshot.ariaSnapshot }}</pre>
-          <div v-else class="text-sm opacity-50 p-4">No aria snapshot for this step</div>
-        </template>
-        <div v-else class="mx-auto flex-none overflow-hidden" :style="scaledViewportStyle">
-          <iframe
-            ref="iframeEl"
-            :key="iframeSandbox"
-            :sandbox="iframeSandbox"
-            style="background: white; border: none; color-scheme: normal; transform-origin: 0 0"
-            :style="{ transform: `scale(${zoomLevel})` }"
+      <div
+        v-if="showAriaSnapshot && selectedStep?.snapshot?.ariaSnapshot != null"
+        class="h-full flex flex-col"
+      >
+        <div class="flex items-center gap-2 px-3 py-1.5 border-b border-base text-13px">
+          <span class="i-carbon:accessibility text-base text-$accent" />
+          Accessibility tree
+          <CopyButton
+            class="ml-auto"
+            :text="selectedStep.snapshot.ariaSnapshot"
+            label="Copy ARIA snapshot"
           />
+        </div>
+        <pre
+          data-testid="trace-aria-snapshot"
+          class="scrolls p-3 font-mono text-xs leading-relaxed whitespace-pre"
+          >{{ selectedStep.snapshot.ariaSnapshot }}</pre>
+      </div>
+      <div v-else class="preview-canvas h-full">
+        <div
+          :ref="setFitContainer"
+          role="region"
+          aria-label="Trace preview"
+          class="h-full flex flex-col scrolls"
+        >
+          <div
+            v-if="!selectedStep?.snapshot || showAriaSnapshot"
+            class="m-auto flex flex-col items-center text-center gap-2 text-13px text-muted"
+          >
+            <span class="i-carbon:screen-off text-2xl" />
+            <span v-if="!selectedStep">No trace step found</span>
+            <span v-else-if="!selectedStep.snapshot">No snapshot captured for this trace step</span>
+            <span v-else>No aria snapshot for this step</span>
+          </div>
+          <div
+            v-else
+            class="preview-frame m-auto flex-none overflow-hidden"
+            :style="scaledViewportStyle"
+          >
+            <iframe
+              ref="iframeEl"
+              title="Recorded viewport"
+              :key="iframeSandbox"
+              :sandbox="iframeSandbox"
+              style="background: white; border: none; color-scheme: normal; transform-origin: 0 0"
+              :style="{ transform: `scale(${zoomLevel})` }"
+            />
+          </div>
         </div>
       </div>
     </Pane>
   </Splitpanes>
 </template>
+
+<style scoped>
+.steps {
+  container-type: inline-size;
+}
+
+.step[aria-selected='true'] {
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.step[aria-selected='true']:not(.text-warn, .text-fail) {
+  color: var(--accent);
+}
+
+.step[aria-selected='false'] :is(.step-name, .step-locator) {
+  @apply truncate;
+}
+
+.step[aria-selected='true'] :is(.step-name, .step-locator) {
+  overflow-wrap: anywhere;
+}
+
+.step[aria-selected='true'] .step-locator {
+  color: var(--color-text);
+}
+
+@container (max-width: 220px) {
+  .step-heading {
+    display: block;
+  }
+
+  .step-time {
+    white-space: normal;
+  }
+}
+</style>

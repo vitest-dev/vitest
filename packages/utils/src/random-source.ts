@@ -16,9 +16,20 @@ export interface RandomSource {
    */
   int: (min: number, max: number, options?: RandomNumberOptions) => number
   /**
-   * Returns a float in `[min, max)`, or `min` if `min` equals `max`. Without arguments, it
-   * returns a float in `[0, 1)`, like `Math.random()`. With `edgeCases`, 1 of 16 calls returns
-   * an edge case: `min`, 0 or the largest float below `max`.
+   * Returns a BigInt in `[min, max]`, for a range of any size. Each integer has the same chance.
+   * With `edgeCases`, 1 of 16 calls returns an edge case: `min`, `max`, 0, 1 or -1.
+   * @see {@link https://vitest.dev/api/random#bigint}
+   */
+  bigint: (min: bigint, max: bigint, options?: RandomNumberOptions) => bigint
+  /**
+   * Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals
+   * `max`, returns `min`. Without arguments, it returns a float in `[0, 1)`, like `Math.random()`.
+   *
+   * With `edgeCases`, `float` spreads its values by their size, so very large, very small and
+   * subnormal floats are common. Like `int`, it also returns one of these exact edge case values in
+   * 1 of 16 calls, if the range contains it: `min`, the largest float below `max`, 0, -0,
+   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives. `float` never
+   * returns `Number.MAX_VALUE`.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomNumberOptions) => number
@@ -64,11 +75,14 @@ export interface RandomSource {
    */
   uuid: () => string
   /**
-   * Returns a string of `length` characters of the alphabet, which is printable ASCII by default.
-   * A string alphabet is split into code points. In an array, each item is one character.
+   * Returns a string of characters of the alphabet, which is printable ASCII by default.
+   *
+   * A string alphabet is split into code points. In an array, each item is one character. A number
+   * is the count of characters. With `min` or `max`, the count is random, and shrinking can remove
+   * any character.
    * @see {@link https://vitest.dev/api/random#string}
    */
-  string: (length: number, alphabet?: string | readonly string[]) => string
+  string: (length: number | RandomLengthOptions, alphabet?: string | readonly string[]) => string
   /**
    * Returns an independent random source. Its values depend only on this seed and the label,
    * not on the values that this random source returned before. Each label can be used one time:
@@ -76,33 +90,135 @@ export interface RandomSource {
    * @see {@link https://vitest.dev/api/random#fork}
    */
   fork: (label: string) => RandomSource
+  /**
+   * Calls `fn` and returns its result. The values that `fn` reads are one part of the input:
+   * shrinking removes or simplifies the part as a whole. `fn` must not be async.
+   * @see {@link https://vitest.dev/api/random#span}
+   */
+  span: <T>(label: string, fn: () => T) => T
+  /**
+   * Returns an array of the results of `fn`. Before each item, it reads one value that decides if
+   * the array gets one more item, so that shrinking can remove any item.
+   * The label names the array in the output of shrinking. `fn` must not be async.
+   * @see {@link https://vitest.dev/api/random#many}
+   */
+  many: <T>(label: string, fn: (index: number) => T, options?: RandomManyOptions<T>) => T[]
+  /**
+   * Returns a value from a generator of another library, for example an arbitrary of fast-check.
+   * The last adapter of `vi.addRandomAdapter()` that accepts `source` makes the value. If no
+   * adapter accepts it, `draw` returns `source`.
+   * Copy the generated value before changing it, because shrinking can reuse it.
+   * @see {@link https://vitest.dev/api/random#draw}
+   */
+  draw: RandomDraw
 }
+
+export interface RandomDraw {
+  <T>(label: string, source: RandomDrawable<T>[keyof RandomDrawable<T>]): T
+  <T>(label: string, source: T): T
+}
+
+/**
+ * The generators that `random.draw()` accepts. A library adds the type of its generators, for
+ * example `fastCheck: fc.Arbitrary<T>`, so that `draw` returns `T`.
+ */
+// oxlint-disable-next-line no-unused-vars -- a library uses `T` in its type
+export interface RandomDrawable<T> {}
+
+/**
+ * Makes values for `random.draw()` from the generators of a library.
+ */
+export interface RandomAdapter<S, C = undefined> {
+  /**
+   * The name of the adapter in error messages. An adapter replaces an earlier adapter with the
+   * same label.
+   */
+  label: string
+  /**
+   * Returns `true` for the generators of the library.
+   */
+  test: (value: unknown) => value is S
+  /**
+   * Makes a value. It gets its random values only from the methods of `random`, and it cannot be
+   * async. Shrinking can reuse an earlier result without calling `generate` again.
+   */
+  generate: (source: S, random: RandomSource) => RandomGenerated<C>
+  /**
+   * Returns simpler candidates of a value, the best first. It calls no methods of `random`, and it
+   * cannot be async. With it, shrinking keeps the results of the `random` methods that `generate`
+   * calls, so `generate` can use a result as a seed. Without it, shrinking changes these results.
+   * Do not change `value` or `context`: another candidate can use them again.
+   */
+  shrink?: (source: S, value: unknown, context: C) => Iterable<RandomGenerated<C>>
+}
+
+/**
+ * A value of an adapter, and the data that `shrink` needs for it.
+ */
+export type RandomGenerated<C> = undefined extends C
+  ? { value: unknown; context?: C }
+  : { value: unknown; context: C }
 
 export interface RandomNumberOptions {
   /**
-   * Returns an edge case such as `min`, `max` or 0 in 1 of 16 calls. Bugs often occur at these
-   * values. Without it, each value has the same chance.
+   * Picks values that are more likely to find bugs. In 1 of 16 calls, the result is an exact
+   * edge case value where bugs often occur, such as `min`, 0 or the largest value in the range.
+   * `float` also spreads its other values by their size, so very small and very large floats
+   * appear. Use it for test inputs and not for probabilities, because the values no longer have
+   * the same chance.
    * @default false
    */
   edgeCases?: boolean
 }
 
+export interface RandomLengthOptions {
+  /**
+   * The minimum length.
+   * @default 0
+   */
+  min?: number
+  /**
+   * The maximum length.
+   * @default Infinity
+   */
+  max?: number
+}
+
+export interface RandomManyOptions<T = unknown> extends RandomLengthOptions {
+  /**
+   * Returns only items that are different from each other. A function returns the value that
+   * must be different, for example the id of an item.
+   * @default false
+   */
+  unique?: boolean | ((item: T) => unknown)
+}
+
 const UINT32_RANGE = 2 ** 32
-const UINT64_RANGE = 2n ** 64n
+const UINT32_RANGE_BIGINT = 2n ** 32n
 const UINT25_RANGE = 2 ** 25
 const UINT26_RANGE = 2 ** 26
 const UINT53_RANGE = 2 ** 53
-// with `edgeCases`, `int` and `float` return an edge case for the top 1/16 of the raw values
+// with `edgeCases`, `int`, `bigint` and `float` return an edge case for the top 1/16 of the raw values
 const EDGE_RANGE = 2 ** 28
 const EDGE_START = UINT32_RANGE - EDGE_RANGE
-// `float` takes 27 bits from the first raw value and 26 bits from the second one; with
-// `edgeCases`, the first raw value is below EDGE_START
-const FLOAT_INDEXES = (EDGE_START / 32) * UINT26_RANGE
+// the exponent of Number.MIN_VALUE
+const MIN_EXPONENT = -1074
+// with `edgeCases`, the edge cases of `float` besides `min` and the largest float below `max`
+const FLOAT_EDGES = [
+  0,
+  -0,
+  Number.MIN_VALUE,
+  -Number.MIN_VALUE,
+  Number.EPSILON,
+  -Number.EPSILON,
+  Number.MAX_SAFE_INTEGER,
+  -Number.MAX_SAFE_INTEGER,
+]
 
 let hexBytes: string[] | undefined
 let asciiUnits: string[] | undefined
 let floatView: DataView | undefined
-// the edge cases of 1 call of `int` or `float`, reused so that a call creates no array
+// the edge cases of a single call of `int`, reused so that a call creates no array
 const edges = [0, 0, 0, 0, 0]
 // Numbers are exact only up to 2^53 and BigInt is slow, so 64-bit values are two 32-bit
 // halves: `high` and `low`. `mix64` and `multiply64` return their result in these variables,
@@ -170,6 +286,173 @@ export function createRandomSource(seed: string): RandomSource {
   return new SeededRandom(seed)
 }
 
+export const ITEM_LABEL = 'vitest:item'
+
+/**
+ * A fork for Vitest itself. `random.fork()` does not accept a label that starts with `vitest:`.
+ */
+export function forkVitestRandom(source: RandomSource, label: `vitest:${string}`): RandomSource {
+  return source instanceof SeededRandom ? SeededRandom.addFork(source, label) : source.fork(label)
+}
+
+/**
+ * Gives values to the outer `span`, `many` and `draw` calls of a random source and its forks.
+ * `path` has the labels of the forks. A call without a value calls `run`.
+ * @internal
+ */
+export interface RandomExampleLookup {
+  call: <T>(
+    path: readonly string[],
+    method: 'span' | 'many' | 'draw',
+    label: string,
+    run: () => T,
+  ) => T
+}
+
+const adapters: RandomAdapter<any, any>[] = []
+
+export function addRandomAdapter<S, C = undefined>(adapter: RandomAdapter<S, C>): void {
+  if (
+    typeof adapter !== 'object' ||
+    adapter === null ||
+    typeof adapter.label !== 'string' ||
+    typeof adapter.test !== 'function' ||
+    typeof adapter.generate !== 'function' ||
+    (adapter.shrink !== undefined && typeof adapter.shrink !== 'function')
+  ) {
+    throw new TypeError(
+      'vi.addRandomAdapter() expects an object with a string "label" and the functions "test", "generate" and optionally "shrink".',
+    )
+  }
+  // a setup file registers its adapter again for each test file if the files share a worker
+  const index = adapters.findIndex((other) => other.label === adapter.label)
+  if (index !== -1) {
+    adapters.splice(index, 1)
+  }
+  adapters.push(adapter)
+}
+
+// the last registered adapter wins, as with snapshot serializers
+function findRandomAdapter(source: unknown): RandomAdapter<unknown, unknown> | undefined {
+  for (let i = adapters.length - 1; i >= 0; i--) {
+    if (adapters[i].test(source)) {
+      return adapters[i]
+    }
+  }
+  return undefined
+}
+
+export function generateRandomValue(
+  adapter: RandomAdapter<unknown, unknown>,
+  source: unknown,
+  random: RandomSource,
+  label: string,
+): RandomGenerated<unknown> {
+  return checkGenerated(adapter.generate(source, random), adapter, 'generate', label)
+}
+
+/**
+ * The candidate of `shrink` with this index, or `undefined` if `shrink` has fewer candidates.
+ */
+export function getShrinkCandidate(
+  adapter: RandomAdapter<unknown, unknown>,
+  source: unknown,
+  current: RandomGenerated<unknown>,
+  index: number,
+  label: string,
+): RandomGenerated<unknown> | undefined {
+  const candidates = checkNotAsync(
+    adapter.shrink?.(source, current.value, current.context) ?? [],
+    adapter,
+    'shrink',
+    label,
+  )
+  if (typeof candidates[Symbol.iterator] !== 'function') {
+    if (typeof candidates === 'object' && Symbol.asyncIterator in candidates) {
+      throw new TypeError(
+        `The random adapter "${adapter.label}" returned an async iterable from shrink() in random.draw("${label}"). shrink() cannot be async.`,
+      )
+    }
+    throw new TypeError(
+      `The random adapter "${adapter.label}" returned ${typeof candidates} from shrink() in random.draw("${label}"). Return an iterable of objects with a "value" property.`,
+    )
+  }
+  let i = 0
+  for (const candidate of candidates) {
+    if (i++ === index) {
+      return checkGenerated(candidate, adapter, 'shrink', label)
+    }
+  }
+  return undefined
+}
+
+function checkGenerated(
+  generated: unknown,
+  adapter: RandomAdapter<unknown, unknown>,
+  method: string,
+  label: string,
+): RandomGenerated<unknown> {
+  checkNotAsync(generated, adapter, method, label)
+  if (typeof generated !== 'object' || generated === null || !('value' in generated)) {
+    throw new TypeError(
+      `The random adapter "${adapter.label}" returned ${generated === null ? 'null' : typeof generated} from ${method}() in random.draw("${label}"). Return an object with a "value" property.`,
+    )
+  }
+  return generated
+}
+
+function checkNotAsync<T>(
+  result: T,
+  adapter: RandomAdapter<unknown, unknown>,
+  method: string,
+  label: string,
+): T {
+  if (isPromiseLike(result)) {
+    Promise.resolve(result).catch(() => {})
+    throw new TypeError(
+      `The random adapter "${adapter.label}" returned a promise from ${method}() in random.draw("${label}"). ${method}() cannot be async.`,
+    )
+  }
+  return result
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'then' in value &&
+    typeof value.then === 'function'
+  )
+}
+
+/**
+ * The outer `span`, `many` and `draw` calls of `source` and of the forks that it creates from now
+ * on take their values from the example.
+ */
+export function setRandomExample(source: RandomSource, example: RandomExampleLookup): void {
+  if (source instanceof SeededRandom) {
+    source._example = example
+  }
+}
+
+/**
+ * Keeps the forks that `source` and its forks create from now on, so that `getRandomStates`
+ * can read their states. `false` releases the forks.
+ */
+export function trackRandomStates(source: RandomSource, track = true): void {
+  if (source instanceof SeededRandom) {
+    SeededRandom.trackForks(source, track)
+  }
+}
+
+/**
+ * The state of the generator of `source` and of each tracked fork that returned values, by the
+ * labels of the fork as JSON. With the same seed, the same state means the same count of values.
+ */
+export function getRandomStates(source: RandomSource): Map<string, string> {
+  return source instanceof SeededRandom ? SeededRandom.getStates(source) : new Map()
+}
+
 function hasEdgeCases(options: RandomNumberOptions | undefined, method: string): boolean {
   const edgeCases = options?.edgeCases ?? false
   if (typeof edgeCases !== 'boolean') {
@@ -186,56 +469,60 @@ function assertLabel(label: unknown, method: string): void {
       `random.${method}() expects a string label, received ${label === null ? 'null' : typeof label}.`,
     )
   }
+  // `$label` is the key of the values of a label that runs more than once in an example
+  if (label.startsWith('$')) {
+    throw new TypeError(
+      `random.${method}() expects a label that does not start with "$", received "${label}".`,
+    )
+  }
+  // Vitest uses these labels for its own forks and parts
+  if (label.startsWith('vitest:')) {
+    throw new TypeError(
+      `random.${method}() expects a label that does not start with "vitest:", received "${label}".`,
+    )
+  }
+}
+
+// the values that other code reads during an `await` would join the part
+function assertNotAsync<T>(result: T, method: string): T {
+  if (isPromiseLike(result)) {
+    Promise.resolve(result).catch(() => {})
+    throw new TypeError(`${method} expects a function that is not async.`)
+  }
+  return result
 }
 
 // Each method maps raw values of 0 to its simplest result (the number nearest to 0, `false`,
 // the first item, the same order), and smaller raw values to simpler results. Shrinking
 // depends on it.
-class SeededRandom implements RandomSource {
+export class SeededRandom implements RandomSource {
   readonly seed: string
-  private s0: number
-  private s1: number
-  private s2: number
-  private s3: number
+  private readonly generator: GeneratorState
   private forks: Set<string> | undefined
+  private tracksForks = false
+  /** @internal */
+  _example: RandomExampleLookup | undefined
+  // the labels of the forks, as the keys of an example have them
+  private examplePath: readonly string[] = []
 
   constructor(seed: string) {
-    let high = typeof seed === 'string' && seed.length === 16 ? parseHex(seed, 0) : -1
-    let low = high === -1 ? -1 : parseHex(seed, 8)
-    if (low === -1) {
-      throw new TypeError(`The seed must be 16 hexadecimal digits, received "${seed}".`)
-    }
+    this.generator = createGeneratorState(seed)
     this.seed = seed.toLowerCase()
-
-    // splitmix64 makes the xoshiro128** state from the seed, as the authors of xoshiro recommend.
-    // Each step adds 0x9e3779b9_7f4a7c15 to the 64-bit state and mixes it. The comparison
-    // carries the overflow of `low` into `high`.
-    low += 0x7f4a_7c15
-    high = (high + 0x9e37_79b9 + (low > 0xffff_ffff ? 1 : 0)) >>> 0
-    low >>>= 0
-    mix64(high, low)
-    this.s0 = mixLow | 0
-    this.s1 = mixHigh | 0
-    low += 0x7f4a_7c15
-    high = (high + 0x9e37_79b9 + (low > 0xffff_ffff ? 1 : 0)) >>> 0
-    low >>>= 0
-    mix64(high, low)
-    this.s2 = mixLow | 0
-    this.s3 = mixHigh | 0
   }
 
   // one step of xoshiro128** (https://prng.di.unimi.it/xoshiro128starstar.c)
   uint32 = (): number => {
-    const s0 = this.s0
-    const s1 = this.s1
+    const state = this.generator
+    const s0 = state.s0
+    const s1 = state.s1
     const result = Math.imul(rotateLeft(Math.imul(s1, 5), 7), 9) >>> 0
     const t = s1 << 9
-    const s2 = this.s2 ^ s0
-    const s3 = this.s3 ^ s1
-    this.s1 = s1 ^ s2
-    this.s0 = s0 ^ s3
-    this.s2 = s2 ^ t
-    this.s3 = rotateLeft(s3, 11)
+    const s2 = state.s2 ^ s0
+    const s3 = state.s3 ^ s1
+    state.s1 = s1 ^ s2
+    state.s0 = s0 ^ s3
+    state.s2 = s2 ^ t
+    state.s3 = rotateLeft(s3, 11)
     return result
   }
 
@@ -255,6 +542,19 @@ class SeededRandom implements RandomSource {
     return edge >= EDGE_START ? integerEdge(min, max, edge - EDGE_START) : value
   }
 
+  bigint = (min: bigint, max: bigint, options?: RandomNumberOptions): bigint => {
+    const edgeCases = hasEdgeCases(options, 'bigint')
+    if (typeof min !== 'bigint' || typeof max !== 'bigint' || min > max) {
+      throw new RangeError(
+        `random.bigint() expects BigInts with min <= max, received ${formatBigIntArgument(min)} and ${formatBigIntArgument(max)}.`,
+      )
+    }
+    const range = max - min + 1n
+    const edge = edgeCases ? this.readRaw(range > 1n) : 0
+    const value = bigIntegerAt(min, max, this.bigIndex(range))
+    return edge >= EDGE_START ? bigIntegerEdge(min, max, edge - EDGE_START) : value
+  }
+
   float = (min = 0, max = 1, options?: RandomNumberOptions): number => {
     const edgeCases = hasEdgeCases(options, 'float')
     if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
@@ -262,19 +562,27 @@ class SeededRandom implements RandomSource {
         `random.float() expects finite numbers with min <= max, received ${min} and ${max}.`,
       )
     }
-    const range = max - min
-    if (!Number.isFinite(range)) {
-      throw new RangeError(
-        `random.float() supports a range of at most Number.MAX_VALUE, received ${min} and ${max}.`,
-      )
+    if (edgeCases) {
+      if (min === max) {
+        return min
+      }
+      const first = this.uint32()
+      if (first >= EDGE_START) {
+        // the 2 raw values of the float that an edge case replaces
+        this.skip()
+        this.skip()
+        return floatEdge(min, max, first - EDGE_START)
+      }
+      return this.magnitudeFloat(min, max, first)
     }
+    const range = max - min
     if (range === 0) {
       return min
     }
-    let value = this.floatIn(min, max, range, edgeCases)
+    let value = this.floatIn(min, max, range)
     // rounding can give `max` if the range is small compared to `min`
     while (value >= max) {
-      value = this.floatIn(min, max, range, edgeCases)
+      value = this.floatIn(min, max, range)
     }
     return value
   }
@@ -434,53 +742,161 @@ class SeededRandom implements RandomSource {
     return uuid
   }
 
-  string = (length: number, alphabet?: string | readonly string[]): string => {
+  string = (
+    length: number | RandomLengthOptions,
+    alphabet?: string | readonly string[],
+  ): string => {
     const units = getUnits(alphabet)
-    if (typeof length !== 'number') {
+    if (typeof length === 'number') {
+      if (!Number.isSafeInteger(length) || length < 0) {
+        throw new RangeError(`random.string() expects a length of 0 or more, received ${length}.`)
+      }
+      let text = ''
+      for (let i = 0; i < length; i++) {
+        text += units[this.itemIndex(units.length)]
+      }
+      return text
+    }
+    if (typeof length !== 'object' || length === null) {
       throw new TypeError(
-        `random.string() expects a length, received ${length === null ? 'null' : typeof length}.`,
+        `random.string() expects a length or an object with "min" or "max", received ${length === null ? 'null' : typeof length}.`,
       )
     }
-    if (!Number.isSafeInteger(length) || length < 0) {
-      throw new RangeError(`random.string() expects a length of 0 or more, received ${length}.`)
-    }
-    let text = ''
-    for (let i = 0; i < length; i++) {
-      text += units[this.itemIndex(units.length)]
-    }
-    return text
+    const range = getLengthRange('random.string()', length)
+    const pickUnit = () => units[this.itemIndex(units.length)]
+    return this.readItems('random.string()', range, pickUnit, false).join('')
   }
 
   fork = (label: string): RandomSource => {
     assertLabel(label, 'fork')
-    this.forks ??= new Set()
-    if (this.forks.has(label)) {
-      throw new Error(
-        `random.fork("${label}") was already called on the random source with the seed ${this.seed}. Use a different label for each fork.`,
-      )
-    }
-    this.forks.add(label)
-    return new SeededRandom(deriveSeed(['fork', this.seed, label]))
+    return SeededRandom.addFork(this, label)
   }
 
-  // A range of more than 2^32 values needs 2 raw values. The range can have more values than a
-  // number can count, so the index is a BigInt.
+  span = <T>(label: string, fn: () => T): T => {
+    assertLabel(label, 'span')
+    const run = () => this.withSpan(label, () => assertNotAsync(fn(), `random.span("${label}")`))
+    return this._example ? this._example.call(this.examplePath, 'span', label, run) : run()
+  }
+
+  many = <T>(label: string, fn: (index: number) => T, options: RandomManyOptions<T> = {}): T[] => {
+    assertLabel(label, 'many')
+    const name = `random.many("${label}")`
+    if (typeof fn !== 'function') {
+      throw new TypeError(
+        `${name} expects a function as the second argument, received ${fn === null ? 'null' : typeof fn}.`,
+      )
+    }
+    if (typeof options !== 'object' || options === null) {
+      throw new TypeError(
+        `${name} expects an object with the options, received ${options === null ? 'null' : typeof options}.`,
+      )
+    }
+    const range = getLengthRange(name, options)
+    const unique = options.unique ?? false
+    if (typeof unique !== 'boolean' && typeof unique !== 'function') {
+      throw new TypeError(
+        `${name} expects a boolean or a function as the "unique" option, received ${unique === null ? 'null' : typeof unique}.`,
+      )
+    }
+    const run = () => this.withSpan(label, () => this.readItems(name, range, fn, unique))
+    return this._example ? this._example.call(this.examplePath, 'many', label, run) : run()
+  }
+
+  draw: RandomDraw = (label: string, source: unknown): any => {
+    assertLabel(label, 'draw')
+    const run = () => {
+      const adapter = findRandomAdapter(source)
+      return adapter ? this.withSpan(label, () => this.drawValue(adapter, source, label)) : source
+    }
+    return this._example ? this._example.call(this.examplePath, 'draw', label, run) : run()
+  }
+
+  protected drawValue(
+    adapter: RandomAdapter<unknown, unknown>,
+    source: unknown,
+    label: string,
+  ): unknown {
+    return generateRandomValue(adapter, source, this, label).value
+  }
+
+  private readItems<T>(
+    name: string,
+    { min, max, probability }: LengthRange,
+    fn: (index: number) => T,
+    unique: boolean | ((item: T) => unknown),
+  ): T[] {
+    const items: T[] = []
+    const keys = unique ? new Set<unknown>() : undefined
+    let duplicates = 0
+    let more = true
+    while (more && items.length < max) {
+      more = this.withSpan(ITEM_LABEL, () => {
+        // the value is read also below `min`, so that each item is one part
+        if (items.length < min) {
+          this.skip()
+        } else if (!this.readMore(probability)) {
+          return false
+        }
+        const item = assertNotAsync(fn(items.length), name)
+        if (keys) {
+          const key = typeof unique === 'function' ? unique(item) : item
+          if (keys.has(key)) {
+            // without a limit, a function with few different results never ends
+            if (++duplicates <= Math.max(3, 2 * items.length)) {
+              return true
+            }
+            if (items.length < min) {
+              throw new Error(
+                `${name} needs ${min} unique items, but ${items.length + duplicates} calls of the function returned only ${items.length}.`,
+              )
+            }
+            return false
+          }
+          keys.add(key)
+        }
+        items.push(item)
+        return true
+      })
+    }
+    return items
+  }
+
+  // The range of safe integers can have more values than a number can count, so the index is a
+  // BigInt.
   private largeInt(min: number, max: number): number {
     const lower = BigInt(min)
     const upper = BigInt(max)
-    const range = upper - lower + 1n
-    const bucket = UINT64_RANGE / range
-    const limit = bucket * range
-    let value = this.uint64()
-    // values above the last full bucket are drawn again, so each result has the same chance
-    while (value >= limit) {
-      value = this.uint64()
-    }
-    return Number(bigIntegerAt(lower, upper, value / bucket))
+    return Number(bigIntegerAt(lower, upper, this.bigIndex(upper - lower + 1n)))
   }
 
-  private uint64(): bigint {
-    return (BigInt(this.uint32()) << 32n) | BigInt(this.uint32())
+  // An integer in `[0, count)`. A count of more than 2^32 reads as many raw values as it needs,
+  // the first one as the highest bits.
+  private bigIndex(count: bigint): bigint {
+    if (count <= UINT32_RANGE_BIGINT) {
+      return BigInt(this.itemIndex(Number(count)))
+    }
+    let words = 2
+    let size = UINT32_RANGE_BIGINT * UINT32_RANGE_BIGINT
+    while (size < count) {
+      size *= UINT32_RANGE_BIGINT
+      words++
+    }
+    const bucket = size / count
+    const limit = bucket * count
+    let value = this.uintWords(words)
+    // values above the last full bucket are drawn again, so each result has the same chance
+    while (value >= limit) {
+      value = this.uintWords(words)
+    }
+    return value / bucket
+  }
+
+  private uintWords(words: number): bigint {
+    let value = 0n
+    for (let i = 0; i < words; i++) {
+      value = (value << 32n) | BigInt(this.uint32())
+    }
+    return value
   }
 
   // an integer in `[0, count)`
@@ -498,15 +914,67 @@ class SeededRandom implements RandomSource {
     return Math.floor(value / bucket)
   }
 
-  private floatIn(min: number, max: number, range: number, edgeCases: boolean): number {
+  // A raw value below the edge cases selects 0 or an interval between two powers of two, so that
+  // a smaller raw value gives a float nearer to 0. The next raw values select a uniform float of
+  // the interval.
+  private magnitudeFloat(min: number, max: number, first: number): number {
+    const below = nextDown(max)
+    // the exponent of the float nearest to 0 on each side
+    const positiveLow = min > 0 ? exponentOf(min) : MIN_EXPONENT
+    const negativeLow = max > 0 ? MIN_EXPONENT : exponentOf(-below)
+    const step = magnitudeStep(
+      first,
+      min <= 0 && max > 0,
+      below > 0 ? exponentOf(below) - positiveLow + 1 : 0,
+      min < 0 ? exponentOf(-min) - negativeLow + 1 : 0,
+    )
+    if (step === 0) {
+      this.skip()
+      this.skip()
+      return 0
+    }
+    return step > 0
+      ? this.intervalFloat(min, max, positiveLow + step - 1, false)
+      : this.intervalFloat(min, max, negativeLow - step - 1, true)
+  }
+
+  // The floats from 2^exponent up to below 2^(exponent + 1) are the multiples of `unit` there. Each
+  // one in the range has the same chance, and a smaller raw value gives a float nearer to 0.
+  private intervalFloat(min: number, max: number, exponent: number, negative: boolean): number {
+    const unitExponent = Math.max(exponent - 52, MIN_EXPONENT)
+    const unit = 2 ** unitExponent
+    // the multiples in the range, from `near` up to below `far` units away from 0
+    let near = 2 ** (exponent - unitExponent)
+    let far = 2 * near
+    if (negative) {
+      near = Math.max(near, Math.floor(-max / unit) + 1)
+      far = Math.min(far, Math.floor(-min / unit) + 1)
+    } else {
+      near = Math.max(near, Math.ceil(min / unit))
+      far = Math.min(far, Math.ceil(max / unit))
+    }
+    const count = far - near
+    const bucket = Math.floor(UINT53_RANGE / count)
+    const limit = bucket * count
+    let index = this.uint53()
+    // values above the last full bucket are drawn again, so each float has the same chance
+    while (index >= limit) {
+      index = this.uint53()
+    }
+    const value = (near + Math.floor(index / bucket)) * unit
+    return negative ? -value : value
+  }
+
+  // 27 bits of the first raw value and 26 bits of the second one
+  private uint53(): number {
+    return (this.uint32() >>> 5) * UINT26_RANGE + (this.uint32() >>> 6)
+  }
+
+  private floatIn(min: number, max: number, range: number): number {
     const first = this.uint32()
     const second = this.uint32()
-    if (edgeCases && first >= EDGE_START) {
-      return floatEdge(min, max, first - EDGE_START)
-    }
-    const indexes = edgeCases ? FLOAT_INDEXES : UINT53_RANGE
     if (min >= 0 || max <= 0) {
-      const offset = (((first >>> 5) * UINT26_RANGE + (second >>> 6)) / indexes) * range
+      const offset = (((first >>> 5) * UINT26_RANGE + (second >>> 6)) / UINT53_RANGE) * range
       if (min >= 0) {
         return min + offset
       }
@@ -516,12 +984,24 @@ class SeededRandom implements RandomSource {
     // The range contains 0. The lowest bit selects the sign, and the other bits the distance
     // from 0, so that a smaller index gives a float nearer to 0. Both sides have the same
     // distances up to `paired`, and only the larger side has the distances above it.
-    const offset = (((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (indexes / 2)) * range
+    const fraction = ((first >>> 5) * UINT25_RANGE + (second >>> 7)) / (UINT53_RANGE / 2)
     const paired = Math.min(max, -min)
-    if (offset >= 2 * paired) {
-      return max > -min ? offset - paired : paired - offset
+    let distance: number
+    if (range !== Infinity) {
+      const offset = fraction * range
+      if (offset >= 2 * paired) {
+        return max > -min ? offset - paired : paired - offset
+      }
+      distance = offset / 2
+    } else {
+      // `max - min` overflows, so the distance comes from half of each bound. Halving is exact
+      // here because both bounds are large, but it rounds for subnormal bounds.
+      distance = fraction * (max / 2 - min / 2)
+      if (distance >= paired) {
+        const far = distance + (distance - paired)
+        return max > -min ? far : -far
+      }
     }
-    const distance = offset / 2
     return (second & 0x40) !== 0 && distance > 0 ? -distance : distance
   }
 
@@ -533,10 +1013,115 @@ class SeededRandom implements RandomSource {
     return 0
   }
 
-  // A call with 1 possible result reads its raw values too, so that a call reads the same count
-  // of raw values for each range.
+  // A call with a single possible result reads its raw values too, so that a call reads the same count
+  // of raw values for each range. A tape records 0 for them, so that the search does not change them.
   protected skip(): void {
     this.uint32()
+  }
+
+  protected readMore(probability: number): boolean {
+    return this.bool(probability)
+  }
+
+  protected withSpan<T>(_label: string, fn: () => T): T {
+    return fn()
+  }
+
+  // `_label` is for a subclass that needs the path of the fork
+  protected createFork(seed: string, _label: string): SeededRandom {
+    return new SeededRandom(seed)
+  }
+
+  static addFork(source: SeededRandom, label: string): SeededRandom {
+    source.forks ??= new Set()
+    if (source.forks.has(label)) {
+      throw new Error(
+        `random.fork("${label}") was already called on the random source with the seed ${source.seed}. Use a different label for each fork.`,
+      )
+    }
+    source.forks.add(label)
+    const fork = source.createFork(getForkSeed(source.seed, label), label)
+    if (source.tracksForks) {
+      fork.tracksForks = true
+      source.generator.forks ??= new Map()
+      source.generator.forks.set(label, fork.generator)
+    }
+    if (source._example) {
+      fork._example = source._example
+      fork.examplePath = [...source.examplePath, label]
+    }
+    return fork
+  }
+
+  static trackForks(source: SeededRandom, track: boolean): void {
+    source.tracksForks = track
+    if (!track) {
+      source.generator.forks = undefined
+    }
+  }
+
+  static getStates(source: SeededRandom): Map<string, string> {
+    const states = new Map([['[]', formatGeneratorState(source.generator)]])
+    addForkStates(source.generator, source.seed, [], states)
+    return states
+  }
+}
+
+// The state of xoshiro128**. A source that tracks its forks keeps their states and not the forks,
+// because a test can make a fork for each message, and a fork is much larger than its state.
+interface GeneratorState {
+  s0: number
+  s1: number
+  s2: number
+  s3: number
+  forks: Map<string, GeneratorState> | undefined
+}
+
+function createGeneratorState(seed: string): GeneratorState {
+  let high = typeof seed === 'string' && seed.length === 16 ? parseHex(seed, 0) : -1
+  let low = high === -1 ? -1 : parseHex(seed, 8)
+  if (low === -1) {
+    throw new TypeError(`The seed must be 16 hexadecimal digits, received "${seed}".`)
+  }
+  // splitmix64 makes the xoshiro128** state from the seed, as the authors of xoshiro recommend.
+  // Each step adds 0x9e3779b9_7f4a7c15 to the 64-bit state and mixes it. The comparison
+  // carries the overflow of `low` into `high`.
+  low += 0x7f4a_7c15
+  high = (high + 0x9e37_79b9 + (low > 0xffff_ffff ? 1 : 0)) >>> 0
+  low >>>= 0
+  mix64(high, low)
+  const s0 = mixLow | 0
+  const s1 = mixHigh | 0
+  low += 0x7f4a_7c15
+  high = (high + 0x9e37_79b9 + (low > 0xffff_ffff ? 1 : 0)) >>> 0
+  low >>>= 0
+  mix64(high, low)
+  return { s0, s1, s2: mixLow | 0, s3: mixHigh | 0, forks: undefined }
+}
+
+function formatGeneratorState(state: GeneratorState): string {
+  return `${state.s0} ${state.s1} ${state.s2} ${state.s3}`
+}
+
+function getForkSeed(seed: string, label: string): string {
+  return deriveSeed(['fork', seed, label])
+}
+
+// a fork that returned no values is left out, so that a run without it has the same states
+function addForkStates(
+  state: GeneratorState,
+  seed: string,
+  path: readonly string[],
+  states: Map<string, string>,
+): void {
+  for (const [label, fork] of state.forks ?? []) {
+    const forkSeed = getForkSeed(seed, label)
+    const forkPath = [...path, label]
+    const forkState = formatGeneratorState(fork)
+    if (forkState !== formatGeneratorState(createGeneratorState(forkSeed))) {
+      states.set(JSON.stringify(forkPath), forkState)
+    }
+    addForkStates(fork, forkSeed, forkPath, states)
   }
 }
 
@@ -559,6 +1144,30 @@ function integerAt(min: number, max: number, index: number): number {
   }
   const distance = Math.ceil(index / 2)
   return (index & 1) === 1 ? distance : -distance
+}
+
+interface LengthRange {
+  min: number
+  max: number
+  // the chance of one more item after `min`
+  probability: number
+}
+
+function getLengthRange(name: string, options: RandomLengthOptions): LengthRange {
+  const { min = 0, max = Number.POSITIVE_INFINITY } = options
+  if (
+    !Number.isSafeInteger(min) ||
+    min < 0 ||
+    !(Number.isSafeInteger(max) || max === Number.POSITIVE_INFINITY) ||
+    max < min
+  ) {
+    throw new RangeError(
+      `${name} expects integers with 0 <= min <= max, received ${min} and ${max}.`,
+    )
+  }
+  // the mean length that Hypothesis uses for its lists
+  const average = Math.min(Math.max(min + 5, 2 * min), (min + max) / 2)
+  return { min, max, probability: getMoreProbability(average - min, max - min) }
 }
 
 // the characters of `string`: the first one is the simplest result
@@ -597,6 +1206,32 @@ function getUnits(alphabet: string | readonly string[] | undefined): readonly st
   }
   // split by code point, because a character such as an emoji can have 2 code units
   return Array.from(alphabet)
+}
+
+// The chance of one more item after `min`, so that `many` returns `extra` more items on average.
+// The count of these items is geometric, and `limit` cuts it.
+function getMoreProbability(extra: number, limit: number): number {
+  if (extra <= 0) {
+    return 0
+  }
+  if (limit === Number.POSITIVE_INFINITY) {
+    return extra / (extra + 1)
+  }
+  if (extra >= limit) {
+    return 1
+  }
+  // the average count for a chance `p` is `p + p^2 + ... + p^limit`, which grows with `p`
+  let low = 0
+  let high = 1
+  for (let i = 0; i < 52; i++) {
+    const p = (low + high) / 2
+    if ((p * (1 - p ** limit)) / (1 - p) < extra) {
+      low = p
+    } else {
+      high = p
+    }
+  }
+  return (low + high) / 2
 }
 
 function bigIntegerAt(min: bigint, max: bigint, index: bigint): bigint {
@@ -638,25 +1273,76 @@ function integerEdge(min: number, max: number, offset: number): number {
   return edges[Math.floor((offset * count) / EDGE_RANGE)]
 }
 
-// 0 if the range contains it, then `min` and the largest float below `max`, ordered by their
-// distance from 0
+// the edges of `integerEdge` for a BigInt range
+function bigIntegerEdge(min: bigint, max: bigint, offset: number): bigint {
+  const values: bigint[] = []
+  for (const value of [0n, 1n, -1n]) {
+    if (min <= value && max >= value) {
+      values.push(value)
+    }
+  }
+  const near = max <= -min ? max : min
+  const far = near === max ? min : max
+  if (near > 1n || near < -1n) {
+    values.push(near)
+  }
+  if (far !== near && (far > 1n || far < -1n)) {
+    values.push(far)
+  }
+  return values[Math.floor((offset * values.length) / EDGE_RANGE)]
+}
+
+function formatBigIntArgument(value: unknown): string {
+  return typeof value === 'bigint' ? `${value}n` : String(value)
+}
+
+// The result is 0 for 0, `step + 1` for the positive interval `step` and `-(step + 1)` for the
+// negative one. The intervals are ordered by their distance from 0, positive before negative.
+function magnitudeStep(raw: number, zero: boolean, positives: number, negatives: number): number {
+  let index = Math.floor((raw * ((zero ? 1 : 0) + positives + negatives)) / EDGE_START)
+  if (zero) {
+    if (index === 0) {
+      return 0
+    }
+    index--
+  }
+  // both sides take turns until the smaller side ends
+  const paired = Math.min(positives, negatives)
+  const negative = index < 2 * paired ? (index & 1) === 1 : negatives > positives
+  const step = index < 2 * paired ? index >>> 1 : index - paired
+  return negative ? -(step + 1) : step + 1
+}
+
+// The edges in `[min, max)`, ordered by their distance from 0, positive before negative. -0 is an
+// edge only if `min` is negative or -0. This runs only for an edge case, so the array is new for
+// each call.
 function floatEdge(min: number, max: number, offset: number): number {
-  let count = 0
-  if (min <= 0 && max > 0) {
-    edges[count++] = 0
+  const values: number[] = []
+  for (const value of [...FLOAT_EDGES, min, nextDown(max)]) {
+    if (
+      value >= min &&
+      value < max &&
+      (isNegative(min) || !isNegative(value)) &&
+      !values.some((other) => Object.is(other, value))
+    ) {
+      values.push(value)
+    }
   }
-  const below = nextDown(max)
-  const belowFirst =
-    Math.abs(below) < Math.abs(min) || (Math.abs(below) === Math.abs(min) && below > min)
-  const near = belowFirst ? below : min
-  const far = belowFirst ? min : below
-  if (near !== 0) {
-    edges[count++] = near
-  }
-  if (far !== near && far !== 0) {
-    edges[count++] = far
-  }
-  return edges[Math.floor((offset * count) / EDGE_RANGE)]
+  values.sort((a, b) => Math.abs(a) - Math.abs(b) || Number(isNegative(a)) - Number(isNegative(b)))
+  return values[Math.floor((offset * values.length) / EDGE_RANGE)]
+}
+
+function isNegative(value: number): boolean {
+  return value < 0 || Object.is(value, -0)
+}
+
+// the integer `e` with `2^e <= value < 2^(e + 1)`, for a finite `value` above 0
+function exponentOf(value: number): number {
+  const view = (floatView ??= new DataView(new ArrayBuffer(8)))
+  view.setFloat64(0, value)
+  const biased = view.getUint16(0) >>> 4
+  // a subnormal float times 2^52 is a normal float
+  return biased > 0 ? biased - 1023 : exponentOf(value * 2 ** 52) - 52
 }
 
 // the largest float below `value`
