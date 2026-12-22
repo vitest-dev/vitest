@@ -162,8 +162,9 @@ export function getTestCall(node: any, code: string): TestCall | undefined {
   for (const prop of properties) {
     if (prop === 'skip' || prop === 'only' || prop === 'todo') {
       mode = prop
-    } else if (prop === 'skipIf' || prop === 'runIf') {
-      mode = 'skip'
+    } else if ((prop === 'skipIf' || prop === 'runIf') && mode === 'skip') {
+      // the condition overrides `.skip` and is only known at runtime
+      mode = 'run'
     }
   }
   let concurrent = properties.includes('concurrent') || undefined
