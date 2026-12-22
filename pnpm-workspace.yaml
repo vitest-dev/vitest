@@ -145,3 +145,4 @@ minimumReleaseAgeExclude:
   - rolldown@1.2.14
   # Renovate security update: happy-dom@21.0.4
   - happy-dom@21.0.4
+  - '@vite-pwa/vitepress@2.0.7'

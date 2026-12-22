@@ -27,6 +27,10 @@
       // twoslash code blocks import vitest.
       "ignoreDependencies": [
         "@unocss/reset",
+        "@unplugin-pwa/vite",
+        "@vite-pwa/workbox-build",
+        "@vite-pwa/workbox-swkit",
+        "@vite-pwa/workbox-window",
         "@vitejs/plugin-vue",
         "@vueuse/core",
         "tinyglobby",

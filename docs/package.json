@@ -29,7 +29,7 @@
     "@unplugin-pwa/core": "^0.0.13",
     "@unplugin-pwa/vite": "^0.0.13",
     "@vite-pwa/assets-generator": "^2.0.0",
-    "@vite-pwa/vitepress": "^2.0.6",
+    "@vite-pwa/vitepress": "^2.0.7",
     "@vite-pwa/workbox-build": "^8.0.15",
     "@vite-pwa/workbox-swkit": "^8.0.15",
     "@vite-pwa/workbox-window": "^8.0.15",
