@@ -4,6 +4,7 @@ export interface TestCall {
   name: string
   type: 'suite' | 'test'
   mode: 'run' | 'skip' | 'only' | 'todo'
+  conditional: boolean
   dynamic: boolean
   concurrent: boolean | undefined
   tags: string[]
@@ -159,12 +160,17 @@ export function getTestCall(node: any, code: string): TestCall | undefined {
   }
   // derive mode from the full chain (handles any order like .skip.concurrent or .concurrent.skip)
   let mode: TestCall['mode'] = 'run'
+  let conditional = false
   for (const prop of properties) {
     if (prop === 'skip' || prop === 'only' || prop === 'todo') {
       mode = prop
-    } else if ((prop === 'skipIf' || prop === 'runIf') && mode === 'skip') {
+      conditional = false
+    } else if (prop === 'skipIf' || prop === 'runIf') {
+      conditional = true
       // the condition overrides `.skip` and is only known at runtime
-      mode = 'run'
+      if (mode === 'skip') {
+        mode = 'run'
+      }
     }
   }
   let concurrent = properties.includes('concurrent') || undefined
@@ -242,6 +248,7 @@ export function getTestCall(node: any, code: string): TestCall | undefined {
           prop.value.value === true
         ) {
           mode = keyName
+          conditional = false
         } else if (keyName === 'concurrent' && typeof prop.value.value === 'boolean') {
           concurrent = prop.value.value
         }
@@ -258,6 +265,7 @@ export function getTestCall(node: any, code: string): TestCall | undefined {
         ? 'suite'
         : 'test',
     mode,
+    conditional,
     dynamic,
     concurrent,
     tags,
