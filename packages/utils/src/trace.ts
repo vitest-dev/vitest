@@ -98,7 +98,8 @@ function normalizeTraceEntries(entries: BrowserTraceEntry[]): NormalizedBrowserT
     if (!range) {
       merged.push({
         ...entry,
-        depth: parents.length,
+        // the test end and timeout belong to the attempt, not to a step still running
+        depth: entry.kind === 'lifecycle' ? 0 : parents.length,
       })
       continue
     }
