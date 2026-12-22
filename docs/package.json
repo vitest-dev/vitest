@@ -35,7 +35,7 @@
     "tinyglobby": "catalog:",
     "typescript": "^5.9.3",
     "unocss": "catalog:",
-    "vite": "^6.3.5",
+    "vite": "catalog:",
     "vitepress": "2.0.0-alpha.21",
     "vitepress-plugin-group-icons": "^1.8.2",
     "vitepress-plugin-llms": "^1.15.0",
