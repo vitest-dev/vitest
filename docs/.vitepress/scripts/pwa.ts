@@ -1,4 +1,4 @@
-import type { PwaOptions } from '@vite-pwa/vitepress'
+import type { PwaOptions } from '@vite-pwa/vitepress/types'
 import {
   githubusercontentRegex,
   pwaFontsRegex,
@@ -6,11 +6,15 @@ import {
   vitestDescription,
   vitestName,
   vitestShortName,
-} from '../meta'
+} from '../meta.ts'
 
-export const pwa: PwaOptions = {
+export const pwa: Partial<PwaOptions<'generate-sw', 'classic'>> = {
   outDir: '.vitepress/dist',
+  swType: 'classic',
+  strategies: 'generate-sw',
   registerType: 'autoUpdate',
+  // don't include icons in manifest, because we already have them in public/
+  includeManifestIcons: false,
   // include all static assets under public/
   manifest: {
     id: '/',
@@ -65,12 +69,19 @@ export const pwa: PwaOptions = {
       preferred_width: 480,
     },
   },
-  workbox: {
+  maximumFileSizeToCacheInBytes: 3 * 1024 * 1024, // <== 3MB
+  generateSW: {
+    clientsClaim: true,
+    skipWaiting: true,
+    cleanupOutdatedCaches: true,
+    parallel: {
+      enabled: true,
+      concurrency: 5,
+    },
     navigateFallbackDenylist: [/^\/new$/],
-    maximumFileSizeToCacheInBytes: 3 * 1024 * 1024, // <== 3MB
     globPatterns: ['**/*.{css,js,html,png,svg,ico,txt,woff2,json}'],
     // Rollup 4 change the layout: don't calculate revision (hash)
-    dontCacheBustURLsMatching: /^assets\//,
+    // dontCacheBustURLsMatching: /^assets\//,
     runtimeCaching: [
       {
         urlPattern: pwaFontsRegex,
