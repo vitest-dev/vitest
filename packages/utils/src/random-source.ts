@@ -911,7 +911,8 @@ export class SeededRandom implements RandomSource {
       }
       distance = offset / 2
     } else {
-      // `max - min` overflows, so the distance is computed from half of the range
+      // `max - min` overflows, so the distance comes from half of each bound. Halving is exact
+      // here because both bounds are large, but it rounds for subnormal bounds.
       distance = fraction * (max / 2 - min / 2)
       if (distance >= paired) {
         const far = distance + (distance - paired)

@@ -451,6 +451,49 @@ describe('createRandomSource', () => {
     expect(above.some((value) => value > max / 1.5)).toBe(true)
   })
 
+  test('float() stays in range for subnormal bounds', () => {
+    const random = createRandomSource(RUN_SEED)
+    const unit = Number.MIN_VALUE
+    const valuesIn = (min: number, max: number) => {
+      const values = Array.from(
+        { length: 1_000 },
+        () => random.float(min * unit, max * unit) / unit,
+      )
+      return [...new Set(values)].sort((a, b) => a - b)
+    }
+    expect(valuesIn(-3, 2)).toMatchInlineSnapshot(`
+      [
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+      ]
+    `)
+    expect(valuesIn(-11, 7)).toMatchInlineSnapshot(`
+      [
+        -11,
+        -10,
+        -9,
+        -8,
+        -7,
+        -6,
+        -5,
+        -4,
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+      ]
+        `)
+  })
+
   test('bool() returns true with the given probability', () => {
     const random = createRandomSource(RUN_SEED)
     expect(countValues(1_000, () => random.bool(0))).toEqual(new Map([[false, 1_000]]))
