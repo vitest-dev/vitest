@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { NormalizedBrowserTraceEntry } from '@vitest/utils/trace'
 import type { SplitpanesResizedPayload } from 'splitpanes'
+import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { createCache, createMirror, rebuild } from 'rrweb-snapshot'
 import { Pane, Splitpanes } from 'splitpanes'
 import { computed, ref, useTemplateRef, watch } from 'vue'
@@ -27,7 +28,23 @@ defineProps<{
 
 const entries = computed(() => trace.value?.entries ?? [])
 const { showAriaSnapshot } = useTraceSnapshotViewMode()
+const liveStep = useTemplateRef('liveStep')
 const steps = useTemplateRef('steps')
+const liveStepIndex = -1
+
+if (!CSS.supports('container-type: scroll-state')) {
+  useEventListener(steps, 'scroll', () => {
+    const s = steps.value
+    if (s) {
+      s.toggleAttribute('data-scrolled', s.scrollTop > 0)
+    }
+  })
+}
+
+useResizeObserver(liveStep, ([entry]) => {
+  // When Live Preview wraps, focused steps need a larger scroll margin to stay below it
+  steps.value?.style.setProperty('--live-step-height', `${entry.borderBoxSize[0].blockSize}px`)
+})
 
 watch(
   () => entries.value.length,
@@ -61,11 +78,11 @@ function onSelectStep(index: number) {
   if (
     !selection.value ||
     iframeRunning.value ||
-    (index === entries.value.length && showingLiveBrowser.value)
+    (index === liveStepIndex && showingLiveBrowser.value)
   ) {
     return
   }
-  selectActiveTraceStep(index === entries.value.length ? 'live' : index)
+  selectActiveTraceStep(index === liveStepIndex ? 'live' : index)
   const step = entries.value[index]
   if (step?.location?.file === selection.value.test.file.filepath) {
     openLocation(selection.value.test, step.location)
@@ -76,14 +93,15 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
   if (iframeRunning.value) {
     return
   }
-  const lastIndex = hasLiveStep.value ? entries.value.length : entries.value.length - 1
+  const firstIndex = hasLiveStep.value ? liveStepIndex : 0
+  const lastIndex = entries.value.length - 1
   let nextIndex: number
   if (event.key === 'ArrowUp') {
-    nextIndex = Math.max(index - 1, 0)
+    nextIndex = Math.max(index - 1, firstIndex)
   } else if (event.key === 'ArrowDown') {
     nextIndex = Math.min(index + 1, lastIndex)
   } else if (event.key === 'Home') {
-    nextIndex = 0
+    nextIndex = firstIndex
   } else if (event.key === 'End') {
     nextIndex = lastIndex
   } else {
@@ -95,7 +113,7 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
     return
   }
   onSelectStep(nextIndex)
-  const nextButton = (event.currentTarget as HTMLButtonElement).parentElement?.children[nextIndex]
+  const nextButton = steps.value?.children[nextIndex - firstIndex]
   if (nextButton instanceof HTMLButtonElement) {
     nextButton.focus()
   }
@@ -252,14 +270,30 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 
 <template>
   <Splitpanes class="h-full min-h-0" :horizontal="stacked" @resized="onSplitpanesResized">
-    <Pane :size="traceViewSplitSizes[0]" min-size="20">
+    <Pane :size="traceViewSplitSizes[0]" min-size="20" class="steps-pane">
       <div
         ref="steps"
-        class="steps h-full min-h-0 p-1 flex flex-col gap-0.5 scrolls"
+        class="steps h-full min-h-0 grid grid-cols-1 content-start scrolls"
         role="listbox"
         aria-label="Trace steps"
         :title="iframeRunning ? 'Inspect recorded steps after the run finishes' : undefined"
       >
+        <button
+          v-if="hasLiveStep"
+          ref="liveStep"
+          type="button"
+          role="option"
+          data-testid="trace-step"
+          class="step live-step sticky z-2 flex items-center gap-2 text-left px-2 py-1.5 rounded text-13px font-medium"
+          :aria-selected="showingLiveBrowser"
+          :tabindex="showingLiveBrowser ? 0 : -1"
+          @click="onSelectStep(liveStepIndex)"
+          @keydown="onStepKeydown($event, liveStepIndex)"
+        >
+          <span class="i-carbon:application-web text-base text-$accent" aria-hidden="true" />
+          <span data-testid="trace-step-name">Live Preview</span>
+          <span v-if="iframeRunning" class="ml-auto text-muted text-11px font-mono">running</span>
+        </button>
         <button
           v-for="(step, index) of entries"
           :key="index"
@@ -268,7 +302,7 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
           data-testid="trace-step"
           :data-test-range="step.range?.phase"
           :disabled="iframeRunning"
-          class="step relative w-full text-left px-2 py-1.5 rounded text-13px enabled:hover:bg-active disabled:cursor-not-allowed"
+          class="step relative text-left px-2 py-1.5 rounded text-13px enabled:hover:bg-active disabled:cursor-not-allowed"
           :class="{ 'text-warn': isTraceStepInProgress(step), 'text-fail': step.status === 'fail' }"
           :style="{ paddingInlineStart: `${0.5 + step.depth}rem` }"
           :aria-selected="selection?.selectedStepIndex === index"
@@ -309,21 +343,6 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
               </div>
             </div>
           </div>
-        </button>
-        <button
-          v-if="hasLiveStep"
-          type="button"
-          role="option"
-          data-testid="trace-step"
-          class="step live-step sticky bottom-0 flex items-center gap-2 w-full text-left px-2 py-1.5 rounded text-13px font-medium"
-          :aria-selected="showingLiveBrowser"
-          :tabindex="showingLiveBrowser ? 0 : -1"
-          @click="onSelectStep(entries.length)"
-          @keydown="onStepKeydown($event, entries.length)"
-        >
-          <span class="i-carbon:application-web text-base text-$accent" aria-hidden="true" />
-          <span data-testid="trace-step-name">Live Preview</span>
-          <span v-if="iframeRunning" class="ml-auto text-muted text-11px font-mono">running</span>
         </button>
       </div>
     </Pane>
@@ -389,21 +408,96 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 </template>
 
 <style scoped>
+/*
+ * Splitpanes' 20% minimum can leave only Live Preview visible, try fitting one
+ * recorded step below it
+ */
+.steps-pane:has(.live-step) {
+  min-block-size: min(7rem, 50%);
+}
+
 .steps {
+  --padding: .25rem;
+  --gap: .125rem;
+
+  gap: var(--gap);
+  padding-bottom: var(--padding);
+  background: var(--background-color);
   container-type: inline-size;
+
+  & > .step {
+    margin-inline: var(--padding);
+
+    &:first-child {
+      margin-top: var(--padding);
+    }
+
+    &.live-step {
+      grid-area: 1 / 1;
+      top: var(--padding);
+      margin-bottom: var(--gap);
+
+      &[aria-selected='false']:hover {
+        background-color: var(--panel);
+      }
+
+      & ~ .step {
+        scroll-margin-block: calc(var(--live-step-height) + 1.25rem) 0.25rem;
+      }
+    }
+  }
+
+  &:has(.live-step) {
+    container-type: inline-size scroll-state;
+
+    &::before, &::after {
+      content: '';
+      z-index: 1;
+      grid-area: 1 / 1;
+      position: sticky;
+      top: 0;
+    }
+
+    &::after {
+      --fade: 1rem;
+
+      pointer-events: none;
+      box-sizing: border-box;
+      height: calc(100% + var(--fade));
+      padding-bottom: var(--fade);
+      background: linear-gradient(var(--background-color) 0 0) content-box,
+        linear-gradient(
+          var(--background-color) 25%,
+          color-mix(in srgb, var(--background-color) 95.7%, transparent) 34.375%,
+          color-mix(in srgb, var(--background-color) 84.4%, transparent) 43.75%,
+          color-mix(in srgb, var(--background-color) 68.4%, transparent) 53.125%,
+          color-mix(in srgb, var(--background-color) 50%, transparent) 62.5%,
+          color-mix(in srgb, var(--background-color) 31.6%, transparent) 71.875%,
+          color-mix(in srgb, var(--background-color) 15.6%, transparent) 81.25%,
+          color-mix(in srgb, var(--background-color) 4.3%, transparent) 90.625%,
+          transparent 100%
+        ) left var(--fade-position, bottom var(--fade)) / 100% var(--fade) no-repeat;
+
+
+      @media (prefers-reduced-motion: no-preference) {
+        transition: background-position 150ms cubic-bezier(0.65, 0.05, 0.36, 1);
+      }
+    }
+
+    &[data-scrolled]::after {
+      --fade-position: bottom;
+    }
+
+    @container scroll-state(scrollable: top) {
+      &::after {
+        --fade-position: bottom;
+      }
+    }
+  }
 }
 
 .step[aria-selected='true'] {
   background-color: color-mix(in srgb, currentColor 10%, var(--background-color));
-}
-
-.live-step {
-  background-color: var(--background-color);
-  box-shadow: 0 -4px var(--background-color);
-}
-
-.live-step[aria-selected='false']:hover {
-  background-color: var(--panel);
 }
 
 .step[aria-selected='true']:not(.text-warn, .text-fail) {

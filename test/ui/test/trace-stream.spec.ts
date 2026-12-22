@@ -50,7 +50,7 @@ test('live preview in the orchestrator', async () => {
     const trace = page.getByTestId('trace-view')
     const workspace = page.locator('#details-splitpanes')
     const live = trace.getByRole('option', { name: /Live Preview/ })
-    const recorded = trace.getByTestId('trace-step').first()
+    const recorded = trace.getByRole('option', { name: /Render counter/ })
     const replay = trace.frameLocator('iframe[title="Recorded viewport"]')
     await expect(counter).toHaveText('Clicks: 0')
     await expect(page.getByTestId('tests-entry')).toBeHidden()
@@ -59,8 +59,8 @@ test('live preview in the orchestrator', async () => {
     expect(await trace.boundingBox()).toEqual(await workspace.boundingBox())
     await expect(trace.getByTestId('trace-view-title')).toHaveText('Trace Viewer')
     await expect(trace.getByTestId('trace-step-name')).toHaveText([
-      'Render counter',
       'Live Preview',
+      'Render counter',
     ])
     await expect(live).toHaveAttribute('aria-selected', 'true')
     await expect(recorded).toBeDisabled()
@@ -72,10 +72,10 @@ test('live preview in the orchestrator', async () => {
     await openExplorerFileItem(page, 'live.test.ts')
     await expect(page.getByTestId('file-detail')).toBeVisible()
     await expect(trace.getByTestId('trace-step-name')).toHaveText([
+      'Live Preview',
       'Render counter',
       'click',
       'test finished',
-      'Live Preview',
     ])
     const attempts = trace.getByRole('combobox', { name: 'Trace attempt' })
     await expect(attempts).toHaveValue('1:0')
@@ -87,7 +87,7 @@ test('live preview in the orchestrator', async () => {
     await counter.click()
     await expect(counter).toHaveText('Clicks: 2')
     const liveSize = await tester.boundingBox()
-    await live.press('Home')
+    await live.press('ArrowDown')
     await expect(getExplorerItem(page, 'counter')).toHaveAttribute('data-current', 'true')
     await expect(tester).toBeHidden()
     await expect(viewport).toBeHidden()
@@ -97,7 +97,7 @@ test('live preview in the orchestrator', async () => {
       .toBeCloseTo(liveSize!.height, 0)
     await trace.getByLabel('Trace snapshot view').selectOption('aria')
     await expect(trace.getByTestId('trace-aria-snapshot')).toHaveText('- button "Clicks: 0"')
-    await recorded.press('End')
+    await recorded.press('Home')
     await expect(live).toBeFocused()
     await expect(counter).toHaveText('Clicks: 2')
 
