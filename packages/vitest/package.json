@@ -210,7 +210,7 @@
     "cac": "catalog:",
     "happy-dom": "^21.0.4",
     "jsdom": "^31.3.0",
-    "local-pkg": "^1.2.1",
+    "local-pkg": "^2.0.0",
     "mime": "^4.1.2",
     "pathe": "catalog:",
     "prompts": "^2.4.2",
