@@ -9,5 +9,10 @@ export default defineConfig({
       ...configDefaults.reporters,
       ['html', { singleFile: true }],
     ],
+    coverage: {
+      enabled: true,
+      reportOnFailure: true,
+      reporter: [['html', { singleFile: true }]],
+    },
   },
 })
