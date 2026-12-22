@@ -39,27 +39,33 @@ ${keys
   )
 }
 
-function* getFilteredTestNames(pattern: string, suite: File[]): Generator<FilterObject> {
+function getFilteredTestNames(pattern: string, suite: File[]): FilterObject[] {
+  let reg: RegExp
   try {
-    const reg = new RegExp(pattern)
-    // TODO: we cannot run tests per workspace yet: filtering files
-    const files = new Set<string>()
-    for (const file of suite) {
-      if (!files.has(file.name)) {
-        files.add(file.name)
-        for (const { fullTestName } of getTests(file)) {
-          if (reg.test(fullTestName)) {
-            yield {
-              key: `^${escapeRegExp(fullTestName)}$`,
-              toString: () => `${file.name} > ${fullTestName}`,
-            }
-          }
-        }
-      }
-    }
+    reg = new RegExp(pattern)
   } catch {
     // `new RegExp` may throw error when input is invalid regexp
+    return []
   }
+
+  const results: FilterObject[] = []
+  // TODO: we cannot run tests per workspace yet: filtering files
+  const files = new Set<string>()
+  for (const file of suite) {
+    if (files.has(file.name)) {
+      continue
+    }
+    files.add(file.name)
+    for (const { fullTestName } of getTests(file)) {
+      if (reg.test(fullTestName)) {
+        results.push({
+          key: `^${escapeRegExp(fullTestName)}$`,
+          toString: () => `${file.name} > ${fullTestName}`,
+        })
+      }
+    }
+  }
+  return results
 }
 
 export function registerConsoleShortcuts(
@@ -171,9 +177,9 @@ export function registerConsoleShortcuts(
   async function inputNamePattern() {
     off()
     const watchFilter = new WatchFilter<'object'>('Input test name pattern (RegExp)', stdin, stdout)
-    const filter = await watchFilter.filter((str: string) => {
-      return [...getFilteredTestNames(str, ctx.state.getFiles())]
-    })
+    const filter = await watchFilter.filter((str: string) =>
+      getFilteredTestNames(str, ctx.state.getFiles()),
+    )
 
     on()
 
