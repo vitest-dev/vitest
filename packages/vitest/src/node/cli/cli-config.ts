@@ -1115,8 +1115,9 @@ export const cliOptionsConfig: VitestCLIOptions = {
 export const collectCliOptionsConfig: VitestCLIOptions = {
   ...cliOptionsConfig,
   json: {
-    description: 'Print collected tests as JSON or write to a file (Default: false)',
-    argument: '[true/path]',
+    description: 'Print collected tests as JSON or write them to a `.json` file (default: `false`)',
+    argument: '[path]',
+    transform: (value) => (value === 'true' ? true : value),
   },
   filesOnly: {
     description: 'Print only test files with out the test cases',
