@@ -5,11 +5,7 @@ outline: deep
 
 # experimental
 
-## experimental.importDurations <Version type="experimental">4.1.0</Version> {#experimental-importdurations}
-
-::: tip FEEDBACK
-Please leave feedback regarding this feature in a [GitHub Discussion](https://github.com/vitest-dev/vitest/discussions/9224).
-:::
+## experimental.importDurations <Version>4.1.0</Version> {#experimental-importdurations}
 
 - **Type:**
 
