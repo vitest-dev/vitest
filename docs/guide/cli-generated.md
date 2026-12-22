@@ -1135,3 +1135,10 @@ Print a hint when test files repeatedly evaluate the same module graph (typical 
 - **Config:** [experimental.diagnostics.transform](/config/experimental#experimental-diagnostics-transform)
 
 Print a hint when transforming modules dominates the run and `fsModuleCache` would persist the results across runs. (default: `true`)
+
+### experimental.diagnostics.preParse
+
+- **CLI:** `--experimental.diagnostics.preParse`
+- **Config:** [experimental.diagnostics.preParse](/config/experimental#experimental-diagnostics-preparse)
+
+Print a hint when `.only`, `--testNamePattern` or `--tagsFilter` is used and `--preParse` would avoid running test files without matching tests. (default: `true`)

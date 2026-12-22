@@ -1066,6 +1066,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
             description:
               'Print a hint when transforming modules dominates the run and `fsModuleCache` would persist the results across runs. (default: `true`)',
           },
+          preParse: {
+            description:
+              'Print a hint when `.only`, `--testNamePattern` or `--tagsFilter` is used and `--preParse` would avoid running test files without matching tests. (default: `true`)',
+          },
         },
       },
     },

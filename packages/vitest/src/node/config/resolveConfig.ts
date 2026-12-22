@@ -180,6 +180,9 @@ function captureProvidedOptions(
     ),
     silent: sources.some((source) => source?.silent != null),
     maxWorkers: sources.some((source) => source?.maxWorkers != null),
+    preParse: sources.some(
+      (source) => source?.preParse != null || source?.experimental?.preParse != null,
+    ),
   }
 }
 
@@ -1105,7 +1108,13 @@ export function resolveTestConfig(
   const diagnostics =
     (resolved.experimental.diagnostics as
       | boolean
-      | { isolate?: boolean; environment?: boolean; import?: boolean; transform?: boolean }
+      | {
+          isolate?: boolean
+          environment?: boolean
+          import?: boolean
+          transform?: boolean
+          preParse?: boolean
+        }
       | undefined) ?? true
   resolved.experimental.diagnostics =
     typeof diagnostics === 'boolean'
@@ -1114,12 +1123,14 @@ export function resolveTestConfig(
           environment: diagnostics,
           import: diagnostics,
           transform: diagnostics,
+          preParse: diagnostics,
         }
       : {
           isolate: diagnostics.isolate ?? true,
           environment: diagnostics.environment ?? true,
           import: diagnostics.import ?? true,
           transform: diagnostics.transform ?? true,
+          preParse: diagnostics.preParse ?? true,
         }
 
   if (

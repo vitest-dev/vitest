@@ -857,8 +857,10 @@ export abstract class BaseReporter implements Reporter {
     // at most one hint per family: the environment hint is the most specific,
     // the import hint explains the same `isolate` remedy through module data,
     // and the transform hint (a cache, helping the *next* run) only speaks up
-    // when neither applies
+    // when neither applies. The pre-parse hint goes first because the timings of
+    // files that did not need to run would skew the others
     const hinted =
+      this.reportPreParseDiagnostic(files) ||
       this.reportEnvironmentDiagnostic(files) ||
       this.reportImportDiagnostic(files) ||
       this.reportTransformDiagnostic(files)
@@ -867,6 +869,65 @@ export abstract class BaseReporter implements Reporter {
     }
 
     this.log()
+  }
+
+  /**
+   * Surfaces test files that were executed only to find out that `.only`, `-t`
+   * or `--tags-filter` doesn't match any of their tests.
+   */
+  private reportPreParseDiagnostic(files: File[]): boolean {
+    const { config, state } = this.ctx
+    if (
+      // `preParse` applies only to the initial run in watch mode
+      this.watchFilters ||
+      state.blobs ||
+      config.preParse ||
+      config.providedOptions.preParse ||
+      !config.experimental.diagnostics.preParse
+    ) {
+      return false
+    }
+
+    const hasOnly = config.allowOnly && files.some((file) => file.containsOnly)
+    const filters: string[] = []
+    if (hasOnly) {
+      filters.push('.only')
+    }
+    if (config.testNamePattern) {
+      filters.push('-t')
+    }
+    if (config.tagsFilter?.length) {
+      filters.push('--tags-filter')
+    }
+    if (!filters.length) {
+      return false
+    }
+
+    // `.only` affects just its own file without `preParse`, so other files run their tests
+    const avoidableFiles = files.filter(
+      (file) => file.mode === 'skip' || (hasOnly && !file.containsOnly),
+    )
+    const parallelism = Math.max(1, Math.min(files.length, config.maxWorkers))
+    const estimatedSaving = sum(avoidableFiles, trackedFileTime) / parallelism
+    if (!isSavingWorthHinting(estimatedSaving, this.end - this.start)) {
+      return false
+    }
+
+    this.log()
+    this.log(
+      padSummaryTitle('Pre-parse'),
+      c.yellow(`${avoidableFiles.length} of ${files.length} test files`) +
+        c.dim(` have no tests matching ${filters.join(' and ')}`),
+    )
+    this.log(
+      padSummaryTitle(''),
+      c.dim(`~${formatTime(estimatedSaving)} faster with `) +
+        c.yellow('--preParse') +
+        c.dim(' — skips these files without running them'),
+    )
+    this.log(padSummaryTitle(''), c.dim('learn more: https://vitest.dev/config/preparse'))
+
+    return true
   }
 
   /**

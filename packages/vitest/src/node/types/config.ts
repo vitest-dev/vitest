@@ -1129,6 +1129,8 @@ export interface InlineConfig {
      *   evaluate it once per worker.
      * - `transform`: hint when transforming modules dominates the run and
      *   `fsModuleCache` would persist the results across runs.
+     * - `preParse`: hint when `.only`, `testNamePattern` or `tagsFilter` is used
+     *   and `preParse` would avoid running files without matching tests.
      * @default true
      */
     diagnostics?:
@@ -1142,6 +1144,8 @@ export interface InlineConfig {
           import?: boolean
           /** @default true */
           transform?: boolean
+          /** @default true */
+          preParse?: boolean
         }
   }
 
@@ -1459,6 +1463,7 @@ export interface ResolvedConfig extends Omit<
       environment: boolean
       import: boolean
       transform: boolean
+      preParse: boolean
     }
   }
 
@@ -1475,6 +1480,7 @@ export interface ResolvedConfig extends Omit<
     fsModuleCache: boolean
     silent: boolean
     maxWorkers: boolean
+    preParse: boolean
   }
 
   cliOptions: CliOptions
