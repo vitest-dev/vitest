@@ -1,14 +1,15 @@
 import type { Writable } from 'node:stream'
-import type { File, Task } from '../runtime/runner/types'
+import type { File } from '../runtime/runner/types'
 import type { Vitest } from './core'
 import type { FilterObject } from './watch-filter'
 import readline from 'node:readline'
 import { relative, resolve } from 'pathe'
 import prompt from 'prompts'
 import c from 'tinyrainbow'
-import { stdout } from '../utils/base'
+import { escapeRegExp, stdout } from '../utils/base'
 import { isWindows } from '../utils/env'
 import { isCancelAction } from '../utils/stdin'
+import { getTests } from '../utils/tasks'
 import { NodeSnapshotReviewer } from './snapshot-review'
 import { WatchFilter } from './watch-filter'
 
@@ -38,24 +39,6 @@ ${keys
   )
 }
 
-function* traverseFilteredTestNames(
-  parentName: string,
-  filter: RegExp,
-  t: Task,
-): Generator<FilterObject> {
-  if (t.type === 'test') {
-    if (filter.test(t.name)) {
-      const displayName = `${parentName} > ${t.name}`
-      yield { key: t.name, toString: () => displayName }
-    }
-  } else {
-    parentName = parentName.length ? `${parentName} > ${t.name}` : t.name
-    for (const task of t.tasks) {
-      yield* traverseFilteredTestNames(parentName, filter, task)
-    }
-  }
-}
-
 function* getFilteredTestNames(pattern: string, suite: File[]): Generator<FilterObject> {
   try {
     const reg = new RegExp(pattern)
@@ -64,7 +47,14 @@ function* getFilteredTestNames(pattern: string, suite: File[]): Generator<Filter
     for (const file of suite) {
       if (!files.has(file.name)) {
         files.add(file.name)
-        yield* traverseFilteredTestNames('', reg, file)
+        for (const { fullTestName } of getTests(file)) {
+          if (reg.test(fullTestName)) {
+            yield {
+              key: `^${escapeRegExp(fullTestName)}$`,
+              toString: () => `${file.name} > ${fullTestName}`,
+            }
+          }
+        }
       }
     }
   } catch {
