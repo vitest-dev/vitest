@@ -95,7 +95,18 @@ export class ProjectBrowser implements IProjectBrowser {
       return
     }
     this.provider = await getBrowserProvider(project.config.browser, project)
-    const initScripts = project.config.browser.provider?.initScripts ?? this.provider.initScripts
+    const providerOption = project.config.browser.provider
+    const initScripts = providerOption?.initScripts ?? this.provider.initScripts
+    if (
+      this.vite.environments.client.bundledDev &&
+      this.provider.initScripts?.length &&
+      !providerOption?.initScripts
+    ) {
+      throw new Error(
+        `The "${this.provider.name}" browser provider doesn't support Vite's full bundle mode: ` +
+          `"initScripts" has to be returned from "defineBrowserProvider" instead of being defined on the provider instance.`,
+      )
+    }
     if (initScripts) {
       this.parent.initScripts = initScripts
       // make sure the script can be imported

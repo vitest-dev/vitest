@@ -8,6 +8,7 @@ import os from 'node:os'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { isAbsolute, resolve } from 'pathe'
 import { getSpecificationDocblock } from '../utils/test-helpers'
+import { getTransformEnvironment } from './environments/bundledEnvironments'
 import { getStaticMocks, resolveStaticMocks } from './environments/staticMocks'
 
 const builtinEnvironments = new Set(['node', 'jsdom', 'happy-dom', 'edge-runtime'])
@@ -147,12 +148,16 @@ export class AffectedModulesResolver implements ModulesResolver {
 
   // mirrors the `viteEnvironment` of the builtin environments, custom ones are only known in the worker
   private async getViteEnvironment(spec: TestSpecification): Promise<DevEnvironment> {
-    const environments = spec.project.vite.environments
+    const server = spec.project.vite
+    const { client, ssr } = server.environments
     if (spec.pool === 'browser') {
-      return environments.ssr
+      return getTransformEnvironment(server, ssr)
     }
     const { environment } = await getSpecificationDocblock(spec)
-    return (clientEnvironments.has(environment.name) && environments.client) || environments.ssr
+    return getTransformEnvironment(
+      server,
+      (clientEnvironments.has(environment.name) && client) || ssr,
+    )
   }
 
   private async findAffectedInEnvironment(

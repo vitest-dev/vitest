@@ -30,6 +30,9 @@ export class ServerModuleRunner extends ModuleRunner {
             if (name === 'getBuiltins') {
               return await environment.hot.handleInvoke(event)
             }
+            if (name === 'resetBundledDevClient') {
+              return { result: undefined }
+            }
             if (name !== 'fetchModule') {
               return { error: new Error(`Unknown method: ${name}. Expected "fetchModule".`) }
             }

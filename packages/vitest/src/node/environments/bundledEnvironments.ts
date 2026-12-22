@@ -3,16 +3,25 @@ import type {
   Environment,
   NormalizedHotChannelClient,
   ResolvedConfig as ResolvedViteConfig,
+  Rollup,
   ViteDevServer,
 } from 'vite'
 import type { ResolvedConfig } from '../types/config'
 import { readFile } from 'node:fs/promises'
-import { basename } from 'pathe'
+import { cleanUrl } from '@vitest/utils/helpers'
+import { basename, dirname, normalize, resolve } from 'pathe'
+import { version as viteVersion } from 'vite'
 import { detectCodeBlock } from '../../utils/test-helpers'
 import { parseFilter } from '../cli/filter'
 import { filterTestFiles, globProjectTestFiles } from '../projects/globProjectFiles'
 
-const clientEnvironments = new Set(['jsdom', 'happy-dom'])
+// custom environments are only loaded in the worker, so their Vite environment is not known here
+const viteEnvironments: Record<string, string> = {
+  node: 'ssr',
+  'edge-runtime': 'ssr',
+  jsdom: 'client',
+  'happy-dom': 'client',
+}
 
 /**
  * Bundled environments are built from a list of entry points ahead of time,
@@ -46,17 +55,17 @@ export async function setupBundledEnvironmentsInput(
       const configEntries = getConfigEntries(config)
       await Promise.all(
         testFiles.map(async (file) => {
-          let name = 'client'
+          let name: string | undefined = 'client'
           if (!config.browser.enabled) {
             const { env = config.environment } = detectCodeBlock(await readFile(file, 'utf-8'))
-            name = clientEnvironments.has(env) ? 'client' : 'ssr'
+            name = viteEnvironments[env]
           }
-          const input = inputs.get(name)
-          if (!input) {
-            return
+          for (const [inputName, input] of inputs) {
+            if (name == null || name === inputName) {
+              input.add(file)
+              configEntries.forEach((entry) => input.add(entry))
+            }
           }
-          input.add(file)
-          configEntries.forEach((entry) => input.add(entry))
         }),
       )
     }),
@@ -117,26 +126,200 @@ export function isMissingBundledEntry(server: ViteDevServer, file: string): bool
   return inputs.length > 0 && !inputs.some((input) => input.includes(file))
 }
 
+const brokenFiles = new WeakMap<DevEnvironment, Set<string | undefined>>()
+
 /**
  * Rolldown updates the output lazily after a file changes,
  * so the bundle is regenerated before the tests import it.
  */
 export async function waitForLatestBundle(environment: DevEnvironment): Promise<void> {
   const bundledDev = environment.bundledDev
-  if (!bundledDev?.hasBuildOutput) {
+  if (!bundledDev) {
     return
   }
-  await bundledDev.triggerBundleRegenerationIfStale()
-  await waitForBuildSuccess(bundledDev)
+  try {
+    if (bundledDev.hasBuildOutput && (await bundledDev.prepareOutputForPageLoad())) {
+      // a failed update started a full build
+      await getInternals(bundledDev)._devEngine?.ensureLatestBuildOutput()
+    }
+    await waitForBuildOutput(bundledDev)
+    brokenFiles.delete(environment)
+  } catch (error) {
+    const { lastBuildError } = getInternals(bundledDev)
+    brokenFiles.set(
+      environment,
+      new Set(lastBuildError?.errors?.map(({ id }) => id && cleanUrl(normalize(id)))),
+    )
+    throw error
+  }
+}
+
+/**
+ * A failed build stops every test, so all of them have to run again when the file is fixed.
+ */
+export function isBrokenBundledFile(environment: DevEnvironment, file: string): boolean {
+  return !!brokenFiles.get(environment)?.has(file)
 }
 
 type BundledDev = NonNullable<DevEnvironment['bundledDev']>
 
-// the method is marked as internal in Vite's types
-function waitForBuildSuccess(bundledDev: BundledDev): Promise<void> {
-  return (
-    bundledDev as BundledDev & { _waitForInitialBuildSuccess: () => Promise<void> }
-  )._waitForInitialBuildSuccess()
+// these members are not part of Vite's public types
+interface BundledDevInternals {
+  _closed: boolean
+  _devEngine?: { ensureLatestBuildOutput: () => Promise<void> }
+  _waitForInitialBuildSuccess: () => Promise<void>
+  lastBuildError: { errors?: { id?: string }[] } | null
+}
+
+function getInternals(bundledDev: BundledDev): BundledDevInternals {
+  return bundledDev as unknown as BundledDevInternals
+}
+
+async function waitForBuildOutput(bundledDev: BundledDev): Promise<void> {
+  const internals = getInternals(bundledDev)
+  await internals._waitForInitialBuildSuccess()
+  // the build can finish before Vite stores its output
+  while (internals._devEngine && !internals._closed && !bundledDev.hasBuildOutput) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await internals._waitForInitialBuildSuccess()
+  }
+}
+
+/**
+ * Bundled environments only serve chunks, so single modules are transformed by Vitest's own environment.
+ */
+export function getTransformEnvironment(
+  server: ViteDevServer,
+  environment: DevEnvironment,
+): DevEnvironment {
+  return environment.bundledDev ? server.environments.__vitest__ : environment
+}
+
+export interface BundledScript {
+  code: string
+  map: Rollup.SourceMap
+}
+
+const PAYLOAD_FILE = '__rolldown_hmr_patch.js'
+
+// the code of the chunks that workers run, it is different from the code in the bundle
+const executedChunks = new WeakMap<DevEnvironment, Map<string, BundledScript>>()
+
+export function setExecutedChunk(
+  environment: DevEnvironment,
+  id: string,
+  script: BundledScript,
+): void {
+  let chunks = executedChunks.get(environment)
+  if (!chunks) {
+    chunks = new Map()
+    executedChunks.set(environment, chunks)
+  }
+  chunks.set(id, script)
+}
+
+const servedPayloads = new WeakMap<DevEnvironment, Map<string, BundledScript>>()
+const chunkSourceMaps = new WeakMap<object, Rollup.SourceMap>()
+
+/**
+ * Returns the code that V8 executed. Browsers load chunks by their url, workers load them by their id.
+ */
+export function getBundledScript(
+  environment: DevEnvironment,
+  id: string,
+): BundledScript | undefined {
+  const executed = executedChunks.get(environment)?.get(id)
+  if (executed) {
+    return executed
+  }
+  const { base, root, build } = environment.config
+  const outDir = resolve(root, build.outDir)
+  const payloadQuery = getPayloadQuery(environment, id)
+  if (payloadQuery != null) {
+    return servedPayloads.get(environment)?.get(payloadQuery)
+  }
+  const url = cleanUrl(id)
+  const chunk = url.startsWith(base) ? url.slice(base.length) : url
+  const memoryFiles = environment.bundledDev?.memoryFiles
+  const code = memoryFiles?.get(chunk)?.source
+  const mapFile = memoryFiles?.get(`${chunk}.map`)
+  if (code == null || !mapFile) {
+    return
+  }
+  let map = chunkSourceMaps.get(mapFile)
+  if (!map) {
+    map = resolveSourceMapSources(
+      JSON.parse(decodeSource(mapFile.source)) as Rollup.SourceMap,
+      dirname(resolve(outDir, chunk)),
+    )
+    chunkSourceMaps.set(mapFile, map)
+  }
+  return { code: decodeSource(code), map }
+}
+
+/**
+ * Stack traces only need the source map, Vite keeps it for the payloads that it served.
+ */
+export function getBundledSourceMap(
+  environment: DevEnvironment,
+  id: string,
+): Rollup.SourceMap | undefined {
+  const query = getPayloadQuery(environment, id)
+  if (query == null) {
+    return getBundledScript(environment, id)?.map
+  }
+  const map = environment.bundledDev?.getPayloadMap(query)
+  return map ? parsePayloadMap(environment, map) : undefined
+}
+
+/**
+ * Modules that are imported dynamically are not part of the bundle,
+ * Vite renders them for every request.
+ */
+export function isPayloadUrl(url: string): boolean {
+  return url.startsWith(`/${PAYLOAD_FILE}?`)
+}
+
+function getPayloadQuery(environment: DevEnvironment, url: string): string | undefined {
+  const prefix = `${environment.config.base}${PAYLOAD_FILE}?`
+  return url.startsWith(prefix) ? url.slice(prefix.length) : undefined
+}
+
+function parsePayloadMap(environment: DevEnvironment, map: string): Rollup.SourceMap {
+  const { root, build } = environment.config
+  return resolveSourceMapSources(JSON.parse(map), resolve(root, build.outDir))
+}
+
+// Vite doesn't keep the code of the payloads, but V8 coverage needs it
+function captureServedPayloads(server: ViteDevServer, environment: DevEnvironment): void {
+  const bundledDev = environment.bundledDev!
+  const payloads = new Map<string, BundledScript>()
+  servedPayloads.set(environment, payloads)
+  const renderPatch = bundledDev.renderPatch.bind(bundledDev)
+  bundledDev.renderPatch = async (query) => {
+    const result = await renderPatch(query)
+    const { code, map } = result.payload
+    if (map && server.config.test?.coverage.enabled) {
+      payloads.set(query, { code, map: parsePayloadMap(environment, map) })
+    }
+    return result
+  }
+}
+
+function decodeSource(source: string | Uint8Array): string {
+  return typeof source === 'string' ? source : new TextDecoder().decode(source)
+}
+
+export function resolveSourceMapSources<T extends { sources: (string | null)[] }>(
+  map: T,
+  directory: string,
+): T {
+  return {
+    ...map,
+    sources: map.sources.map((source) =>
+      source == null || source[0] === '\0' ? source : resolve(directory, source),
+    ),
+  }
 }
 
 const bundledImporters = new WeakMap<Environment, Map<string, Set<string>>>()
@@ -187,60 +370,59 @@ function getBundledEnvironments(server: ViteDevServer): DevEnvironment[] {
   return Object.values(server.environments).filter((environment) => environment.bundledDev)
 }
 
-export async function listenBundledEnvironments(server: ViteDevServer): Promise<void> {
-  await Promise.all(getBundledEnvironments(server).map((environment) => environment.listen(server)))
+export function setupBundledEnvironments(server: ViteDevServer): void {
+  for (const environment of getBundledEnvironments(server)) {
+    if (!environment.bundledDev!.renderPatch) {
+      throw new Error(
+        `Full bundle mode requires Vite 8.4.4 or newer, but the current version is ${viteVersion}.`,
+      )
+    }
+    captureServedPayloads(server, environment)
+    mutePageUpdates(environment)
+  }
 }
 
-type ClientConnectedListener = (payload: any, client: NormalizedHotChannelClient) => unknown
-
-const clientConnectedListeners = new WeakMap<DevEnvironment, ClientConnectedListener[]>()
-const registeredClients = new WeakMap<DevEnvironment, Map<string, Promise<void>>>()
-
-/**
- * Bundled environments register clients in their `vite:client-connected` listeners.
- * The listeners are recorded so Vitest can call them for its own module runners.
- */
-export function captureBundledDevClientListeners(server: ViteDevServer): void {
-  for (const environment of getBundledEnvironments(server)) {
-    const listeners: ClientConnectedListener[] = []
-    clientConnectedListeners.set(environment, listeners)
-    const on = environment.hot.on.bind(environment.hot)
-    environment.hot.on = (event: string, listener: ClientConnectedListener) => {
-      if (event === 'vite:client-connected') {
-        listeners.push(listener)
-      }
-      on(event, listener)
+// Vitest reruns tests itself, an update from Vite would reload the page while the tests are running
+function mutePageUpdates(environment: DevEnvironment): void {
+  const on = environment.hot.on.bind(environment.hot)
+  environment.hot.on = (
+    event: string,
+    listener: (payload: any, client: NormalizedHotChannelClient) => unknown,
+  ) => {
+    on(event, (payload: any, client: NormalizedHotChannelClient) =>
+      listener(payload, client && getMutedClient(client)),
+    )
+  }
+  const send = environment.hot.send.bind(environment.hot)
+  environment.hot.send = (...args: any[]) => {
+    if (!isPageUpdate(args[0])) {
+      send(...(args as Parameters<typeof send>))
     }
   }
 }
 
-/**
- * The module runner announces itself with a `vite:client-connected` event,
- * but Vitest's transport doesn't send events, so the client is registered
- * on its first lazy chunk request instead.
- */
-export function ensureBundledDevClient(
-  environment: DevEnvironment,
-  clientId: string,
-): Promise<void> {
-  let clients = registeredClients.get(environment)
-  if (!clients) {
-    clients = new Map()
-    registeredClients.set(environment, clients)
+const mutedClients = new WeakMap<NormalizedHotChannelClient, NormalizedHotChannelClient>()
+
+function getMutedClient(client: NormalizedHotChannelClient): NormalizedHotChannelClient {
+  let muted = mutedClients.get(client)
+  if (!muted) {
+    muted = {
+      send: (...args: any[]) => {
+        if (!isPageUpdate(args[0])) {
+          client.send(...(args as Parameters<typeof client.send>))
+        }
+      },
+    }
+    mutedClients.set(client, muted)
   }
-  let registration = clients.get(clientId)
-  if (!registration) {
-    registration = registerBundledDevClient(environment, clientId)
-    clients.set(clientId, registration)
-  }
-  return registration
+  return muted
 }
 
-async function registerBundledDevClient(
-  environment: DevEnvironment,
-  clientId: string,
-): Promise<void> {
-  const listeners = clientConnectedListeners.get(environment) ?? []
-  const client: NormalizedHotChannelClient = { send() {} }
-  await Promise.all(listeners.map((listener) => listener({ clientId }, client)))
+function isPageUpdate(payload: unknown): boolean {
+  return (
+    typeof payload === 'object' &&
+    payload != null &&
+    'type' in payload &&
+    (payload.type === 'full-reload' || payload.type === 'bundled-dev-update')
+  )
 }

@@ -10,7 +10,7 @@ import type {
   Vitest,
 } from 'vitest/node'
 import { existsSync, promises as fs } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 // @ts-expect-error -- untyped
 import { mergeScriptCovs } from '@bcoe/v8-coverage'
 import * as libCoverage from '@vitest/istanbul-lib-coverage'
@@ -491,7 +491,15 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
 
     const scriptCoverages = []
 
+    const isBundled = !!project.vite.environments[environment]?.bundledDev
+    const bundledScripts: ScriptCoverageWithOffset[] = []
+
     for (const result of coverage.result) {
+      if (isBundled && !result.isExtendedContext) {
+        bundledScripts.push(result)
+        continue
+      }
+
       if (environment === 'client' && project.isBrowserEnabled()) {
         if (result.url.startsWith('/@fs')) {
           result.url = `${FILE_PROTOCOL}${removeStartsWith(result.url, '/@fs')}`
@@ -518,6 +526,14 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
 
     const coverageMap = this.createCoverageMap()
     let index = 0
+
+    for (const chunk of this.toSlices(bundledScripts, this.options.processingConcurrency)) {
+      await Promise.all(
+        chunk.map(async (script) => {
+          coverageMap.merge(await this.convertBundledScript(script, project, environment))
+        }),
+      )
+    }
 
     for (const chunk of this.toSlices(scriptCoverages, this.options.processingConcurrency)) {
       if (debug.enabled) {
@@ -554,6 +570,35 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
     }
 
     return coverageMap
+  }
+
+  // a chunk contains several source files, so the filters apply to the sources instead of the script
+  private async convertBundledScript(
+    { url, functions, startOffset }: ScriptCoverageWithOffset,
+    project: TestProject,
+    environment: string,
+  ): Promise<libCoverage.CoverageMapData> {
+    const isBrowser = project.isBrowserEnabled()
+    const script = this.getBundledScript(
+      isBrowser ? url : normalize(fileURLToPath(url)),
+      project,
+      environment,
+    )
+    const isIncluded = (source: string | null) => source != null && this.isIncluded(source)
+
+    if (!script || !script.map.sources.some(isIncluded)) {
+      return {}
+    }
+
+    const code = isBrowser ? `${script.code}// <inline-source-map>` : script.code
+    const map = {
+      ...script.map,
+      sources: script.map.sources.map((source) => source && pathToFileURL(source).href),
+    } as Vite.Rollup.SourceMap
+    const scriptUrl = isBrowser ? pathToFileURL(url).href : url
+    const data = await this.remapCoverage(scriptUrl, startOffset, { code, map }, functions)
+
+    return Object.fromEntries(Object.entries(data).filter(([file]) => isIncluded(file)))
   }
 }
 

@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises'
 import { distClientRoot as uiClientRoot } from '@vitest/ui'
 import { parseErrorStacktrace, parseStacktrace } from '@vitest/utils/source-map'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
-import { dirname, join, resolve } from 'pathe'
+import { join, resolve } from 'pathe'
 import { BrowserServerCDPHandler } from './cdp'
 import builtinCommands from './commands/index'
 import { distRoot, errorCatcherPath, matchersPath } from './constants'
@@ -166,48 +166,19 @@ export class ParentBrowserProject {
    * After a file changes, the output is regenerated on demand.
    */
   public async waitForBundle(): Promise<void> {
-    const bundledDev = this.vite.environments.client.bundledDev
-    if (!bundledDev) {
-      return
-    }
-    if (bundledDev.hasBuildOutput) {
-      await bundledDev.triggerBundleRegenerationIfStale()
-    }
-    await waitForBuildSuccess(bundledDev)
+    await this.vitest._waitForBundle(this.vite.environments.client)
   }
-
-  private bundledSourceMaps = new WeakMap<object, any>()
 
   /**
    * Returns the source map of a bundled chunk with absolute sources.
    * The id is either the url of the chunk or a file bundled as an entry point.
    */
   public getBundledSourceMap(id: string): any {
-    const bundledDev = this.vite.environments.client.bundledDev
-    if (!bundledDev) {
-      return
-    }
-    const base = this.vite.config.base
-    const chunk =
-      bundledDev.facadeToChunk.get(id) ?? (id.startsWith(base) ? id.slice(base.length) : id)
-    const file = bundledDev.memoryFiles.get(`${chunk}.map`)
-    if (!file) {
-      return
-    }
-    if (this.bundledSourceMaps.has(file)) {
-      return this.bundledSourceMaps.get(file)
-    }
-    const map = JSON.parse(
-      typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source),
+    const environment = this.vite.environments.client
+    return this.vitest._getBundledSourceMap(
+      environment,
+      environment.bundledDev?.facadeToChunk.get(id) ?? id,
     )
-    // sources are relative to the chunk's location in the output directory
-    const { root, build } = this.vite.environments.client.config
-    const dir = resolve(root, build.outDir, dirname(chunk))
-    map.sources = map.sources.map((source: string | null) =>
-      source == null || source[0] === '\0' ? source : resolve(dir, source),
-    )
-    this.bundledSourceMaps.set(file, map)
-    return map
   }
 
   /**
@@ -218,7 +189,7 @@ export class ParentBrowserProject {
     if (!bundledDev || !this.bundledPages) {
       return
     }
-    await waitForBuildSuccess(bundledDev)
+    await this.waitForBundle()
     const name = this.bundledPages.getOutputName(id)
     const file = bundledDev.memoryFiles.get(name)
     if (!file) {
@@ -343,13 +314,4 @@ export class ParentBrowserProject {
     const decodedTestFile = decodeURIComponent(testFile)
     return { sessionId, testFile: decodedTestFile }
   }
-}
-
-type BundledDev = NonNullable<Vite.DevEnvironment['bundledDev']>
-
-// the method is marked as internal in Vite's types
-function waitForBuildSuccess(bundledDev: BundledDev): Promise<void> {
-  return (
-    bundledDev as BundledDev & { _waitForInitialBuildSuccess: () => Promise<void> }
-  )._waitForInitialBuildSuccess()
 }

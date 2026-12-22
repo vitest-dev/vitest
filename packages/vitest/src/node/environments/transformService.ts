@@ -27,13 +27,18 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { isExternalUrl, unwrapId } from '@vitest/utils/helpers'
-import { isAbsolute, join } from 'pathe'
+import { dirname, isAbsolute, join } from 'pathe'
 import c from 'tinyrainbow'
 import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
-import { ensureBundledDevClient, waitForLatestBundle } from './bundledEnvironments'
+import {
+  isPayloadUrl,
+  resolveSourceMapSources,
+  setExecutedChunk,
+  waitForLatestBundle,
+} from './bundledEnvironments'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 
@@ -87,11 +92,6 @@ export class ModuleTransformService {
     await this.traces.waitInit()
     // the module graph keeps the url of the first request, so it has to be the url that workers import
     const url = normalizeResolvedIdToUrl(environment, id)
-    // bundled environments only serve chunks, so the module is transformed on its own
-    // TODO: explore in rolldown, or disable for now for FBM
-    if (environment.bundledDev) {
-      return environment.transformRequest(url)
-    }
     const result = await this.traces.$('vitest.module.transform', (span) =>
       this.fetchInSpan(span, url, undefined, environment),
     )
@@ -273,15 +273,13 @@ export class ModuleTransformService {
     importer: string | undefined,
     options?: FetchFunctionOptions,
   ): Promise<FetchResult> {
-    if (url.startsWith('/@vite/lazy?')) {
-      const clientId = new URL(url, 'http://localhost').searchParams.get('clientId')
-      if (clientId) {
-        await ensureBundledDevClient(environment, clientId)
-      }
-    } else if (!importer) {
+    if (isPayloadUrl(url)) {
+      const result = await fetchModule(environment, url, importer, options)
+      return this.processBundledResult(environment, result)
+    }
+    if (!importer) {
       await waitForLatestBundle(environment)
     } else if (
-      importer &&
       (url.startsWith('file://') || isAbsolute(url)) &&
       !environment.bundledDev?.memoryFiles.has(url)
     ) {
@@ -289,7 +287,36 @@ export class ModuleTransformService {
       const externalize = url.startsWith('file://') ? url : pathToFileURL(url).href
       return { externalize, type: 'module' }
     }
-    return fetchModule(environment, url, importer, options).catch(handleRollupError)
+    const result = await fetchModule(environment, url, importer, options).catch(handleRollupError)
+    return this.processBundledResult(environment, result)
+  }
+
+  // Vite names chunks relative to the output directory and inlines their source maps,
+  // stack traces and coverage need absolute paths
+  private processBundledResult(environment: DevEnvironment, result: FetchResult): FetchResult {
+    if (!('code' in result) || !result.file) {
+      return result
+    }
+    const { code, map } = extractInlineSourceMap(result.code)
+    if (!map) {
+      return result
+    }
+    const directory = dirname(result.file)
+    // every payload has the same file name, only the query is different
+    const id = isPayloadUrl(result.url)
+      ? join(directory, `payload-${hash('sha1', result.url, 'hex')}.js`)
+      : result.file
+    const sourceMap = resolveSourceMapSources(map, directory)
+    if (this.config.coverage.enabled) {
+      setExecutedChunk(environment, id, { code, map: sourceMap })
+    }
+    const bundled: VitestFetchResult = {
+      ...result,
+      id,
+      code,
+      sourceMap: JSON.stringify(sourceMap),
+    }
+    return bundled
   }
 
   private getCachedImports(
@@ -662,6 +689,18 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
     code: node?.transformResult?.code || result.code,
     sourceMap,
   }
+}
+
+// Vite appends the url of the source and its source map to the end of the code
+function extractInlineSourceMap(content: string): { code: string; map?: Rollup.SourceMap } {
+  const prefix = `//# ${SOURCEMAPPING_URL}=data:application/json;base64,`
+  const start = content.lastIndexOf(prefix)
+  if (start === -1) {
+    return { code: content }
+  }
+  const map = Buffer.from(content.slice(start + prefix.length).trim(), 'base64').toString()
+  const sourceUrl = content.lastIndexOf('\n//# sourceURL=', start)
+  return { code: content.slice(0, sourceUrl === -1 ? start : sourceUrl), map: JSON.parse(map) }
 }
 
 const OTHER_SOURCE_MAP_REGEXP = new RegExp(

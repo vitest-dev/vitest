@@ -39,6 +39,9 @@ export interface BrowserProviderOption<Options extends object = object> {
   prewarm?: (ctx: { config: ResolvedConfig; vitest: Vitest }) => void
   /**
    * Scripts loaded in the tester before the test files.
+   *
+   * The scripts have to be defined here to work in Vite's full bundle mode,
+   * because the tester is bundled before the provider is created.
    */
   initScripts?: string[]
   providerFactory: (project: TestProject) => BrowserProvider

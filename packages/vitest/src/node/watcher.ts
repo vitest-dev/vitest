@@ -6,7 +6,11 @@ import { normalize } from 'node:path'
 import { noop, slash } from '@vitest/utils/helpers'
 import { resolve } from 'pathe'
 import pm from 'picomatch'
-import { getBundledImporters, isMissingBundledEntry } from './environments/bundledEnvironments'
+import {
+  getBundledImporters,
+  isBrokenBundledFile,
+  isMissingBundledEntry,
+} from './environments/bundledEnvironments'
 
 type EventName = 'add' | 'addDir' | 'change' | 'unlink' | 'unlinkDir'
 
@@ -177,7 +181,10 @@ export class VitestWatcher {
     let isProjectFile: boolean = false
 
     this.vitest.projects.forEach((project) => {
-      if (!getProjectWatchedFiles(project).includes(filepath)) {
+      const affectsProject =
+        getProjectWatchedFiles(project).includes(filepath) ||
+        project._getViteEnvironments().some((env) => isBrokenBundledFile(env, filepath))
+      if (!affectsProject) {
         return
       }
 

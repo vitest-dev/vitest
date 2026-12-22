@@ -8,10 +8,7 @@ import { dirname, normalize } from 'pathe'
 import { stripLiteral } from 'strip-literal'
 import { distDir } from '../../paths'
 import { isBrowserExternal, toBuiltin } from '../../utils/modules'
-import {
-  captureBundledDevClientListeners,
-  setBundledImporters,
-} from '../environments/bundledEnvironments'
+import { setupBundledEnvironments, setBundledImporters } from '../environments/bundledEnvironments'
 import { VitestResolver } from '../resolver'
 
 const normalizedDistDir = normalize(distDir)
@@ -30,7 +27,7 @@ export function BundledEnvironmentPlugin(): VitePlugin {
     name: 'vitest:bundled-environment',
     enforce: 'pre',
     configureServer(server) {
-      captureBundledDevClientListeners(server)
+      setupBundledEnvironments(server)
     },
     applyToEnvironment(environment) {
       // the browser loads every module from the bundle

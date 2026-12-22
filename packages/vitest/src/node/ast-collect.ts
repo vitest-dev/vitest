@@ -17,6 +17,7 @@ import {
   createTaskName,
 } from '../utils/tasks'
 import { detectCodeBlock } from '../utils/test-helpers'
+import { getTransformEnvironment } from './environments/bundledEnvironments'
 import { toRollupError } from './environments/transformService'
 import { getTestCall } from './testCalls'
 
@@ -340,14 +341,12 @@ async function transformSSR(project: TestProject, filepath: string) {
 
   // Use environment from pragma if defined, otherwise fall back to config
   const environment = pragmaEnv || project.config.environment
-  let env =
+  const env = getTransformEnvironment(
+    project.vite,
     environment === 'jsdom' || environment === 'happy-dom'
       ? project.vite.environments.client
-      : project.vite.environments.ssr
-  // bundled environments don't transform modules one by one
-  if (env.bundledDev) {
-    env = project.vite.environments.__vitest__
-  }
+      : project.vite.environments.ssr,
+  )
 
   const transformResult = await project._transformService.transform(filepath, env)
 

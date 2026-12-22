@@ -12,10 +12,7 @@ import type {
   ResolvedProjectEntry,
 } from '../types/config'
 import c from 'tinyrainbow'
-import {
-  listenBundledEnvironments,
-  setupBundledEnvironmentsInput,
-} from '../environments/bundledEnvironments'
+import { setupBundledEnvironmentsInput } from '../environments/bundledEnvironments'
 import { createViteServer } from '../vite'
 import { createViteLogger } from '../viteLogger'
 
@@ -190,8 +187,6 @@ export async function createClusterServer(
     const server = await createViteServer(viteConfig)
     if (config.api.port != null) {
       await server.listen(config.api.port)
-    } else {
-      await listenBundledEnvironments(server)
     }
     return { server }
   }

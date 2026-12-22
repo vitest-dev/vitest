@@ -460,6 +460,8 @@ class BrowserWorker {
 
   async runTests(method: 'run' | 'collect', files: FileSpecification[]): Promise<void> {
     const promise = (this._promise ??= createDefer<void>())
+    // a page can fail while the other pages are still opening, before the promise is awaited
+    promise.catch(() => {})
 
     if (!files.length) {
       debug?.('no tests found, finishing test run immediately')

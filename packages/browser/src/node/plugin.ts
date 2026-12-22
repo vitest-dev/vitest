@@ -106,8 +106,11 @@ export default (contribution: BrowserServerContribution): Plugin[] => {
         handler(code) {
           // this transform runs after `vitest:meta-env-replacer` so that
           // `import.meta.env` will be handled by Vite import analysis to match behavior.
-          if (code.includes('__vitest_browser_import_meta_env_init__')) {
-            return code.replace('__vitest_browser_import_meta_env_init__', 'import.meta.env')
+          const placeholder = '__vitest_browser_import_meta_env_init__'
+          if (code.includes(placeholder)) {
+            const s = new MagicString(code)
+            s.replace(placeholder, 'import.meta.env')
+            return { code: s.toString(), map: s.generateMap({ hires: 'boundary' }) }
           }
         },
       },
