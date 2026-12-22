@@ -155,11 +155,15 @@ export abstract class BaseReporter implements Reporter {
     const errors = [...unhandledErrors]
 
     this.end = performance.now()
-    if (!files.length && !errors.length) {
-      this.ctx.logger.printNoTestFound(this.ctx.filenamePattern)
-    } else {
+    const unmatchedNamePattern = this.ctx._unmatchedNamePattern
+    if (files.length || errors.length) {
       this.printPerProjectBenchmarks()
       this.reportSummary(files, errors)
+    } else if (!unmatchedNamePattern) {
+      this.ctx.logger.printNoTestFound(this.ctx.filenamePattern)
+    }
+    if (unmatchedNamePattern) {
+      this.ctx.logger.printUnmatchedNamePattern(unmatchedNamePattern)
     }
   }
 
