@@ -141,7 +141,7 @@ For a range of safe integers, it returns the same integers as `int`. With `edgeC
 function float(min?: number, max?: number, options?: RandomNumberOptions): number
 ```
 
-Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals `max`, returns `min`. By default, `float()` returns a float in `[0, 1)` with 53 random bits, like `Math.random()`. Without `edgeCases`, `max - min` must be at most `Number.MAX_VALUE`. For example, `random.float(-Number.MAX_VALUE, Number.MAX_VALUE)` throws.
+Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals `max`, returns `min`. By default, `float()` returns a float in `[0, 1)` with 53 random bits, like `Math.random()`.
 
 ```ts
 const price = random.float(0.5, 100)
@@ -158,7 +158,7 @@ Like [`int`](#int), `float` also returns one of these exact edge case values in 
 - 0, and -0 if `min` is below 0 or is -0
 - `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives
 
-With `edgeCases: true`, `max - min` can be larger than `Number.MAX_VALUE`. For example, this call can return any finite float except `Number.MAX_VALUE`:
+This call can return any finite float except `Number.MAX_VALUE`:
 
 ```ts
 const value = random.float(-Number.MAX_VALUE, Number.MAX_VALUE, { edgeCases: true })

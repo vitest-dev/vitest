@@ -24,14 +24,12 @@ export interface RandomSource {
   /**
    * Returns a float in `[min, max)`, never `NaN`, `Infinity` or `-Infinity`. If `min` equals
    * `max`, returns `min`. Without arguments, it returns a float in `[0, 1)`, like `Math.random()`.
-   * Without `edgeCases`, `max - min` must be at most `Number.MAX_VALUE`.
    *
    * With `edgeCases`, `float` spreads its values by their size, so very large, very small and
    * subnormal floats are common. Like `int`, it also returns one of these exact edge case values in
    * 1 of 16 calls, if the range contains it: `min`, the largest float below `max`, 0, -0,
-   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives. With
-   * `edgeCases`, `max - min` can be larger than `Number.MAX_VALUE`. `float` never returns
-   * `Number.MAX_VALUE`.
+   * `Number.MIN_VALUE`, `Number.EPSILON`, `Number.MAX_SAFE_INTEGER` and their negatives. `float` never
+   * returns `Number.MAX_VALUE`.
    * @see {@link https://vitest.dev/api/random#float}
    */
   float: (min?: number, max?: number, options?: RandomNumberOptions) => number
