@@ -34,7 +34,7 @@ async function getSourceModuleDiagnostic(
   // Use the executed test's Vite environment while diagnosing the requested module.
   const testModule = ctx!.state.getReportedEntity(testFile[0]) as TestModule
   const moduleId = fs.resolveFile(targetModuleFile)
-  const diagnostic = await ctx!.experimental_getSourceModuleDiagnostic(moduleId, testModule)
+  const diagnostic = await ctx!.getSourceModuleDiagnostic(moduleId, testModule)
   const localModules = diagnostic.modules.filter((module) => module.rawUrl.startsWith('./'))
 
   return {
@@ -78,7 +78,7 @@ function normalizeUntrackedModules(
     }))
 }
 
-describe('experimental_getSourceModuleDiagnostic', () => {
+describe('getSourceModuleDiagnostic', () => {
   test('Static imports and re-exports should receive source locations and duration information', async () => {
     const source = `
 import { expect, test } from 'vitest'
@@ -287,15 +287,15 @@ test('second test', () => expect(shared).toBe(42))
     }
 
     const sharedId = fs.resolveFile('./shared.js')
-    const firstDiagnostic = await ctx!.experimental_getSourceModuleDiagnostic(
+    const firstDiagnostic = await ctx!.getSourceModuleDiagnostic(
       sharedId,
       getTestModule('./first.test.js'),
     )
-    const secondDiagnostic = await ctx!.experimental_getSourceModuleDiagnostic(
+    const secondDiagnostic = await ctx!.getSourceModuleDiagnostic(
       sharedId,
       getTestModule('./second.test.js'),
     )
-    const aggregatedDiagnostic = await ctx!.experimental_getSourceModuleDiagnostic(sharedId)
+    const aggregatedDiagnostic = await ctx!.getSourceModuleDiagnostic(sharedId)
 
     const firstDependency = firstDiagnostic.modules.find(
       (module) => module.rawUrl === './dependency.js',
@@ -409,7 +409,7 @@ test('loads injected modules', () => {})
     }
 
     const testModule = ctx!.state.getReportedEntity(testFiles[0]) as TestModule
-    const diagnostic = await ctx!.experimental_getSourceModuleDiagnostic(file, testModule)
+    const diagnostic = await ctx!.getSourceModuleDiagnostic(file, testModule)
     const originalModule = diagnostic.modules.find((module) => module.rawUrl === './original.js')
 
     expect(originalModule).toBeDefined()
@@ -433,6 +433,30 @@ test('loads injected modules', () => {})
           "url": "./original.js",
         },
       ]
+    `)
+  })
+
+  test('deprecated experimental_getSourceModuleDiagnostic returns the same result', async () => {
+    const { fs, ctx, vitest } = await runInlineTests(
+      {
+        'source.test.js': `
+import { test } from 'vitest'
+import './dep.js'
+test('imports a module', () => {})
+`,
+        'dep.js': '',
+      },
+      importDurationsConfig,
+    )
+    const file = fs.resolveFile('./source.test.js')
+    const diagnostic = await ctx!.getSourceModuleDiagnostic(file)
+
+    expect(diagnostic.modules).toHaveLength(2)
+    expect(vitest.stderr).toBe('')
+    expect(await ctx!.experimental_getSourceModuleDiagnostic(file)).toEqual(diagnostic)
+    expect(vitest.stderr).toMatchInlineSnapshot(`
+      " DEPRECATED  The "experimental_getSourceModuleDiagnostic" method is deprecated. Use "getSourceModuleDiagnostic" instead.
+      "
     `)
   })
 })

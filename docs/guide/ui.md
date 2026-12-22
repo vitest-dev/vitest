@@ -246,7 +246,7 @@ If another plugin injects a module import during transformation, those imports w
 <img alt="The module info view for an internal module" img-dark src="/ui/dark-module-info-shadow.png">
 
 ::: tip
-If you are developing a custom integration on top of Vitest, you can use [`vitest.experimental_getSourceModuleDiagnostic`](/api/advanced/vitest#getsourcemodulediagnostic) to retrieve this information.
+If you are developing a custom integration on top of Vitest, you can use [`vitest.getSourceModuleDiagnostic`](/api/advanced/vitest#getsourcemodulediagnostic) to retrieve this information.
 :::
 
 ### Import Breakdown
