@@ -55,4 +55,13 @@ describe('getCachedVitestImport', () => {
       type: 'module',
     })
   })
+
+  test('resolves absolute Vitest imports with the `/@id/` prefix', () => {
+    const root = unrelatedRootForSuffix('test', 'd')
+
+    expect(getCachedVitestImport(`/@id/${normalizedDistDir}/index.js?prefixed`, root)).toEqual({
+      externalize: `${pathToFileURL(`${normalizedDistDir}/index.js`)}?prefixed`,
+      type: 'module',
+    })
+  })
 })

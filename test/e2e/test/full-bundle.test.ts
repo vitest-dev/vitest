@@ -223,4 +223,37 @@ export default {
       }
     `)
   })
+
+  test('imports external packages', async () => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'node_modules/dep/package.json':
+          '{ "name": "dep", "type": "module", "main": "./index.js" }',
+        'node_modules/dep/index.js': 'export const url = import.meta.url',
+        'external.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { url } from 'dep'
+
+test('static', () => {
+  expect(url).toMatch(/dep\\/index\\.js$/)
+})
+
+test('dynamic', async () => {
+  expect((await import('dep')).url).toBe(url)
+})
+`,
+      },
+      { $viteConfig: bundled() },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "external.test.ts": {
+          "dynamic": "passed",
+          "static": "passed",
+        },
+      }
+    `)
+  })
 })

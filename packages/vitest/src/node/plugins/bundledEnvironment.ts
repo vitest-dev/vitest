@@ -12,6 +12,8 @@ import { setupBundledEnvironments, setBundledImporters } from '../environments/b
 import { VitestResolver } from '../resolver'
 
 const normalizedDistDir = normalize(distDir)
+// Rolldown marks dynamically imported modules, but external modules are loaded by Node.js
+const LAZY_QUERY_RE = /[?&]rolldown-lazy=1$/
 const IMPORT_META_RE = /\bimport\.meta\.(url|filename|dirname|vitest)\b/g
 
 /**
@@ -52,12 +54,13 @@ export function BundledEnvironmentPlugin(): VitePlugin {
       if (resolved.external) {
         return resolved
       }
+      const id = resolved.id.replace(LAZY_QUERY_RE, '')
       // the worker has already imported Vitest
-      if (resolved.id.startsWith(normalizedDistDir)) {
-        return { id: resolved.id, external: 'absolute' }
+      if (id.startsWith(normalizedDistDir)) {
+        return { id, external: 'absolute' }
       }
-      if (isBrowserExternal(resolved.id)) {
-        return { id: toBuiltin(resolved.id), external: true }
+      if (isBrowserExternal(id)) {
+        return { id: toBuiltin(id), external: true }
       }
       const viteConfig = this.environment.getTopLevelConfig()
       const config = viteConfig.test
@@ -69,7 +72,7 @@ export function BundledEnvironmentPlugin(): VitePlugin {
         resolver = new VitestResolver(viteConfig.cacheDir, config)
         resolvers.set(config, resolver)
       }
-      const externalize = await resolver.shouldExternalize(resolved.id)
+      const externalize = await resolver.shouldExternalize(id)
       if (externalize) {
         return { id: externalize, external: 'absolute' }
       }
