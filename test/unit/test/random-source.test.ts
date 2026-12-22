@@ -420,14 +420,35 @@ describe('createRandomSource', () => {
     expect([...values]).toEqual([2 ** 53])
   })
 
-  test('float() returns min if min equals max, and rejects a range above Number.MAX_VALUE', () => {
+  test('float() returns min if min equals max', () => {
     const random = createRandomSource(RUN_SEED)
     expect(random.float(5, 5)).toBe(5)
-    expect(() =>
-      random.float(-Number.MAX_VALUE, Number.MAX_VALUE),
-    ).toThrowErrorMatchingInlineSnapshot(
-      `[RangeError: random.float() supports a range of at most Number.MAX_VALUE, received -1.7976931348623157e+308 and 1.7976931348623157e+308.]`,
+  })
+
+  test('float() accepts a range above Number.MAX_VALUE', () => {
+    const random = createRandomSource(RUN_SEED)
+    const max = Number.MAX_VALUE
+    const values = Array.from({ length: 1_000 }, () => random.float(-max, max))
+    expect(values.every((value) => Number.isFinite(value) && value >= -max && value < max)).toBe(
+      true,
     )
+    expect(values.some((value) => value < 0)).toBe(true)
+    expect(values.some((value) => value > 0)).toBe(true)
+    expect(values.slice(0, 4)).toMatchInlineSnapshot(`
+      [
+        -1.5644510335277129e+308,
+        1.2040897392600955e+308,
+        -6.501512195483376e+307,
+        1.3647917991900633e+308,
+      ]
+    `)
+    // only the larger side has the distances above the smaller bound
+    const below = Array.from({ length: 1_000 }, () => random.float(-max, max / 1.5))
+    expect(below.every((value) => value >= -max && value < max / 1.5)).toBe(true)
+    expect(below.some((value) => value < -max / 1.5)).toBe(true)
+    const above = Array.from({ length: 1_000 }, () => random.float(-max / 1.5, max))
+    expect(above.every((value) => value >= -max / 1.5 && value < max)).toBe(true)
+    expect(above.some((value) => value > max / 1.5)).toBe(true)
   })
 
   test('bool() returns true with the given probability', () => {
