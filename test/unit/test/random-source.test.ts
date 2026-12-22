@@ -119,9 +119,13 @@ describe('createRandomSource', () => {
     }
 
     const { MIN_SAFE_INTEGER: lowest, MAX_SAFE_INTEGER: highest } = Number
+    // a count just above 2^31 rejects about half of the raw values below the edge cases, and a
+    // count above 15 * 2^28 reads 2 raw values
     const ranges = [
       [0, 2 ** 31 - 1],
+      [0, 2 ** 31],
       [-(2 ** 31), 2 ** 31 - 1],
+      [0, 2 ** 32 - 1],
       [lowest, highest],
     ]
     for (const [min, max] of ranges) {
@@ -160,10 +164,22 @@ describe('createRandomSource', () => {
     expect(edges(3, (random) => random.float(-2, 3, options))).toEqual([0, -2, 2.9999999999999996])
     expect(edges(2, (random) => random.float(0, 1, options))).toEqual([0, 0.9999999999999999])
     expect(edges(2, (random) => random.float(-10, -1, options))).toEqual([-1.0000000000000002, -10])
-    // the first raw value of `int` selects the edge case, and the second one the integer
-    expect(replay([EDGE_START - 1, 0]).int(1, 6, options)).toBe(1)
-    expect(replay([0, 2 ** 32 - 5]).int(1, 6, options)).toBe(6)
+    // below the edge cases, the same raw value selects the integer, so that the raw values just
+    // below the edge cases give the integers farthest from 0
+    expect(replay([0]).int(1, 6, options)).toBe(1)
+    expect(replay([EDGE_START - 1]).int(1, 6, options)).toBe(6)
+    expect(replay([EDGE_START - 2 ** 24]).int(-3, 5, options)).toBe(5)
+    expect(replay([EDGE_START - 2 ** 24]).int(-5, 3, options)).toBe(-5)
     expect(replay([EDGE_START, 2 ** 31]).int(1, 6, options)).toBe(1)
+    // a rejected raw value is drawn again, also if the next one is an edge value
+    expect(replay([EDGE_START - 1, EDGE_START, 5]).int(0, 6, options)).toBe(0)
+    // a count above 15 * 2^28 reads 2 raw values, also for an edge case
+    const large = replay([EDGE_START - 1, 0, 42])
+    expect(large.int(0, 2 ** 32 - 1, options)).toBe(2 ** 32 - 2)
+    expect(large.uint32()).toBe(42)
+    const edge = replay([2 ** 32 - 1, 0, 42])
+    expect(edge.int(0, 2 ** 32 - 1, options)).toBe(2 ** 32 - 1)
+    expect(edge.uint32()).toBe(42)
     // without the option, the top raw values give the same results as the other raw values
     expect(replay([EDGE_START]).int(0, 2)).toBe(2)
     expect(replay([EDGE_START]).int(0, 2 ** 32 - 1)).toBe(EDGE_START)
@@ -223,6 +239,7 @@ describe('createRandomSource', () => {
       [7, 7],
       [1, 6],
       [-3, 5],
+      [0, 2 ** 31],
       [0, 2 ** 32 - 1],
       [lowest, highest],
     ]
@@ -232,7 +249,28 @@ describe('createRandomSource', () => {
       for (let i = 0; i < 100; i++) {
         expect(big.bigint(BigInt(min), BigInt(max))).toBe(BigInt(random.int(min, max)))
       }
+      for (let i = 0; i < 1_000; i++) {
+        expect(big.bigint(BigInt(min), BigInt(max), { edgeCases: true })).toBe(
+          BigInt(random.int(min, max, { edgeCases: true })),
+        )
+      }
     }
+  })
+
+  test('int() and bigint() without `edgeCases` return the same values in every version', () => {
+    const random = createRandomSource(RUN_SEED)
+    const { MAX_SAFE_INTEGER: highest } = Number
+    expect(Array.from({ length: 6 }, () => random.int(-3, 5))).toEqual([4, 3, -3, -3, 2, 2])
+    expect(Array.from({ length: 3 }, () => random.int(0, 2 ** 31))).toEqual([
+      908887127, 2130235912, 191418608,
+    ])
+    expect(Array.from({ length: 3 }, () => random.int(-highest, highest))).toEqual([
+      -1867024509374566, 7377478898425712, -6303573362303395,
+    ])
+    expect(Array.from({ length: 2 }, () => random.bigint(-(2n ** 100n), 2n ** 100n))).toEqual([
+      818337144264478635979797626276n,
+      499998882456342741982320682305n,
+    ])
   })
 
   test('bigint() supports a range above 2^64, with as many raw values as it needs', () => {
@@ -287,7 +325,12 @@ describe('createRandomSource', () => {
     expect(edges(5, -(2n ** 70n), 2n ** 80n)).toEqual([0n, 1n, -1n, -(2n ** 70n), 2n ** 80n])
     expect(edges(2, 2n ** 70n, 2n ** 80n)).toEqual([2n ** 70n, 2n ** 80n])
     expect(edges(2, -1n, 0n)).toEqual([0n, -1n])
-    expect(replay([EDGE_START - 1]).bigint(5n, 10n, options)).toBe(5n)
+    expect(replay([EDGE_START - 1]).bigint(5n, 10n, options)).toBe(10n)
+    expect(replay([0]).bigint(5n, 10n, options)).toBe(5n)
+    // the first of the 4 raw values of this range gives the highest bits below the edge cases
+    expect(
+      replay([EDGE_START - 2 ** 10, 0, 0, 0]).bigint(-(2n ** 100n), 2n ** 100n, options),
+    ).toMatchInlineSnapshot(`1267650287922390185733685374839n`)
 
     const random = createRandomSource(RUN_SEED)
     const min = -(2n ** 100n)

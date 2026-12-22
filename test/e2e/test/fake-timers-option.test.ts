@@ -140,20 +140,18 @@ test('a now range starts each repeat at a date from the seed, the search shows t
   expect(seedLines(stderr)).toMatchInlineSnapshot(`
     "
      FAIL  renewal.test.js > a subscription renews in the next month
-         Failed  3 of 50 runs
-       Original  AssertionError: 2024-03-31T14:37:40.585Z: expected 4 to be 3 // Object.is equality
+         Failed  2 of 50 runs
+       Original  AssertionError: 2024-08-31T11:45:08.239Z: expected 9 to be 8 // Object.is equality
          Values  fakeTimers.now → 2024-01-30T00:00:00.000Z
-           Keep  seeds: ['881dc20cb715ec35:AQECDnZpdGVzdDpnbG9iYWxzDHZpdGVzdDpjbG9jawgGAAAAAAD0ve_7Dg']
+           Keep  seeds: ['36ebcbccd0b9035e:AQECDnZpdGVzdDpnbG9iYWxzDHZpdGVzdDpjbG9jawQDAADvwZCEDg']
     "
   `)
   expect(failed.map((attempt) => attempt.errors[0].message)).toMatchInlineSnapshot(`
     [
       "2024-01-30T00:00:00.000Z: expected 2 to be 1 // Object.is equality",
       "2024-01-30T00:00:00.000Z: expected 2 to be 1 // Object.is equality",
-      "2024-08-31T16:53:33.440Z: expected 9 to be 8 // Object.is equality",
-      "2024-08-31T16:53:33.440Z: expected 9 to be 8 // Object.is equality",
-      "2025-01-30T04:58:18.127Z: expected 2 to be 1 // Object.is equality",
-      "2025-01-30T04:58:18.127Z: expected 2 to be 1 // Object.is equality",
+      "2025-08-31T04:02:28.681Z: expected 9 to be 8 // Object.is equality",
+      "2025-08-31T04:02:28.681Z: expected 9 to be 8 // Object.is equality",
     ]
   `)
 
@@ -279,9 +277,9 @@ test('a tag gives its tests the same dates and random values in every pool', asy
   expect(metas.threads).toMatchInlineSnapshot(`
     {
       "starts": [
-        "2024-06-21T16:50:44.610Z",
-        "2024-06-29T13:59:19.146Z",
-        "2024-06-28T10:03:13.242Z",
+        "2024-06-02T14:53:36.762Z",
+        "2024-06-16T12:19:55.246Z",
+        "2024-06-28T03:43:38.899Z",
       ],
       "values": [
         0.3997501911248682,

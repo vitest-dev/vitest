@@ -43,11 +43,11 @@ test('raw values of 0 give the start of the range, and edge values give its end 
   // the edge cases of `int(0, 11)` are January, February and December
   const february = 2 ** 32 - 2 ** 27
 
-  // each of the 4 fields reads the raw value of its edge case, and then its integer
+  // each of the 4 fields reads 1 raw value, whose top values give its edge cases
   expect(start([])).toBe('2024-01-01T00:00:00.000Z')
-  expect(start([highest, 0, highest, 0, highest, 0, highest, 0])).toBe('2027-12-31T23:59:59.999Z')
-  expect(start([0, 0, february, 0, highest, 0])).toBe('2024-02-29T00:00:00.000Z')
-  expect(start([highest, 0, february, 0, highest, 0])).toBe('2027-02-28T00:00:00.000Z')
+  expect(start([highest, highest, highest, highest])).toBe('2027-12-31T23:59:59.999Z')
+  expect(start([0, february, highest])).toBe('2024-02-29T00:00:00.000Z')
+  expect(start([highest, february, highest])).toBe('2027-02-28T00:00:00.000Z')
 })
 
 test('a range that starts and ends inside a day keeps the time inside the range', () => {
@@ -66,9 +66,7 @@ test('a range that starts and ends inside a day keeps the time inside the range'
 
   const highest = 2 ** 32 - 1
   expect(getSeededStartTime(replay([]), range)).toBe(range.min)
-  expect(getSeededStartTime(replay([highest, 0, highest, 0, highest, 0, highest, 0]), range)).toBe(
-    range.max,
-  )
+  expect(getSeededStartTime(replay([highest, highest, highest, highest]), range)).toBe(range.max)
 
   const time = Date.UTC(2031, 4, 6)
   expect(getSeededStartTime(createRandomSource(seeds[0]), { min: time, max: time })).toBe(time)
@@ -88,8 +86,8 @@ test('a tape shows the start time as 1 call with the date, and marks the earlies
 
   const recorded = recordStart()
   expect(recorded.calls).toEqual([`fakeTimers.now → ${recorded.time}`])
-  expect(recorded.spans).toEqual([{ label: 'vitest:fakeTimers.now', start: 0, end: 8, depth: 0 }])
-  expect(recordStart([0, 0, 0, 0, 2 ** 32 - 1, 0]).calls).toMatchInlineSnapshot(`
+  expect(recorded.spans).toEqual([{ label: 'vitest:fakeTimers.now', start: 0, end: 4, depth: 0 }])
+  expect(recordStart([0, 0, 2 ** 32 - 1]).calls).toMatchInlineSnapshot(`
     [
       "fakeTimers.now → 2024-01-31T00:00:00.000Z",
     ]

@@ -209,7 +209,7 @@ test('an example gives its fake values to aroundEach and its fixtures, the same 
       "hook": 0.9861881168000063,
       "session": {
         "id": "23b81f43-56b8-4a9d-9912-c244ea406b38",
-        "start": "2024-03-29T10:52:13.944Z",
+        "start": "2024-08-12T04:21:06.859Z",
       },
       "test": 0.9680489558924533,
       "user": {
