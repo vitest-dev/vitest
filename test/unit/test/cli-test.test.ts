@@ -637,6 +637,42 @@ test('public parseCLI works correctly', () => {
   })
 })
 
+test('reporterOption parses nested dot-notation options', () => {
+  expect(getCLIOptions('--reporterOption.json.outputFile=./out.json')).toEqual({
+    reporterOption: { json: { outputFile: './out.json' } },
+  })
+
+  expect(
+    getCLIOptions(`
+      --reporterOption.junit.includeConsoleOutput=false
+      --reporterOption.junit.suiteName=custom
+      --reporterOption.default.summary
+      --reporterOption.blob.label linux
+      --reporterOption.custom.nested.flag=true
+      --reporterOption.custom.nested.count=2
+    `),
+  ).toEqual({
+    reporterOption: {
+      junit: { includeConsoleOutput: false, suiteName: 'custom' },
+      default: { summary: true },
+      blob: { label: 'linux' },
+      custom: { nested: { flag: true, count: 2 } },
+    },
+  })
+
+  expect(
+    parseCLI('vitest run --reporter=json --reporterOption.json.outputFile="./out file.json"')
+      .options,
+  ).toMatchObject({
+    reporter: ['json'],
+    reporterOption: { json: { outputFile: './out file.json' } },
+  })
+
+  expect(parseCLI('vitest run --reporterOption.foo.bar="hello world"').options).toMatchObject({
+    reporterOption: { foo: { bar: 'hello world' } },
+  })
+})
+
 test('public parseCLI validates options and required arguments like the CLI', () => {
   expect(() => parseCLI('vitest --not-a-real-option')).toThrow('Unknown option `--notA-realOption`')
   expect(() => parseCLI('vitest --pool')).toThrow('option `--pool <pool>` value is missing')

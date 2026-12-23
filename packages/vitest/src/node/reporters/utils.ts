@@ -13,13 +13,18 @@ import type {
   JUnitReporter,
   TapReporter,
 } from './index'
+import { deepMerge } from '@vitest/utils/helpers'
 import { ReportersMap } from './index'
+
+type CustomReporterConstructor<C extends Reporter> = (new (options?: unknown) => C) & {
+  name: string
+}
 
 async function loadCustomReporterModule<C extends Reporter>(
   path: string,
   runner: TestModuleRunner,
-): Promise<new (options?: unknown) => C> {
-  let customReporterModule: { default: new () => C }
+): Promise<CustomReporterConstructor<C>> {
+  let customReporterModule: { default: CustomReporterConstructor<C> }
   try {
     customReporterModule = await runner.import(path)
   } catch (customReporterModuleError) {
@@ -65,6 +70,10 @@ function createReporters(
         return new BuiltinReporter(reporterOptions as any)
       } else {
         const CustomReporter = await loadCustomReporterModule(reporterName, runner)
+        const reporterCliOptions = ctx.config.reporterOption?.[CustomReporter.name]
+        if (reporterCliOptions && typeof reporterCliOptions === 'object') {
+          return new CustomReporter(deepMerge({}, reporterOptions, reporterCliOptions))
+        }
         return new CustomReporter(reporterOptions)
       }
     }

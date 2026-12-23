@@ -155,6 +155,12 @@ export const cliOptionsConfig: VitestCLIOptions = {
     subcommands: null, // don't support custom objects
     array: true,
   },
+  reporterOption: {
+    argument: '<name>.<option>',
+    description:
+      'Pass options to a reporter. Use dot notation to specify the reporter name and option: `--reporterOption.<name>.<option>=<value>`',
+    subcommands: null,
+  },
   outputFile: {
     argument: '<filename/-s>',
     description:

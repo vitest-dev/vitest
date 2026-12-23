@@ -835,6 +835,21 @@ export function resolveTestConfig(
       .map((reporter) => [reporter, configReportersMap.get(reporter) || {}])
   }
 
+  resolved.reporterOption = options.reporterOption
+
+  if (options.reporterOption) {
+    for (const reporter of resolved.reporters) {
+      if (!Array.isArray(reporter)) {
+        continue
+      }
+      const [reporterName, reporterOptions] = reporter
+      const cliReporterOptions = options.reporterOption[reporterName]
+      if (cliReporterOptions && typeof cliReporterOptions === 'object') {
+        reporter[1] = deepMerge({}, reporterOptions, cliReporterOptions)
+      }
+    }
+  }
+
   // only the root resolves the label; projects receive the root's value above
   if (!globalConfig) {
     resolved.mergeReportsLabel = process.env.VITEST_BLOB_LABEL

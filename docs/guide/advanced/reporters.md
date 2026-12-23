@@ -53,6 +53,18 @@ export default defineConfig({
 })
 ```
 
+To accept options from [`--reporterOption`](/config/reporters#reporter-options), define a static `name` on the reporter class and receive options in its constructor:
+
+```ts
+export default class CustomReporter implements Reporter {
+  static name = 'custom-reporter'
+
+  constructor(options) {
+    this.options = options
+  }
+}
+```
+
 ## Reported Tasks
 
 Reported [events](/api/advanced/reporters) receive tasks for [tests](/api/advanced/test-case), [suites](/api/advanced/test-suite) and [modules](/api/advanced/test-module):

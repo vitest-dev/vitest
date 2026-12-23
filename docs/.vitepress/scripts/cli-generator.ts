@@ -43,6 +43,7 @@ const skipConfig = new Set([
   'clearCache',
   'tagsFilter',
   'listTags',
+  'reporterOption',
 ])
 
 function resolveOptions(options: CLIOptions<any>, parentName?: string) {

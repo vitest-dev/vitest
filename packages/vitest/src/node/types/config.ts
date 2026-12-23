@@ -1298,6 +1298,14 @@ export interface UserConfig extends InlineConfig {
    * The `--reporter` argument from the CLI
    */
   reporter?: string | string[]
+
+  /**
+   * Override options for specific reporters, keyed by reporter name or static
+   * `name` for custom reporters.
+   *
+   * @example { json: { outputFile: './report.json' } }
+   */
+  reporterOption?: Record<string, Record<string, unknown>>
 }
 
 export type OnUnhandledErrorCallback = (
@@ -1335,6 +1343,7 @@ export interface ResolvedConfig extends Omit<
   | 'fileParallelism'
   | 'tagsFilter'
   | 'reporter'
+  | 'reporterOption'
   | 'ui'
   | 'inspector'
   | 'openTelemetry'
@@ -1382,6 +1391,12 @@ export interface ResolvedConfig extends Omit<
   poolRunner?: PoolRunnerInitializer
 
   reporters: (InlineReporter | ReporterWithOptions)[]
+
+  /**
+   * CLI reporter options keyed by reporter name. Used to pass options to custom reporters.
+   * @internal
+   */
+  reporterOption?: Record<string, Record<string, unknown>>
 
   defines: Record<string, any>
   /**

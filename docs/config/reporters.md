@@ -25,6 +25,38 @@ Alongside built-in reporters, you can also pass down a custom implementation of 
 
 You can configure a reporter by providing a tuple: `[string, object]`, where the string is a reporter name, and the object is the reporter's options.
 
+## Reporter options
+
+Reporter options can also be passed from the CLI with `--reporterOption.<name>.<option>=<value>`:
+
+```bash
+vitest --reporter=json --reporterOption.json.outputFile=./report.json
+```
+
+Use dot notation to set nested options, and repeat the flag to set multiple options. CLI options are merged with options from the config tuple, and CLI values take precedence:
+
+```bash
+vitest --reporter=junit \
+  --reporterOption.junit.suiteName=custom-suite \
+  --reporterOption.junit.includeConsoleOutput=false
+```
+
+Custom reporters resolve CLI options by their `name` property. For classes, define a static `name`:
+
+```ts [my-reporter.ts]
+export default class MyReporter {
+  static name = 'my-reporter'
+
+  constructor(options) {
+    this.options = options
+  }
+}
+```
+
+```bash
+vitest --reporter=./my-reporter.ts --reporterOption.my-reporter.someOption=value
+```
+
 ::: warning
 Note that the [coverage](/guide/coverage) feature uses a different [`coverage.reporter`](/config/coverage#reporter) option instead of this one.
 :::

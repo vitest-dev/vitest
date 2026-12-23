@@ -111,6 +111,12 @@ Hide logs for skipped tests
 
 Specify reporters (default, agent, minimal, blob, verbose, dot, json, tap, tap-flat, junit, tree, hanging-process, github-actions)
 
+### reporterOption
+
+- **CLI:** `--reporterOption <name>.<option>`
+
+Pass options to a reporter. Use dot notation to specify the reporter name and option: `--reporterOption.<name>.<option>=<value>`
+
 ### outputFile
 
 - **CLI:** `--outputFile <filename/-s>`

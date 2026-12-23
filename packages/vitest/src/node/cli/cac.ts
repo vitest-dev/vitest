@@ -194,7 +194,39 @@ export function createCLI(options: CliParseOptions = {}): CAC {
     .action((filters, options) => start(filters, options))
 
   setupTabCompletions(cli)
+  const parse = cli.parse.bind(cli)
+  cli.parse = (argv, parseOptions) => {
+    const parsed = parse(argv, parseOptions)
+    normalizeReporterOptions(parsed.options)
+    return parsed
+  }
   return cli
+}
+
+function normalizeReporterOptionValue(value: unknown): unknown {
+  value = removeQuotes(value)
+  if (value === 'true') {
+    return true
+  }
+  if (value === 'false') {
+    return false
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeReporterOptionValue)
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, nested] of Object.entries(value)) {
+      Reflect.set(value, key, normalizeReporterOptionValue(nested))
+    }
+    return value
+  }
+  return value
+}
+
+function normalizeReporterOptions(options: CliOptions) {
+  if (options.reporterOption && typeof options.reporterOption === 'object') {
+    normalizeReporterOptionValue(options.reporterOption)
+  }
 }
 
 function removeQuotes<T>(str: T): T {
@@ -288,6 +320,7 @@ async function benchmark(cliFilters: string[], options: CliOptions): Promise<voi
 }
 
 function normalizeCliOptions(cliFilters: string[], argv: CliOptions): CliOptions {
+  normalizeReporterOptions(argv)
   if (argv.exclude) {
     argv.cliExclude = toArray(argv.exclude)
     delete argv.exclude
