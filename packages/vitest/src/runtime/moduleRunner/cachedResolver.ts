@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url'
-import { splitFileAndPostfix } from '@vitest/utils/helpers'
+import { splitFileAndPostfix, unwrapId } from '@vitest/utils/helpers'
 import { join, normalize } from 'pathe'
 import { distDir } from '../../paths'
 
@@ -33,7 +33,8 @@ export function getCachedVitestImport(
   // so we already have it cached by Node.js
   const relativeRoot = relativeIds[root] ?? (relativeIds[root] = getRelativeDistDir(root))
   if (id.includes(distDir) || id.includes(normalizedDistDir)) {
-    const { file, postfix } = splitFileAndPostfix(id)
+    // absolute Windows paths are requested with the `/@id/` prefix
+    const { file, postfix } = splitFileAndPostfix(unwrapId(id))
     // Vite resolves the Windows drive letter in upper case, but Node.js caches
     // modules by URL, so keep the drive letter Vitest itself was loaded with
     const path = file.startsWith(normalizedDistDir)

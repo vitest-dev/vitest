@@ -9,6 +9,7 @@ import type {
   Vite,
   Vitest,
 } from 'vitest/node'
+import type { BundledPages } from './bundledPages'
 import type { BrowserServerState } from './state'
 import { readFile } from 'node:fs/promises'
 import { distClientRoot as uiClientRoot } from '@vitest/ui'
@@ -17,7 +18,7 @@ import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
 import { join, resolve } from 'pathe'
 import { BrowserServerCDPHandler } from './cdp'
 import builtinCommands from './commands/index'
-import { distRoot } from './constants'
+import { distRoot, errorCatcherPath, matchersPath } from './constants'
 import { ProjectBrowser } from './project'
 import { slash } from './utils'
 
@@ -33,10 +34,10 @@ export class ParentBrowserProject {
   private stackTraceOptions: StackTraceParserOptions
   public orchestratorHtml: Promise<string> | string
   public injectorJs: Promise<string> | string
-  public errorCatcherUrl: string
-  public locatorsUrl: string | undefined
-  public matchersUrl: string
   public stateJs: Promise<string> | string
+  public errorCatcherUrl: string = join('/@fs/', errorCatcherPath)
+  public matchersUrl: string = join('/@fs/', matchersPath)
+  public bundledPages: BundledPages | undefined
 
   public initScripts: string[] = []
 
@@ -60,6 +61,10 @@ export class ParentBrowserProject {
       getSourceMap: (id) => {
         if (this.sourceMapCache.has(id)) {
           return this.sourceMapCache.get(id)
+        }
+
+        if (this.vite.environments.client.bundledDev) {
+          return this.getBundledSourceMap(id)
         }
 
         const result = this.vite.moduleGraph.getModuleById(id)?.transformResult
@@ -139,12 +144,58 @@ export class ParentBrowserProject {
     this.injectorJs = readFile(resolve(distRoot, 'client/esm-client-injector.js'), 'utf8').then(
       (js) => (this.injectorJs = js),
     )
-    this.errorCatcherUrl = join('/@fs/', resolve(distRoot, 'client/error-catcher.js'))
-
-    this.matchersUrl = join('/@fs/', distRoot, 'expect-element.js')
     this.stateJs = readFile(resolve(distRoot, 'state.js'), 'utf-8').then(
       (js) => (this.stateJs = js),
     )
+  }
+
+  public async resolveBundledEntryUrl(id: string): Promise<string | undefined> {
+    const bundledDev = this.vite.environments.client.bundledDev
+    if (!bundledDev) {
+      return
+    }
+    id = this.bundledPages?.entryAliases.get(id) ?? id
+    const facade = bundledDev.facadeToChunk.has(id) ? id : await bundledDev.resolveEntryFacade(id)
+    const chunk = facade && bundledDev.facadeToChunk.get(facade)
+    return chunk && join(this.vite.config.base, chunk)
+  }
+
+  /**
+   * Vite builds the bundle when the server starts listening,
+   * so entry chunks are known only after the initial build.
+   * After a file changes, the output is regenerated on demand.
+   */
+  public async waitForBundle(): Promise<void> {
+    await this.vitest._waitForBundle(this.vite.environments.client)
+  }
+
+  /**
+   * Returns the source map of a bundled chunk with absolute sources.
+   * The id is either the url of the chunk or a file bundled as an entry point.
+   */
+  public getBundledSourceMap(id: string): any {
+    const environment = this.vite.environments.client
+    return this.vitest._getBundledSourceMap(
+      environment,
+      environment.bundledDev?.facadeToChunk.get(id) ?? id,
+    )
+  }
+
+  /**
+   * Returns the built HTML of a page when the `client` environment is bundled.
+   */
+  public async readBundledPage(id: string): Promise<string | undefined> {
+    const bundledDev = this.vite.environments.client.bundledDev
+    if (!bundledDev || !this.bundledPages) {
+      return
+    }
+    await this.waitForBundle()
+    const name = this.bundledPages.getOutputName(id)
+    const file = bundledDev.memoryFiles.get(name)
+    if (!file) {
+      throw new Error(`The bundle did not produce the "${name}" page.`)
+    }
+    return typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source)
   }
 
   public setServer(vite: Vite.ViteDevServer): void {

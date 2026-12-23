@@ -213,7 +213,7 @@ export function setupBrowserRpc(
   }
 
   function checkFileAccess(path: string) {
-    if (!isFileLoadingAllowed(vite.config, path)) {
+    if (!isFileLoadingAllowed(vite.environments.client.config, path)) {
       throw new Error(
         `Access denied to "${path}". See Vite config documentation for "server.fs": https://vitejs.dev/config/server-options.html#server-fs-strict.`,
       )
@@ -405,6 +405,9 @@ export function setupBrowserRpc(
           await fs.unlink(id)
         },
         getBrowserFileSourceMap(id) {
+          if (globalServer.vite.environments.client.bundledDev) {
+            return globalServer.getBundledSourceMap(id)
+          }
           const mod = globalServer.vite.moduleGraph.getModuleById(id)
           const result = mod?.transformResult
           // handle non-inline source map such as pre-bundled deps in node_modules/.vite
@@ -414,6 +417,10 @@ export function setupBrowserRpc(
             return extracted?.map
           }
           return result?.map
+        },
+        async resolveBundledEntry(file) {
+          await globalServer.waitForBundle()
+          return globalServer.resolveBundledEntryUrl(file)
         },
         cancelCurrentRun(reason) {
           vitest.cancelCurrentRun(reason)

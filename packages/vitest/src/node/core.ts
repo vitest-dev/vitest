@@ -1,6 +1,11 @@
 import type { Awaitable } from '@vitest/utils'
 import type { Writable } from 'node:stream'
-import type { ResolvedConfig as ResolvedViteConfig, ViteDevServer } from 'vite'
+import type {
+  DevEnvironment,
+  ResolvedConfig as ResolvedViteConfig,
+  Rollup,
+  ViteDevServer,
+} from 'vite'
 import type { SerializedCoverageConfig, SerializedRootConfig } from '../runtime/config'
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import type { CancelReason, File, Test } from '../runtime/runner/types'
@@ -45,6 +50,7 @@ import { BrowserSessions } from './browser/sessions'
 import { VitestCache } from './cache'
 import { matchesProjectFilter, resolveConfig } from './config/resolveConfig'
 import { getCoverageProvider } from './coverage'
+import { getBundledSourceMap, waitForLatestBundle } from './environments/bundledEnvironments'
 import { ServerModuleRunner } from './environments/serverRunner'
 import { ModuleTransformService } from './environments/transformService'
 import { FilesNotFoundError } from './errors'
@@ -333,6 +339,20 @@ export class Vitest {
     )
     this._harness.setVitest(this)
     await this._start(config)
+  }
+
+  /**
+   * @internal
+   */
+  _waitForBundle(environment: DevEnvironment): Promise<void> {
+    return waitForLatestBundle(environment)
+  }
+
+  /**
+   * @internal
+   */
+  _getBundledSourceMap(environment: DevEnvironment, id: string): Rollup.SourceMap | undefined {
+    return getBundledSourceMap(environment, id)
   }
 
   /**
