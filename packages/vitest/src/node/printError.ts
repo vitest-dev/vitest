@@ -80,32 +80,38 @@ export function printError(
     screenshotPaths: options.screenshotPaths,
     printProperties: options.verbose,
     parseErrorStacktrace(error) {
-      if (error.stacks) {
-        if (options.fullStack) {
-          return error.stacks
-        } else {
-          return error.stacks.filter((stack) => {
-            return !defaultStackIgnorePatterns.some((p) => stack.file.match(p))
-          })
-        }
-      }
-
-      // browser stack trace needs to be processed differently,
-      // so there is a separate method for that
-      if (project.browser) {
-        return project.browser.parseErrorStacktrace(error, {
-          frameFilter: project.config.onStackTrace,
-          ignoreStackEntries: options.fullStack ? [] : undefined,
-        })
-      }
-
-      // node.js stack trace already has correct source map locations
-      return parseErrorStacktrace(error, {
-        frameFilter: project.config.onStackTrace,
-        ignoreStackEntries: options.fullStack ? [] : undefined,
+      const stacks = parseStacks(error, project, options.fullStack)
+      const userStacks = stacks.filter((stack) => {
+        return !defaultStackIgnorePatterns.some((p) => stack.file.match(p))
       })
+      // keep internal frames if there is nothing else to show
+      return options.fullStack && !userStacks.length ? stacks : userStacks
     },
   })
+}
+
+function parseStacks(
+  error: TestError,
+  project: TestProject,
+  fullStack: boolean | undefined,
+): ParsedStack[] {
+  if (error.stacks) {
+    return error.stacks
+  }
+
+  const options = {
+    frameFilter: project.config.onStackTrace,
+    ignoreStackEntries: fullStack ? [] : undefined,
+  }
+
+  // browser stack trace needs to be processed differently,
+  // so there is a separate method for that
+  if (project.browser) {
+    return project.browser.parseErrorStacktrace(error, options)
+  }
+
+  // node.js stack trace already has correct source map locations
+  return parseErrorStacktrace(error, options)
 }
 
 function printErrorInner(
