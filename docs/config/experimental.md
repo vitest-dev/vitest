@@ -458,6 +458,12 @@ interface DiagnosticsOptions {
    * @default true
    */
   transform?: boolean
+  /**
+   * Hint when `.only`, `testNamePattern` or `tagsFilter` is used and
+   * `preParse` would avoid running files without matching tests.
+   * @default true
+   */
+  preParse?: boolean
 }
 ```
 
@@ -508,3 +514,18 @@ Import  837 modules were evaluated 16740 times · 15.69s total, 64% of tracked t
 - **Default:** `true`
 
 Hint when transforming modules dominates the run. Without a persistent cache every `vitest run` transforms the whole module graph from scratch; [`fsModuleCache`](/config/fsmodulecache) stores the results on disk so repeated runs skip them. The hint estimates the time the next run would save. On CI the hint includes a note that the cache directory must be persisted between runs for the cache to take effect.
+
+### experimental.diagnostics.preParse {#experimental-diagnostics-preparse}
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+Hint when [`.only`](/api/test#test-only), [`-t`](/config/testnamepattern) or [`--tags-filter`](/guide/test-tags#syntax) is used, but Vitest spent a significant amount of time running test files that have no matching tests. [`preParse`](/config/preparse) skips such files without running them. In watch mode, the hint is printed only after the initial run.
+
+```
+Pre-parse  38 of 40 test files have no tests matching -t
+           ~4.20s faster with --preParse — skips these files without running them
+           learn more: https://vitest.dev/config/preparse
+```
+
+The hint is not printed if `preParse` is set explicitly, even to `false`. To disable only this hint, set `experimental.diagnostics.preParse` to `false`.
