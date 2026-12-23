@@ -291,15 +291,12 @@ test.runIf(tracksCurrentTask)(
       test('fail', { retry: 1, timeout: 200 }, async () => {
         attempt++
         if (attempt === 1) {
-          await vi.waitFor(() => {}, { timeout: 10 })
           await sleep(250)
-          await vi.waitFor(() => {}, { timeout: 10 })
-          await vi.waitUntil(() => true)
+          await vi.waitFor(() => {})
           await expect.poll(() => 1).toBe(1)
           return
         }
-        await sleep(100)
-        await expect.poll(() => 1, { timeout: 50 }).toBe(10)
+        await expect.poll(() => 1, { timeout: 150 }).toBe(10)
       })
     `,
       },
@@ -322,12 +319,9 @@ test.runIf(tracksCurrentTask)(
     `)
     expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
       [
-        "Trace:
-      step          start    duration  location
-      vi.waitFor()  +<time>  <time>    basic.test.ts:11:20",
         "Trace (retry 1):
       step                  start    duration  location
-      expect.poll().toBe()  +<time>  <time>    basic.test.ts:19:53",
+      expect.poll().toBe()  +<time>  <time>    basic.test.ts:16:54",
       ]
     `)
   },
