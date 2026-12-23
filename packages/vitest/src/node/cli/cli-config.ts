@@ -787,6 +787,9 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Allow JavaScript files to be typechecked. By default takes the value from tsconfig.json',
       },
+      runExternalCode: {
+        description: 'Allow TypeScript 7.1+ to run external content mappers',
+      },
       ignoreSourceErrors: {
         description: 'Ignore type errors from source files',
       },

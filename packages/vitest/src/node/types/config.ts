@@ -1199,6 +1199,11 @@ export interface TypecheckConfig {
    */
   allowJs?: boolean
   /**
+   * Allow TypeScript 7.1+ to run external content mappers.
+   * @default false
+   */
+  runExternalCode?: boolean
+  /**
    * Do not fail, if Vitest found errors outside the test files.
    */
   ignoreSourceErrors?: boolean

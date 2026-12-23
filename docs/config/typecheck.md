@@ -66,6 +66,16 @@ Glob pattern for files that should not be treated as test files.
 
 Check JS files that have `@ts-check` comment. If you have it enabled in tsconfig, this will not overwrite it.
 
+## typecheck.runExternalCode <Version>5.2.0</Version> {#typecheck-runexternalcode}
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **CLI:** `--typecheck.runExternalCode`
+
+TypeScript 7.1 introduced content mappers to type-check imports of non-TypeScript files.
+If your `tsconfig.json` specifies `contentMappers`, enable this option to pass `--runExternalCode` to the type checker.
+Only enable it if you trust the configured mappers, since they execute code during type checking.
+
 ## typecheck.ignoreSourceErrors
 
 - **Type:** `boolean`

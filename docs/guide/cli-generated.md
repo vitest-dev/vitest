@@ -837,6 +837,13 @@ Specify the typechecker to use. Available values are: "tsc" and "vue-tsc" and a 
 
 Allow JavaScript files to be typechecked. By default takes the value from tsconfig.json
 
+### typecheck.runExternalCode
+
+- **CLI:** `--typecheck.runExternalCode`
+- **Config:** [typecheck.runExternalCode](/config/typecheck#typecheck-runexternalcode)
+
+Allow TypeScript 7.1+ to run external content mappers
+
 ### typecheck.ignoreSourceErrors
 
 - **CLI:** `--typecheck.ignoreSourceErrors`

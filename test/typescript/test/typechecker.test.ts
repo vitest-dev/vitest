@@ -4,6 +4,34 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { runVitest, ts, useTmpFS } from '../../test-utils'
 
 describe('Typechecker', () => {
+  it.each([undefined, true])('forwards --runExternalCode only on opt-in (runExternalCode: %s)', async (runExternalCode) => {
+    const fs = useTmpFS({
+      'fake-tsc.cmd': '@node "%~dp0fake-tsc.mjs" %*',
+      'fake-tsc.mjs': ts`#!/usr/bin/env node
+        import { writeFileSync } from 'node:fs'
+        writeFileSync('args.json', JSON.stringify(process.argv.slice(2)))
+      `,
+      'basic.test-d.ts': ts`
+        import { test } from 'vitest'
+        test('basic', () => {})
+      `,
+    })
+    chmodSync(fs.resolveFile('fake-tsc.mjs'), 0o755)
+
+    await runVitest({
+      root: fs.root,
+      typecheck: {
+        enabled: true,
+        only: true,
+        runExternalCode,
+        checker: fs.resolveFile(process.platform === 'win32' ? 'fake-tsc.cmd' : 'fake-tsc.mjs'),
+      },
+    })
+
+    const args = JSON.parse(readFileSync(fs.resolveFile('args.json'), 'utf8'))
+    expect(args.includes('--runExternalCode')).toBe(runExternalCode === true)
+  })
+
   it('handles non-existing typechecker command gracefully', async () => {
     const { stderr } = await runVitest({
       root: resolve(import.meta.dirname, '../fixtures/source-error'),

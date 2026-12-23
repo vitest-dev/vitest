@@ -326,6 +326,9 @@ export class Typechecker {
     if (typecheck.allowJs) {
       args.push('--allowJs', '--checkJs')
     }
+    if (typecheck.runExternalCode) {
+      args.push('--runExternalCode')
+    }
     if (typecheck.tsconfig) {
       if (!typecheck.build) {
         args.push('-p')
