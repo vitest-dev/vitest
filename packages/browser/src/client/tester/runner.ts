@@ -27,6 +27,7 @@ import {
   loadSnapshotSerializers,
   takeCoverageInsideWorker,
 } from 'vitest/internal/browser'
+import { limitFileName } from '../../../../utils/src/helpers'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
 import { getBrowserState, getWorkerState, moduleRunner, now } from '../utils'
@@ -212,7 +213,10 @@ function createBrowserRunner(
               this.config.attachmentsDir,
               'failure-screenshots',
               basename(task.file.filepath),
-              `${getFailureScreenshotName(task, this.config.name, retry, repeats)}.png`,
+              limitFileName(
+                getFailureScreenshotName(task, this.config.name, retry, repeats),
+                '.png',
+              ),
             ),
           })
           .catch((err) => {

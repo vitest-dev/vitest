@@ -58,6 +58,7 @@ export {
   parseKeyDef,
   resolveScreenshotPath,
 } from './utils'
+export { limitFileName } from '@vitest/utils/helpers'
 
 const versionRegexp = /(?:\?|&)v=\w{8}/
 // the url of a factory mock's shim, see `getManualMockUrl` in @vitest/mocker

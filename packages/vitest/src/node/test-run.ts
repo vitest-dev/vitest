@@ -25,7 +25,7 @@ import assert from 'node:assert'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, mkdir } from 'node:fs/promises'
-import { isPrimitive, sanitizeFilePath } from '@vitest/utils/helpers'
+import { isPrimitive, limitFileName, sanitizeFilePath } from '@vitest/utils/helpers'
 import { serializeValue } from '@vitest/utils/serialize'
 import { parseErrorStacktrace, parseStacktrace } from '@vitest/utils/source-map'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
@@ -436,7 +436,9 @@ export class TestRun {
       const suffix = this.getProjectSuffix(project, currentPath)
       const newPath = resolve(
         project.config.attachmentsDir,
-        `${filename ? `${sanitizeFilePath(filename)}-` : ''}${hash}${suffix}${extname(currentPath)}`,
+        filename
+          ? limitFileName(sanitizeFilePath(filename), `-${hash}${suffix}${extname(currentPath)}`)
+          : `${hash}${suffix}${extname(currentPath)}`,
       )
       if (!existsSync(project.config.attachmentsDir)) {
         await mkdir(project.config.attachmentsDir, { recursive: true })
