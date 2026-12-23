@@ -292,11 +292,15 @@ test.runIf(tracksCurrentTask)(
         attempt++
         if (attempt === 1) {
           await sleep(250)
-          await vi.waitFor(() => {})
-          await expect.poll(() => 1).toBe(1)
+          await vi.waitFor(() => {}, { message: 'attempt 1' })
           return
         }
-        await expect.poll(() => 1, { timeout: 150 }).toBe(10)
+        await vi.waitFor(
+          () => {
+            throw new Error('fail')
+          },
+          { timeout: 150, message: 'attempt 2' },
+        )
       })
     `,
       },
@@ -312,7 +316,7 @@ test.runIf(tracksCurrentTask)(
           "fail": [
             "Test timed out in 200ms.
       If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
-            "expected 1 to be 10 // Object.is equality",
+            "attempt 2: fail",
           ],
         },
       }
@@ -320,8 +324,8 @@ test.runIf(tracksCurrentTask)(
     expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
       [
         "Trace (retry 1):
-      step                  start    duration  location
-      expect.poll().toBe()  +<time>  <time>    basic.test.ts:16:54",
+      step                    start    duration  location
+      attempt 2 (vi.waitFor)  +<time>  <time>    basic.test.ts:15:18",
       ]
     `)
   },
