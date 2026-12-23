@@ -880,8 +880,8 @@ test('the trace timeline does not take values from the fake', async () => {
       })
     `,
   }
-  const plain = await runInlineTests(files, { seed: 0 })
-  const traced = await runInlineTests(files, { seed: 0, experimental: { traceTimeline: true } })
+  const plain = await runInlineTests(files, { seed: 0, traceTimeline: false })
+  const traced = await runInlineTests(files, { seed: 0 })
   expect(plain.stderr).toBe('')
   expect(traced.stderr).toBe('')
   expect(testMeta(traced.results, 'value')).toEqual(testMeta(plain.results, 'value'))

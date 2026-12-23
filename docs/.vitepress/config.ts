@@ -650,6 +650,10 @@ export default ({ mode }: { mode: string }) => {
                     version: '5.2.0',
                   },
                   {
+                    text: 'traceTimeline',
+                    link: '/config/tracetimeline',
+                  },
+                  {
                     text: 'experimental',
                     link: '/config/experimental',
                   },

@@ -1,13 +1,13 @@
 import { resolve } from 'pathe'
 import { expect, it } from 'vitest'
-import { runVitest } from '../../test-utils'
+import { redactTraceTimes, runVitest } from '../../test-utils'
 
 it('assertion helper', async () => {
   const { stderr, errorTree } = await runVitest({
     root: resolve(import.meta.dirname, '../fixtures/assertion-helper'),
     printConsoleTrace: true,
   })
-  expect(stderr).toMatchInlineSnapshot(`
+  expect(redactTraceTimes(stderr)).toMatchInlineSnapshot(`
     "stderr | basic.test.ts > helper with logs
     [test-myHelperWithLogs]
      ❯ basic.test.ts:105:3
@@ -211,6 +211,11 @@ it('assertion helper', async () => {
         157| });
         158|
 
+
+    Trace:
+      step  start  duration  location
+      vi.waitFor()  <time>  <time>  basic.test.ts:156:9
+
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/14]⎯
 
      FAIL  basic.test.ts > waitUntil keeps helper callsite
@@ -229,6 +234,11 @@ it('assertion helper', async () => {
            |         ^
         161| });
         162|
+
+
+    Trace:
+      step  start  duration  location
+      vi.waitUntil()  <time>  <time>  basic.test.ts:160:9
 
     ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/14]⎯
 

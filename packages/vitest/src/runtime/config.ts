@@ -164,6 +164,7 @@ export interface SerializedConfig {
   }
   serializedDefines: string
   fsModuleCache: boolean
+  traceTimeline: boolean
   openTelemetry:
     | {
         enabled: boolean
@@ -184,7 +185,6 @@ export interface SerializedConfig {
     viteModuleRunner: boolean
     nodeLoader: boolean
     recordDependencies: boolean
-    traceTimeline: boolean
   }
   mergeReportsLabel: string | undefined
   slowTestThreshold: number | undefined
