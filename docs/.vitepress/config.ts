@@ -6,8 +6,8 @@ import { defineConfig } from 'vitepress'
 import { groupIconMdPlugin, groupIconVitePlugin } from 'vitepress-plugin-group-icons'
 import llmstxt from 'vitepress-plugin-llms'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
-import { version } from '../../package.json'
-import { teamMembers } from './contributors'
+import packageJSON from '../../package.json' with { type: 'json' }
+import { teamMembers } from './contributors.ts'
 import {
   bluesky,
   contributing,
@@ -20,10 +20,12 @@ import {
   releases,
   vitestDescription,
   vitestName,
-} from './meta'
-import { markNewItems } from './scripts/new-badge'
-import { pwa } from './scripts/pwa'
-import { transformHead } from './scripts/transformHead'
+} from './meta.ts'
+import { markNewItems } from './scripts/new-badge.ts'
+import { pwa } from './scripts/pwa.ts'
+import { transformHead } from './scripts/transformHead.ts'
+
+const version = packageJSON.version
 
 export default ({ mode }: { mode: string }) => {
   return withPwa(
@@ -796,8 +798,13 @@ export default ({ mode }: { mode: string }) => {
                     version: '5.2.0',
                   },
                   {
-                    text: 'Property-Based Tests with the Vitest Seed',
+                    text: 'Property-Based Tests with fast-check',
                     link: '/guide/recipes/property-based-seed',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Property-Based Tests without a Library',
+                    link: '/guide/recipes/random-generators',
                     version: '5.2.0',
                   },
                   {

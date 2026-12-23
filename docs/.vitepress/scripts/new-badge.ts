@@ -1,5 +1,7 @@
 import type { DefaultTheme } from 'vitepress'
-import { version } from '../../../package.json'
+import packageJSON from '../../../package.json' with { type: 'json' }
+
+const version = packageJSON.version
 
 export interface SidebarItemWithVersion extends DefaultTheme.SidebarItem {
   /**

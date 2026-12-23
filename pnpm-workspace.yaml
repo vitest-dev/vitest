@@ -11,8 +11,6 @@ strictPeerDependencies: false
 trustPolicy: no-downgrade
 trustPolicyExcludePrune: true
 trustPolicyExclude:
-  - '@trickfilm400/rollup-plugin-off-main-thread@3.0.0-pre1'
-  - semver@6.3.1
   - webdriverio@9.29.1
   - webdriver@9.29.1
   - '@wdio/types@9.29.1'
@@ -46,20 +44,20 @@ patchedDependencies:
   cac@6.7.14: patches/cac@6.7.14.patch
   rrweb-snapshot@2.1.1: patches/rrweb-snapshot@2.1.1.patch
 catalog:
-  '@babel/core': ^8.1.5
-  '@babel/plugin-proposal-decorators': ^8.1.5
-  '@flakiness/playwright': ^2.1.0
-  '@flakiness/vitest': ^1.12.0
+  '@babel/core': ^8.1.7
+  '@babel/plugin-proposal-decorators': ^8.1.7
+  '@flakiness/playwright': ^2.3.0
+  '@flakiness/vitest': ^1.13.0
   '@iconify-json/carbon': ^1.2.30
   '@iconify-json/logos': ^1.2.21
   '@iconify/vue': ^5.0.6
   '@jridgewell/remapping': ^2.3.5
   '@jridgewell/trace-mapping': 0.3.31
-  '@playwright/test': ^1.65.2
+  '@playwright/test': ^1.66.0
   '@rolldown/plugin-babel': ^0.3.2
   '@types/chai': ^5.2.2
   '@types/estree': ^1.0.11
-  '@types/node': 26.6.11
+  '@types/node': 26.6.12
   '@types/semver': ^7.8.0
   '@types/ws': ^8.18.2
   '@types/yauzl': ^3.4.0
@@ -75,18 +73,18 @@ catalog:
   cac: ^6.7.14
   chai: ^6.3.0
   fast-check: ^4.11.0
-  knip: ^6.53.0
+  knip: ^6.56.0
   loupe: ^3.2.1
-  magic-string: ^1.4.5
+  magic-string: ^1.5.0
   magicast: ^0.5.5
-  msw: ^3.0.9
+  msw: ^3.0.11
   obug: ^3.0.0
   oxfmt: ^0.82.0
   oxlint: ^1.97.0
   pathe: ^2.0.3
-  playwright: ^1.65.2
+  playwright: ^1.66.0
   pure-rand: ^8.4.2
-  rollup: ^4.70.0
+  rollup: ^4.71.0
   semver: ^7.8.6
   sinon: ^22.1.0
   sinon-chai: ^4.0.1
@@ -104,8 +102,8 @@ catalog:
   vite: 8.3.5
   vitest-sonar-reporter: 3.0.0
   vue: ^3.5.47
-  wrangler: ^4.171.1
-  ws: ^8.23.1
+  wrangler: ^4.173.1
+  ws: ^8.23.2
   yauzl: ^3.4.0
 peerDependencyRules:
   ignoreMissing:
@@ -122,7 +120,6 @@ allowBuilds:
   vue-demi: true
   workerd: true
 minimumReleaseAgeExclude:
-  - '@flakiness/vitest@1.12.0'
   - '@rolldown/binding-android-arm-eabi@1.2.14'
   - '@rolldown/binding-android-arm64@1.2.14'
   - '@rolldown/binding-darwin-arm64@1.2.14'
@@ -148,3 +145,4 @@ minimumReleaseAgeExclude:
   - rolldown@1.2.14
   # Renovate security update: happy-dom@21.0.4
   - happy-dom@21.0.4
+  - '@vite-pwa/vitepress@2.0.7'
