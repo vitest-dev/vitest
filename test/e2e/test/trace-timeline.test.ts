@@ -286,8 +286,11 @@ test.runIf(tracksCurrentTask)(
 
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-      test('fail', { retry: 1, timeout: 200 }, async ({ task }) => {
-        if (task.result.retryCount === 0) {
+      let attempt = 0
+
+      test('fail', { retry: 1, timeout: 200 }, async () => {
+        attempt++
+        if (attempt === 1) {
           await vi.waitFor(() => {}, { timeout: 10 })
           await sleep(250)
           await vi.waitFor(() => {}, { timeout: 10 })
@@ -321,10 +324,10 @@ test.runIf(tracksCurrentTask)(
       [
         "Trace:
       step          start    duration  location
-      vi.waitFor()  +<time>  <time>    basic.test.ts:8:20",
+      vi.waitFor()  +<time>  <time>    basic.test.ts:11:20",
         "Trace (retry 1):
       step                  start    duration  location
-      expect.poll().toBe()  +<time>  <time>    basic.test.ts:16:53",
+      expect.poll().toBe()  +<time>  <time>    basic.test.ts:19:53",
       ]
     `)
   },
