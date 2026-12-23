@@ -191,6 +191,17 @@ The fake random functions throw an error in concurrent tests on Node.js 22 and i
 
 Vitest doesn't track the current test on Node.js 22 because `AsyncLocalStorage` relies on promise hooks there, which slow down every promise.
 
+A library can check whether Vitest tracks the current test with `TestRunner.tracksConcurrentTask()`. It returns `true` on Node.js 24 and later, and `false` on Node.js 22 and in browser mode, where `TestRunner.getCurrentTest()` can return the wrong test in concurrent tests:
+
+```ts
+import { TestRunner } from 'vitest'
+
+const test = TestRunner.getCurrentTest()
+if (test?.concurrent && !TestRunner.tracksConcurrentTask()) {
+  throw new Error('This library needs Node.js 24 or later in concurrent tests.')
+}
+```
+
 ## Extend Test Context
 
 Vitest allows you to extend the test context with custom fixtures using `test.extend`.

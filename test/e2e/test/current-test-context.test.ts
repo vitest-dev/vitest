@@ -5,6 +5,27 @@ import { runInlineTests } from '../../test-utils'
 const tracksCurrentTask = Number(process.versions.node.split('.')[0]) >= 24
 const testWithTaskContext = test.runIf(tracksCurrentTask)
 
+test('TestRunner.tracksConcurrentTask() tells whether Vitest tracks the current test', async () => {
+  const { stderr, errorTree } = await runInlineTests({
+    'basic.test.ts': /* ts */ `
+      import { expect, test, TestRunner } from 'vitest'
+
+      test('reports tracking', () => {
+        expect(TestRunner.tracksConcurrentTask()).toBe(${tracksCurrentTask})
+      })
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "reports tracking": "passed",
+      },
+    }
+  `)
+})
+
 testWithTaskContext('attributes .resolves to its own concurrent test', async () => {
   const { errorTree } = await runInlineTests({
     'basic.test.ts': /* ts */ `
