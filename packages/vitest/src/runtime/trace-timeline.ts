@@ -1,10 +1,11 @@
 import type { BrowserTraceData, BrowserTraceEntry } from '@vitest/utils/trace'
-import type { Test, TestTryOptions } from './runner/types'
+import type { Test } from './runner/types'
 import { recordArtifact } from './runner/artifact'
 import { getCurrentContext, getCurrentTest, isCurrentTestDefinite } from './runner/test-state'
 
 export interface TraceAttempt {
-  options: TestTryOptions
+  retry: number
+  repeats: number
   startTime: number
   // `.stack` is formatted on first access, so passing attempts never pay for it
   entries: { entry: BrowserTraceEntry; source: Error }[]
@@ -16,15 +17,22 @@ const random = Math.random
 // `vi.useFakeTimers()` replaces `performance`
 const now = performance.now.bind(performance)
 
-export function startTraceAttempt(test: Test, options: TestTryOptions): void {
-  attempts.set(test, { options, startTime: now(), entries: [] })
+export function startTraceAttempt(test: Test, options: { retry: number; repeats: number }): void {
+  attempts.set(test, { ...options, startTime: now(), entries: [] })
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
   const attempt = attempts.get(test)
+  const running = getCurrentContext()?.attempt
   // an attempt that timed out keeps running while the next one starts
-  const runningAttempt = getCurrentContext()?.attempt
-  return runningAttempt && runningAttempt !== attempt?.options ? undefined : attempt
+  if (
+    attempt &&
+    running &&
+    (running.retry !== attempt.retry || running.repeats !== attempt.repeats)
+  ) {
+    return undefined
+  }
+  return attempt
 }
 
 export function createTraceRangeId(): string {
@@ -76,7 +84,6 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
     ...entry,
     stack: source.stack,
   }))
-  const { retry, repeats } = attempt.options
-  const data: BrowserTraceData = { retry, repeats, entries }
+  const data: BrowserTraceData = { retry: attempt.retry, repeats: attempt.repeats, entries }
   await recordArtifact(test, { type: 'internal:browserTrace', data })
 }
