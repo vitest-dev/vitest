@@ -70,6 +70,13 @@ export function createExpect(test?: Test | TaskPopulated): ExpectStatic {
 
   expect.poll = createExpectPoll(expect, !!test)
 
+  const globalExpectInstance = (globalThis as any)[GLOBAL_EXPECT] as
+    | (ExpectStatic & { element?: unknown })
+    | undefined
+  if (globalExpectInstance?.element) {
+    ;(expect as ExpectStatic & { element?: unknown }).element = globalExpectInstance.element
+  }
+
   expect.unreachable = (message?: string) => {
     chai.assert.fail(`expected${message ? ` "${message}" ` : ' '}not to be reached`)
   }
