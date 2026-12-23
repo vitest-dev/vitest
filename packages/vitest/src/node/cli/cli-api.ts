@@ -7,6 +7,7 @@ import type { UserConfig, VitestEnvironment, VitestRunMode } from '../types/conf
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'pathe'
 import { CoverageProviderMap } from '../../utils/coverage'
+import { getEnvironmentPackageName } from '../../utils/environments'
 import { createVitest } from '../create'
 import {
   FilesNotFoundError,
@@ -428,5 +429,5 @@ function getEnvPackageName(env: VitestEnvironment) {
   if (env[0] === '.' || isAbsolute(env)) {
     return null
   }
-  return `vitest-environment-${env}`
+  return getEnvironmentPackageName(env)
 }

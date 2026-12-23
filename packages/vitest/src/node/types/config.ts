@@ -337,7 +337,8 @@ export interface InlineConfig {
    *
    * Supports 'node', 'jsdom', 'happy-dom', 'edge-runtime'
    *
-   * If used unsupported string, will try to load the package `vitest-environment-${env}`
+   * If used unsupported string, will try to load the package `vitest-environment-${env}`,
+   * or `env` itself if it is a scoped package name
    *
    * @default 'node'
    */
