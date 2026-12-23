@@ -404,7 +404,9 @@ async function init(project: string) {
 
 async function collect(cliFilters: string[], options: CliOptions): Promise<void> {
   try {
-    const { prepareVitest, processCollected, outputFileList } = await import('./cli-api')
+    const { prepareVitest, processCollected, outputFileList, validateJsonOption } =
+      await import('./cli-api')
+    validateJsonOption(options.json)
     const ctx = await prepareVitest(
       {
         ...normalizeCliOptions(cliFilters, options),
