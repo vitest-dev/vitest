@@ -1,5 +1,6 @@
 import type { RunVitestConfig } from '#test-utils'
 import { describe, expect, test } from 'vitest'
+import { rolldownVersion } from 'vitest/node'
 import { runInlineTests } from '#test-utils'
 
 describe('dangerouslyIgnoreUnhandledErrors', () => {
@@ -76,6 +77,15 @@ test('unhandled rejections of main thread are reported even when no reporter is 
 })
 
 describe('stack trace of unhandled errors', () => {
+  function stabilizeStderr(stderr: string) {
+    // the test an unhandled error names depends on the Node version, see current-test-context.test.ts
+    const stable = stderr
+      .replace(/^The last test to run before this error was .*\n(- .*\n){2}/gm, '')
+      .replace(/^This error was thrown by the test .*\n/gm, '')
+    // rollup's source map points at the parenthesis of an imported function call
+    return rolldownVersion ? stable : stable.replace('basic.test.js:5:29', 'basic.test.js:5:18')
+  }
+
   test('hides internal frames of an unhandled rejection', async () => {
     const { stderr } = await runInlineTests(
       {
@@ -94,7 +104,7 @@ test('rejects', async () => {
       { fails: true },
     )
 
-    expect(stderr).toMatchInlineSnapshot(`
+    expect(stabilizeStderr(stderr)).toMatchInlineSnapshot(`
       "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
 
       Vitest caught 1 unhandled error during the test run.
@@ -110,7 +120,6 @@ test('rejects', async () => {
        ❯ basic.test.js:5:18
 
       This error originated in "basic.test.js" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
-      This error was thrown by the test "rejects", either while it was running or by work it started that kept running after it completed.
       ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
 
       "
@@ -133,7 +142,7 @@ test('throws', async () => {
       { fails: true },
     )
 
-    expect(stderr).toMatchInlineSnapshot(`
+    expect(stabilizeStderr(stderr)).toMatchInlineSnapshot(`
       "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
 
       Vitest caught 1 unhandled error during the test run.
@@ -150,7 +159,6 @@ test('throws', async () => {
             7|   await new Promise((resolve) => setTimeout(resolve, 10))
 
       This error originated in "basic.test.js" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
-      This error was thrown by the test "throws", either while it was running or by work it started that kept running after it completed.
       ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
 
       "
@@ -171,7 +179,7 @@ test('rejects', async () => {
       { fails: true },
     )
 
-    expect(stderr).toMatchInlineSnapshot(`
+    expect(stabilizeStderr(stderr)).toMatchInlineSnapshot(`
       "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
 
       Vitest caught 1 unhandled error during the test run.
@@ -188,7 +196,6 @@ test('rejects', async () => {
             6| })
 
       This error originated in "basic.test.js" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
-      This error was thrown by the test "rejects", either while it was running or by work it started that kept running after it completed.
       Caused by: Error: inner
        ❯ basic.test.js:4:46
 
@@ -216,7 +223,7 @@ test('rejects', async () => {
       { fails: true },
     )
 
-    expect(stderr).toMatchInlineSnapshot(`
+    expect(stabilizeStderr(stderr)).toMatchInlineSnapshot(`
       "⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
 
       Vitest caught 1 unhandled error during the test run.
@@ -227,7 +234,6 @@ test('rejects', async () => {
        ❯ internal node_modules/vitest/dist/index.js:1:2
 
       This error originated in "basic.test.js" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
-      This error was thrown by the test "rejects", either while it was running or by work it started that kept running after it completed.
       ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
 
       "
