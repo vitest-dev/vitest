@@ -5,7 +5,9 @@ import type { CapturePrintErrorResult } from './printError'
 import type { TestProject } from './project'
 import type { UnmatchedNamePattern } from './test-run'
 import { Console } from 'node:console'
+import { existsSync } from 'node:fs'
 import { toArray } from '@vitest/utils/helpers'
+import { relative } from 'pathe'
 import c from 'tinyrainbow'
 import { highlightCode } from '../utils/colors'
 import { capturePrintError, printError } from './printError'
@@ -197,6 +199,10 @@ export class Logger {
       this.error(c.red(`${message}, exiting with code 1\n`))
     }
 
+    if (noAffectedTests && !noFailedTests) {
+      this.printUnaffectedSources()
+    }
+
     if (noAffectedTests || noFailedTests) {
       return
     }
@@ -231,6 +237,37 @@ export class Logger {
       }
     })
     this.console.error()
+  }
+
+  private printUnaffectedSources(): void {
+    const { related, changed, root, passWithNoTests, watch } = this.ctx.config
+    const result = this.ctx._sourceFilterResult
+    if (!related?.length || changed || !result || result.affected) {
+      return
+    }
+    const existing: string[] = []
+    const missing: string[] = []
+    for (const file of related) {
+      const files = existsSync(file) ? existing : missing
+      files.push(relative(root, file))
+    }
+    const messages: string[] = []
+    if (existing.length) {
+      const testFiles =
+        result.total === 1
+          ? 'The only test file does not depend on'
+          : `None of the ${result.total} test files depend on`
+      messages.push(`${testFiles} ${existing.join(', ')}, directly or through other modules.`)
+    }
+    if (missing.length) {
+      messages.push(`Files that do not exist: ${missing.join(', ')}`)
+    }
+    const message = `${messages.join('\n')}\n`
+    if (watch || passWithNoTests) {
+      this.log(message)
+    } else {
+      this.error(message)
+    }
   }
 
   printUnmatchedNamePattern(unmatched: UnmatchedNamePattern): void {

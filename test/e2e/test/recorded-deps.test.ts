@@ -259,6 +259,8 @@ test('a file loaded by a setup file or a global setup runs every test', async ()
   expect(unrelated.stderr).toMatchInlineSnapshot(`
     "No affected test files found, exiting with code 1
 
+    Files that do not exist: src/none.js
+
     "
   `)
   expect(unrelated.testTree()).toMatchInlineSnapshot(`{}`)
