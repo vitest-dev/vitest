@@ -1,7 +1,7 @@
 import type { RunnerTestFile as File, RunnerTask as Task } from 'vitest'
 import type { Params } from './params'
 import { useLocalStorage, useMediaQuery, watchOnce } from '@vueuse/core'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { viewport } from './browser'
 import { browserState, client, config, findById } from './client'
 import { testRunState } from './client/state'
@@ -50,16 +50,6 @@ nextTick(() => {
   })
 })
 
-export function hideDetailsPanel() {
-  // setTimeout is used to avoid splitpanes throwing a race condition error
-  setTimeout(() => {
-    detailsPanelVisible.value = false
-  }, 0)
-}
-export function showDetailsPanel() {
-  detailsPanelVisible.value = true
-}
-
 // live sizes of panels in percentage
 export const panels = reactive({
   navigation: mainSizes.value[0],
@@ -70,6 +60,48 @@ export const panels = reactive({
     main: detailSizes.value[1],
   },
 })
+
+export const disablePanelDetailsResizing = shallowRef(false)
+
+let panelResizeToken = 0
+
+export async function hideDetailsPanel() {
+  const token = ++panelResizeToken
+  disablePanelDetailsResizing.value = true
+  try {
+    // detailSizes has [<browser panel size>,<main panel size>]
+    detailSizes.value = [100, detailSizes.value[1]]
+    panels.details.browser = 100
+    panels.details.main = 0
+    detailsPanelVisible.value = false
+    // avoid race with useDebounceFn at index.vue
+    await new Promise(resolve => setTimeout(resolve, 10))
+  } finally {
+    if (token === panelResizeToken) {
+      disablePanelDetailsResizing.value = false
+    }
+  }
+}
+
+export async function showDetailsPanel() {
+  const token = ++panelResizeToken
+  disablePanelDetailsResizing.value = true
+  try {
+    await nextTick()
+    // detailSizes has [100,<main panel size>]
+    const mainSize = detailSizes.value[1] || (100 - defaultPreviewSize)
+    panels.details.main = mainSize
+    panels.details.browser = 100 - mainSize
+    detailSizes.value = [panels.details.browser, panels.details.main]
+    detailsPanelVisible.value = true
+    // avoid race with useDebounceFn at index.vue
+    await new Promise(resolve => setTimeout(resolve, 10))
+  } finally {
+    if (token === panelResizeToken) {
+      disablePanelDetailsResizing.value = false
+    }
+  }
+}
 
 watch(
   testRunState,
@@ -188,10 +220,6 @@ export function updateBrowserPanel() {
 }
 
 export function toggleDetailsPosition() {
+  // just change the layout, the sizes should be preserved
   detailsPosition.value = detailsPosition.value === 'right' ? 'bottom' : 'right'
-  // Reset to default sizes when changing orientation
-  const defaultSize = detailsPosition.value === 'bottom' ? defaultPreviewSize : 50
-  detailSizes.value = [defaultSize, 100 - defaultSize]
-  panels.details.browser = defaultSize
-  panels.details.main = 100 - defaultSize
 }

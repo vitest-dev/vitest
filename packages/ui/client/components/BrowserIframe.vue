@@ -7,6 +7,10 @@ import { browserState } from '~/composables/client'
 import { detailsPanelVisible, detailsPosition, updateBrowserPanel } from '~/composables/navigation'
 import IconButton from './IconButton.vue'
 
+const emit = defineEmits<{
+  (evt: 'toggleDetailsPanel'): void
+}>()
+
 const presets = [
   { name: 'Small mobile', icon: 'i-carbon:mobile', width: 320, height: 568 },
   { name: 'Large mobile', icon: 'i-carbon:mobile-add', width: 414, height: 896 },
@@ -77,7 +81,7 @@ const scale = computed(() =>
         v-tooltip.bottom="'Show Details Panel'"
         title="Show Details Panel"
         icon="i-carbon:side-panel-close"
-        @click="detailsPanelVisible = true"
+        @click="emit('toggleDetailsPanel')"
       />
     </div>
     <div class="preview-canvas">
