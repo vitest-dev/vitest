@@ -70,3 +70,17 @@ test('states are filled correctly', () => {
     'home',
   ])
 })
+
+test('TestRunner.tracksConcurrentTask reflects AsyncLocalStorage support', () => {
+  const expected = Number(process.versions.node.split('.')[0]) >= 24
+  expect(TestRunner.tracksConcurrentTask()).toBe(expected)
+})
+
+test.concurrent('TestRunner.getCurrentTest preserves concurrent task across async gap when tracked', async () => {
+  const before = TestRunner.getCurrentTest()
+  await Promise.resolve()
+  if (TestRunner.tracksConcurrentTask()) {
+    expect(before).toBeDefined()
+    expect(TestRunner.getCurrentTest()).toBe(before)
+  }
+})

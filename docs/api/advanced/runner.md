@@ -364,3 +364,15 @@ describe('take care of the garden', () => {
 ```bash
 vitest ./garden/tasks.test.js
 ```
+
+## Async Context Tracking
+
+`TestRunner.tracksConcurrentTask()` returns `true` when Vitest tracks the active test context across `await` boundaries via `AsyncLocalStorage` (Node.js 24+), and `false` on older Node versions or environments where context tracking is unavailable (such as Browser Mode).
+
+```js
+import { TestRunner } from 'vitest'
+
+if (task.concurrent && !TestRunner.tracksConcurrentTask()) {
+  throw new Error('Concurrent context tracking requires Node.js 24 or later.')
+}
+```

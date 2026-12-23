@@ -40,7 +40,7 @@ import { getFn, getHooks } from '../runner/map'
 import { getCurrentAttempt } from '../runner/run'
 import { getGlobalsRandom } from '../runner/seed'
 import { createTaskCollector, getCurrentSuite } from '../runner/suite'
-import { getCurrentTest } from '../runner/test-state'
+import { getCurrentTest, tracksCurrentTask } from '../runner/test-state'
 import { createChainable } from '../runner/utils/chain'
 import { matchesTags } from '../runner/utils/tags'
 import { finishTraceAttempt, startTraceAttempt } from '../trace-timeline'
@@ -397,6 +397,10 @@ export class TestRunner implements VitestTestRunner {
   static createTaskCollector: typeof createTaskCollector = createTaskCollector
   static getCurrentSuite: typeof getCurrentSuite = getCurrentSuite
   static getCurrentTest: typeof getCurrentTest = getCurrentTest
+  /**
+   * Returns whether Vitest tracks the current task context across async gaps via `AsyncLocalStorage`.
+   */
+  static tracksConcurrentTask: typeof tracksCurrentTask = tracksCurrentTask
   static createChainable: typeof createChainable = createChainable
   static getSuiteHooks: typeof getHooks = getHooks
   static getTestFn: typeof getFn = getFn
