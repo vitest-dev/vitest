@@ -42,6 +42,12 @@ describe('.toBeVisible', () => {
     expect(() => expect(subject).toBeVisible()).toThrow()
   })
 
+  it('works with expect.element from test context', async ({ expect: localExpect }) => {
+    localExpect.assertions(1)
+    const { container } = render('<div>Hello context</div>')
+    await localExpect.element(container.querySelector('div')).toBeVisible()
+  })
+
   describe('with a <details /> element', () => {
     let subject
 

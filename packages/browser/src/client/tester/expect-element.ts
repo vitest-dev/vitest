@@ -1,5 +1,5 @@
 import type { BrowserTraceEntryStatus } from '@vitest/utils/trace'
-import type { Assertion, ExpectPollOptions } from 'vitest'
+import type { Assertion, ExpectPollOptions, ExpectStatic } from 'vitest'
 import type { Locator } from 'vitest/browser'
 import { chai, expect } from 'vitest'
 import { getType } from 'vitest/internal/browser'
@@ -13,6 +13,7 @@ import { createBrowserTraceRangeId, recordBrowserTraceEntry } from './trace'
 const kLocator = Symbol.for('$$vitest:locator')
 
 function element<T extends HTMLElement | SVGElement | null | Locator>(
+  this: ExpectStatic | void,
   elementOrLocator: T,
   options?: ExpectPollOptions,
 ): Assertion<Promise<void>, HTMLElement | SVGElement | null> {
@@ -30,7 +31,8 @@ function element<T extends HTMLElement | SVGElement | null | Locator>(
   const timeout = resolveActionTimeout(options)
   const pollOptions = timeout == null ? options : { ...options, timeout }
   const deadline = pollOptions?.timeout ? now() + pollOptions.timeout : undefined
-  const expectElement = expect.poll(async function element(
+  const targetExpect = this && typeof this.poll === 'function' ? this : expect
+  const expectElement = targetExpect.poll(async function element(
     this: object,
   ): Promise<HTMLElement | SVGElement | null> {
     if (elementOrLocator instanceof Element || elementOrLocator == null) {

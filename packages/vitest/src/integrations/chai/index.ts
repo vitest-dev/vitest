@@ -70,6 +70,14 @@ export function createExpect(test?: Test | TaskPopulated): ExpectStatic {
 
   expect.poll = createExpectPoll(expect, !!test)
 
+  // @ts-expect-error global is not typed
+  const globalExpectInstance = globalThis[GLOBAL_EXPECT]
+  if (globalExpectInstance && typeof globalExpectInstance.element === 'function') {
+    Object.assign(expect, {
+      element: globalExpectInstance.element.bind(expect),
+    })
+  }
+
   expect.unreachable = (message?: string) => {
     chai.assert.fail(`expected${message ? ` "${message}" ` : ' '}not to be reached`)
   }
