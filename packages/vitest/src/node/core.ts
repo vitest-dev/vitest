@@ -1150,10 +1150,9 @@ export class Vitest {
    * Returns module's diagnostic. If `testModule` is not provided, `selfTime` and `totalTime` will be aggregated across all tests.
    *
    * If the module was not transformed or executed, the diagnostic will be empty.
-   * @experimental
    * @see {@link https://vitest.dev/api/advanced/vitest#getsourcemodulediagnostic}
    */
-  public async experimental_getSourceModuleDiagnostic(
+  public async getSourceModuleDiagnostic(
     moduleId: string,
     testModule?: TestModule,
   ): Promise<SourceModuleDiagnostic> {
@@ -1193,6 +1192,19 @@ export class Vitest {
         { modules: [], untracked: [] },
       ),
     )
+  }
+
+  /**
+   * @deprecated Use `getSourceModuleDiagnostic` instead.
+   */
+  public experimental_getSourceModuleDiagnostic(
+    moduleId: string,
+    testModule?: TestModule,
+  ): Promise<SourceModuleDiagnostic> {
+    this.logger.deprecate(
+      `The "experimental_getSourceModuleDiagnostic" method is deprecated. Use "getSourceModuleDiagnostic" instead.`,
+    )
+    return this.getSourceModuleDiagnostic(moduleId, testModule)
   }
 
   /**

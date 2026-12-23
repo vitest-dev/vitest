@@ -40,7 +40,7 @@ test.describe('ui', () => {
       ui: true,
       open: false,
       coverage: { enabled: true },
-      experimental: { importDurations: { limit: 10, thresholds: { danger: 0 } } },
+      importDurations: { limit: 10, thresholds: { danger: 0 } },
       reporters: [],
     })
     vitest = server.vitest
@@ -342,7 +342,7 @@ test.describe('html report', () => {
         root: './fixtures/main',
         run: true,
         reporters: 'html',
-        experimental: { importDurations: { limit: 10, thresholds: { danger: 0 } } },
+        importDurations: { limit: 10, thresholds: { danger: 0 } },
         coverage: {
           enabled: true,
         },

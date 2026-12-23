@@ -171,16 +171,16 @@ export interface SerializedConfig {
         browserSdkPath?: string
       }
     | undefined
-  experimental: {
-    importDurations: {
-      print: boolean | 'on-warn'
-      limit: number
-      failOnDanger: boolean
-      thresholds: {
-        warn: number
-        danger: number
-      }
+  importDurations: {
+    print: boolean | 'on-warn'
+    limit: number
+    failOnDanger: boolean
+    thresholds: {
+      warn: number
+      danger: number
     }
+  }
+  experimental: {
     viteModuleRunner: boolean
     nodeLoader: boolean
     recordDependencies: boolean
