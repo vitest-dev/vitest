@@ -57,6 +57,7 @@ export function createPool(ctx: Vitest): ProcessPool {
   const options = resolveOptions(ctx)
 
   let browserPool: BrowserPool | undefined
+  let warnedEdgeRuntime = false
 
   async function executeTests(
     method: 'run' | 'collect',
@@ -103,6 +104,13 @@ export function createPool(ctx: Vitest): ProcessPool {
         const environment = environments.get(specs[0])!
         if (!environment) {
           throw new Error(`Cannot find the environment. This is a bug in Vitest.`)
+        }
+
+        if (environment.name === 'edge-runtime' && !warnedEdgeRuntime) {
+          warnedEdgeRuntime = true
+          ctx.logger.deprecate(
+            'The built-in `edge-runtime` environment is deprecated. Install `@edge-runtime/vitest-environment` and set `environment` to `"@edge-runtime/vitest-environment"` instead.',
+          )
         }
 
         let env = projectEnvs.get(project)
