@@ -29,3 +29,20 @@ test('a comment in the code that looks like the metadata stays in the code', () 
   expect(splitSourceMap(appendSourceMap(code, undefined))).toEqual({ code, sourceMap: undefined })
   expect(splitSourceMap(code)).toEqual({ code, sourceMap: undefined })
 })
+
+test('escapes U+2028 and U+2029 in appended source maps', () => {
+  const code = "const L = '\\u2028'"
+  const sourceMap = JSON.stringify({
+    version: 3,
+    sourcesContent: ["const L = '\u2028'; const P = '\u2029';"],
+  })
+  const content = appendSourceMap(code, sourceMap)
+
+  expect(content).not.toContain('\u2028')
+  expect(content).not.toContain('\u2029')
+  expect(() => new Function(content)).not.toThrow()
+
+  const result = splitSourceMap(content)
+  expect(result.code).toBe(code)
+  expect(JSON.parse(result.sourceMap!)).toEqual(JSON.parse(sourceMap))
+})
