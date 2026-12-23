@@ -16,6 +16,8 @@ export type CLIOption<Value> = {
   normalize?: boolean
   // keep the value as a string: a number with 16 digits loses precision
   string?: boolean
+  // allows nested keys that are not listed in `subcommands`
+  allowCustomKeys?: boolean
 } & (NestedOption<Value> extends never // require subcommands for nested options
   ? object
   : { subcommands: CLIOptions<NestedOption<Value>> | null }) &
@@ -160,6 +162,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
     description:
       "Write test results to a file when supporter reporter is also specified, use cac's dot notation for individual outputs of multiple reporters (example: `--outputFile.tap=./tap.txt`)",
     subcommands: null,
+    allowCustomKeys: true,
   },
   coverage: {
     description: 'Enable coverage report',
