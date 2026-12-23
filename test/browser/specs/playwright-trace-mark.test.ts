@@ -54,6 +54,7 @@ describe.runIf(provider.name === 'playwright')('playwright trace marks', () => {
             "mark group": "passed",
             "page.mark": "passed",
             "stack": "passed",
+            "vi.mark": "passed",
           },
         }
       `)
@@ -73,6 +74,7 @@ describe.runIf(provider.name === 'playwright')('playwright trace marks', () => {
           expect.stringContaining('mark-group'),
           expect.stringContaining('page-mark'),
           expect.stringContaining('stack'),
+          expect.stringContaining('vi-mark'),
         ])
 
       function formatStack(event: any) {
@@ -243,6 +245,25 @@ describe.runIf(provider.name === 'playwright')('playwright trace marks', () => {
           const markerEvent = events.find((e) => e.title === 'render group')
           const formattedFrame = formatStack(markerEvent)
           expect(formattedFrame).toMatchInlineSnapshot(`"basic.test.ts:55:14"`)
+        }
+
+        if (traceFile.includes('vi-mark')) {
+          expect(events).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                method: 'tracingGroup',
+                title: 'vi group',
+              }),
+              expect.objectContaining({
+                method: 'tracingGroup',
+                title: 'vi point',
+              }),
+            ]),
+          )
+          const groupFrame = formatStack(events.find((e) => e.title === 'vi group'))
+          expect(groupFrame).toMatchInlineSnapshot(`"basic.test.ts:61:12"`)
+          const pointFrame = formatStack(events.find((e) => e.title === 'vi point'))
+          expect(pointFrame).toMatchInlineSnapshot(`"basic.test.ts:63:14"`)
         }
       }
     }

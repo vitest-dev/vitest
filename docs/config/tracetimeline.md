@@ -31,6 +31,8 @@ Step locations are resolved like error stacks, so a step in a helper file points
 
 The `message` option of `expect.poll`, `vi.waitFor`, and `vi.waitUntil` names the step, as with `user saved (vi.waitUntil)` in the report above.
 
+To add steps for your own code, call [`vi.mark`](/api/vi#vi-mark). A group around an async phase, such as seeding a database, nests the steps that run inside it. The [Explaining an Async Test Failure](/guide/recipes/explain-async-failure) recipe walks through a failure with both.
+
 In [concurrent tests](/api/test#test-concurrent), steps belong to the test that started them on Node.js 24 and later. See [Concurrent Tests](/guide/test-context#concurrent-tests) for the limits on Node.js 22.
 
 The option applies to projects that don't run in browser mode. Browser mode records its own timeline with [`browser.traceView`](/config/browser/traceview), so `traceTimeline` has no effect there.

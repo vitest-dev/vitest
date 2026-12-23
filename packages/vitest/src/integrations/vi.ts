@@ -12,6 +12,7 @@ import type { RuntimeOptions, SerializedConfig } from '../runtime/config'
 import type { VitestMocker } from '../runtime/moduleRunner/moduleMocker'
 import type { Suite, Test } from '../runtime/runner/types'
 import type { MockFactoryWithHelper, MockOptions } from '../types/mocker'
+import type { Mark } from './mark'
 import type { FakeTimersConfig } from './mock/timers'
 import {
   clearAllMocks,
@@ -35,6 +36,7 @@ import { getWorkerState, isChildProcess, resetModules } from '../runtime/utils'
 import { copyStackTrace } from '../utils/errors'
 import { createLabelRandom, getLabelSeed } from '../utils/random'
 import { parseSingleStack } from '../utils/source-map'
+import { mark } from './mark'
 import { FakeRandom } from './mock/random'
 import { FakeTimers } from './mock/timers'
 import { isWhenChain, when } from './mock/when'
@@ -249,6 +251,22 @@ export interface VitestUtils {
    * ```
    */
   waitUntil: typeof waitUntil
+
+  /**
+   * Records a named step in the trace timeline of the current test. With a `body`, records a group
+   * around it, returns what `body` returns, and marks the group as failed if `body` throws.
+   *
+   * In browser mode, this is the same as [`page.mark`](https://vitest.dev/api/browser/context#mark).
+   * @example
+   * ```ts
+   * await vi.mark('seed', async () => {
+   *   await db.users.insert({ name: 'alice' })
+   *   await vi.waitUntil(() => search.has('alice'))
+   * })
+   * await vi.mark('search is ready')
+   * ```
+   */
+  mark: Mark
 
   /**
    * Run the factory before imports are evaluated. You can return a value from the factory
@@ -668,6 +686,7 @@ function createVitest(): VitestUtils {
     isWhenChain,
     waitFor,
     waitUntil,
+    mark,
     defineHelper: (fn) => {
       return function __VITEST_HELPER__(this: any, ...args: any[]): any {
         const result = fn.apply(this, args)

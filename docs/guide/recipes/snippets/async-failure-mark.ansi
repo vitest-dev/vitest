@@ -1,0 +1,9 @@
+[41m[1m FAIL [22m[49m src/search.test.ts[2m > [22mfinds a new user
+[31m[1mAssertionError[22m: user indexed: expected [] to have a length of 1 but got +0[39m
+
+Trace:
+[2m  step                                        start  duration  location[22m
+  create user                                  +0ms     759ms  [2msrc/search.test.ts:5:12[22m
+  └── user saved (vi.waitUntil)              +403ms     357ms  [2msrc/search.test.ts:7:14[22m
+  user created                               +760ms  [2m       -[22m  [2msrc/search.test.ts:9:12[22m
+[31m  user indexed (expect.poll().toHaveLength)  +761ms    1002ms  [2msrc/search.test.ts:10:79[22m[39m

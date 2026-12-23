@@ -1,0 +1,25 @@
+[41m[1m FAIL [22m[49m src/search.test.ts[2m > [22mfinds a new user
+[31m[1mAssertionError[22m: expected [] to have a length of 1 but got +0[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+[36m [2m❯[22m src/search.test.ts:[2m7:50[22m[39m
+    [90m  5|[39m   [35mawait[39m api[33m.[39m[34mpost[39m([32m'/users'[39m[33m,[39m { name[33m:[39m [32m'alice'[39m })
+    [90m  6|[39m   [35mawait[39m vi[33m.[39m[34mwaitUntil[39m(() [33m=>[39m db[33m.[39musers[33m.[39m[34mfindByName[39m([32m'alice'[39m))
+    [90m  7|[39m   [35mawait[39m expect[33m.[39m[34mpoll[39m(() [33m=>[39m search[33m.[39m[34mquery[39m([32m'alice'[39m))[33m.[39m[34mtoHaveLength[39m([34m1[39m)
+    [90m   |[39m                                                  [31m^[39m
+    [90m  8|[39m })
+    [90m  9|[39m
+
+[31m[1mCaused by: Error[22m: Matcher did not succeed in time.[39m
+[36m [2m❯[22m src/search.test.ts:[2m7:3[22m[39m
+
+
+Trace:
+[2m  step                           start  duration  location[22m
+  vi.waitUntil()                +402ms     358ms  [2msrc/search.test.ts:6:12[22m
+[31m  expect.poll().toHaveLength()  +761ms    1003ms  [2msrc/search.test.ts:7:50[22m[39m

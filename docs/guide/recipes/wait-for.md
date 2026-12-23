@@ -94,6 +94,7 @@ If [`vi.useFakeTimers`](/api/vi#vi-usefaketimers) is active, `vi.waitFor` automa
 
 ## See also
 
+- [Explaining an Async Test Failure](/guide/recipes/explain-async-failure), for finding out which wait failed and why
 - [`expect.poll`](/api/expect#poll)
 - [`vi.waitFor`](/api/vi#vi-waitfor)
 - [`vi.waitUntil`](/api/vi#vi-waituntil)

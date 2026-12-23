@@ -72,6 +72,36 @@ test('prints trace timeline on failure', async () => {
   `)
 })
 
+test('vi.mark records into the browser trace', async () => {
+  const { stderr } = await runBrowserTests({
+    'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+      import { page } from 'vitest/browser'
+
+      test('fail', async () => {
+        document.body.innerHTML = '<button>Load</button>'
+        const result = await vi.mark('load', async () => {
+          await page.getByRole('button').click()
+          return 'loaded'
+        })
+        await vi.mark('after load')
+        await expect.element(page.getByRole('button'), { timeout: 100 }).toHaveTextContent(result)
+      })
+    `,
+  })
+
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step               locator              start    duration  location
+    load               -                    +<time>  <time>    basic.test.ts:7
+    └── click          getByRole('button')  +<time>  <time>    basic.test.ts:8
+    after load         -                    +<time>  -         basic.test.ts:11
+    toHaveTextContent  getByRole('button')  +<time>  <time>    basic.test.ts:12",
+    ]
+  `)
+})
+
 test('prints trace timeline for a failure outside trace steps', async () => {
   const { stderr } = await runBrowserTests({
     'basic.test.ts': /* ts */ `

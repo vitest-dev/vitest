@@ -56,3 +56,10 @@ test("mark group", async () => {
     document.body.innerHTML = "<button>Hello</button>";
   })
 });
+
+test("vi.mark", async () => {
+  await vi.mark("vi group", async () => {
+    document.body.innerHTML = "<button>Hello</button>";
+    await vi.mark("vi point");
+  });
+});

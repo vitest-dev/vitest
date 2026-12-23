@@ -1,5 +1,4 @@
-import type { BrowserTraceEntryKind } from '@vitest/utils/trace'
-
+export type { MarkOptions } from '../integrations/mark'
 export {
   startCoverageInsideWorker,
   stopCoverageInsideWorker,
@@ -40,20 +39,6 @@ export interface BrowserCommands {
 
 export interface CDPSession {
   // methods are defined by the provider type augmentation
-}
-
-export interface MarkOptions {
-  /**
-   * Optional stack string used to resolve marker location.
-   * Useful for wrapper libraries that need to forward the end-user callsite.
-   */
-  stack?: string
-
-  /**
-   * Optional marker kind that's used to categorize the marker in the trace viewer.
-   * @default 'mark'
-   */
-  kind?: BrowserTraceEntryKind
 }
 
 /**
