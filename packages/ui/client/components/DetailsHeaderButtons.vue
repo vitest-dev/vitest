@@ -27,13 +27,7 @@ const dashboardClass = computed(() => {
   const v = detailsPanelVisible.value
   const p = detailsPosition.value
 
-  return v
-    ? p === 'right'
-      ? 'rotate-180'
-      : '-rotate-90'
-    : p === 'right'
-      ? undefined
-      : 'rotate-90'
+  return v ? (p === 'right' ? 'rotate-180' : '-rotate-90') : p === 'right' ? undefined : 'rotate-90'
 })
 </script>
 

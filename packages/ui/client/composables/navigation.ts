@@ -1,7 +1,7 @@
 import type { RunnerTestFile as File, RunnerTask as Task } from 'vitest'
 import type { Params } from './params'
 import { useLocalStorage, useMediaQuery, watchOnce } from '@vueuse/core'
-import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { viewport } from './browser'
 import { browserState, client, config, findById } from './client'
 import { testRunState } from './client/state'
@@ -75,7 +75,7 @@ export async function hideDetailsPanel() {
     panels.details.main = 0
     detailsPanelVisible.value = false
     // avoid race with useDebounceFn at index.vue
-    await new Promise(resolve => setTimeout(resolve, 10))
+    await new Promise((resolve) => setTimeout(resolve, 10))
   } finally {
     if (token === panelResizeToken) {
       disablePanelDetailsResizing.value = false
@@ -89,13 +89,13 @@ export async function showDetailsPanel() {
   try {
     await nextTick()
     // detailSizes has [100,<main panel size>]
-    const mainSize = detailSizes.value[1] || (100 - defaultPreviewSize)
+    const mainSize = detailSizes.value[1] || 100 - defaultPreviewSize
     panels.details.main = mainSize
     panels.details.browser = 100 - mainSize
     detailSizes.value = [panels.details.browser, panels.details.main]
     detailsPanelVisible.value = true
     // avoid race with useDebounceFn at index.vue
-    await new Promise(resolve => setTimeout(resolve, 10))
+    await new Promise((resolve) => setTimeout(resolve, 10))
   } finally {
     if (token === panelResizeToken) {
       disablePanelDetailsResizing.value = false

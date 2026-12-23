@@ -25,7 +25,7 @@ import {
   mainSizes,
   panels,
   showDetailsPanel,
-} from '~/composables/navigation';
+} from '~/composables/navigation'
 import { layoutMode } from '~/composables/params'
 import { activeTraceView, initializeTraceView } from '~/composables/trace-view'
 

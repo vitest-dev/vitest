@@ -9,8 +9,6 @@ const emit = defineEmits<{
 <template>
   <div class="panel-header">
     <div class="flex-1" />
-    <DetailsHeaderButtons
-      @toggle-details-panel="emit('toggleDetailsPanel')"
-    />
+    <DetailsHeaderButtons @toggle-details-panel="emit('toggleDetailsPanel')" />
   </div>
 </template>
