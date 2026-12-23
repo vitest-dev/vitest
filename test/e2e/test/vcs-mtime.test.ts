@@ -180,6 +180,45 @@ test('--since-last-run records the dependencies and runs the affected tests', as
   expect(unchanged.ctx!._sourceFilterResult).toEqual({ affected: 0, total: 2, failed: 0 })
 })
 
+test('--since-last-run ignores virtual modules with an absolute id', async () => {
+  const { fs, stderr, testTree } = await runInlineTests(
+    {
+      'environment.js': `
+        export default {
+          name: 'client',
+          viteEnvironment: 'client',
+          setup: () => ({ teardown() {} }),
+        }
+      `,
+      'vitest.config.js': `
+        export default {
+          plugins: [{
+            name: 'virtual',
+            resolveId: (id) => id === '/@virtual' ? id : undefined,
+            load: (id) => id === '/@virtual' ? 'export {}' : undefined,
+          }],
+          test: { environment: './environment.js' },
+        }
+      `,
+      'src/hot.js': 'if (import.meta.hot) import.meta.hot.accept()',
+      'hot.test.js': testFile('hot', `import './src/hot.js'`),
+      'virtual.test.js': testFile('virtual', `import '/@virtual'`),
+    },
+    sinceLastRun,
+  )
+  expect(stderr).toBe('')
+  expect(Object.keys(testTree()).sort()).toEqual(['hot.test.js', 'virtual.test.js'])
+
+  const unchanged = await runVitest({ root: fs.root, ...sinceLastRun })
+  expect(unchanged.stderr).toBe('')
+  expect(unchanged.ctx!._sourceFilterResult).toEqual({ affected: 0, total: 2, failed: 0 })
+
+  fs.editFile('src/hot.js', (content) => `${content}\n`)
+  const changed = await runVitest({ root: fs.root, ...sinceLastRun })
+  expect(changed.stderr).toBe('')
+  expect(Object.keys(changed.testTree())).toEqual(['hot.test.js'])
+})
+
 test('--since-last-run runs a failed test file until it passes', async () => {
   const database = { DATABASE_URL: 'postgres://localhost:5432/test' }
   const { fs, errorTree } = await runInlineTests(
