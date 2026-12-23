@@ -58,6 +58,8 @@ export interface NormalizedBrowserTraceData extends Omit<BrowserTraceData, 'entr
 
 export interface NormalizedBrowserTraceEntry extends BrowserTraceEntry {
   depth: number
+  // snapshot of the range start, before the action changed the page
+  startSnapshot?: BrowserTraceSnapshot
 }
 
 export function getTraceAttemptKey(trace: { retry: number; repeats: number }): string {
@@ -129,6 +131,7 @@ function normalizeTraceEntries(entries: BrowserTraceEntry[]): NormalizedBrowserT
       ...entry,
       startTime: start.startTime,
       duration: entry.startTime - start.startTime,
+      startSnapshot: start.snapshot,
     }
     parents.pop()
   }

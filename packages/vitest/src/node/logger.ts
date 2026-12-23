@@ -3,6 +3,7 @@ import type { TypeCheckError } from '../typecheck/typechecker'
 import type { Vitest } from './core'
 import type { CapturePrintErrorResult } from './printError'
 import type { TestProject } from './project'
+import type { UnmatchedNamePattern } from './test-run'
 import { Console } from 'node:console'
 import { existsSync } from 'node:fs'
 import { toArray } from '@vitest/utils/helpers'
@@ -15,8 +16,10 @@ import {
   errorBanner,
   formatProjectName,
   formatTime,
+  noun,
   withLabel,
 } from './reporters/renderers/utils'
+import { matchesItself } from './similar-names'
 
 export interface ErrorOptions {
   type?: string
@@ -265,6 +268,37 @@ export class Logger {
     } else {
       this.error(message)
     }
+  }
+
+  printUnmatchedNamePattern(unmatched: UnmatchedNamePattern): void {
+    const { watch, shard, passWithNoTests } = this.ctx.config
+    const { pattern, tests, files, similarNames } = unmatched
+    const message =
+      `No tests matched the name pattern ${pattern} ` +
+      `(${tests} ${noun(tests, 'test', 'tests')} in ${files} ${noun(files, 'file', 'files')})`
+
+    if (watch) {
+      this.log(c.red(`${message}. You can change the test name pattern by pressing "t"`))
+    } else if (shard) {
+      this.log(c.yellow(`${message} in shard ${shard.index}/${shard.count}`))
+    } else if (passWithNoTests) {
+      this.log(`${message}, exiting with code 0`)
+    } else {
+      this.error(c.red(`${message}, exiting with code 1`))
+    }
+
+    if (similarNames.length) {
+      this.console.error(c.dim('\nDid you mean:'))
+      similarNames.forEach((name) => this.console.error(`  ${c.yellow(name)}`))
+      if (!similarNames.every(matchesItself)) {
+        this.console.error(
+          c.dim(
+            'The pattern is a regular expression, escape special characters like "(" with "\\".',
+          ),
+        )
+      }
+    }
+    this.console.error()
   }
 
   printBanner(): void {

@@ -162,3 +162,54 @@ test('cli filter as watch filename pattern', async () => {
   await vitest.waitForStdout('Filename pattern: math')
   await vitest.waitForStdout('1 passed')
 })
+
+describe('filter by a test name inside describe blocks', () => {
+  const suites = {
+    'example.test.ts': ts`
+      import { describe, test } from 'vitest'
+
+      describe('one', () => {
+        test('x', () => {})
+      })
+
+      describe('two', () => {
+        test('x', () => {})
+        test('x (again)', () => {})
+      })
+    `,
+  }
+
+  test.for([
+    ['two', 2],
+    ['two > x$', 1],
+  ] as const)('pattern "%s" matches %s', async ([pattern, count]) => {
+    const { vitest } = await runInlineTests(suites, { watch: true })
+
+    vitest.write('t')
+    await vitest.waitForStdout('Input test name pattern')
+    vitest.write(pattern)
+    await vitest.waitForStdout(`Pattern matches ${count} result`)
+    await vitest.waitForStdout('› example.test.ts > two > x')
+    vitest.write('\n')
+
+    await vitest.waitForStdout(`Test name pattern: /${pattern}/`)
+    await vitest.waitForStdout(`${count} passed | ${3 - count} skipped`)
+  })
+
+  test.for([
+    ['two > x', '/^two > x$/'],
+    ['again', String.raw`/^two > x \(again\)$/`],
+  ] as const)('selecting a result of "%s" runs only that test', async ([pattern, selected]) => {
+    const { vitest } = await runInlineTests(suites, { watch: true })
+
+    vitest.write('t')
+    await vitest.waitForStdout('Input test name pattern')
+    vitest.write(pattern)
+    await vitest.waitForStdout('› example.test.ts > two > x')
+    vitest.write('\x1B[B')
+    vitest.write('\n')
+
+    await vitest.waitForStdout(`Test name pattern: ${selected}`)
+    await vitest.waitForStdout('1 passed | 2 skipped')
+  })
+})

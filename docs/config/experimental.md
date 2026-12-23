@@ -5,104 +5,6 @@ outline: deep
 
 # experimental
 
-## experimental.importDurations <Version type="experimental">4.1.0</Version> {#experimental-importdurations}
-
-::: tip FEEDBACK
-Please leave feedback regarding this feature in a [GitHub Discussion](https://github.com/vitest-dev/vitest/discussions/9224).
-:::
-
-- **Type:**
-
-```ts
-interface ImportDurationsOptions {
-  /**
-   * When to print import breakdown to CLI terminal.
-   * - false: Never print (default)
-   * - true: Always print
-   * - 'on-warn': Print only when any import exceeds warn threshold
-   */
-  print?: boolean | 'on-warn'
-  /**
-   * Fail the test run if any import exceeds the danger threshold.
-   * When enabled and threshold exceeded, breakdown is always printed.
-   * @default false
-   */
-  failOnDanger?: boolean
-  /**
-   * Maximum number of imports to collect and display.
-   */
-  limit?: number
-  /**
-   * Duration thresholds in milliseconds for coloring and warnings.
-   */
-  thresholds?: {
-    /** Threshold for yellow/warning color. @default 100 */
-    warn?: number
-    /** Threshold for red/danger color and failOnDanger. @default 500 */
-    danger?: number
-  }
-}
-```
-
-- **Default:** `{ print: false, failOnDanger: false, limit: 0, thresholds: { warn: 100, danger: 500 } }` (`limit` is 10 if `print` or UI is enabled)
-
-Configure import duration collection and display.
-
-The `print` option controls CLI terminal output. The `limit` option controls how many imports to collect and display. [Vitest UI](/guide/ui#import-breakdown) can always toggle the breakdown display regardless of the `print` setting.
-
-- Self: the time it took to import the module, excluding static imports;
-- Total: the time it took to import the module, including static imports. Note that this does not include `transform` time of the current module.
-
-<img alt="An example of import breakdown in the terminal" src="/reporter-import-breakdown.png" img-dark />
-<img alt="An example of import breakdown in the terminal" src="/reporter-import-breakdown-light.png" img-light />
-
-Note that if the file path is too long, Vitest will truncate it at the start until it fits 45 character limit.
-
-### experimental.importDurations.print {#experimental-importdurationsprint}
-
-- **Type:** `boolean | 'on-warn'`
-- **Default:** `false`
-
-Controls when to print import breakdown to CLI terminal after tests finish. This only works with [`default`](/guide/reporters#default), [`verbose`](/guide/reporters#verbose), or [`tree`](/guide/reporters#tree) reporters.
-
-- `false`: Never print breakdown
-- `true`: Always print breakdown
-- `'on-warn'`: Print only when any import exceeds the `thresholds.warn` value
-
-### experimental.importDurations.failOnDanger {#experimental-importdurationsfailondanger}
-
-- **Type:** `boolean`
-- **Default:** `false`
-
-Fail the test run if any import exceeds the `thresholds.danger` value. When enabled and the threshold is exceeded, the breakdown is always printed regardless of the `print` setting.
-
-This is useful for enforcing import performance budgets in CI:
-
-```bash
-vitest --experimental.importDurations.failOnDanger
-```
-
-### experimental.importDurations.limit {#experimental-importdurationslimit}
-
-- **Type:** `number`
-- **Default:** `0` (or `10` if `print`, `failOnDanger`, or UI is enabled)
-
-Maximum number of imports to collect and display in CLI output, [Vitest UI](/guide/ui#import-breakdown), and third-party reporters.
-
-### experimental.importDurations.thresholds {#experimental-importdurationsthresholds}
-
-- **Type:** `{ warn?: number; danger?: number }`
-- **Default:** `{ warn: 100, danger: 500 }`
-
-Duration thresholds in milliseconds for coloring and warnings:
-
-- `warn`: Threshold for yellow/warning color (default: 100ms)
-- `danger`: Threshold for red/danger color and `failOnDanger` (default: 500ms)
-
-::: info
-[Vitest UI](/guide/ui#import-breakdown) shows a breakdown of imports automatically if at least one file took longer than the `danger` threshold to load.
-:::
-
 ## experimental.viteModuleRunner <Version type="experimental">4.1.0</Version> {#experimental-vitemodulerunner}
 
 ::: tip FEEDBACK
@@ -458,6 +360,12 @@ interface DiagnosticsOptions {
    * @default true
    */
   transform?: boolean
+  /**
+   * Hint when `.only`, `testNamePattern` or `tagsFilter` is used and
+   * `preParse` would avoid running files without matching tests.
+   * @default true
+   */
+  preParse?: boolean
 }
 ```
 
@@ -480,7 +388,7 @@ To measure the impact of a configuration change instead of estimating it, run [`
 - **Type:** `boolean`
 - **Default:** `true`
 
-Hint when `isolate: true` spends a significant amount of time spawning a fresh worker (and re-creating the environment) for every test file, estimating how much `isolate: false` could save. Reused workers also keep evaluated modules alive, so files stop re-evaluating the module graph they share. Per-module evaluation times are only collected when [`experimental.importDurations`](#experimental-importdurations) is enabled; without it the estimate counts the worker startups alone and is reported as a lower bound ("at least").
+Hint when `isolate: true` spends a significant amount of time spawning a fresh worker (and re-creating the environment) for every test file, estimating how much `isolate: false` could save. Reused workers also keep evaluated modules alive, so files stop re-evaluating the module graph they share. Per-module evaluation times are only collected when [`importDurations`](/config/importdurations) is enabled; without it the estimate counts the worker startups alone and is reported as a lower bound ("at least").
 
 ### experimental.diagnostics.environment {#experimental-diagnostics-environment}
 
@@ -508,3 +416,18 @@ Import  837 modules were evaluated 16740 times · 15.69s total, 64% of tracked t
 - **Default:** `true`
 
 Hint when transforming modules dominates the run. Without a persistent cache every `vitest run` transforms the whole module graph from scratch; [`fsModuleCache`](/config/fsmodulecache) stores the results on disk so repeated runs skip them. The hint estimates the time the next run would save. On CI the hint includes a note that the cache directory must be persisted between runs for the cache to take effect.
+
+### experimental.diagnostics.preParse {#experimental-diagnostics-preparse}
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+Hint when [`.only`](/api/test#test-only), [`-t`](/config/testnamepattern) or [`--tags-filter`](/guide/test-tags#syntax) is used, but Vitest spent a significant amount of time running test files that have no matching tests. [`preParse`](/config/preparse) skips such files without running them. In watch mode, the hint is printed only after the initial run.
+
+```
+Pre-parse  38 of 40 test files have no tests matching -t
+           ~4.20s faster with --preParse — skips these files without running them
+           learn more: https://vitest.dev/config/preparse
+```
+
+The hint is not printed if `preParse` is set explicitly, even to `false`. To disable only this hint, set `experimental.diagnostics.preParse` to `false`.
