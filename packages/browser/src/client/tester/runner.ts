@@ -18,6 +18,7 @@ import type { VitestBrowserClientMocker } from './mocker'
 import type { CommandsManager } from './tester-utils'
 import type { BrowserTraceAttempt } from './trace'
 import { globalChannel, onCancel } from '@vitest/browser/client'
+import { getTraceAbortStepName } from '@vitest/utils/trace'
 import { basename, resolve } from 'pathe'
 import { recordArtifact, TestRunner } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
@@ -106,10 +107,10 @@ function createBrowserRunner(
         signal.addEventListener(
           'abort',
           () => {
-            // a timeout alone is already shown by the error
-            if (attempt.hasEntries && signal.reason?.name === 'TestTimeoutError') {
-              attempt.timeoutEntry = recordBrowserTraceEntry(test, {
-                name: `test timed out (${test.timeout}ms)`,
+            // an abort alone is already shown by the error
+            if (attempt.hasEntries) {
+              attempt.abortEntry = recordBrowserTraceEntry(test, {
+                name: getTraceAbortStepName(signal.reason?.name, test.timeout),
                 kind: 'lifecycle',
               })
             }
@@ -147,7 +148,7 @@ function createBrowserRunner(
       this.testAttemptIndexMap.delete(test.id)
       const traceAttempt = getBrowserState().browserTraceAttempts.get(test.id)
       if (traceAttempt) {
-        await traceAttempt.timeoutEntry
+        await traceAttempt.abortEntry
         const status = test.result?.state
         const stack = status === 'fail' ? test.result?.errors?.[0].stack : undefined
         const location = test.location ? { ...test.location, file: test.file.filepath } : undefined

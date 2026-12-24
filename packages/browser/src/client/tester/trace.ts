@@ -30,7 +30,7 @@ export interface BrowserTraceAttempt {
   // entries held back in 'failure-only' mode until the test fails
   entries?: BrowserTraceEntry[]
   hasEntries?: boolean
-  timeoutEntry?: Promise<void>
+  abortEntry?: Promise<void>
 }
 
 // `vi.useFakeRandom()` replaces `Math.random`
