@@ -88,6 +88,7 @@ export type WorkerRequest = { __vitest_worker_request__: true } & (
     }
   | {
       type: 'stop'
+      skipCompileCache?: boolean
       otelCarrier?: OTELCarrier
     }
   | {

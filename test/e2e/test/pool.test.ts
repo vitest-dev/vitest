@@ -1,9 +1,19 @@
+import type { DeferPromise } from '@vitest/utils/helpers'
 import type { SerializedConfig } from 'vitest'
-import type { PoolOptions, TestUserConfig } from 'vitest/node'
+import type {
+  PoolOptions,
+  PoolWorker,
+  TestUserConfig,
+  WorkerRequest,
+  WorkerResponse,
+} from 'vitest/node'
+import EventEmitter from 'node:events'
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises'
+import { createDefer } from '@vitest/utils/helpers'
 import { normalize } from 'pathe'
-import { assert, describe, expect, test, vi } from 'vitest'
+import { assert, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { ForksPoolWorker } from 'vitest/node'
-import { runVitest, StableTestFileOrderSorter } from '../../test-utils'
+import { runInlineTests, runVitest, StableTestFileOrderSorter } from '../../test-utils'
 
 describe.each(['forks', 'threads', 'vmThreads', 'vmForks'])('%s', async (pool) => {
   test('resolves top-level pool', async () => {
@@ -247,6 +257,181 @@ test('worker that fails to start is not re-used', async () => {
       "Caused by: Error: Intentional failure on first worker start",
     ]
   `)
+})
+
+// Stub workers that record if they were asked to write the compile cache.
+// `delays` pauses a step until another step is reached, or for N ms.
+function createRecordingPool(delays: Record<string, string | number>) {
+  const stops: string[] = []
+  const steps: Record<string, DeferPromise<void>> = {}
+  let started = 0
+
+  async function waitFor(step: string) {
+    await (steps[step] ??= createDefer())
+    // let the pool finish handling this step
+    await setImmediate()
+  }
+
+  async function reach(step: string) {
+    ;(steps[step] ??= createDefer()).resolve()
+    const delay = delays[step]
+    if (delay) {
+      await (typeof delay === 'string' ? waitFor(delay) : sleep(delay))
+    }
+  }
+
+  function createPoolWorker(): PoolWorker {
+    const index = started++
+    const emitter = new EventEmitter()
+    const respond = (type: WorkerResponse['type']) => {
+      emitter.emit('message', { type, __vitest_worker_response__: true })
+    }
+    return {
+      name: 'recording',
+      start: async () => {},
+      async stop() {
+        await reach(`stop ${index}`)
+        void reach(`stopped ${index}`)
+      },
+      send(message) {
+        if (message.type === 'start') {
+          respond('started')
+        } else if (message.type === 'run') {
+          void reach(`run ${index}`).then(() => respond('testfileFinished'))
+        } else if (message.type === 'stop') {
+          stops.push(message.skipCompileCache ? 'skips' : 'writes')
+          respond('stopped')
+        }
+      },
+      on: (event, callback) => emitter.on(event, callback),
+      off: (event, callback) => emitter.off(event, callback),
+      deserialize: (data) => data,
+    }
+  }
+
+  return { pool: { name: 'recording', createPoolWorker }, stops, waitFor }
+}
+
+const fourTestFiles = Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`${i}.test.js`, '']))
+const sharedCompileCache = { VITEST_INTERNAL_COMPILE_CACHE: '1' }
+
+// worker 1 stops while worker 0 writes, worker 2 starts before worker 0 is done, worker 3 after
+const firstWriterDelays = { 'stop 0': 'run 2', 'run 2': 'stopped 0' }
+
+test.for([
+  ['shared', sharedCompileCache, ['writes', 'skips', 'skips', 'writes']],
+  ['user', {}, ['writes', 'writes', 'writes', 'writes']],
+] as const)(
+  'skips overlapping writes only for the shared compile cache (%s)',
+  async ([, env, expected]) => {
+    const { pool, stops } = createRecordingPool(firstWriterDelays)
+    const { stderr } = await runInlineTests(fourTestFiles, { env, maxWorkers: 1, pool })
+
+    expect(stderr).not.toContain('[vitest-pool]')
+    expect(stops).toEqual(expected)
+  },
+)
+
+test('type checking does not count as writing the shared compile cache', async () => {
+  vi.stubEnv('VITEST_DISABLE_EXPERIMENTAL_LOG', '1')
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
+  const { pool, stops } = createRecordingPool(firstWriterDelays)
+  const { stderr } = await runInlineTests(
+    {
+      ...fourTestFiles,
+      'types.test-d.ts': `import { test } from 'vitest'; test('passes', () => {})`,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          noEmit: true,
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          skipLibCheck: true,
+        },
+        include: ['./*.test-d.ts'],
+      }),
+    },
+    { env: sharedCompileCache, maxWorkers: 1, pool, typecheck: { enabled: true } },
+  )
+
+  expect(stderr).toBe('')
+  expect(stops).toEqual(['writes', 'skips', 'skips', 'writes'])
+})
+
+test('a run without the shared compile cache does not count as writing it', async () => {
+  const { pool, stops, waitFor } = createRecordingPool({
+    'stop 1': 'run 3',
+    'run 3': 'stopped 1',
+  })
+  const { ctx, vitest } = await runInlineTests(fourTestFiles, {
+    $cliFilters: ['0.test.js'],
+    env: {},
+    maxWorkers: 1,
+    pool,
+    watch: true,
+  })
+  await waitFor('stopped 0')
+
+  Object.assign(ctx!.config.env, sharedCompileCache)
+  await ctx!.runTestSpecifications(await ctx!.globTestSpecifications())
+  await ctx!.close()
+
+  expect(vitest.stderr).not.toContain('[vitest-pool]')
+  expect(stops).toEqual(['writes', 'writes', 'skips', 'skips', 'writes'])
+})
+
+test('another worker writes the shared compile cache after teardownTimeout', async () => {
+  // worker 1 takes over when worker 0 times out, and is still writing when worker 3 stops
+  const { pool, stops } = createRecordingPool({
+    'run 1': 600,
+    'stop 0': 'stop 1',
+    'run 2': 'stopped 0',
+    'stop 1': 'stop 3',
+  })
+  const { stderr } = await runInlineTests(fourTestFiles, {
+    env: sharedCompileCache,
+    maxWorkers: 1,
+    pool,
+    teardownTimeout: 500,
+  })
+
+  expect(stderr.match(/Timeout terminating \S+ worker/g)).toEqual([
+    'Timeout terminating recording worker',
+  ])
+  expect(stops).toEqual(['writes', 'writes', 'skips', 'skips'])
+})
+
+// Node writes the compile cache on a natural exit
+test('fork that skips the compile cache does not exit on its own', async () => {
+  const exitCodes: (number | null)[] = []
+
+  class CustomWorker extends ForksPoolWorker {
+    override name = 'custom-forks'
+
+    override send(message: WorkerRequest) {
+      super.send(message.type === 'stop' ? { ...message, skipCompileCache: true } : message)
+    }
+
+    override async stop() {
+      await sleep(300)
+      exitCodes.push(this['_fork']!.exitCode)
+      await super.stop()
+    }
+  }
+
+  const { stderr } = await runInlineTests(
+    { 'a.test.js': `import { test } from 'vitest'; test('passes', () => {})` },
+    {
+      pool: {
+        name: 'custom-forks',
+        createPoolWorker: (options) => new CustomWorker(options),
+      },
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(exitCodes).toEqual([null])
 })
 
 async function getConfig<T = SerializedConfig>(

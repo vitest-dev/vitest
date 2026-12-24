@@ -40,6 +40,8 @@ interface StopOptions {
    * blocking function call and it won't response to `{ type: 'stop' }` messages.
    */
   force: boolean
+  /** Stop without writing the shared compile cache. */
+  skipCompileCache?: boolean
 }
 
 const START_TIMEOUT = 60_000
@@ -345,6 +347,7 @@ export class PoolRunner {
           this.postMessage({
             type: 'stop',
             __vitest_worker_request__: true,
+            skipCompileCache: options?.skipCompileCache,
             otelCarrier: this.getOTELCarrier(),
           })
         }),

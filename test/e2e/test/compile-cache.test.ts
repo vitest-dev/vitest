@@ -7,9 +7,9 @@ import { runInlineTests, runVitestCli } from '../../test-utils'
 const fixture = resolve(import.meta.dirname, '../fixtures/compile-cache')
 const cacheDir = resolve(fixture, 'node_modules/.cache/compile-cache-test')
 
-function cacheEntries(): string[] {
-  return readdirSync(cacheDir, { recursive: true, encoding: 'utf-8' }).filter((file) =>
-    statSync(join(cacheDir, file)).isFile(),
+function cacheEntries(dir = cacheDir): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf-8' }).filter((file) =>
+    statSync(join(dir, file)).isFile(),
   )
 }
 
@@ -186,3 +186,83 @@ test.for([
   expect(stderr).toBe('')
   expect(probeResults(results)).toEqual(['cache off, variables 0'])
 })
+
+// Each file loads a module of a unique size, so cache entries map back to files.
+// The first worker stays in its teardown until all other workers are in theirs.
+const ownModuleFiles = {
+  'env.js': `
+import { readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const directory = join(import.meta.dirname, 'stopped')
+
+export default {
+  name: 'env',
+  viteEnvironment: 'ssr',
+  setup: () => ({
+    async teardown() {
+      writeFileSync(join(directory, String(globalThis.index)), '')
+      while (globalThis.isFirst && readdirSync(directory).length < 10) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    },
+  }),
+}
+`,
+  ...Object.fromEntries(
+    Array.from({ length: 10 }, (_, i) => [
+      `own-${i}.cjs`,
+      `module.exports = '${'x'.repeat(1_000_000 + i * 100_000)}'`,
+    ]),
+  ),
+  ...Object.fromEntries(
+    Array.from({ length: 10 }, (_, i) => [
+      `own-${i}.test.js`,
+      `
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { test } from 'vitest'
+
+const directory = join(import.meta.dirname, 'stopped')
+
+test('loads its own module', async () => {
+  createRequire(import.meta.url)('./own-${i}.cjs')
+  globalThis.index = ${i}
+  globalThis.isFirst = !existsSync(directory)
+  mkdirSync(directory, { recursive: true })
+  while (!globalThis.isFirst && !readdirSync(directory).length) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+})
+`,
+    ]),
+  ),
+}
+
+test.runIf(process.platform === 'linux')(
+  'skips writing the shared compile cache while another worker writes it',
+  async () => {
+    const { ctx, stderr, results } = await runInlineTests(ownModuleFiles, {
+      pool: 'forks',
+      maxWorkers: 1,
+      environment: './env.js',
+      testTimeout: 0,
+      teardownTimeout: 60_000,
+      watch: true,
+    })
+    expect(stderr).toBe('')
+
+    const first = Number(results[0].moduleId.match(/own-(\d)/)![1])
+    const directory = join(ctx!.getRootProject().tmpDir, 'compile-cache')
+    await expect
+      .poll(
+        () =>
+          cacheEntries(directory)
+            .map((file) => Math.floor(statSync(join(directory, file)).size / 100_000) - 10)
+            .filter((index) => index >= 0),
+        { timeout: 30_000 },
+      )
+      .toEqual([first])
+  },
+)
