@@ -24,13 +24,32 @@ export function startTraceAttempt(test: Test, options: { retry: number; repeats:
     'abort',
     () => {
       const attempt = attempts.get(test)
-      // a timeout alone is already shown by the error
-      if (attempt?.entries.length && signal.reason?.name === 'TestTimeoutError') {
-        recordTraceEntry(attempt, { name: `test timed out (${test.timeout}ms)`, kind: 'lifecycle' })
+      // an abort alone is already shown by the error
+      if (attempt?.entries.length) {
+        recordTraceEntry(attempt, {
+          name: getAbortStepName(test, signal.reason?.name),
+          kind: 'lifecycle',
+        })
       }
     },
     { once: true },
   )
+}
+
+function getAbortStepName(test: Test, errorName: string | undefined): string {
+  switch (errorName) {
+    case 'TestTimeoutError':
+      return `test timed out (${test.timeout}ms)`
+    case 'HookTimeoutError':
+      return 'hook timed out'
+    case 'AroundHookSetupError':
+    case 'AroundHookTeardownError':
+      return 'aroundEach timed out'
+    case 'TestRunAbortError':
+      return 'test run cancelled'
+    default:
+      return errorName ? `test aborted (${errorName})` : 'test aborted'
+  }
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
@@ -94,6 +113,7 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
   recordTraceEntry(
     attempt,
     { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' },
+    // TODO: errors accumulate across attempts, so a retry gets the first attempt's error (#12402)
     test.result.errors?.[0],
   )
   // locations are resolved in the main process, like error stacks

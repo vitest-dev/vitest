@@ -159,6 +159,175 @@ test('names steps with message', async () => {
   `)
 })
 
+test('shows a poll still running when the test timed out', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+
+      test('poll', { timeout: 100 }, async () => {
+        await expect.poll(() => 1, { timeout: 1000 }).toBe(10)
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+      experimental: { traceTimeline: true },
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "poll": [
+          "Test timed out in 100ms.
+    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                        start    duration  location
+    expect.poll().toBe()        +<time>  ><time>   basic.test.ts:5:55
+    └── test timed out (100ms)  +<time>  -         -",
+    ]
+  `)
+})
+
+test('shows the step running when a hook timed out', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { beforeEach, test, vi } from 'vitest'
+
+      beforeEach(async () => {
+        await vi.waitFor(() => {
+          throw new Error('not ready')
+        }, { timeout: 1000 })
+      }, 100)
+
+      test('fail', () => {})
+    `,
+    },
+    {
+      reporters: 'default',
+      experimental: { traceTimeline: true },
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "fail": [
+          "Hook timed out in 100ms.
+    If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".",
+        ],
+      },
+    }
+  `)
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                start    duration  location
+    vi.waitFor()        +<time>  ><time>   basic.test.ts:5:18
+    └── hook timed out  +<time>  -         -",
+    ]
+  `)
+})
+
+test('shows the step blocking the event loop when the test timed out', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { test, vi } from 'vitest'
+
+      test('blocked', { timeout: 100 }, async () => {
+        await vi.waitFor(async () => {
+          const start = performance.now()
+          while (performance.now() - start < 300) {}
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+        })
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+      experimental: { traceTimeline: true },
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "blocked": [
+          "Test timed out in 100ms.
+    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
+        ],
+      },
+    }
+  `)
+  // the check blocks the event loop past the 100ms timeout, so the timer fires late, e.g.
+  //   vi.waitFor()                  +0ms    >302ms  basic.test.ts:5:18
+  //   └── test timed out (100ms)  +302ms         -  -
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                        start    duration  location
+    vi.waitFor()                +<time>  ><time>   basic.test.ts:5:18
+    └── test timed out (100ms)  +<time>  -         -",
+    ]
+  `)
+  const [, timedOut] = stderr.match(/test timed out \(100ms\) +\+(\d+)ms/)!
+  expect(Number(timedOut)).toBeGreaterThanOrEqual(300)
+})
+
+test('shows the timeout found when a blocked test returns', async () => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'basic.test.ts': /* ts */ `
+      import { test, vi } from 'vitest'
+
+      test('blocked until return', { timeout: 100 }, async () => {
+        await vi.waitFor(() => {
+          const start = performance.now()
+          while (performance.now() - start < 300) {}
+        })
+      })
+    `,
+    },
+    {
+      reporters: 'default',
+      experimental: { traceTimeline: true },
+    },
+  )
+
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "blocked until return": [
+          "Test timed out in 100ms.
+    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
+        ],
+      },
+    }
+  `)
+  // the wait passes and the test returns before the timer can fire, e.g.
+  //   vi.waitFor()              +0ms     300ms  basic.test.ts:5:18
+  //   test timed out (100ms)  +302ms         -  -
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step                    start    duration  location
+    vi.waitFor()            +<time>  <time>    basic.test.ts:5:18
+    test timed out (100ms)  +<time>  -         -",
+    ]
+  `)
+  const [, timedOut] = stderr.match(/test timed out \(100ms\) +\+(\d+)ms/)!
+  expect(Number(timedOut)).toBeGreaterThanOrEqual(300)
+})
+
 test('keeps steps of each concurrent test', async () => {
   const { stderr, errorTree } = await runInlineTests(
     {
@@ -275,134 +444,6 @@ test.runIf(tracksCurrentTask)(
   `)
   },
 )
-
-test('shows the step blocking the event loop when the test timed out', async () => {
-  const { stderr, errorTree } = await runInlineTests(
-    {
-      'basic.test.ts': /* ts */ `
-      import { test, vi } from 'vitest'
-
-      test('blocked', { timeout: 100 }, async () => {
-        await vi.waitFor(async () => {
-          const start = performance.now()
-          while (performance.now() - start < 300) {}
-          await new Promise((resolve) => setTimeout(resolve, 1000))
-        })
-      })
-    `,
-    },
-    {
-      reporters: 'default',
-      experimental: { traceTimeline: true },
-    },
-  )
-
-  expect(errorTree()).toMatchInlineSnapshot(`
-    {
-      "basic.test.ts": {
-        "blocked": [
-          "Test timed out in 100ms.
-    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
-        ],
-      },
-    }
-  `)
-  // the check blocks the event loop past the 100ms timeout, so the timer fires late, e.g.
-  //   vi.waitFor()                  +0ms    >302ms  basic.test.ts:5:18
-  //   └── test timed out (100ms)  +302ms         -  -
-  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
-    [
-      "Trace:
-    step                        start    duration  location
-    vi.waitFor()                +<time>  ><time>   basic.test.ts:5:18
-    └── test timed out (100ms)  +<time>  -         -",
-    ]
-  `)
-  const [, timedOut] = stderr.match(/test timed out \(100ms\) +\+(\d+)ms/)!
-  expect(Number(timedOut)).toBeGreaterThanOrEqual(300)
-})
-
-test('shows the timeout found when a blocked test returns', async () => {
-  const { stderr, errorTree } = await runInlineTests(
-    {
-      'basic.test.ts': /* ts */ `
-      import { test, vi } from 'vitest'
-
-      test('blocked until return', { timeout: 100 }, async () => {
-        await vi.waitFor(() => {
-          const start = performance.now()
-          while (performance.now() - start < 300) {}
-        })
-      })
-    `,
-    },
-    {
-      reporters: 'default',
-      experimental: { traceTimeline: true },
-    },
-  )
-
-  expect(errorTree()).toMatchInlineSnapshot(`
-    {
-      "basic.test.ts": {
-        "blocked until return": [
-          "Test timed out in 100ms.
-    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
-        ],
-      },
-    }
-  `)
-  // the wait passes and the test returns before the timer can fire, e.g.
-  //   vi.waitFor()              +0ms     300ms  basic.test.ts:5:18
-  //   test timed out (100ms)  +302ms         -  -
-  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
-    [
-      "Trace:
-    step                    start    duration  location
-    vi.waitFor()            +<time>  <time>    basic.test.ts:5:18
-    test timed out (100ms)  +<time>  -         -",
-    ]
-  `)
-  const [, timedOut] = stderr.match(/test timed out \(100ms\) +\+(\d+)ms/)!
-  expect(Number(timedOut)).toBeGreaterThanOrEqual(300)
-})
-
-test('shows a poll still running when the test timed out', async () => {
-  const { stderr, errorTree } = await runInlineTests(
-    {
-      'basic.test.ts': /* ts */ `
-      import { expect, test } from 'vitest'
-
-      test('poll', { timeout: 100 }, async () => {
-        await expect.poll(() => 1, { timeout: 1000 }).toBe(10)
-      })
-    `,
-    },
-    {
-      reporters: 'default',
-      experimental: { traceTimeline: true },
-    },
-  )
-
-  expect(errorTree()).toMatchInlineSnapshot(`
-    {
-      "basic.test.ts": {
-        "poll": [
-          "Test timed out in 100ms.
-    If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
-        ],
-      },
-    }
-  `)
-  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
-    [
-      "Trace:
-    step                        start    duration  location
-    expect.poll().toBe()        +<time>  ><time>   basic.test.ts:5:55
-    └── test timed out (100ms)  +<time>  -         -",
-    ]
-  `)
-})
 
 test.runIf(tracksCurrentTask)(
   'keeps leftover steps of a timed out attempt out of the retry',
