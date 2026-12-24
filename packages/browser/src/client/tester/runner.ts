@@ -112,6 +112,8 @@ function createBrowserRunner(
               attempt.abortEntry = recordBrowserTraceEntry(test, {
                 name: getTraceAbortStepName(signal.reason?.name, test.timeout),
                 kind: 'lifecycle',
+              }).catch((error) => {
+                console.error('[vitest] Failed to record the abort trace step', error)
               })
             }
           },
