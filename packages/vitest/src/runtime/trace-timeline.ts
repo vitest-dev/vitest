@@ -8,7 +8,7 @@ export interface TraceAttempt {
   repeats: number
   startTime: number
   // `.stack` is formatted on first access, so passing attempts never pay for it
-  entries: { entry: BrowserTraceEntry; source?: Error }[]
+  entries: { entry: BrowserTraceEntry; source?: { stack?: string } }[]
 }
 
 const attempts = new WeakMap<Test, TraceAttempt>()
@@ -54,7 +54,7 @@ export function createTraceRangeId(): string {
 export function recordTraceEntry(
   attempt: TraceAttempt,
   entry: Omit<BrowserTraceEntry, 'startTime' | 'stack'>,
-  source?: Error,
+  source?: { stack?: string },
 ): void {
   attempt.entries.push({
     entry: { ...entry, startTime: now() - attempt.startTime },
@@ -91,7 +91,11 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
   if (!attempt || test.result?.state !== 'fail' || !attempt.entries.length) {
     return
   }
-  recordTraceEntry(attempt, { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' })
+  recordTraceEntry(
+    attempt,
+    { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' },
+    test.result.errors?.[0],
+  )
   // locations are resolved in the main process, like error stacks
   const entries = attempt.entries.map(({ entry, source }) => ({
     ...entry,
