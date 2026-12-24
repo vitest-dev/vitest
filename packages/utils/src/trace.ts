@@ -10,7 +10,8 @@ export interface BrowserTraceData {
   repeats: number
   // UI has access to original config but let artifact own this
   recordCanvas?: boolean
-  // milliseconds from the start of the attempt to its end
+  // milliseconds from the start of the attempt to its end. Only the Node trace
+  // timeline sets it, and browser mode records the test end as an entry instead.
   endTime?: number
   // In 'on' mode each artifact carries one entry, and in 'failure-only' mode one
   // artifact carries the whole attempt. Consumers merge entries by attempt.
