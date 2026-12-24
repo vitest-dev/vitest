@@ -31,7 +31,16 @@ import { parseErrorStacktrace, parseStacktrace } from '@vitest/utils/source-map'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
 import mime from 'mime/lite'
 import { basename, extname, relative, resolve } from 'pathe'
+import { getTests } from '../utils/tasks'
 import { withLabel } from './reporters/renderers/utils'
+import { findSimilarTestNames } from './similar-names'
+
+export interface UnmatchedNamePattern {
+  pattern: RegExp
+  tests: number
+  files: number
+  similarNames: string[]
+}
 
 export class TestRun {
   private externalSourceMaps = new Map<string, unknown>()
@@ -45,6 +54,7 @@ export class TestRun {
     this.externalSourceMaps.clear()
     this.attachmentProjects.clear()
     this.warnedProjectPairs.clear()
+    this.vitest._unmatchedNamePattern = undefined
     const filepaths = specifications.map((spec) => spec.moduleId)
     this.vitest.state.collectPaths(filepaths)
 
@@ -162,19 +172,52 @@ export class TestRun {
 
     const modules = specifications.map((spec) => spec.testModule).filter((s) => s != null)
 
-    const state: TestRunEndReason = this.vitest.isCancelling
+    // by this point, the run will be marked as failed if there are any errors,
+    // should it be done by testRun.end?
+    let state: TestRunEndReason = this.vitest.isCancelling
       ? 'interrupted'
-      : // by this point, the run will be marked as failed if there are any errors,
-        // should it be done by testRun.end?
-        this.hasFailed(modules)
+      : this.hasFailed(modules)
         ? 'failed'
         : 'passed'
+
+    if (!errors.length && (state === 'passed' || (state === 'failed' && !modules.length))) {
+      const unmatched = this.getUnmatchedNamePattern(specifications)
+      this.vitest._unmatchedNamePattern = unmatched
+
+      const { watch, shard, passWithNoTests } = this.vitest.config
+      // the matching tests can be in another shard
+      if (unmatched && !watch && !shard && !passWithNoTests) {
+        state = 'failed'
+      }
+    }
 
     if (state !== 'passed') {
       process.exitCode = 1
     }
 
     await this.vitest.report('onTestRunEnd', modules, [...errors] as SerializedError[], state)
+  }
+
+  private getUnmatchedNamePattern(
+    specifications: TestSpecification[],
+  ): UnmatchedNamePattern | undefined {
+    const pattern = this.vitest.getGlobalTestNamePattern()
+    if (!pattern || specifications.some((spec) => spec.testNamePattern)) {
+      return
+    }
+    // includes the files that `preParse` or the watcher excluded from this run
+    const files = this.vitest.state.getFiles()
+    const names = getTests(files).map((test) => test.fullTestName)
+    // unlike `test`, `search` ignores `lastIndex` of global patterns
+    if (!names.length || names.some((name) => name.search(pattern) !== -1)) {
+      return
+    }
+    return {
+      pattern,
+      tests: names.length,
+      files: files.length,
+      similarNames: findSimilarTestNames(pattern, names),
+    }
   }
 
   private hasFailed(modules: TestModule[]) {

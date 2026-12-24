@@ -16,6 +16,8 @@ export type CLIOption<Value> = {
   normalize?: boolean
   // keep the value as a string: a number with 16 digits loses precision
   string?: boolean
+  // allows nested keys that are not listed in `subcommands`
+  allowCustomKeys?: boolean
 } & (NestedOption<Value> extends never // require subcommands for nested options
   ? object
   : { subcommands: CLIOptions<NestedOption<Value>> | null }) &
@@ -65,6 +67,13 @@ function watermarkTransform(value: unknown) {
 function transformNestedBoolean(value: unknown) {
   if (typeof value === 'boolean') {
     return { enabled: value }
+  }
+  return value
+}
+
+function transformImportDurations(value: unknown) {
+  if (typeof value === 'boolean') {
+    return { print: value }
   }
   return value
 }
@@ -160,6 +169,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
     description:
       "Write test results to a file when supporter reporter is also specified, use cac's dot notation for individual outputs of multiple reporters (example: `--outputFile.tap=./tap.txt`)",
     subcommands: null,
+    allowCustomKeys: true,
   },
   coverage: {
     description: 'Enable coverage report',
@@ -912,6 +922,50 @@ export const cliOptionsConfig: VitestCLIOptions = {
       },
     },
   },
+  importDurations: {
+    description:
+      'Configure import duration collection and CLI display. Note that UI\'s "Module Graph" tab can always show import breakdown regardless of the `print` setting.',
+    argument: '',
+    transform: transformImportDurations,
+    subcommands: {
+      print: {
+        description:
+          'When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).',
+        argument: '<boolean|on-warn>',
+        transform(value) {
+          if (value === 'on-warn') {
+            return 'on-warn'
+          }
+          return value
+        },
+      },
+      limit: {
+        description:
+          'Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).',
+        argument: '<number>',
+      },
+      failOnDanger: {
+        description:
+          'Fail the test run if any import exceeds the danger threshold (default: false).',
+      },
+      thresholds: {
+        description: 'Duration thresholds in milliseconds for coloring and warnings.',
+        argument: '',
+        subcommands: {
+          warn: {
+            description:
+              'Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).',
+            argument: '<number>',
+          },
+          danger: {
+            description:
+              'Danger threshold - imports exceeding this are shown in red (default: 500).',
+            argument: '<number>',
+          },
+        },
+      },
+    },
+  },
 
   // CLI only options
   run: {
@@ -974,53 +1028,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
     subcommands: {
       openTelemetry: null,
       importDurations: {
-        description:
-          'Configure import duration collection and CLI display. Note that UI\'s "Module Graph" tab can always show import breakdown regardless of the `print` setting.',
+        description: 'Deprecated. Use `--importDurations` instead.',
         argument: '',
-        transform(value) {
-          if (typeof value === 'boolean') {
-            return { print: value }
-          }
-          return value
-        },
-        subcommands: {
-          print: {
-            description:
-              'When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).',
-            argument: '<boolean|on-warn>',
-            transform(value) {
-              if (value === 'on-warn') {
-                return 'on-warn'
-              }
-              return value
-            },
-          },
-          limit: {
-            description:
-              'Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).',
-            argument: '<number>',
-          },
-          failOnDanger: {
-            description:
-              'Fail the test run if any import exceeds the danger threshold (default: false).',
-          },
-          thresholds: {
-            description: 'Duration thresholds in milliseconds for coloring and warnings.',
-            argument: '',
-            subcommands: {
-              warn: {
-                description:
-                  'Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).',
-                argument: '<number>',
-              },
-              danger: {
-                description:
-                  'Danger threshold - imports exceeding this are shown in red (default: 500).',
-                argument: '<number>',
-              },
-            },
-          },
-        },
+        transform: transformImportDurations,
+        subcommands: null,
       },
       viteModuleRunner: {
         description:
@@ -1065,6 +1076,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
           transform: {
             description:
               'Print a hint when transforming modules dominates the run and `fsModuleCache` would persist the results across runs. (default: `true`)',
+          },
+          preParse: {
+            description:
+              'Print a hint when `.only`, `--testNamePattern` or `--tagsFilter` is used and `--preParse` would avoid running test files without matching tests. (default: `true`)',
           },
         },
       },
@@ -1115,8 +1130,9 @@ export const cliOptionsConfig: VitestCLIOptions = {
 export const collectCliOptionsConfig: VitestCLIOptions = {
   ...cliOptionsConfig,
   json: {
-    description: 'Print collected tests as JSON or write to a file (Default: false)',
-    argument: '[true/path]',
+    description: 'Print collected tests as JSON or write them to a `.json` file (default: `false`)',
+    argument: '[path]',
+    transform: (value) => (value === 'true' ? true : value),
   },
   filesOnly: {
     description: 'Print only test files with out the test cases',

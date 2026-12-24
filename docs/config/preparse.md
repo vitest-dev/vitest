@@ -20,6 +20,8 @@ Enabling it unconditionally may slow down your test runs due to the additional p
 ::: warning
 Pre-parsing uses static analysis (AST parsing) instead of executing your test files. This means that test names, tags, and modifiers (`.only`, `.skip`, `.todo`) must be statically analyzable. Dynamic test names (e.g., names stored in variables or returned from function calls) and non-literal tags will not be resolved correctly.
 
+Conditions in `.skipIf` and `.runIf` are not evaluated during pre-parsing. Vitest treats these tests as runnable and checks the condition when it runs the file.
+
 ```ts
 // ✅ works — static string literal
 test('adds numbers', () => {})

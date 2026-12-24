@@ -1,7 +1,7 @@
 import type { BrowserTraceData, BrowserTraceEntry } from '@vitest/utils/trace'
 import type { Test } from './runner/types'
 import { recordArtifact } from './runner/artifact'
-import { getCurrentTest, isCurrentTestDefinite } from './runner/test-state'
+import { getCurrentContext, getCurrentTest, isCurrentTestDefinite } from './runner/test-state'
 
 export interface TraceAttempt {
   retry: number
@@ -33,7 +33,17 @@ export function startTraceAttempt(test: Test, options: { retry: number; repeats:
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
-  return attempts.get(test)
+  const attempt = attempts.get(test)
+  const running = getCurrentContext()?.attempt
+  // an attempt that timed out keeps running while the next one starts
+  if (
+    attempt &&
+    running &&
+    (running.retry !== attempt.retry || running.repeats !== attempt.repeats)
+  ) {
+    return undefined
+  }
+  return attempt
 }
 
 export function createTraceRangeId(): string {
@@ -56,7 +66,7 @@ export function startPromiseTraceRange(
   source: Error,
 ): <T>(promise: Promise<T>) => Promise<T> {
   const test = getCurrentTest()
-  const attempt = test && isCurrentTestDefinite() ? attempts.get(test) : undefined
+  const attempt = test && isCurrentTestDefinite() ? getTraceAttempt(test) : undefined
   if (!attempt) {
     return (promise) => promise
   }

@@ -454,7 +454,9 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
   }
 
   private createRequire(url: string) {
-    if (url.startsWith('data:')) {
+    // on Windows, a virtual module like `/@virtual` has a file url without a drive letter
+    const isVirtual = isWindows && /^file:\/\/\/(?![a-z]:)/i.test(url)
+    if (isVirtual || url.startsWith('data:')) {
       const _require = (id: string) => {
         throw new SyntaxError(
           `require() is not supported in virtual modules. Trying to call require("${id}") in ${url}`,
