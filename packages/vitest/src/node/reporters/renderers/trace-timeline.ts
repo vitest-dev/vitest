@@ -29,18 +29,18 @@ export function formatTraceTimeline(
   }
 
   // the test end is already shown by the error location
-  const visible = attempt.entries.filter((step) => step.name !== 'vitest:onAfterRetryTask')
+  const end = attempt.entries.find((step) => step.name === 'vitest:onAfterRetryTask')
+  const visible = attempt.entries.filter((step) => step !== end)
   if (!visible.length) {
     return
   }
-  // browser mode records the test end as its last entry instead
-  const endTime =
-    attempt.endTime ??
-    Math.max(...attempt.entries.map((step) => step.startTime + (step.duration ?? 0)))
   const shown = visible.slice(-MAX_STEPS)
   const prefixes = getTreePrefixes(shown)
   const headerRow: TimelineRow = { cells: ['step', 'locator', 'start', 'duration', 'location'] }
-  const rows = [headerRow, ...shown.map((step, i) => formatStep(step, prefixes[i], root, endTime))]
+  const rows = [
+    headerRow,
+    ...shown.map((step, i) => formatStep(step, prefixes[i], root, end?.startTime)),
+  ]
 
   const widths = headerRow.cells.map((_, i) => Math.max(...rows.map((row) => row.cells[i].length)))
   const hasLocator = shown.some((step) => step.element?.locator)
@@ -100,7 +100,7 @@ function formatStep(
   step: NormalizedBrowserTraceEntry,
   prefix: string,
   root: string,
-  endTime: number,
+  endTime: number | undefined,
 ): TimelineRow {
   const location =
     step.location &&
@@ -117,12 +117,12 @@ function formatStep(
   }
 }
 
-function formatDuration(step: NormalizedBrowserTraceEntry, endTime: number): string {
+function formatDuration(step: NormalizedBrowserTraceEntry, endTime: number | undefined): string {
   if (step.duration != null) {
     return formatMs(step.duration)
   }
   // a range without an end was still running when the attempt ended
-  if (step.range?.phase === 'start') {
+  if (step.range?.phase === 'start' && endTime != null) {
     return `>${formatMs(endTime - step.startTime)}`
   }
   return '-'

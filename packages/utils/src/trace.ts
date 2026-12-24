@@ -2,17 +2,11 @@ export type BrowserTraceEntryKind = 'action' | 'expect' | 'mark' | 'lifecycle'
 
 export type BrowserTraceEntryStatus = 'pass' | 'fail'
 
-/**
- * The trace of one test attempt, or a part of it, identified by its `retry` and `repeats` indexes.
- */
 export interface BrowserTraceData {
   retry: number
   repeats: number
   // UI has access to original config but let artifact own this
   recordCanvas?: boolean
-  // milliseconds from the start of the attempt to its end. Only the Node trace
-  // timeline sets it, and browser mode records the test end as an entry instead.
-  endTime?: number
   // In 'on' mode each artifact carries one entry, and in 'failure-only' mode one
   // artifact carries the whole attempt. Consumers merge entries by attempt.
   entries: BrowserTraceEntry[]

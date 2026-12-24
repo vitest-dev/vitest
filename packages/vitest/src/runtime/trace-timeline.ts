@@ -91,16 +91,12 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
   if (!attempt || test.result?.state !== 'fail' || !attempt.entries.length) {
     return
   }
+  recordTraceEntry(attempt, { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' })
   // locations are resolved in the main process, like error stacks
   const entries = attempt.entries.map(({ entry, source }) => ({
     ...entry,
     stack: source?.stack,
   }))
-  const data: BrowserTraceData = {
-    retry: attempt.retry,
-    repeats: attempt.repeats,
-    endTime: now() - attempt.startTime,
-    entries,
-  }
+  const data: BrowserTraceData = { retry: attempt.retry, repeats: attempt.repeats, entries }
   await recordArtifact(test, { type: 'internal:browserTrace', data })
 }
