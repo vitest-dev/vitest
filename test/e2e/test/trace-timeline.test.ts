@@ -310,6 +310,9 @@ test('shows the step blocking the event loop when the test timed out', async () 
       },
     }
   `)
+  // the check blocks the event loop past the 100ms timeout, so the timer fires late, e.g.
+  //   vi.waitFor()              +0ms    >302ms  basic.test.ts:6:18
+  //   test timed out (100ms)  +302ms         -  -
   expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
     [
       "Trace:
@@ -318,7 +321,6 @@ test('shows the step blocking the event loop when the test timed out', async () 
     test timed out (100ms)  +<time>  -         -",
     ]
   `)
-  // the blocking check delays the timer
   const [, timedOut] = stderr.match(/test timed out \(100ms\) +\+(\d+)ms/)!
   expect(Number(timedOut)).toBeGreaterThanOrEqual(300)
 })
