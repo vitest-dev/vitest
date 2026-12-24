@@ -45,6 +45,8 @@ function getAbortStepName(test: Test, errorName: string | undefined): string {
     case 'AroundHookSetupError':
     case 'AroundHookTeardownError':
       return 'aroundEach timed out'
+    case 'TestRunAbortError':
+      return 'test run cancelled'
     default:
       return errorName ? `test aborted (${errorName})` : 'test aborted'
   }
