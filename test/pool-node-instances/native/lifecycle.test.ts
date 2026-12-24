@@ -1,4 +1,3 @@
-import type { NodeInstancesOptions } from '@vitest/pool-node-instances'
 import type { PoolOptions, Vitest } from 'vitest/node'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -73,7 +72,7 @@ test('reuses a process and isolates each file in a new Node.js environment', asy
     },
     {
       config: false,
-      pool: nodeInstances({ fallback: 'error' }),
+      pool: 'node-instances',
       isolate: true,
       maxWorkers: 1,
     },
@@ -140,10 +139,6 @@ test.each([
     hostScript: join(import.meta.dirname, '../../../packages/pool-node-instances/dist/host.cjs'),
     startTimeout: 2500,
     stopTimeout: 250,
-    snapshot: false,
-    resolveCache: true,
-    inspector: false,
-    memoryLimit: undefined,
   }
   try {
     const worker = new NodeInstancesPoolWorker(options, context)
@@ -171,8 +166,7 @@ test.each([
 test('terminates a synchronously blocked host when the parent Vitest process dies via SIGKILL', async () => {
   const fs = createSuiteFS({
     'vitest.config.mjs': `
-      import { nodeInstances } from '@vitest/pool-node-instances'
-      export default { test: { pool: nodeInstances({ fallback: 'error' }), maxWorkers: 1 } }
+      export default { test: { pool: 'node-instances', maxWorkers: 1 } }
     `,
     'hang.test.ts': `
       import { writeFileSync } from 'node:fs'
@@ -249,18 +243,14 @@ test('close() terminates all child processes across active, waiting, SIGTERM-ign
     'ignore-sigterm.cjs': `process.on('SIGTERM', () => {})\n`,
   })
 
-  const create = (
-    include: string,
-    poolOpts: NodeInstancesOptions = {},
-    extra: Record<string, unknown> = {},
-  ) =>
+  const create = (include: string, extra: Record<string, unknown> = {}) =>
     createVitest('test', {
       root: fs.root,
       config: false,
       watch: false,
       reporters: [],
       include: [include],
-      pool: nodeInstances({ fallback: 'error', ...poolOpts }),
+      pool: 'node-instances',
       ...extra,
     })
 
@@ -274,11 +264,9 @@ test('close() terminates all child processes across active, waiting, SIGTERM-ign
   // 2. While a test file is actively running
   {
     const marker = join(fs.root, 'slow-started')
-    const vitest = await create(
-      'slow.test.ts',
-      {},
-      { env: { NODE_INSTANCES_CLOSE_MARKER: marker } },
-    )
+    const vitest = await create('slow.test.ts', {
+      env: { NODE_INSTANCES_CLOSE_MARKER: marker },
+    })
     const running = vitest.start().catch(() => {})
     await expect.poll(() => existsSync(marker), { timeout: 10_000 }).toBe(true)
     await closeAndAssertNoHosts(vitest)
@@ -289,11 +277,10 @@ test('close() terminates all child processes across active, waiting, SIGTERM-ign
   {
     const marker = join(fs.root, 'slow-free-started')
     const prevExitCode = process.exitCode
-    const vitest = await create(
-      'slow-free-*.test.ts',
-      {},
-      { maxWorkers: 1, env: { NODE_INSTANCES_CLOSE_MARKER: marker } },
-    )
+    const vitest = await create('slow-free-*.test.ts', {
+      maxWorkers: 1,
+      env: { NODE_INSTANCES_CLOSE_MARKER: marker },
+    })
     const running = vitest.start().catch(() => {})
     await expect
       .poll(() => (getShared()?.registries.get(vitest)?.waiters.length ?? 0) > 0, {
@@ -308,14 +295,14 @@ test('close() terminates all child processes across active, waiting, SIGTERM-ign
     expect(process.exitCode).toBe(prevExitCode)
   }
 
-  // 4. Child ignores SIGTERM via NODE_OPTIONS (both normal and memoryLimit-recycled)
+  // 4. Child ignores SIGTERM via NODE_OPTIONS
   const preload = join(fs.root, 'ignore-sigterm.cjs').replaceAll('\\', '/')
   const savedNodeOptions = process.env.NODE_OPTIONS
   try {
-    for (const memoryLimit of [undefined, 1]) {
-      const pidLog = join(fs.root, `pids-${String(memoryLimit)}`)
+    {
+      const pidLog = join(fs.root, 'pids-sigterm')
       process.env.NODE_OPTIONS = `${savedNodeOptions ?? ''} --require="${preload}"`
-      const vitest = await create('fast.test.ts', { memoryLimit }, { env: { PID_LOG: pidLog } })
+      const vitest = await create('fast.test.ts', { env: { PID_LOG: pidLog } })
       await vitest.start()
       const ranPids = readFileSync(pidLog, 'utf8').split('\n').filter(Boolean).map(Number)
       await closeAndAssertNoHosts(vitest, ranPids)
@@ -323,7 +310,7 @@ test('close() terminates all child processes across active, waiting, SIGTERM-ign
 
     // 5. PoolRunner.stop() throws before calling worker.stop() (e.g. STOP_TIMEOUT)
     {
-      const base = nodeInstances({ fallback: 'error' })
+      const base = nodeInstances()
       const pool = {
         ...base,
         createPoolWorker(options: PoolOptions) {

@@ -1,4 +1,3 @@
-import type { NodeInstancesOptions } from '@vitest/pool-node-instances'
 import type { RunVitestConfig, TestFsStructure } from '#test-utils'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -6,7 +5,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { nodeInstances } from '@vitest/pool-node-instances'
 import { relative } from 'pathe'
 import { expect } from 'vitest'
 import { runVitest, StableTestFileOrderSorter, useFS } from '#test-utils'
@@ -32,8 +30,8 @@ class ByName extends BaseSequencer {
 }
 `
 
-export function poolConfigExpr(optionsLiteral = '{}'): string {
-  return `(process.env.POOL === 'node-instances' ? nodeInstances({ fallback: 'error', ...${optionsLiteral} }) : 'forks')`
+export function poolConfigExpr(): string {
+  return `(process.env.POOL === 'node-instances' ? 'node-instances' : 'forks')`
 }
 
 export interface PoolRunSummary {
@@ -48,7 +46,6 @@ export interface PoolRunSummary {
 }
 
 export interface ComparePoolsOptions {
-  poolOptions?: NodeInstancesOptions
   config?: Omit<RunVitestConfig, 'pool' | 'root'>
   cli?: boolean
   cliArgs?: string[]
@@ -94,8 +91,7 @@ async function runSinglePoolInProcess(
   const coverageEnabled = Boolean(opts.config?.coverage?.enabled)
   const coverageDir = join(fs.root, 'coverage')
 
-  const poolValue =
-    pool === 'node-instances' ? nodeInstances({ fallback: 'error', ...opts.poolOptions }) : 'forks'
+  const poolValue = pool
 
   const prevPool = process.env.POOL
   process.env.POOL = pool
@@ -174,12 +170,13 @@ async function runSinglePoolCli(
   structure: TestFsStructure,
   opts: ComparePoolsOptions,
 ): Promise<PoolRunSummary> {
+  const hasConfigFile = Object.keys(structure).some((k) => k.includes('.config.'))
   const fs = createSuiteTmpFS({ ...structure }, false)
   await opts.prepare?.(fs.root, pool)
 
   const reportFile = join(fs.root, '.report.json')
   const coverageDir = join(fs.root, '.coverage')
-  const cliArgs = opts.cliArgs ?? []
+  const cliArgs = [...(hasConfigFile ? [] : [`--pool=${pool}`]), ...(opts.cliArgs ?? [])]
   const coverageEnabled = cliArgs.includes('--coverage.enabled')
 
   const { VSCODE_INSPECTOR_OPTIONS: _, ...baseEnv } = process.env

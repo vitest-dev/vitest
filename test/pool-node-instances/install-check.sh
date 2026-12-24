@@ -67,8 +67,7 @@ YAML
     exit 1
   }
   cat > vitest.config.mjs <<'JS'
-import { nodeInstances } from '@vitest/pool-node-instances'
-export default { test: { pool: nodeInstances({ fallback: 'error' }), maxWorkers: 1 } }
+export default { test: { pool: 'node-instances', maxWorkers: 1 } }
 JS
   for i in 1 2 3; do
     cat > "file$i.test.mjs" <<'JS'

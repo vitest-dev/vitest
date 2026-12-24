@@ -45,7 +45,7 @@ export interface PoolWorker {
 }
 
 export interface PoolTask {
-  worker: 'forks' | 'threads' | 'vmForks' | 'vmThreads' | (string & {})
+  worker: 'forks' | 'threads' | 'vmForks' | 'vmThreads' | 'node-instances' | (string & {})
   project: TestProject
   isolate: boolean
   /**

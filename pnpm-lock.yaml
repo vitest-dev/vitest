@@ -318,9 +318,6 @@ importers:
       '@vitejs/plugin-vue':
         specifier: 'catalog:'
         version: 6.1.1(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.48.0)(tsx@4.23.15)(yaml@2.9.1))(vue@3.5.47(typescript@5.9.3))
-      '@vitest/pool-node-instances':
-        specifier: workspace:*
-        version: link:../packages/pool-node-instances
       '@voidzero-dev/vitepress-theme':
         specifier: ^5.1.1
         version: 5.1.1(axios@1.13.4(debug@4.4.3(supports-color@10.2.2)))(change-case@5.4.4)(focus-trap@8.2.4)(typescript@5.9.3)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.48.0)(tsx@4.23.15)(yaml@2.9.1))(vitepress@2.0.0-alpha.21(@types/node@26.6.11)(axios@1.13.4(debug@4.4.3(supports-color@10.2.2)))(change-case@5.4.4)(esbuild@0.28.2)(jiti@2.7.0)(postcss@8.5.33)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.48.0)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1))(vue@3.5.47(typescript@5.9.3))
@@ -992,6 +989,9 @@ importers:
       '@vitest/mocker':
         specifier: workspace:*
         version: link:../mocker
+      '@vitest/pool-node-instances':
+        specifier: workspace:*
+        version: link:../pool-node-instances
       '@vitest/ui':
         specifier: workspace:*
         version: link:../ui

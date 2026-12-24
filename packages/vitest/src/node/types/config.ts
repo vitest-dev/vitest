@@ -243,7 +243,14 @@ export type ResolveSnapshotPathHandler = (
   context: ResolveSnapshotPathHandlerContext,
 ) => string
 
-type BuiltinPool = 'browser' | 'threads' | 'forks' | 'vmThreads' | 'vmForks' | 'typescript'
+type BuiltinPool =
+  | 'browser'
+  | 'threads'
+  | 'forks'
+  | 'vmThreads'
+  | 'vmForks'
+  | 'node-instances'
+  | 'typescript'
 
 export type Pool = BuiltinPool | (string & {})
 
@@ -379,7 +386,7 @@ export interface InlineConfig {
   /**
    * Pool used to run tests in.
    *
-   * Supports 'threads', 'forks', 'vmThreads', 'vmForks'
+   * Supports 'threads', 'forks', 'vmThreads', 'vmForks', 'node-instances'
    *
    * @default 'forks'
    */

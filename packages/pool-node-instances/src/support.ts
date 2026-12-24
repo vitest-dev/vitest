@@ -10,9 +10,6 @@ const require = createRequire(import.meta.url)
 const MINIMUM = [26, 11, 0]
 
 export function detect(): { addon: string } | { reason: string } {
-  if (process.env.VITEST_POOL_NODE_INSTANCES === '0') {
-    return { reason: 'VITEST_POOL_NODE_INSTANCES=0 is set' }
-  }
   if (!isAtLeast(process.versions.node, MINIMUM)) {
     return {
       reason: `Node.js v${MINIMUM.join('.')} or later is required (current: ${process.version})`,

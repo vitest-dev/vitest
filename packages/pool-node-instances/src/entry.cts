@@ -126,8 +126,7 @@ const resolveHook =
     return result
   }
 const hooks = registerHooks({
-  // With resolveCache: false, Node.js resolves every module, as in a fork.
-  resolve: bridge.resolveCache ? resolveHook(bridge.markRequires(Module)) : undefined,
+  resolve: resolveHook(bridge.markRequires(Module)),
   load(url, context, nextLoad) {
     if (!inNodeModules(url) || includes(url, '?') || includes(url, '#')) {
       return nextLoad(url, context)

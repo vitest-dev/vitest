@@ -9,16 +9,17 @@ Opt-in Vitest pool that reuses child processes and runs each isolated test file 
 Install the same version of `@vitest/pool-node-instances` as `vitest`, then configure `test.pool` in your `vitest.config.ts` file:
 
 ```ts
-import { nodeInstances } from '@vitest/pool-node-instances'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    pool: nodeInstances(),
+    pool: 'node-instances',
   },
 })
 ```
 
-This pool requires Node.js `^26.11.0`. On unsupported runtimes, Vitest warns and uses the `forks` pool unless you set `fallback: 'error'`.
+You can also pass `--pool=node-instances` on the command line.
+
+This pool requires Node.js `^26.11.0`.
 
 [GitHub](https://github.com/vitest-dev/vitest/tree/main/packages/pool-node-instances) | [Documentation](https://vitest.dev/config/pool#node-instances)

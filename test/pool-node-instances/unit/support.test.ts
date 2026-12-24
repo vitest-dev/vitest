@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { startVitest } from 'vitest/node'
 import { nodeInstances } from '../../../packages/pool-node-instances/src/index.ts'
 import { canUseSnapshotBlob } from '../../../packages/pool-node-instances/src/snapshot.ts'
 import {
@@ -27,16 +31,6 @@ describe('isAtLeast', () => {
   ])('%s is v26.11.0 or later: %s', (version, expected) => {
     expect(isAtLeast(version, [26, 11, 0])).toBe(expected)
   })
-
-  test.each([
-    ['4.0.10', true],
-    ['4.0.10-beta.1', true],
-    ['4.0.11-rc.1', true],
-    ['5.0.0-beta.1', true],
-    ['4.0.9-beta.1', false],
-  ])('%s is Vitest v4.0.10 or later: %s', (version, expected) => {
-    expect(isAtLeast(version, [4, 0, 10])).toBe(expected)
-  })
 })
 
 test('platformTag starts with the platform and the architecture', () => {
@@ -47,19 +41,20 @@ test('platformTag starts with the platform and the architecture', () => {
   }
 })
 
-test('detect returns a reason when VITEST_POOL_NODE_INSTANCES=0 is set', () => {
-  vi.stubEnv('VITEST_POOL_NODE_INSTANCES', '0')
-  expect(detect()).toEqual({ reason: 'VITEST_POOL_NODE_INSTANCES=0 is set' })
-})
-
-test('nodeInstances falls back to forks when disabled unless fallback is error, and validates memoryLimit', () => {
-  vi.stubEnv('VITEST_POOL_NODE_INSTANCES', '0')
-  expect(nodeInstances().name).toBe('forks')
-  expect(() => nodeInstances({ fallback: 'error' })).toThrow('VITEST_POOL_NODE_INSTANCES=0')
-  expect(nodeInstances({ memoryLimit: '10%' }).name).toBe('forks')
-  expect(() => nodeInstances({ memoryLimit: 0.5 })).toThrow(
-    'memoryLimit must be a number of bytes (at least 1) or a positive percentage',
-  )
+test('detect rejects unsupported Node.js versions and nodeInstances always throws without fallback', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(process.versions, 'node')!
+  Object.defineProperty(process.versions, 'node', {
+    ...descriptor,
+    value: '24.0.0',
+  })
+  try {
+    expect(detect()).toEqual({
+      reason: `Node.js v26.11.0 or later is required (current: ${process.version})`,
+    })
+    expect(() => nodeInstances()).toThrow('Node.js v26.11.0 or later is required')
+  } finally {
+    Object.defineProperty(process.versions, 'node', descriptor)
+  }
 })
 
 describe('canUseSnapshotBlob', () => {
@@ -88,4 +83,68 @@ describe('canUseSnapshotBlob', () => {
     expect(canUseSnapshotBlob([], '--no-experimental-global-navigator')).toBe(false)
     expect(canUseSnapshotBlob(['--experimental-eventsource'], '--title')).toBe(false)
   })
+})
+
+test('startVitest prompts to install @vitest/pool-node-instances, closes on decline, and skips non-pool commands', async () => {
+  const ensureInstalled = vi.fn().mockResolvedValue(false)
+  const isPackageExists = vi.fn().mockReturnValue(false)
+  const prevExitCode = process.exitCode
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'vitest-ni-install-check-'))
+  try {
+    const ctx = await startVitest(
+      'test',
+      [],
+      {
+        root: tmpRoot,
+        config: false,
+        watch: true,
+        pool: 'node-instances',
+        reporters: [],
+      },
+      {},
+      {
+        packageInstaller: {
+          ensureInstalled,
+          isPackageExists,
+        } as never,
+      },
+    )
+    try {
+      expect(ensureInstalled).toHaveBeenCalledWith(
+        '@vitest/pool-node-instances',
+        ctx.config.root,
+        ctx.version,
+      )
+      expect(process.exitCode).toBe(1)
+      expect(ctx.closingPromise).toBeTruthy()
+    } finally {
+      process.exitCode = prevExitCode
+      await ctx.close()
+    }
+
+    ensureInstalled.mockClear()
+    const clearCacheCtx = await startVitest(
+      'test',
+      [],
+      {
+        root: tmpRoot,
+        config: false,
+        watch: false,
+        clearCache: true,
+        pool: 'node-instances',
+        reporters: [],
+      },
+      {},
+      {
+        packageInstaller: {
+          ensureInstalled,
+          isPackageExists,
+        } as never,
+      },
+    )
+    await clearCacheCtx.close()
+    expect(ensureInstalled).not.toHaveBeenCalled()
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true })
+  }
 })

@@ -4,13 +4,7 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import {
-  BY_NAME_CONFIG_SNIPPET,
-  comparePools,
-  poolConfigExpr,
-  RECORD_PID,
-  vitestBin,
-} from './helpers.ts'
+import { BY_NAME_CONFIG_SNIPPET, poolConfigExpr, RECORD_PID, vitestBin } from './helpers.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -922,7 +916,7 @@ afterAll(() => {
   rmSync(agedRoot, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
 })
 
-test('caches require() resolution in node_modules without caching require.resolve(), custom paths, or replaced resolvers, and respects resolveCache: false', async () => {
+test('caches require() resolution in node_modules without caching require.resolve(), custom paths, or replaced resolvers', async () => {
   for (const [name, expectedHosts] of [
     ['resolve-cache', 1],
     ['hook-globals', 1],
@@ -935,42 +929,6 @@ test('caches require() resolution in node_modules without caching require.resolv
     expect(ni.stderr).not.toContain('A child process exited')
     expect(ni.pids.size).toBe(expectedHosts)
   }
-
-  await comparePools(
-    {
-      ...RESOLVE_PACKAGES,
-      'vitest.config.mjs': `
-        import { nodeInstances } from '@vitest/pool-node-instances'
-        ${BY_NAME_CONFIG_SNIPPET}
-        export default {
-          test: {
-            sequence: { sequencer: ByName },
-            projects: [
-              { extends: true, test: { name: 'cached', pool: ${poolConfigExpr()}, include: ['1-cached.test.ts'] } },
-              { extends: true, test: { name: 'uncached', pool: ${poolConfigExpr('{ resolveCache: false }')}, include: ['*-uncached*.test.ts'] } },
-            ],
-          },
-        }
-      `,
-      'fixture.ts': `
-        import { createRequire } from 'node:module'
-        import { join } from 'node:path'
-        export const importer = createRequire(import.meta.url)('importer')
-        export const otherModules = join(import.meta.dirname, 'node_modules/other/node_modules')
-      `,
-      '1-cached.test.ts': `import { expect, test } from 'vitest'\nimport { importer } from './fixture.ts'\ntest('cached', () => { expect(importer.require('dep')).toBe('near') })\n`,
-      '2-uncached.test.ts': `import { expect, test } from 'vitest'\nimport { importer } from './fixture.ts'\ntest('uncached', () => { expect(importer.require('dep')).toBe('near') })\n`,
-      '3-uncached-paths.test.ts': `
-        import { expect, test } from 'vitest'
-        import { importer, otherModules } from './fixture.ts'
-        test('require() after module.paths mutation works with resolveCache: false', () => {
-          importer.paths.unshift(otherModules)
-          try { expect(importer.require('dep')).toBe('other') } finally { importer.paths.shift() }
-        })
-      `,
-    },
-    { config: { maxWorkers: 1 } },
-  )
 })
 
 test('caches pre-existing node_modules sources, upgrades typeless entries, invalidates changed files, and disables hooks on module.register()', async () => {
@@ -1029,7 +987,7 @@ test('revalidates node_modules source, exports, and package type changes across 
         watch: false,
         reporters: [{}],
         maxWorkers: 1,
-        pool: poolName === 'node-instances' ? nodeInstances({ fallback: 'error' }) : 'forks',
+        pool: poolName,
       })
       const specs = await vitest.globTestSpecifications()
       const out = []

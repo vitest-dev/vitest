@@ -35,14 +35,14 @@ const addon: Addon = require(options.addon)
 addon.keepSigchldHandler()
 
 // EnvironmentFlags: kOwnsProcessState (1 << 1), kTrackUnmanagedFds (1 << 4),
-// and kNoCreateInspector (1 << 9) unless the tests need node:inspector (V8
-// coverage, or the inspector option). Without kOwnsProcessState,
-// process.chdir() in a test fails a CHECK and aborts this process, because the
-// restored context keeps the main thread's methods. With kTrackUnmanagedFds,
-// FreeEnvironment() closes the numeric file descriptors that the Environment
-// opened with fs.open() or fs.openSync() (such as unclosed file streams) and
-// left open. Inherited stdio and IPC descriptors stay open.
-const FLAGS = (1 << 1) | (1 << 4) | (options.inspector ? 0 : 1 << 9)
+// and kNoCreateInspector (1 << 9) unless V8 coverage needs node:inspector.
+// Without kOwnsProcessState, process.chdir() in a test fails a CHECK and
+// aborts this process, because the restored context keeps the main thread's
+// methods. With kTrackUnmanagedFds, FreeEnvironment() closes the numeric file
+// descriptors that the Environment opened with fs.open() or fs.openSync()
+// (such as unclosed file streams) and left open. Inherited stdio and IPC
+// descriptors stay open.
+const FLAGS = (1 << 1) | (1 << 4) | (options.coverage ? 0 : 1 << 9)
 
 // The Environment sees the same process.argv and process.execArgv as a fork.
 const argv = [process.argv[0]!, options.argv1]
@@ -188,7 +188,6 @@ function create(id: number, nextRun: number): void {
     run,
     moduleCache,
     addons,
-    resolveCache: options.resolveCache,
     markRequires,
   }
   addon.global(sid).__vitestPoolNodeInstances = bridge

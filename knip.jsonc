@@ -30,7 +30,6 @@
         "@iconify-json/logos",
         "@unocss/reset",
         "@vitejs/plugin-vue",
-        "@vitest/pool-node-instances",
         "@vueuse/core",
         "tinyglobby",
         "unocss",

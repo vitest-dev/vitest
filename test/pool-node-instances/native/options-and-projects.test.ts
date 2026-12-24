@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
+import { runInlineTests } from '#test-utils'
 import { comparePools, ORDERED_SEQUENCER, poolConfigExpr, RECORD_PID } from './helpers.ts'
 
 async function getFreePort(): Promise<number> {
@@ -76,7 +77,7 @@ test('supports execArgv (--require, --import URL, --expose-gc, --conditions) and
   )
 })
 
-test('isolates per-project env/execArgv, respects project maxWorkers, shares registry across pool module copies, and separates snapshot options', async () => {
+test('isolates per-project env/execArgv, respects project maxWorkers, and shares registry across pool module copies', async () => {
   await comparePools({
     'vitest.config.mjs': `
       import { nodeInstances } from '@vitest/pool-node-instances'
@@ -163,7 +164,7 @@ test('isolates per-project env/execArgv, respects project maxWorkers, shares reg
   for (let p = 0; p < 6; p++) {
     separateConfigsStructure[`p${p}/vitest.config.mjs`] = `
       import { nodeInstances } from ${JSON.stringify(distIndexPath)}
-      const pool = ${poolConfigExpr()}
+      const pool = process.env.POOL === 'node-instances' ? nodeInstances() : 'forks'
       export default { test: { name: 'p${p}', pool, env: { PROJECT: '${p}' } } }
     `
     for (let f = 1; f <= 4; f++) {
@@ -174,56 +175,9 @@ test('isolates per-project env/execArgv, respects project maxWorkers, shares reg
     }
   }
   await comparePools(separateConfigsStructure, { config: { maxWorkers: 2 } })
-
-  const worker6MbTest = `
-    ${RECORD_PID}
-    import { once } from 'node:events'
-    import { Worker } from 'node:worker_threads'
-    import { expect, test } from 'vitest'
-    test('starts worker thread with 6 MiB old-gen limit', async () => {
-      const worker = new Worker(
-        "const { parentPort } = require('node:worker_threads'); parentPort.postMessage('ok')",
-        { eval: true, resourceLimits: { maxOldGenerationSizeMb: 6 } },
-      )
-      const [[msg], [code]] = await Promise.all([once(worker, 'message'), once(worker, 'exit')])
-      expect(msg).toBe('ok')
-      expect(code).toBe(0)
-    })
-  `
-  const snapTest = `${RECORD_PID}import { expect, test } from 'vitest'\ntest('snapshot project', () => { expect(1 + 1).toBe(2) })\n`
-  for (const reverse of [false, true]) {
-    await comparePools(
-      {
-        'vitest.config.mjs': `
-          import { BaseSequencer } from 'vitest/node'
-          import { nodeInstances } from '@vitest/pool-node-instances'
-          const sign = ${reverse ? -1 : 1}
-          class Ordered extends BaseSequencer {
-            async sort(files) {
-              return [...files].sort((a, b) => (a.moduleId < b.moduleId ? -sign : sign))
-            }
-          }
-          const projects = [
-            { extends: true, test: { name: 'snapshot', pool: ${poolConfigExpr('{ snapshot: true }')}, include: ['1-snapshot-*.test.ts'] } },
-            { extends: true, test: { name: 'no-snapshot', pool: ${poolConfigExpr('{ snapshot: false }')}, include: ['2-no-snapshot-*.test.ts'] } },
-          ]
-          if (${reverse}) projects.reverse()
-          export default { test: { sequence: { sequencer: Ordered }, projects } }
-        `,
-        '1-snapshot-a.test.ts': snapTest,
-        '1-snapshot-b.test.ts': snapTest,
-        '2-no-snapshot-a.test.ts': worker6MbTest,
-        '2-no-snapshot-b.test.ts': worker6MbTest,
-      },
-      {
-        config: { maxWorkers: 1, env: { NODE_OPTIONS: '' } },
-        expectedHosts: 2,
-      },
-    )
-  }
 })
 
-test('runs GC after large heap growth, prevents FinalizationRegistry crashes on freed Environments, and handles V8 flag-locking and fallback flags', async () => {
+test('runs GC after large heap growth, prevents FinalizationRegistry crashes on freed Environments, and handles V8 flag-locking and debug flags', async () => {
   await comparePools(
     Object.fromEntries(
       Array.from({ length: 6 }, (_, i) => [
@@ -276,24 +230,16 @@ test('runs GC after large heap growth, prevents FinalizationRegistry crashes on 
 
   await comparePools({
     'vitest.config.mjs': `
-      import { nodeInstances } from '@vitest/pool-node-instances'
-      const pool = (opts = {}) => ${poolConfigExpr('opts')}
       const cases = {
         freeze: { execArgv: ['--freeze-flags-after-init'] },
-        'freeze-inspector': { pool: pool({ inspector: true }), execArgv: ['--freeze-flags-after-init'], env: { CHECK_INSPECTOR: '1' } },
         abort: { execArgv: ['--abort-on-contradictory-flags'] },
-        'abort-inspector': { pool: pool({ inspector: true }), execArgv: ['--abort-on-contradictory-flags'], env: { CHECK_INSPECTOR: '1' } },
-        'compilation-cache-inspector': { pool: pool({ inspector: true }), execArgv: ['--abort-on-contradictory-flags', '--compilation-cache'], env: { CHECK_INSPECTOR: '1' } },
         exit: { execArgv: ['--exit-on-contradictory-flags'] },
         'expose-gc-as': { execArgv: ['--expose-gc-as=collect'], env: { EXPOSED_AS: 'collect' } },
-        'no-node-snapshot': { execArgv: ['--no-node-snapshot'] },
-        'no-node-snapshot-env': { env: { NODE_OPTIONS: '--no-node-snapshot' } },
-        'process-timeout': { execArgv: ['--process-timeout=30s'] },
         'inspect-env': { env: { NODE_OPTIONS: '--inspect=127.0.0.1:0', CHECK_DEBUGGER: '1' } },
       }
       export default {
         test: {
-          pool: pool(),
+          pool: ${poolConfigExpr()},
           projects: Object.entries(cases).map(([name, cfg]) => ({
             extends: true,
             test: { name, ...cfg },
@@ -303,23 +249,12 @@ test('runs GC after large heap growth, prevents FinalizationRegistry crashes on 
     `,
     'flags.test.ts': `
       import inspector from 'node:inspector'
-      import { Session } from 'node:inspector/promises'
       import { expect, test } from 'vitest'
       test('flags behave identically to forks', async () => {
         expect(typeof globalThis.gc).toBe('undefined')
         expect(process.execArgv).not.toContain('--no-compilation-cache')
         if (process.env.EXPOSED_AS) {
           expect(typeof globalThis[process.env.EXPOSED_AS]).toBe('function')
-        }
-        if (process.env.CHECK_INSPECTOR) {
-          const session = new Session()
-          session.connect()
-          try {
-            const { result } = await session.post('Runtime.evaluate', { expression: '40 + 2' })
-            expect(result.value).toBe(42)
-          } finally {
-            session.disconnect()
-          }
         }
         if (process.env.CHECK_DEBUGGER) {
           expect(inspector.url()).toMatch(/^ws:\\/\\/127\\.0\\.0\\.1:\\d+\\//)
@@ -329,7 +264,7 @@ test('runs GC after large heap growth, prevents FinalizationRegistry crashes on 
   })
 })
 
-test('supports --inspect debugger fallback, inspector option precise block coverage, V8/Istanbul coverage, coverage GC, and autoAttachSubprocess', async () => {
+test('supports --inspect debugger fallback, V8/Istanbul coverage, coverage GC, and autoAttachSubprocess', async () => {
   const port = await getFreePort()
   const debugTest = `
     import inspector from 'node:inspector'
@@ -341,7 +276,6 @@ test('supports --inspect debugger fallback, inspector option precise block cover
   await comparePools(
     {
       'vitest.config.mjs': `
-        import { nodeInstances } from '@vitest/pool-node-instances'
         export default { test: { pool: ${poolConfigExpr()} } }
       `,
       'debugger-1.test.ts': debugTest,
@@ -352,42 +286,6 @@ test('supports --inspect debugger fallback, inspector option precise block cover
       cliArgs: [`--inspect=127.0.0.1:${port}`, '--no-file-parallelism'],
     },
   )
-
-  for (const freeze of [false, true]) {
-    await comparePools(
-      {
-        'branch.ts': `export function parity(n: number) { return n % 2 ? 'odd' : 'even' }\n`,
-        'session.ts': `
-          import { Session } from 'node:inspector/promises'
-          import { expect } from 'vitest'
-          export async function checkBlockCoverage() {
-            expect(process.execArgv).not.toContain('--no-compilation-cache')
-            const session = new Session()
-            session.connect()
-            await session.post('Profiler.enable')
-            await session.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true })
-            const { parity } = await import('./branch.ts')
-            for (let n = 0; n < 5; n++) parity(n)
-            const { result } = await session.post('Profiler.takePreciseCoverage')
-            session.disconnect()
-            const script = result.find((s) => s.url.includes('branch.ts'))
-            const fn = script?.functions.find((f) => f.functionName === 'parity')
-            expect(fn?.ranges.map((r) => r.count)).toEqual([5, 2, 3])
-          }
-        `,
-        'session-1.test.ts': `import { test } from 'vitest'\nimport { checkBlockCoverage } from './session.ts'\ntest('s1', checkBlockCoverage)\n`,
-        'session-2.test.ts': `import { test } from 'vitest'\nimport { checkBlockCoverage } from './session.ts'\ntest('s2', checkBlockCoverage)\n`,
-        'session-3.test.ts': `import { test } from 'vitest'\nimport { checkBlockCoverage } from './session.ts'\ntest('s3', checkBlockCoverage)\n`,
-      },
-      {
-        poolOptions: { inspector: true },
-        config: {
-          maxWorkers: 1,
-          execArgv: freeze ? ['--freeze-flags-after-init'] : [],
-        },
-      },
-    )
-  }
 
   const coverageStructure = {
     'src/math.ts': `
@@ -494,4 +392,112 @@ test('supports --inspect debugger fallback, inspector option precise block cover
     const branches = JSON.parse(res.coverage?.['child.mjs'] ?? '{}').b?.['0']
     expect(branches).toEqual([1, 1])
   }
+})
+
+test('supports --pool=node-instances via CLI and rejects incompatible flags without falling back', async () => {
+  await comparePools(
+    {
+      'a.test.ts': `${RECORD_PID}import { expect, test } from 'vitest'\ntest('a', () => { expect(1).toBe(1) })\n`,
+      'b.test.ts': `${RECORD_PID}import { expect, test } from 'vitest'\ntest('b', () => { expect(2).toBe(2) })\n`,
+    },
+    {
+      cli: true,
+      cliArgs: ['--maxWorkers=1'],
+      expectedHosts: 1,
+    },
+  )
+
+  for (const { label, flag, config } of [
+    {
+      label: '--no-node-snapshot',
+      flag: '--no-node-snapshot',
+      config: { execArgv: ['--no-node-snapshot'] },
+    },
+    {
+      label: '--process-timeout=30s',
+      flag: '--process-timeout=30s',
+      config: { execArgv: ['--process-timeout=30s'] },
+    },
+    {
+      label: '--compilation-cache with V8 coverage',
+      flag: '--compilation-cache',
+      config: {
+        execArgv: ['--compilation-cache'],
+        coverage: { enabled: true, provider: 'v8' as const, reporter: ['json'] },
+      },
+    },
+  ]) {
+    const { stderr, exitCode, ctx } = await runInlineTests(
+      {
+        'a.test.ts': `import { expect, test } from 'vitest'\ntest(${JSON.stringify(label)}, () => { expect(1).toBe(1) })\n`,
+      },
+      {
+        config: false,
+        pool: 'node-instances',
+        maxWorkers: 1,
+        env: { VSCODE_INSPECTOR_OPTIONS: '' },
+        ...config,
+      },
+    )
+    await ctx?.close()
+    expect(exitCode, label).toBe(1)
+    expect(stderr, label).toContain(`"${flag}" is not supported by the node-instances pool`)
+  }
+
+  // Multi-project with maxWorkers: 1 and multiple queued files behind a valid
+  // project must neither deadlock Pool.schedule() nor print duplicate errors.
+  const multiRes = await runInlineTests(
+    {
+      'vitest.config.mjs': `
+        export default {
+          test: {
+            maxWorkers: 1,
+            projects: [
+              { test: { name: 'a', pool: 'forks', include: ['a.test.ts'] } },
+              {
+                test: {
+                  name: 'b',
+                  pool: 'node-instances',
+                  env: { VSCODE_INSPECTOR_OPTIONS: '' },
+                  execArgv: ['--no-node-snapshot'],
+                  include: ['b-*.test.ts'],
+                },
+              },
+            ],
+          },
+        }
+      `,
+      'a.test.ts': `import { expect, test } from 'vitest'\ntest('a', () => { expect(1).toBe(1) })\n`,
+      'b-1.test.ts': `import { expect, test } from 'vitest'\ntest('b1', () => { expect(1).toBe(1) })\n`,
+      'b-2.test.ts': `import { expect, test } from 'vitest'\ntest('b2', () => { expect(1).toBe(1) })\n`,
+    },
+    {},
+  )
+  await multiRes.ctx?.close()
+  expect(multiRes.exitCode).toBe(1)
+  const matches = multiRes.stderr.match(
+    /"--no-node-snapshot" is not supported by the node-instances pool/g,
+  )
+  expect(matches).toHaveLength(1)
+
+  // Debugging sessions still delegate to forks even when an unsupported flag is set.
+  const debugRes = await runInlineTests(
+    {
+      'debug.test.ts': `
+        import inspector from 'node:inspector'
+        import { expect, test } from 'vitest'
+        test('debug delegates to forks before unsupported flag check', () => {
+          expect(inspector.url()).toMatch(/^ws:\\/\\/127\\.0\\.0\\.1:\\d+\\//)
+        })
+      `,
+    },
+    {
+      config: false,
+      pool: 'node-instances',
+      maxWorkers: 1,
+      execArgv: ['--no-node-snapshot', '--inspect=127.0.0.1:0'],
+    },
+  )
+  await debugRes.ctx?.close()
+  expect(debugRes.exitCode).toBe(0)
 })

@@ -62,7 +62,7 @@ If the second run produces different results, you have order-dependent tests. Ei
 
 ## Per-pool isolation
 
-`isolate` only governs the [`threads`](/config/pool) and [`forks`](/config/pool) pools. The `vmThreads` and `vmForks` pools always run isolated regardless of the flag, since they trade startup cost for stronger guarantees.
+`isolate` governs the [`threads`](/config/pool), [`forks`](/config/pool), and [`node-instances`](/config/pool#node-instances) pools. The `vmThreads` and `vmForks` pools always run isolated regardless of the flag, since they trade startup cost for stronger guarantees.
 
 ## See also
 

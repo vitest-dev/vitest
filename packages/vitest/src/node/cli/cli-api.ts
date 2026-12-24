@@ -139,6 +139,39 @@ export async function startVitest(
     }
   }
 
+  const needsNodeInstancesPool =
+    !ctx.config.listTags && !ctx.config.clearCache && !ctx.config.mergeReports
+  const nodeInstancesProjects = needsNodeInstancesPool
+    ? ctx.projects.filter(
+        (project) =>
+          !project.config.browser.enabled &&
+          !(project.config.typecheck.enabled && project.config.typecheck.only) &&
+          project.config.pool === 'node-instances' &&
+          !project.config.poolRunner,
+      )
+    : []
+  if (nodeInstancesProjects.length > 0) {
+    const candidateRoots = new Set([
+      ctx.config.root,
+      ...nodeInstancesProjects.map((project) => project.config.root),
+    ])
+    const installed = Array.from(candidateRoots).some((candidateRoot) =>
+      ctx.packageInstaller.isPackageExists('@vitest/pool-node-instances', candidateRoot),
+    )
+    if (
+      !installed &&
+      !(await ctx.packageInstaller.ensureInstalled(
+        '@vitest/pool-node-instances',
+        ctx.config.root,
+        ctx.version,
+      ))
+    ) {
+      process.exitCode = 1
+      await ctx.close()
+      return ctx
+    }
+  }
+
   const stdin = vitestOptions?.stdin || process.stdin
   const stdout = vitestOptions?.stdout || process.stdout
   let stdinCleanup

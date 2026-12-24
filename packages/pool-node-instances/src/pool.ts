@@ -15,15 +15,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deserializeMessage, serializeMessage } from './ipc.ts'
 import { availableMemory, overMemoryLimit } from './memory-limit.ts'
 import { canUseSnapshotBlob, discardSnapshotBlob, getSnapshotBlob } from './snapshot.ts'
-import { isAtLeast } from './support.ts'
 
 export interface PoolContext {
   /** The path of the native addon. */
   addon: string
-  snapshot: boolean
-  memoryLimit: number | undefined
-  inspector: boolean
-  resolveCache: boolean
   hostScript?: string
   startTimeout?: number
   stopTimeout?: number
@@ -61,10 +56,9 @@ interface SharedState {
 const hostScript = fileURLToPath(new URL('./host.cjs', import.meta.url))
 
 // The child processes of each Vitest instance. A child process keeps the
-// execArgv, the env, the inspector, coverage, resolveCache, and snapshot
-// settings, the native addon, the host script, and the output streams that it
-// started with, so an idle child process runs only test files with the same
-// key.
+// execArgv, the env, the coverage setting, the native addon, the host script,
+// and the output streams that it started with, so an idle child process runs
+// only test files with the same key.
 //
 // Vite can load this module once per config file (a project config that
 // imports the pool from outside node_modules). Keep one state per process,
@@ -232,7 +226,7 @@ function spawnHost(
   registry: Registry,
   blob: string | undefined,
 ): Host {
-  const inspector = needsInspector(options, context)
+  const coverage = usesInspectorCoverage(options)
   // V8 shares compiled functions between the Environments through its
   // compilation cache. When each test file starts and stops precise coverage,
   // the counts of the shared functions get lost, so V8 coverage differs from a
@@ -240,16 +234,14 @@ function spawnHost(
   // when --freeze-flags-after-init is set.
   const injected = [
     ...(blob ? ['--snapshot-blob', blob] : []),
-    ...(inspector ? ['--no-compilation-cache'] : []),
+    ...(coverage ? ['--no-compilation-cache'] : []),
   ]
   const hostOptions: HostOptions = {
     addon: context.addon,
     forksUrl: pathToFileURL(resolve(options.distPath, 'workers/forks.js')).href,
     argv1: resolve(options.distPath, 'workers/forks.js'),
     injectedExecArgv: injected.length,
-    inspector,
-    coverage: usesInspectorCoverage(options),
-    resolveCache: context.resolveCache,
+    coverage,
     cpu: process.env.VITEST_POOL_NODE_INSTANCES_CPU,
     // 2 seconds earlier: a file system can have a coarse clock.
     since: performance.timeOrigin - 2000,
@@ -431,22 +423,16 @@ function stopWatchdog(): void {
 
 // The V8 coverage provider reads coverage through node:inspector in each
 // test file's Environment. Like Vitest, treat every provider other than
-// istanbul as one that may need it.
+// istanbul as one that may need it, honoring runtime enable/disable overrides.
 export function usesInspectorCoverage(options: PoolOptions): boolean {
-  const coverage = options.project.vitest.config.coverage
-  return Boolean(coverage?.enabled && coverage.provider !== 'istanbul')
-}
-
-export function needsInspector(options: PoolOptions, context: PoolContext): boolean {
-  const forced = process.env.VITEST_POOL_NODE_INSTANCES_INSPECTOR
-  if (forced) {
-    return forced === '1'
-  }
-  return context.inspector || usesInspectorCoverage(options)
-}
-
-function usesSnapshotBlob(options: PoolOptions, context: PoolContext): boolean {
-  return context.snapshot && canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
+  const vitest = options.project.vitest
+  const base = vitest.config.coverage
+  const override = (
+    vitest as { configOverride?: { coverage?: { enabled?: boolean; provider?: string } } }
+  ).configOverride?.coverage
+  const enabled = override?.enabled ?? base?.enabled
+  const provider = override?.provider ?? base?.provider
+  return Boolean(enabled && provider !== 'istanbul')
 }
 
 // Vitest builds one env object and one execArgv array per project in each test
@@ -465,7 +451,7 @@ function cachedJson(value: object): string {
 }
 
 export function hostKey(options: PoolOptions, context: PoolContext): string {
-  return `${JSON.stringify(context.hostScript ?? hostScript)}\0${JSON.stringify(context.addon)}\0${cachedJson(options.execArgv)}\0${cachedJson(options.env)}\0${needsInspector(options, context)}\0${usesInspectorCoverage(options)}\0${context.resolveCache}\0${usesSnapshotBlob(options, context)}`
+  return `${JSON.stringify(context.hostScript ?? hostScript)}\0${JSON.stringify(context.addon)}\0${cachedJson(options.execArgv)}\0${cachedJson(options.env)}\0${usesInspectorCoverage(options)}`
 }
 
 // Like Vitest's forks pool: if a child process does not exit on SIGTERM, for
@@ -541,7 +527,9 @@ async function startHost(
   let readyToSpawn = false
   registry.starting++
   try {
-    blob = usesSnapshotBlob(options, context) ? await getSnapshotBlob(startTimeout) : undefined
+    blob = canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
+      ? await getSnapshotBlob(startTimeout)
+      : undefined
     readyToSpawn = true
   } finally {
     registry.starting--
@@ -605,9 +593,8 @@ function getRegistry(options: PoolOptions): Registry {
       run: 0,
     }
     registries.set(vitest, created)
-    const vitest5 = isAtLeast(vitest.version, [5, 0, 0])
     // A program can close Vitest and start it again in the same process.
-    vitest.onClose(() => closeRegistry(created, vitest5))
+    vitest.onClose(() => closeRegistry(created))
     registry = created
   }
   // A registry from an older copy of this package has no starting count.
@@ -632,9 +619,7 @@ export function defaultMemoryLimit(
   return memory / projectWorkers(project, cpus)
 }
 
-// The maxWorkers that Vitest uses for the test files of a project. Vitest 5
-// resolves it in the config of each project. Vitest 4 leaves it unset by
-// default, and then uses the root config or a default from the CPU count.
+// The maxWorkers that Vitest uses for the test files of a project.
 function projectWorkers(project: PoolOptions['project'], cpus = availableParallelism()): number {
   const valid = (n: number | undefined): n is number =>
     n !== undefined && Number.isFinite(n) && n > 0
@@ -648,19 +633,16 @@ function projectWorkers(project: PoolOptions['project'], cpus = availableParalle
   return watch ? Math.max(Math.floor(cpus / 2), 1) : Math.max(cpus - 1, 1)
 }
 
-// Vitest 5 calls this after it stopped every worker; a child process can still
-// be busy only if PoolRunner.stop() failed before worker.stop(), so stop every
-// child process now. Vitest 4 calls this concurrently with closing the pool,
-// so a child process can still run a test file: releaseHost() stops it after
-// the file, and stopTimer in NodeInstancesPoolWorker.send() stops it if teardown
-// times out.
-async function closeRegistry(registry: Registry, vitest5: boolean): Promise<void> {
+// Vitest calls this after stopping every worker; a child process can still be
+// busy only if PoolRunner.stop() failed before worker.stop(), so stop every
+// child process now.
+async function closeRegistry(registry: Registry): Promise<void> {
   registry.closed = true
   // allHosts also has the child processes that were stopped but did not exit
   // yet.
   const hosts = [...allHosts].filter((host) => host.registry === registry)
-  const idle = new Set(registry.idle.splice(0))
-  for (const host of vitest5 ? hosts : idle) {
+  registry.idle.splice(0)
+  for (const host of hosts) {
     registry.hosts.delete(host)
   }
   notifyWaiters(registry)
@@ -670,9 +652,7 @@ async function closeRegistry(registry: Registry, vitest5: boolean): Promise<void
         // An idle child process does not keep the main process alive.
         // Wait for its exit.
         setRef(host.child, true)
-        if (vitest5 || idle.has(host)) {
-          killHost(host)
-        }
+        killHost(host)
       }
       await host.flushed
     }),
@@ -695,9 +675,6 @@ async function acquireHost(
   registry.limit = Math.max(registry.limit, projectWorkers(options.project))
   const key = hostKey(options, context)
   const deadline = performance.now() + FREE_TIMEOUT
-  // Vitest 4 can close during the wait below, and then Vitest waits for this
-  // file. So start the file also after the close: releaseHost() stops the
-  // child process after the file.
   for (;;) {
     if (reuse) {
       const index = registry.idle.findLastIndex((host) => host.key === key)
@@ -737,9 +714,7 @@ async function acquireHost(
   return startHost(options, context, key, registry)
 }
 
-// closeRegistry() does not wait for a child process that started after it.
-// Vitest 4 waits for stop() when it closes, so after the close, stop() waits
-// for the exit of the child process.
+// Wait for a child process that started after closeRegistry() to exit.
 function exitAfterClose(host: Host): Promise<void> {
   return host.registry.closed ? host.flushed : Promise.resolve()
 }
@@ -888,7 +863,7 @@ export class NodeInstancesPoolWorker implements PoolWorker {
     if (freed) {
       host.files++
       // The limit of this file's project: projects can set different limits.
-      releaseHost(host, freed, this.context.memoryLimit ?? defaultMemoryLimit(this.options.project))
+      releaseHost(host, freed, defaultMemoryLimit(this.options.project))
     } else {
       await host.flushed
     }

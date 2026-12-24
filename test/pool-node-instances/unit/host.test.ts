@@ -7,7 +7,7 @@ import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { serializeMessage } from '../../../packages/pool-node-instances/src/ipc.ts'
 import { availableMemory } from '../../../packages/pool-node-instances/src/memory-limit.ts'
 import {
@@ -170,16 +170,14 @@ describe('real child process pipe errors and stdio backpressure', () => {
     const poolOptions = (mode: string) =>
       ({
         distPath: root,
-        execArgv: [],
+        // Skip the startup snapshot build for fake-host.cjs so unit tests run
+        // on any supported Node.js version without invoking --build-snapshot.
+        execArgv: ['--dns-result-order=verbatim'],
         env: { FAKE_HOST_MODE: mode },
         project: { config: { maxWorkers: 1 }, vitest },
       }) as never
     const context = (overrides: Partial<PoolContext> = {}): PoolContext => ({
       addon: join(root, 'unused.node'),
-      snapshot: false,
-      memoryLimit: undefined,
-      inspector: false,
-      resolveCache: true,
       hostScript,
       ...overrides,
     })
@@ -378,10 +376,6 @@ describe('defaultMemoryLimit', () => {
 })
 
 describe('hostKey', () => {
-  beforeEach(() => {
-    vi.stubEnv('VITEST_POOL_NODE_INSTANCES_INSPECTOR', '')
-  })
-
   const poolOptions = (
     overrides: { execArgv?: string[]; env?: Record<string, string>; coverage?: unknown } = {},
   ) =>
@@ -393,34 +387,7 @@ describe('hostKey', () => {
 
   const context = (overrides: Partial<PoolContext> = {}): PoolContext => ({
     addon: '/pkg-a/node_instances.node',
-    snapshot: true,
-    memoryLimit: undefined,
-    inspector: false,
-    resolveCache: true,
     ...overrides,
-  })
-
-  test('separates hosts with and without the startup snapshot', () => {
-    expect(hostKey(poolOptions(), context({ snapshot: true }))).not.toBe(
-      hostKey(poolOptions(), context({ snapshot: false })),
-    )
-    expect(
-      hostKey(poolOptions({ execArgv: ['--expose-gc'] }), context({ snapshot: true })),
-    ).not.toBe(hostKey(poolOptions({ execArgv: ['--expose-gc'] }), context({ snapshot: false })))
-  })
-
-  test('uses the effective snapshot setting when flags turn off the snapshot blob', () => {
-    const unsupportedArgv = poolOptions({ execArgv: ['--experimental-eventsource'] })
-    expect(hostKey(unsupportedArgv, context({ snapshot: true }))).toBe(
-      hostKey(unsupportedArgv, context({ snapshot: false })),
-    )
-
-    const unsupportedNodeOptions = poolOptions({
-      env: { NODE_OPTIONS: '--no-experimental-global-navigator' },
-    })
-    expect(hostKey(unsupportedNodeOptions, context({ snapshot: true }))).toBe(
-      hostKey(unsupportedNodeOptions, context({ snapshot: false })),
-    )
   })
 
   test('separates hosts from different package copies', () => {
@@ -432,16 +399,16 @@ describe('hostKey', () => {
     )
   })
 
-  test('separates execArgv, env, inspector, coverage, and resolveCache, and ignores memoryLimit', () => {
+  test('separates execArgv, env, and inspector coverage', () => {
     const base = hostKey(poolOptions(), context())
     expect(hostKey(poolOptions({ execArgv: ['--expose-gc'] }), context())).not.toBe(base)
     expect(hostKey(poolOptions({ env: { A: '1' } }), context())).not.toBe(base)
-    expect(hostKey(poolOptions(), context({ inspector: true }))).not.toBe(base)
     expect(
       hostKey(poolOptions({ coverage: { enabled: true, provider: 'v8' } }), context()),
     ).not.toBe(base)
-    expect(hostKey(poolOptions(), context({ resolveCache: false }))).not.toBe(base)
-    expect(hostKey(poolOptions(), context({ memoryLimit: 1024 }))).toBe(base)
+    expect(
+      hostKey(poolOptions({ coverage: { enabled: true, provider: 'istanbul' } }), context()),
+    ).toBe(base)
   })
 
   test('serializes each env and execArgv object once and matches equal objects across runs', () => {
@@ -463,5 +430,30 @@ describe('hostKey', () => {
     expect(
       hostKey(poolOptions({ execArgv: ['--conditions=dev'], env: { A: '2' } }), context()),
     ).not.toBe(first)
+  })
+
+  test('usesInspectorCoverage honors dynamic configOverride coverage toggles', () => {
+    const withOverride = (coverage: unknown, overrideCoverage?: unknown) =>
+      ({
+        project: {
+          vitest: {
+            config: { coverage },
+            configOverride: overrideCoverage ? { coverage: overrideCoverage } : {},
+          },
+        },
+      }) as never
+
+    expect(usesInspectorCoverage(withOverride({ enabled: true, provider: 'v8' }))).toBe(true)
+    expect(
+      usesInspectorCoverage(withOverride({ enabled: true, provider: 'v8' }, { enabled: false })),
+    ).toBe(false)
+    expect(
+      usesInspectorCoverage(withOverride({ enabled: false, provider: 'v8' }, { enabled: true })),
+    ).toBe(true)
+    expect(
+      usesInspectorCoverage(
+        withOverride({ enabled: false, provider: 'istanbul' }, { enabled: true }),
+      ),
+    ).toBe(false)
   })
 })

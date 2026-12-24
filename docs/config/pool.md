@@ -5,7 +5,7 @@ outline: deep
 
 # pool
 
-- **Type:** `'threads' | 'forks' | 'vmThreads' | 'vmForks' | PoolRunnerInitializer`
+- **Type:** `'threads' | 'forks' | 'vmThreads' | 'vmForks' | 'node-instances' | PoolRunnerInitializer`
 - **Default:** `'forks'`
 - **CLI:** `--pool=threads`
 
@@ -21,49 +21,40 @@ Similar as `threads` pool but uses `child_process` instead of `worker_threads`. 
 
 ## Node instances <Version>5.2.0</Version> {#node-instances}
 
-If you have many short test files, try `nodeInstances()` to reduce the cost of starting a process for each file. With the default [`isolate: true`](/config/isolate), each file gets a fresh Node.js environment with its own globals, module instances, and `process` object. Vitest reuses the child process and compiled code across files.
+If you have many short test files, try `'node-instances'` to reduce the cost of starting a process for each file. With the default [`isolate: true`](/config/isolate), each file gets a fresh Node.js environment with its own globals, module instances, and `process` object. Vitest reuses the child process and compiled code across files.
 
-Install the same version of `@vitest/pool-node-instances` as `vitest`:
+Install the same version of `@vitest/pool-node-instances` as `vitest` (or let Vitest prompt to install it when you run tests):
 
 ```sh
 npm install -D @vitest/pool-node-instances
 ```
 
 ```ts twoslash [vitest.config.ts]
-import { nodeInstances } from '@vitest/pool-node-instances'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    pool: nodeInstances(),
+    pool: 'node-instances',
   },
 })
 ```
 
-Use the function in your config, not `--pool=node-instances`.
+You can also enable it from the CLI with `--pool=node-instances`.
 
 ### Requirements
 
 The package includes a native addon for Node.js 26.11.0 and later 26.x releases. It supports Linux (x64 and arm64, glibc and musl), macOS (x64 and arm64), and Windows (x64).
 
-If the addon cannot load or the Node.js version is unsupported, Vitest warns and uses `forks`. To fail instead, use `nodeInstances({ fallback: 'error' })`. Debugging and flags that require a separate process, such as `--no-node-snapshot` and `--process-timeout`, still use `forks`.
+Vitest throws an error if the Node.js version is unsupported, the native addon cannot load, or an incompatible flag (such as `--no-node-snapshot` or `--process-timeout`) is set. Debug sessions (such as `--inspect` or VS Code debugging) automatically use `forks` so that the debugger can attach.
 
 ### Differences from forks
 
-- Files can share a process ID, memory, and V8 flags. The pool restores the working directory, environment variables, and file creation mask between isolated files.
-- Native addons must support multiple Node.js contexts and clean up when each environment ends. If an addon fails to register or crashes on a later file, use `forks` for that [project](/guide/projects).
+- Files can share a process ID, memory, and V8 flags. The pool restores the working directory, environment variables, and file creation mask between isolated files, and recycles a child process when its resident memory exceeds available memory divided by the worker count (halved in watch mode).
+- Native addons must support multiple Node.js contexts and clean up when each environment ends. If an addon fails to register, leaks memory, or crashes on a later file, use `forks` for that [project](/guide/projects).
 - A module in `--require` or `--import` also runs when the child process starts. Use [setup files](/config/setupfiles) for code that reads standard input. Use `afterAll` for cleanup because a file's `exit` and `beforeExit` listeners do not run when its environment ends.
-- The pool caches dependency sources in `node_modules` and checks them again on the next run. If tests rewrite dependency files during a run, use `forks`. If they change how dependencies resolve, try `nodeInstances({ resolveCache: false })`.
-
-### Options
-
-| Option         | Default                                                            | Purpose                                                                                                                        |
-| -------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `fallback`     | `'forks'`                                                          | Set to `'error'` to reject an unsupported runtime or a missing addon.                                                          |
-| `memoryLimit`  | Available memory divided by the worker count, halved in watch mode | Recycle a child process after a file if its resident memory exceeds this limit. Specify bytes or a percentage such as `'10%'`. |
-| `snapshot`     | `true`                                                             | Set to `false` to disable the startup snapshot, for example if your tests create worker threads with small heap limits.        |
-| `inspector`    | `false`                                                            | Enable `node:inspector` in each environment. V8 coverage enables it automatically.                                             |
-| `resolveCache` | `true`                                                             | Reuse module resolution results for dependencies within a run.                                                                 |
+- The pool caches dependency resolution and sources in `node_modules` and checks them again on the next run. If tests rewrite dependency files or mutate module resolution (such as `module.paths`) during a run, use `forks` for that [project](/guide/projects).
+- Child processes start from a startup snapshot of Node.js built-in modules. If a test spawns a `worker_threads` `Worker` with a very small `resourceLimits.maxOldGenerationSizeMb` limit, use `forks` for that [project](/guide/projects).
+- Environments are created without a V8 inspector unless coverage is enabled with a provider other than `istanbul` (such as `v8`). If a test uses `node:inspector` directly, use `forks` for that [project](/guide/projects).
 
 ## vmThreads
 

@@ -12,12 +12,8 @@ export interface HostOptions {
   argv1: string
   /** Leading flags in process.execArgv added by the pool itself. */
   injectedExecArgv: number
-  /** Create the Environments with an inspector (for V8 coverage). */
-  inspector: boolean
-  /** Coverage uses a provider other than istanbul. */
+  /** Coverage uses a provider other than istanbul (creates Environments with an inspector). */
   coverage: boolean
-  /** Share the resolved modules between the Environments (the resolveCache option). */
-  resolveCache: boolean
   /** Measurement only: a path prefix for the CPU time of the process. */
   cpu: string | undefined
   /** See ModuleCache.since. */
@@ -110,8 +106,6 @@ export interface Bridge {
   run: number
   moduleCache: ModuleCache
   addons: LoadedAddons
-  /** See HostOptions.resolveCache. */
-  resolveCache: boolean
   /**
    * Replaces Module._load() of the Environment with a wrapper that puts the
    * request of each require() call in the returned mark.
