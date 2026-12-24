@@ -159,3 +159,24 @@ test('prints trace timeline of each attempt', async () => {
     ]
   `)
 })
+
+test('prints a step still running when the test timed out', async () => {
+  const { stderr } = await runBrowserTests({
+    'basic.test.ts': /* ts */ `
+      import { test } from 'vitest'
+      import { page } from 'vitest/browser'
+
+      test('fail', { timeout: 500 }, async () => {
+        await page.mark('waiting', () => new Promise(() => {}))
+      })
+    `,
+  })
+
+  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    [
+      "Trace:
+    step     start    duration  location
+    waiting  +<time>  ><time>   basic.test.ts:6",
+    ]
+  `)
+})
