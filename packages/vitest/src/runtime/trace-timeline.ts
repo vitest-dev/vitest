@@ -113,6 +113,7 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
   recordTraceEntry(
     attempt,
     { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' },
+    // TODO: errors accumulate across attempts, so a retry gets the first attempt's error (#12402)
     test.result.errors?.[0],
   )
   // locations are resolved in the main process, like error stacks
