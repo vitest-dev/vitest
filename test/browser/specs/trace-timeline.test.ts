@@ -2,10 +2,14 @@ import type { TestFsStructure } from '../../test-utils'
 import { expect, test } from 'vitest'
 import { instances, runInlineBrowserTests } from './utils'
 
-async function runBrowserTests(structure: TestFsStructure) {
+async function runBrowserTests(
+  structure: TestFsStructure,
+  traceView: 'on' | 'failure-only' = 'failure-only',
+) {
   return runInlineBrowserTests(structure, {
     reporters: 'default',
     browser: {
+      traceView,
       ui: false,
       instances: instances.slice(0, 1),
       screenshotFailures: false,
@@ -160,9 +164,12 @@ test('prints trace timeline of each attempt', async () => {
   `)
 })
 
-test('prints a step still running when the test timed out', async () => {
-  const { stderr } = await runBrowserTests({
-    'basic.test.ts': /* ts */ `
+test.for(['failure-only', 'on'] as const)(
+  'prints a step still running when the test timed out (%s)',
+  async (traceView) => {
+    const { stderr } = await runBrowserTests(
+      {
+        'basic.test.ts': /* ts */ `
       import { test } from 'vitest'
       import { page } from 'vitest/browser'
 
@@ -170,13 +177,17 @@ test('prints a step still running when the test timed out', async () => {
         await page.mark('waiting', () => new Promise(() => {}))
       })
     `,
-  })
+      },
+      traceView,
+    )
 
-  expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+    expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
     [
       "Trace:
-    step     start    duration  location
-    waiting  +<time>  ><time>   basic.test.ts:6",
+    step                         start    duration  location
+    waiting                      +<time>  ><time>   basic.test.ts:6
+    └── test timed out (<time>)  +<time>  -         -",
     ]
   `)
-})
+  },
+)

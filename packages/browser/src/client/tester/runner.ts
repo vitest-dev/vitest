@@ -16,6 +16,7 @@ import type {
 } from 'vitest'
 import type { VitestBrowserClientMocker } from './mocker'
 import type { CommandsManager } from './tester-utils'
+import type { BrowserTraceAttempt } from './trace'
 import { globalChannel, onCancel } from '@vitest/browser/client'
 import { basename, resolve } from 'pathe'
 import { recordArtifact, TestRunner } from 'vitest'
@@ -99,7 +100,22 @@ function createBrowserRunner(
         return
       }
       if (shouldTraceView) {
-        getBrowserState().browserTraceAttempts.set(test.id, { retry, repeats, startTime: now() })
+        const attempt: BrowserTraceAttempt = { retry, repeats, startTime: now() }
+        getBrowserState().browserTraceAttempts.set(test.id, attempt)
+        const signal = test.context.signal
+        signal.addEventListener(
+          'abort',
+          () => {
+            // a timeout alone is already shown by the error
+            if (attempt.hasEntries && signal.reason?.name === 'TestTimeoutError') {
+              attempt.timeoutEntry = recordBrowserTraceEntry(test, {
+                name: `test timed out (${test.timeout}ms)`,
+                kind: 'lifecycle',
+              })
+            }
+          },
+          { once: true },
+        )
       } else {
         getBrowserState().browserTraceAttempts.delete(test.id)
       }
@@ -129,8 +145,9 @@ function createBrowserRunner(
       { retry, repeats }: { retry: number; repeats: number },
     ) => {
       this.testAttemptIndexMap.delete(test.id)
-      const hasActiveTraceView = getBrowserState().browserTraceAttempts.has(test.id)
-      if (hasActiveTraceView) {
+      const traceAttempt = getBrowserState().browserTraceAttempts.get(test.id)
+      if (traceAttempt) {
+        await traceAttempt.timeoutEntry
         const status = test.result?.state
         const stack = status === 'fail' ? test.result?.errors?.[0].stack : undefined
         const location = test.location ? { ...test.location, file: test.file.filepath } : undefined

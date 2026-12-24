@@ -29,6 +29,8 @@ export interface BrowserTraceAttempt {
   startTime: number
   // entries held back in 'failure-only' mode until the test fails
   entries?: BrowserTraceEntry[]
+  hasEntries?: boolean
+  timeoutEntry?: Promise<void>
 }
 
 // `vi.useFakeRandom()` replaces `Math.random`
@@ -47,6 +49,7 @@ export async function recordBrowserTraceEntry(
   if (!attemptInfo) {
     return
   }
+  attemptInfo.hasEntries = true
   const relativeStartTime = now() - attemptInfo.startTime
   const failureOnly = getBrowserState().config.browser.traceView.mode === 'failure-only'
   // in 'failure-only', only the end of a failed test is snapshotted and sent,
