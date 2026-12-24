@@ -217,7 +217,7 @@ export class Pool {
     // This is mostly to avoid zombie workers when/if Vitest internals run into errors
     catch (error) {
       if (span) {
-        span.recordException(error as Error)
+        span.recordException(error instanceof Error ? error : String(error))
         span.end()
         span = undefined
       }

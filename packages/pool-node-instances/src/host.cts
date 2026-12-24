@@ -70,7 +70,7 @@ const moduleCache: Bridge['moduleCache'] = {
         if (proto !== null && Reflect.getPrototypeOf(proto) !== null) {
           return
         }
-        copiedAttributes = Object.create(null) as ImportAttributes
+        const target: ImportAttributes = Object.create(null)
         for (const name of Reflect.ownKeys(importAttributes)) {
           if (typeof name !== 'string') {
             return
@@ -84,8 +84,9 @@ const moduleCache: Bridge['moduleCache'] = {
           ) {
             return
           }
-          copiedAttributes[name] = descriptor.value
+          target[name] = descriptor.value
         }
+        copiedAttributes = target
       } catch {
         return
       }
@@ -268,7 +269,9 @@ function takeGc(): (() => void) | undefined {
   try {
     const exposed: unknown = runInNewContext('typeof gc === "function" ? gc : undefined')
     if (typeof exposed === 'function') {
-      return exposed as () => void
+      return () => {
+        exposed()
+      }
     }
     // With --expose-gc-as, gc has another name, and turning the flag off
     // would hide it. With the other flags, V8 aborts or exits when a flag

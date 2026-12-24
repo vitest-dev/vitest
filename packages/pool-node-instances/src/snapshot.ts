@@ -147,6 +147,18 @@ function cacheDir(): string {
   return join(tmpdir(), `vitest-pool-node-instances-snapshot-${user}`)
 }
 
+function getErrorCode(error: unknown): string | undefined {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string'
+  ) {
+    return error.code
+  }
+  return undefined
+}
+
 /**
  * Returns whether the pool can keep the blob in this directory, and makes the
  * directory if it does not exist. A child process runs the code in the blob,
@@ -160,7 +172,7 @@ export function prepareCacheDir(dir: string, uid = process.geteuid?.()): boolean
   try {
     mkdirSync(dir, { mode: 0o700 })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+    if (getErrorCode(error) !== 'EEXIST') {
       throw error
     }
   }
@@ -186,7 +198,7 @@ async function build(timeout: number, entryPath: string): Promise<string | undef
     usable = prepareCacheDir(dir)
   } catch (error) {
     console.warn(
-      `[@vitest/pool-node-instances] The pool cannot use ${dir} (${String((error as NodeJS.ErrnoException).code ?? error)}), so it starts without the startup snapshot. Set ${variable} to a directory that only you can write to.`,
+      `[@vitest/pool-node-instances] The pool cannot use ${dir} (${String(getErrorCode(error) ?? error)}), so it starts without the startup snapshot. Set ${variable} to a directory that only you can write to.`,
     )
     return undefined
   }

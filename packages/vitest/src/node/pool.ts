@@ -283,7 +283,7 @@ export function createPool(ctx: Vitest): ProcessPool {
 
 async function loadNodeInstancesPool(roots: string[]): Promise<PoolRunnerInitializer> {
   const pkgName = '@vitest/pool-node-instances'
-  let mod: { nodeInstances?: () => PoolRunnerInitializer }
+  let mod: unknown
   try {
     let specifier = pkgName
     for (const root of new Set(roots)) {
@@ -293,16 +293,19 @@ async function loadNodeInstancesPool(roots: string[]): Promise<PoolRunnerInitial
         break
       } catch {}
     }
-    mod = (await import(/* @vite-ignore */ specifier)) as {
-      nodeInstances?: () => PoolRunnerInitializer
-    }
+    mod = await import(/* @vite-ignore */ specifier)
   } catch (error) {
     throw new Error(
       `Failed to load "${pkgName}". Make sure it is installed to use the "node-instances" pool.`,
       { cause: error },
     )
   }
-  if (typeof mod.nodeInstances !== 'function') {
+  if (
+    typeof mod !== 'object' ||
+    mod === null ||
+    !('nodeInstances' in mod) ||
+    typeof mod.nodeInstances !== 'function'
+  ) {
     throw new TypeError(`Failed to load "${pkgName}". Export "nodeInstances" is missing.`)
   }
   return mod.nodeInstances()

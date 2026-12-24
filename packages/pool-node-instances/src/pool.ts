@@ -128,7 +128,7 @@ export class Host {
         this.events.emit('error', error)
       }
     }
-    const code = (error as NodeJS.ErrnoException).code
+    const code = getErrorCode(error)
     if (
       code === 'EPIPE' ||
       code === 'ERR_IPC_CHANNEL_CLOSED' ||
@@ -337,7 +337,7 @@ function spawnHost(
     if (
       child.pid === undefined ||
       (child.exitCode !== null && child.exitCode < 0) ||
-      (error as NodeJS.ErrnoException).syscall === 'kill'
+      getErrorSyscall(error) === 'kill'
     ) {
       finishHost()
     } else {
@@ -353,7 +353,7 @@ function spawnHost(
   })
   child.on('error', (error) => {
     host.onError(error)
-    if ((error as NodeJS.ErrnoException).syscall === 'kill') {
+    if (getErrorSyscall(error) === 'kill') {
       removeHost()
       finishHost()
     }
@@ -390,7 +390,7 @@ function watchHostProcess(child: ChildProcess, distPath: string): void {
       env: { ...process.env, NODE_OPTIONS: undefined },
     })
     dog.unref()
-    ;(dog.channel as { unref?: () => unknown } | null)?.unref?.()
+    dog.channel?.unref()
     dog.on('error', () => {})
     const spawned = dog
     dog.once('exit', () => {
@@ -421,15 +421,59 @@ function stopWatchdog(): void {
   }
 }
 
+function getErrorCode(error: unknown): string | undefined {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string'
+  ) {
+    return error.code
+  }
+  return undefined
+}
+
+function getErrorSyscall(error: unknown): string | undefined {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'syscall' in error &&
+    typeof error.syscall === 'string'
+  ) {
+    return error.syscall
+  }
+  return undefined
+}
+
+function getCoverageOverride(vitest: object): { enabled?: boolean; provider?: string } | undefined {
+  if (!('configOverride' in vitest)) {
+    return undefined
+  }
+  const override = vitest.configOverride
+  if (typeof override !== 'object' || override === null || !('coverage' in override)) {
+    return undefined
+  }
+  const coverage = override.coverage
+  if (typeof coverage !== 'object' || coverage === null) {
+    return undefined
+  }
+  return {
+    enabled:
+      'enabled' in coverage && typeof coverage.enabled === 'boolean' ? coverage.enabled : undefined,
+    provider:
+      'provider' in coverage && typeof coverage.provider === 'string'
+        ? coverage.provider
+        : undefined,
+  }
+}
+
 // The V8 coverage provider reads coverage through node:inspector in each
 // test file's Environment. Like Vitest, treat every provider other than
 // istanbul as one that may need it, honoring runtime enable/disable overrides.
 export function usesInspectorCoverage(options: PoolOptions): boolean {
   const vitest = options.project.vitest
   const base = vitest.config.coverage
-  const override = (
-    vitest as { configOverride?: { coverage?: { enabled?: boolean; provider?: string } } }
-  ).configOverride?.coverage
+  const override = getCoverageOverride(vitest)
   const enabled = override?.enabled ?? base?.enabled
   const provider = override?.provider ?? base?.provider
   return Boolean(enabled && provider !== 'istanbul')
@@ -495,21 +539,17 @@ function killHost(host: Host): void {
 }
 
 function setRef(child: ChildProcess, ref: boolean): void {
-  interface Handle {
-    ref?: () => unknown
-    unref?: () => unknown
-  }
-  const handles: (Handle | null | undefined)[] = [
-    child,
-    child.channel,
-    child.stdout as Handle | null,
-    child.stderr as Handle | null,
-  ]
+  const handles: unknown[] = [child, child.channel, child.stdout, child.stderr]
   for (const handle of handles) {
+    if (typeof handle !== 'object' || handle === null) {
+      continue
+    }
     if (ref) {
-      handle?.ref?.()
-    } else {
-      handle?.unref?.()
+      if ('ref' in handle && typeof handle.ref === 'function') {
+        handle.ref()
+      }
+    } else if ('unref' in handle && typeof handle.unref === 'function') {
+      handle.unref()
     }
   }
 }
@@ -873,8 +913,7 @@ export class NodeInstancesPoolWorker implements PoolWorker {
   send(message: WorkerRequest): void {
     if (typeof message === 'object' && message !== null && '__vitest_worker_request__' in message) {
       if (message.type === 'run' || message.type === 'collect') {
-        const first = message.context?.files?.[0] as string | { filepath?: string } | undefined
-        this.file = typeof first === 'object' ? first?.filepath : first
+        this.file = message.context?.files?.[0]?.filepath
       } else if (message.type === 'stop' && this.host && !this.stopTimer) {
         const host = this.host
         const clear = (): void => {

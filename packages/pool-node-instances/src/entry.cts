@@ -109,13 +109,15 @@ const resolveHook =
     const key = `${context.parentURL}\0${specifier}\0${arrayJoin(conditions, ',')}\0${stringify(context.importAttributes)}`
     const hit = cache.getResolved(key)
     if (hit !== undefined) {
+      let importAttributes: ImportAttributes | undefined
+      if (hit.importAttributes !== undefined) {
+        const target: ImportAttributes = objectCreate(null)
+        importAttributes = objectAssign(target, hit.importAttributes)
+      }
       return {
         url: hit.url,
         format: hit.format,
-        importAttributes:
-          hit.importAttributes === undefined
-            ? undefined
-            : objectAssign(objectCreate(null) as ImportAttributes, hit.importAttributes),
+        importAttributes,
         shortCircuit: true,
       }
     }

@@ -45,10 +45,19 @@ export function platformTag(): string {
   const cache = globalThis as Record<symbol, string | undefined>
   let libc = cache[libcKey]
   if (libc === undefined) {
-    const report = process.report?.getReport() as
-      | { header?: { glibcVersionRuntime?: string } }
-      | undefined
-    libc = report?.header?.glibcVersionRuntime ? 'glibc' : 'musl'
+    const report = process.report?.getReport()
+    const header =
+      typeof report === 'object' && report !== null && 'header' in report
+        ? report.header
+        : undefined
+    const glibc =
+      typeof header === 'object' &&
+      header !== null &&
+      'glibcVersionRuntime' in header &&
+      typeof header.glibcVersionRuntime === 'string'
+        ? header.glibcVersionRuntime
+        : undefined
+    libc = glibc ? 'glibc' : 'musl'
     cache[libcKey] = libc
   }
   return `linux-${process.arch}-${libc}`
