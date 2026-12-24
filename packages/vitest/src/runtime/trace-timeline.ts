@@ -8,7 +8,7 @@ export interface TraceAttempt {
   repeats: number
   startTime: number
   // `.stack` is formatted on first access, so passing attempts never pay for it
-  entries: { entry: BrowserTraceEntry; source: Error }[]
+  entries: { entry: BrowserTraceEntry; source?: { stack?: string } }[]
 }
 
 const attempts = new WeakMap<Test, TraceAttempt>()
@@ -19,6 +19,37 @@ const now = performance.now.bind(performance)
 
 export function startTraceAttempt(test: Test, options: { retry: number; repeats: number }): void {
   attempts.set(test, { ...options, startTime: now(), entries: [] })
+  const signal = test.context.signal
+  signal.addEventListener(
+    'abort',
+    () => {
+      const attempt = attempts.get(test)
+      // an abort alone is already shown by the error
+      if (attempt?.entries.length) {
+        recordTraceEntry(attempt, {
+          name: getAbortStepName(test, signal.reason?.name),
+          kind: 'lifecycle',
+        })
+      }
+    },
+    { once: true },
+  )
+}
+
+function getAbortStepName(test: Test, errorName: string | undefined): string {
+  switch (errorName) {
+    case 'TestTimeoutError':
+      return `test timed out (${test.timeout}ms)`
+    case 'HookTimeoutError':
+      return 'hook timed out'
+    case 'AroundHookSetupError':
+    case 'AroundHookTeardownError':
+      return 'aroundEach timed out'
+    case 'TestRunAbortError':
+      return 'test run cancelled'
+    default:
+      return errorName ? `test aborted (${errorName})` : 'test aborted'
+  }
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
@@ -42,7 +73,7 @@ export function createTraceRangeId(): string {
 export function recordTraceEntry(
   attempt: TraceAttempt,
   entry: Omit<BrowserTraceEntry, 'startTime' | 'stack'>,
-  source: Error,
+  source?: { stack?: string },
 ): void {
   attempt.entries.push({
     entry: { ...entry, startTime: now() - attempt.startTime },
@@ -79,10 +110,16 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
   if (!attempt || test.result?.state !== 'fail' || !attempt.entries.length) {
     return
   }
+  recordTraceEntry(
+    attempt,
+    { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' },
+    // TODO: errors accumulate across attempts, so a retry gets the first attempt's error (#12402)
+    test.result.errors?.[0],
+  )
   // locations are resolved in the main process, like error stacks
   const entries = attempt.entries.map(({ entry, source }) => ({
     ...entry,
-    stack: source.stack,
+    stack: source?.stack,
   }))
   const data: BrowserTraceData = { retry: attempt.retry, repeats: attempt.repeats, entries }
   await recordArtifact(test, { type: 'internal:browserTrace', data })
