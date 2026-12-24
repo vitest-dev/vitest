@@ -5,6 +5,28 @@ import { runInlineTests } from '../../test-utils'
 const tracksCurrentTask = Number(process.versions.node.split('.')[0]) >= 24
 const testWithTaskContext = test.runIf(tracksCurrentTask)
 
+test('reports whether the async context tracks the current test', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    'basic.test.ts': /* ts */ `
+      import { expect, test, TestRunner } from 'vitest'
+
+      test('reports tracking in a test', () => {
+        expect(TestRunner.tracksConcurrentTask()).toBe(${tracksCurrentTask})
+        expect(TestRunner.getCurrentTest()?.name).toBe('reports tracking in a test')
+      })
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.ts": {
+        "reports tracking in a test": "passed",
+      },
+    }
+  `)
+})
+
 testWithTaskContext('attributes .resolves to its own concurrent test', async () => {
   const { errorTree } = await runInlineTests({
     'basic.test.ts': /* ts */ `
