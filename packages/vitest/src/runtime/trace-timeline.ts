@@ -24,13 +24,26 @@ export function startTraceAttempt(test: Test, options: { retry: number; repeats:
     'abort',
     () => {
       const attempt = attempts.get(test)
+      const name = getTimeoutStepName(test, signal.reason?.name)
       // a timeout alone is already shown by the error
-      if (attempt?.entries.length && signal.reason?.name === 'TestTimeoutError') {
-        recordTraceEntry(attempt, { name: `test timed out (${test.timeout}ms)`, kind: 'lifecycle' })
+      if (attempt?.entries.length && name) {
+        recordTraceEntry(attempt, { name, kind: 'lifecycle' })
       }
     },
     { once: true },
   )
+}
+
+function getTimeoutStepName(test: Test, errorName: string | undefined): string | undefined {
+  switch (errorName) {
+    case 'TestTimeoutError':
+      return `test timed out (${test.timeout}ms)`
+    case 'HookTimeoutError':
+      return 'hook timed out'
+    case 'AroundHookSetupError':
+    case 'AroundHookTeardownError':
+      return 'aroundEach timed out'
+  }
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {
