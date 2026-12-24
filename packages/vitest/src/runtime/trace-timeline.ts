@@ -24,17 +24,19 @@ export function startTraceAttempt(test: Test, options: { retry: number; repeats:
     'abort',
     () => {
       const attempt = attempts.get(test)
-      const name = getTimeoutStepName(test, signal.reason?.name)
-      // a timeout alone is already shown by the error
-      if (attempt?.entries.length && name) {
-        recordTraceEntry(attempt, { name, kind: 'lifecycle' })
+      // an abort alone is already shown by the error
+      if (attempt?.entries.length) {
+        recordTraceEntry(attempt, {
+          name: getAbortStepName(test, signal.reason?.name),
+          kind: 'lifecycle',
+        })
       }
     },
     { once: true },
   )
 }
 
-function getTimeoutStepName(test: Test, errorName: string | undefined): string | undefined {
+function getAbortStepName(test: Test, errorName: string | undefined): string {
   switch (errorName) {
     case 'TestTimeoutError':
       return `test timed out (${test.timeout}ms)`
@@ -43,6 +45,8 @@ function getTimeoutStepName(test: Test, errorName: string | undefined): string |
     case 'AroundHookSetupError':
     case 'AroundHookTeardownError':
       return 'aroundEach timed out'
+    default:
+      return errorName ? `test aborted (${errorName})` : 'test aborted'
   }
 }
 
