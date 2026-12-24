@@ -113,6 +113,7 @@ export default ({ watch }) =>
         dir: 'dist',
         format: 'esm',
         chunkFileNames: 'chunks/[name].[hash].js',
+        hoistTransitiveImports: false,
         manualChunks(id) {
           // `tinyrainbow`'s default export is a single mutable color object whose
           // `isColorSupported` flag and formatters are toggled at runtime (e.g.
