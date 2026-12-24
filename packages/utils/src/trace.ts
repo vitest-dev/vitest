@@ -7,7 +7,7 @@ export interface BrowserTraceData {
   repeats: number
   // UI has access to original config but let artifact own this
   recordCanvas?: boolean
-  // when the attempt ended, on the same clock as `startTime` of entries
+  // when the attempt ended, in milliseconds since it started, like `startTime` of each entry
   endTime?: number
   // In 'on' mode each artifact carries one entry, and in 'failure-only' mode one
   // artifact carries the whole attempt. Consumers merge entries by attempt.
