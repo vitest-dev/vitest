@@ -172,6 +172,7 @@ test('prints a step still running when the test timed out', async () => {
     `,
   })
 
+  // TODO: browser mode records no timeout row yet (#12403)
   expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
     [
       "Trace:
