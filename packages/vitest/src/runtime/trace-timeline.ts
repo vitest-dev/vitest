@@ -24,7 +24,8 @@ export function startTraceAttempt(test: Test, options: { retry: number; repeats:
     'abort',
     () => {
       const attempt = attempts.get(test)
-      if (attempt && signal.reason?.name === 'TestTimeoutError') {
+      // a timeout alone is already shown by the error
+      if (attempt?.entries.length && signal.reason?.name === 'TestTimeoutError') {
         recordTraceEntry(attempt, { name: `test timed out (${test.timeout}ms)`, kind: 'lifecycle' })
       }
     },
@@ -86,20 +87,20 @@ export function startPromiseTraceRange(
 export async function finishTraceAttempt(test: Test): Promise<void> {
   const attempt = attempts.get(test)
   attempts.delete(test)
-  // record only failed attempts with steps
-  if (
-    !attempt ||
-    test.result?.state !== 'fail' ||
-    !attempt.entries.some(({ entry }) => entry.kind !== 'lifecycle')
-  ) {
+  // record only failed attempts
+  if (!attempt || test.result?.state !== 'fail' || !attempt.entries.length) {
     return
   }
-  recordTraceEntry(attempt, { name: 'vitest:onAfterRetryTask', kind: 'lifecycle', status: 'fail' })
   // locations are resolved in the main process, like error stacks
   const entries = attempt.entries.map(({ entry, source }) => ({
     ...entry,
     stack: source?.stack,
   }))
-  const data: BrowserTraceData = { retry: attempt.retry, repeats: attempt.repeats, entries }
+  const data: BrowserTraceData = {
+    retry: attempt.retry,
+    repeats: attempt.repeats,
+    endTime: now() - attempt.startTime,
+    entries,
+  }
   await recordArtifact(test, { type: 'internal:browserTrace', data })
 }

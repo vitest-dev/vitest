@@ -72,7 +72,6 @@ async function testBasic(page: Page) {
     'vi.waitFor()',
     'expect.poll().toBe()',
     'expect.poll().toBe()',
-    'test finished',
   ])
   await traceSteps.nth(2).click()
   await expect(traceView.getByText('No snapshot captured for this trace step')).toBeVisible()

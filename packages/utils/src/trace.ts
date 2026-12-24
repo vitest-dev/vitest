@@ -7,6 +7,8 @@ export interface BrowserTraceData {
   repeats: number
   // UI has access to original config but let artifact own this
   recordCanvas?: boolean
+  // when the attempt ended, on the same clock as `startTime` of entries
+  endTime?: number
   // In 'on' mode each artifact carries one entry, and in 'failure-only' mode one
   // artifact carries the whole attempt. Consumers merge entries by attempt.
   entries: BrowserTraceEntry[]
@@ -100,8 +102,7 @@ function normalizeTraceEntries(entries: BrowserTraceEntry[]): NormalizedBrowserT
     if (!range) {
       merged.push({
         ...entry,
-        // the test end and timeout belong to the attempt, not to a step still running
-        depth: entry.kind === 'lifecycle' ? 0 : parents.length,
+        depth: parents.length,
       })
       continue
     }
