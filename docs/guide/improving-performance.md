@@ -127,6 +127,8 @@ export default defineConfig({
 
 Prefer `isolate: false` with `threads` if the tests tolerate shared state: it is the fastest option and keeps memory behavior simple. Use `vmThreads` when every file needs a fresh `window` and the per-file environment cost dominates the run. `happy-dom` is cheaper to create than `jsdom` in every setup.
 
+If a suite sets `jsdom` or `happy-dom` globally, pure logic test files still pay the per-file DOM setup cost. Move DOM-free files into a separate [`projects`](/guide/projects) entry with `environment: 'node'`, or add `// @vitest-environment node` at the top of those files (`// @vitest-environment node` still runs project [`setupFiles`](/config/setupfiles), so guard any DOM setup code first).
+
 ## Limiting Directory Search
 
 You can limit the working directory when Vitest searches for files using [`test.dir`](/config/dir) option. This should make the search faster if you have unrelated folders and files in the root directory.

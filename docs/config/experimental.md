@@ -395,7 +395,14 @@ Hint when `isolate: true` spends a significant amount of time spawning a fresh w
 - **Type:** `boolean`
 - **Default:** `true`
 
-Hint when re-creating a DOM environment for every test file dominates the run and a `vm` pool would set it up once per worker.
+Hint when re-creating a DOM environment for every test file dominates the run. When passing test files never access DOM globals, the hint reports how many can run in `environment: 'node'`; otherwise, or for the remaining DOM files, it suggests a `vm` pool or `isolate: false`.
+
+```
+Environment  jsdom was created 40 times · 20.00s total, 67% of tracked time
+             25 of 40 test files did not use the DOM — ~1.56s faster with environment: 'node'
+             or create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+```
 
 ### experimental.diagnostics.import {#experimental-diagnostics-import}
 

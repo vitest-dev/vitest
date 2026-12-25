@@ -17,6 +17,7 @@ import type {
   TestContext,
 } from './types'
 import { assertTypes } from '@vitest/utils/helpers'
+import { wrapSetupAroundHook, wrapSetupHook } from '../dom-probe'
 import { abortContextSignal, abortIfTimeout, withTimeout } from './context'
 import { configureProps, setFixtureFn, withFixtures } from './fixture'
 import { getCurrentSuite, getRunner } from './suite'
@@ -83,7 +84,7 @@ export function beforeAll<ExtraContext = object>(
     'beforeAll',
     Object.assign(
       withTimeout(
-        withSuiteFixtures('beforeAll', fn, context, stackTraceError),
+        wrapSetupHook(withSuiteFixtures('beforeAll', fn, context, stackTraceError)),
         timeout,
         true,
         stackTraceError,
@@ -124,7 +125,7 @@ export function afterAll<ExtraContext = object>(
   return getCurrentSuite<ExtraContext>().on(
     'afterAll',
     withTimeout(
-      withSuiteFixtures('afterAll', fn, context, stackTraceError),
+      wrapSetupHook(withSuiteFixtures('afterAll', fn, context, stackTraceError)),
       timeout ?? getDefaultHookTimeout(),
       true,
       stackTraceError,
@@ -166,7 +167,7 @@ export function beforeEach<ExtraContext = object>(
     setFixtureFn(
       Object.assign(
         withTimeout(
-          wrapper,
+          wrapSetupHook(wrapper),
           timeout ?? getDefaultHookTimeout(),
           true,
           stackTraceError,
@@ -213,7 +214,7 @@ export function afterEach<ExtraContext = object>(
     'afterEach',
     setFixtureFn(
       withTimeout(
-        wrapper,
+        wrapSetupHook(wrapper),
         timeout ?? getDefaultHookTimeout(),
         true,
         new Error('STACK_TRACE_ERROR'),
@@ -337,12 +338,8 @@ export function aroundAll<ExtraContext = object>(
   return getCurrentSuite().on(
     'aroundAll',
     Object.assign(
-      withSuiteFixtures(
-        'aroundAll',
-        fn,
-        context,
-        stackTraceError,
-        1,
+      wrapSetupAroundHook(
+        withSuiteFixtures('aroundAll', fn, context, stackTraceError, 1),
       ) as RegisteredAroundAllListener,
       {
         [AROUND_TIMEOUT_KEY]: resolvedTimeout,
@@ -399,7 +396,7 @@ export function aroundEach<ExtraContext = object>(
   return getCurrentSuite().on(
     'aroundEach',
     setFixtureFn(
-      Object.assign(wrapper, {
+      Object.assign(wrapSetupAroundHook(wrapper), {
         [AROUND_TIMEOUT_KEY]: resolvedTimeout,
         [AROUND_STACK_TRACE_KEY]: stackTraceError,
       }),

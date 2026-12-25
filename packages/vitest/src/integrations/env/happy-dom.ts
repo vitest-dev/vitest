@@ -1,4 +1,5 @@
 import type { Environment } from '../../types/environment'
+import { isDomProbeEnabled, uninstallDomProbe } from '../../runtime/dom-probe'
 import { populateGlobal } from './utils'
 
 async function teardownWindow(win: {
@@ -60,8 +61,10 @@ export default <Environment>{
       },
     })
 
+    const trackDomUsage = isDomProbeEnabled() && global === globalThis
     const { keys, originals } = populateGlobal(global, win, {
       bindFunctions: true,
+      trackDomUsage,
       // jsdom doesn't support fetch API, but happy-dom does
       additionalKeys: [
         'Request',
@@ -79,6 +82,9 @@ export default <Environment>{
 
     return {
       async teardown(global) {
+        if (trackDomUsage) {
+          uninstallDomProbe()
+        }
         await teardownWindow(win)
         keys.forEach((key) => delete global[key])
         originals.forEach((d, k) => Object.defineProperty(global, k, d))

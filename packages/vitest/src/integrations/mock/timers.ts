@@ -13,6 +13,7 @@ import type {
   TemporalTimelike,
 } from '@sinonjs/fake-timers'
 import { withGlobal } from '@sinonjs/fake-timers'
+import { withDomUsageIgnored } from '../../runtime/dom-probe'
 import { isChildProcess } from '../../runtime/utils'
 
 const RealDate = globalThis.Date
@@ -57,7 +58,7 @@ export class FakeTimers {
     this._fakingDate = null
 
     this._fakingTime = false
-    this._fakeTimers = withGlobal(global)
+    this._fakeTimers = withDomUsageIgnored(() => withGlobal(global))
     this._global = global
   }
 
@@ -148,27 +149,31 @@ export class FakeTimers {
   }
 
   useRealTimers(): void {
-    if (this._fakingDate) {
-      this._clock.uninstall()
-      this._fakingDate = null
-    }
+    withDomUsageIgnored(() => {
+      if (this._fakingDate) {
+        this._clock.uninstall()
+        this._fakingDate = null
+      }
 
-    if (this._fakingTime) {
-      this._clock.uninstall()
-      this._fakingTime = false
-    }
+      if (this._fakingTime) {
+        this._clock.uninstall()
+        this._fakingTime = false
+      }
+    })
   }
 
   useFakeTimers(): void {
     const fakeDate = this._fakingDate || Date.now()
-    if (this._fakingDate) {
-      this._clock.uninstall()
-      this._fakingDate = null
-    }
+    withDomUsageIgnored(() => {
+      if (this._fakingDate) {
+        this._clock.uninstall()
+        this._fakingDate = null
+      }
 
-    if (this._fakingTime) {
-      this._clock.uninstall()
-    }
+      if (this._fakingTime) {
+        this._clock.uninstall()
+      }
+    })
 
     let toFake = this._userConfig?.toFake
     if (isChildProcess() && toFake?.includes('nextTick')) {
@@ -193,13 +198,15 @@ export class FakeTimers {
       toNotFake = [...toNotFake, 'nextTick']
     }
 
-    this._clock = this._fakeTimers.install({
-      now: fakeDate,
-      ...this._userConfig,
-      ...(toFake && { toFake }),
-      ...(toNotFake && { toNotFake }),
-      ignoreMissingTimers: true,
-    })
+    this._clock = withDomUsageIgnored(() =>
+      this._fakeTimers.install({
+        now: fakeDate,
+        ...this._userConfig,
+        ...(toFake && { toFake }),
+        ...(toNotFake && { toNotFake }),
+        ignoreMissingTimers: true,
+      }),
+    )
 
     this._fakingTime = true
 
@@ -232,11 +239,13 @@ export class FakeTimers {
         this._clock.setSystemTime(newFakingDate)
       } else {
         this._fakingDate = newFakingDate
-        this._clock = this._fakeTimers.install({
-          now: newFakingDate,
-          toFake: ['Date', 'Temporal'],
-          ignoreMissingTimers: true,
-        })
+        this._clock = withDomUsageIgnored(() =>
+          this._fakeTimers.install({
+            now: newFakingDate,
+            toFake: ['Date', 'Temporal'],
+            ignoreMissingTimers: true,
+          }),
+        )
       }
     }
   }

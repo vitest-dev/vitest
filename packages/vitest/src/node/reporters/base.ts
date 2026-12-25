@@ -954,33 +954,65 @@ export abstract class BaseReporter implements Reporter {
 
     const executionTime = this.end - this.start
     const maxWorkers = this.ctx.config.maxWorkers
-    const inputs = this.ctx.projects.map((project) => {
-      const projectFiles = files.filter((file) => (file.projectName || '') === project.name)
-      let environmentTime = 0
-      let environmentCount = 0
-      let trackedTime = 0
-      for (const file of projectFiles) {
-        if (file.environmentLoad) {
-          environmentTime += file.environmentLoad
-          environmentCount++
+    const isFilteredRun = Boolean(
+      this.ctx.filenamePattern?.length ||
+      this.ctx._sourceFilterResult ||
+      this.ctx._failedFilterResult ||
+      this.ctx.config.shard ||
+      this.ctx.config.testNamePattern ||
+      this.ctx.config.tagsFilter?.length ||
+      (this.ctx.config.allowOnly && files.some((file) => file.containsOnly)),
+    )
+    const inputs = this.ctx.projects
+      .filter((project) => project.config.experimental.diagnostics.environment)
+      .map((project) => {
+        const projectFiles = files.filter((file) => (file.projectName || '') === project.name)
+        let environmentTime = 0
+        let environmentCount = 0
+        let unusedEnvironmentTime = 0
+        let unusedEnvironmentCount = 0
+        let unusedSetupUsedDom = false
+        let trackedTime = 0
+        for (const file of projectFiles) {
+          if (file.environmentLoad && file.viteEnvironment !== 'ssr') {
+            environmentTime += file.environmentLoad
+            environmentCount++
+            if (
+              !this.ctx.isCancelling &&
+              file.result?.state === 'pass' &&
+              file.result.domUsed === false
+            ) {
+              const tests = getTests(file)
+              if (tests.length > 0 && tests.every((t) => t.result?.state === 'pass')) {
+                unusedEnvironmentTime += file.environmentLoad
+                unusedEnvironmentCount++
+                if (file.result.domUsedInSetup) {
+                  unusedSetupUsedDom = true
+                }
+              }
+            }
+          }
+          trackedTime += trackedFileTime(file)
         }
-        trackedTime += trackedFileTime(file)
-      }
-      return {
-        name: project.name,
-        environment: project.config.environment,
-        pool: project.config.pool,
-        isolate: project.config.isolate,
-        browser: project.config.browser.enabled,
-        poolProvided: project.config.providedOptions.pool,
-        isolateProvided: project.config.providedOptions.isolate,
-        environmentTime,
-        environmentCount,
-        trackedTime,
-        parallelism: Math.max(1, Math.min(environmentCount, maxWorkers)),
-        executionTime,
-      }
-    })
+        return {
+          name: project.name,
+          environment: project.config.environment,
+          pool: project.config.pool,
+          isolate: project.config.isolate,
+          browser: project.config.browser.enabled,
+          poolProvided: project.config.providedOptions.pool,
+          isolateProvided: project.config.providedOptions.isolate,
+          environmentTime,
+          environmentCount,
+          unusedEnvironmentTime,
+          unusedEnvironmentCount,
+          unusedSetupUsedDom,
+          partialRun: isFilteredRun,
+          trackedTime,
+          parallelism: Math.max(1, Math.min(environmentCount, maxWorkers)),
+          executionTime,
+        }
+      })
 
     const diagnostics = getEnvironmentDiagnostics(inputs)
     if (!diagnostics.length) {
@@ -998,15 +1030,32 @@ export abstract class BaseReporter implements Reporter {
             ` · ${formatTime(diagnostic.environmentTime)} total, ${Math.round(diagnostic.share * 100)}% of tracked time`,
           ),
       )
-      const alternative = diagnostic.suggestIsolate
-        ? c.dim(' (keeps per-file isolation) or ') +
-          c.yellow('isolate: false') +
-          c.dim(' (shares it across files)')
-        : c.dim(' (keeps per-file isolation)')
-      this.log(
-        padSummaryTitle(''),
-        c.dim('create it once per worker with ') + c.yellow(`pool: 'vmThreads'`) + alternative,
-      )
+      const { unusedDom } = diagnostic
+      if (unusedDom) {
+        const filesLabel =
+          !isFilteredRun && unusedDom.count === diagnostic.environmentCount
+            ? 'no test files used the DOM'
+            : `${unusedDom.count} of ${diagnostic.environmentCount} test files did not use the DOM`
+        const setupNote = unusedDom.setupUsedDom ? c.dim(' (setupFiles used the DOM)') : ''
+        this.log(
+          padSummaryTitle(''),
+          c.yellow(filesLabel) +
+            c.dim(` — ~${formatTime(unusedDom.estimatedSaving)} faster with `) +
+            c.yellow(`environment: 'node'`) +
+            setupNote,
+        )
+      }
+      if (!unusedDom || unusedDom.suggestVmPool) {
+        const prefix = unusedDom
+          ? 'or create it once per worker with '
+          : 'create it once per worker with '
+        const alternative = diagnostic.suggestIsolate
+          ? c.dim(' (keeps per-file isolation) or ') +
+            c.yellow('isolate: false') +
+            c.dim(' (shares it across files)')
+          : c.dim(' (keeps per-file isolation)')
+        this.log(padSummaryTitle(''), c.dim(prefix) + c.yellow(`pool: 'vmThreads'`) + alternative)
+      }
       this.log(
         padSummaryTitle(''),
         c.dim('learn more: https://vitest.dev/guide/improving-performance#test-environments'),

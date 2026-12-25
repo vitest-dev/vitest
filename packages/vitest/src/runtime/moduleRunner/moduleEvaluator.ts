@@ -21,6 +21,12 @@ import {
   ssrModuleExportsKey,
 } from 'vite/module-runner'
 import { Traces } from '../../utils/traces'
+import {
+  getDomProbeExternalModule,
+  isDomProbeInstalled,
+  isNodeModulesId,
+  setDomProbeExternalModule,
+} from '../dom-probe'
 import { ModuleDebug } from './moduleDebug'
 
 const isWindows = process.platform === 'win32'
@@ -154,6 +160,8 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       external: true,
       importer,
     })
+    const prevExternal = getDomProbeExternalModule()
+    setDomProbeExternalModule(true)
     const namespace = await this._otel
       .$(
         'vitest.module.external',
@@ -163,6 +171,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         () => (this.vm ? this.vm.externalModulesExecutor.import(file) : import(file)),
       )
       .finally(() => {
+        setDomProbeExternalModule(prevExternal)
         this.options.moduleExecutionInfo?.set(filename, finishModuleExecutionInfo())
       })
 
@@ -356,11 +365,27 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       '__vite_ssr_exportName__',
     ]
 
+    const trackDomImport = isDomProbeInstalled()
+    const isExternalMod = trackDomImport && isNodeModulesId(module.file || module.id)
+    let evaluatingTopLevel = true
+    const wrapImportForDomProbe = <Args extends unknown[]>(
+      fn: (...args: Args) => Promise<unknown>,
+    ): ((...args: Args) => Promise<unknown>) =>
+      trackDomImport
+        ? async (...args) => {
+            try {
+              return await fn(...args)
+            } finally {
+              setDomProbeExternalModule(evaluatingTopLevel ? isExternalMod : false)
+            }
+          }
+        : fn
+
     const argumentsValues: unknown[] = [
       context[ssrModuleExportsKey],
       context[ssrImportMetaKey],
-      context[ssrImportKey],
-      context[ssrDynamicImportKey],
+      wrapImportForDomProbe(context[ssrImportKey]),
+      wrapImportForDomProbe(context[ssrDynamicImportKey]),
       context[ssrExportAllKey],
       __vite_track_exportName__ || __vite_ssr_exportName__,
     ]
@@ -428,6 +453,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       },
     )
 
+    const prevExternal = getDomProbeExternalModule()
+    if (trackDomImport) {
+      setDomProbeExternalModule(isExternalMod)
+    }
     try {
       const initModule = this.vm
         ? getVmInlineScript(
@@ -447,6 +476,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       }
       throw error
     } finally {
+      evaluatingTopLevel = false
+      if (trackDomImport) {
+        setDomProbeExternalModule(prevExternal)
+      }
       // moduleExecutionInfo needs to use Node filename instead of the normalized one
       // because we rely on this behaviour in coverage-v8, for example
       this.options.moduleExecutionInfo?.set(options.filename, finishModuleExecutionInfo())

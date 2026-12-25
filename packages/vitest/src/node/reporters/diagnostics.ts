@@ -32,12 +32,23 @@ export interface EnvironmentDiagnosticInput {
   environmentTime: number
   /** Number of files that created an environment. */
   environmentCount: number
+  unusedEnvironmentTime?: number
+  unusedEnvironmentCount?: number
+  unusedSetupUsedDom?: boolean
+  partialRun?: boolean
   /** Summed time of all tracked phases of this project. */
   trackedTime: number
   /** How many workers the environment setups were spread across. */
   parallelism: number
   /** Wall time of the whole run. */
   executionTime: number
+}
+
+interface UnusedDomDiagnostic {
+  count: number
+  estimatedSaving: number
+  suggestVmPool: boolean
+  setupUsedDom?: boolean
 }
 
 export interface EnvironmentDiagnostic {
@@ -49,6 +60,7 @@ export interface EnvironmentDiagnostic {
   share: number
   /** Whether suggesting `isolate: false` is appropriate. */
   suggestIsolate: boolean
+  unusedDom?: UnusedDomDiagnostic
 }
 
 /** Minimum summed import time before the hint is worth printing. */
@@ -252,34 +264,56 @@ export function getTransformDiagnostics(
 export function getEnvironmentDiagnostics(
   projects: EnvironmentDiagnosticInput[],
 ): EnvironmentDiagnostic[] {
-  return projects
-    .filter((project) => {
-      if (
-        !DOM_ENVIRONMENTS.has(project.environment) ||
-        (project.pool !== 'forks' && project.pool !== 'threads') ||
-        !project.isolate ||
-        project.browser ||
-        project.poolProvided ||
-        project.environmentCount <= 1 ||
-        project.environmentTime < MIN_ENVIRONMENT_TIME ||
-        project.trackedTime <= 0 ||
-        project.environmentTime / project.trackedTime < MIN_ENVIRONMENT_SHARE
-      ) {
-        return false
-      }
-      // setups are spread across the worker lanes; a vm pool would still pay
-      // one setup per lane, so the reducible wall time is the rest
-      const parallelism = Math.max(1, project.parallelism)
-      const saving =
-        project.environmentTime / parallelism - project.environmentTime / project.environmentCount
-      return isSavingWorthHinting(saving, project.executionTime)
-    })
-    .map((project) => ({
+  const diagnostics: EnvironmentDiagnostic[] = []
+  for (const project of projects) {
+    if (
+      !DOM_ENVIRONMENTS.has(project.environment) ||
+      (project.pool !== 'forks' && project.pool !== 'threads') ||
+      !project.isolate ||
+      project.browser ||
+      project.environmentCount <= 1 ||
+      project.environmentTime < MIN_ENVIRONMENT_TIME ||
+      project.trackedTime <= 0 ||
+      project.environmentTime / project.trackedTime < MIN_ENVIRONMENT_SHARE
+    ) {
+      continue
+    }
+    // setups are spread across the worker lanes; a vm pool would still pay
+    // one setup per lane, so the reducible wall time is the rest
+    const parallelism = Math.max(1, project.parallelism)
+    const vmSaving =
+      project.environmentTime / parallelism - project.environmentTime / project.environmentCount
+    const canSuggestVmPool =
+      !project.poolProvided && isSavingWorthHinting(vmSaving, project.executionTime)
+
+    const unusedCount = project.unusedEnvironmentCount || 0
+    const unusedSaving = (project.unusedEnvironmentTime || 0) / parallelism
+    const hasUnusedDom =
+      unusedCount > 0 && isSavingWorthHinting(unusedSaving, project.executionTime)
+
+    if (!canSuggestVmPool && !hasUnusedDom) {
+      continue
+    }
+
+    const diagnostic: EnvironmentDiagnostic = {
       name: project.name,
       environment: project.environment,
       environmentTime: project.environmentTime,
       environmentCount: project.environmentCount,
       share: project.environmentTime / project.trackedTime,
       suggestIsolate: !project.isolateProvided,
-    }))
+    }
+    if (hasUnusedDom) {
+      diagnostic.unusedDom = {
+        count: unusedCount,
+        estimatedSaving: unusedSaving,
+        suggestVmPool:
+          canSuggestVmPool &&
+          (Boolean(project.partialRun) || unusedCount < project.environmentCount),
+        ...(project.unusedSetupUsedDom ? { setupUsedDom: true } : undefined),
+      }
+    }
+    diagnostics.push(diagnostic)
+  }
+  return diagnostics
 }
