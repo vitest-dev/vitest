@@ -228,12 +228,19 @@ test('does not classify files with skipped DOM tests as DOM-free', async () => {
   expect(getEnvironmentHint(stdout)).toBe(null)
 }, 60_000)
 
-test('works with happy-dom and excludes files overridden to node from DOM creation count', async () => {
+test('works with happy-dom, tracks browser-only Navigator APIs, and excludes files overridden to node', async () => {
   const files = makeAllDomFreeFiles(26)
   files['already-node-1.test.js'] = `// @vitest-environment node\n${files['pure-1.test.js']}`
   files['already-node-2.test.js'] = `// @vitest-environment node\n${files['pure-2.test.js']}`
   delete files['pure-1.test.js']
   delete files['pure-2.test.js']
+  files['dom-navigator.test.js'] = `
+    import { expect, test, vi } from 'vitest'
+    test('spies on browser-only navigator.clipboard while pure files read navigator.userAgent', async () => {
+      vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue('copied')
+      expect(await navigator.clipboard.readText()).toBe('copied')
+    })
+  `
 
   const { stdout, stderr, exitCode } = await runDomSuite(files, {
     environment: 'happy-dom',
@@ -242,8 +249,8 @@ test('works with happy-dom and excludes files overridden to node from DOM creati
   expect(stderr).toBe('')
   expect(exitCode).toBe(0)
   expect(getEnvironmentHint(stdout)).toMatchInlineSnapshot(`
-    "Environment  happy-dom was created 24 times · <time> total, <pct>% of tracked time
-                 no test files used the DOM — ~<time> faster with environment: 'node'
+    "Environment  happy-dom was created 25 times · <time> total, <pct>% of tracked time
+                 24 of 25 test files did not use the DOM — ~<time> faster with environment: 'node'
                  learn more: https://vitest.dev/guide/improving-performance#test-environments"
   `)
 }, 60_000)

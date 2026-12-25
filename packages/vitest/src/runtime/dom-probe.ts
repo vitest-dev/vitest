@@ -18,6 +18,7 @@ export interface DomProbeFileTarget {
 
 export interface DomWindowLike {
   document?: unknown
+  navigator?: unknown
   Node?: { prototype?: object }
   Storage?: { prototype?: object }
 }
@@ -30,6 +31,7 @@ interface DomProbeState {
   setupIgnoreDepth: number
   externalModule: boolean
   activeFile: DomProbeFileTarget | undefined
+  nodeNavigatorProto: object | undefined
   patchedProtos: WeakMap<object, Set<string>>
   cleanups: Array<() => void>
 }
@@ -47,6 +49,7 @@ const probeState: DomProbeState = ((globalThis as GlobalWithDomProbe)[DOM_PROBE_
   setupIgnoreDepth: 0,
   externalModule: false,
   activeFile: undefined,
+  nodeNavigatorProto: globalThis.Navigator?.prototype,
   patchedProtos: new WeakMap(),
   cleanups: [],
 })
@@ -341,6 +344,19 @@ export function instrumentDomWindow(win: DomWindowLike | null | undefined): void
   if (storageProto) {
     for (const member of TRACKED_STORAGE_MEMBERS) {
       patchPrototypeMember(storageProto, member)
+    }
+  }
+  const nav = win?.navigator
+  if (nav && typeof nav === 'object') {
+    const nodeNavProto = probeState.nodeNavigatorProto
+    let proto: object | null = Object.getPrototypeOf(nav)
+    while (proto && proto !== Object.prototype) {
+      for (const member of Object.getOwnPropertyNames(proto)) {
+        if (member !== 'constructor' && (!nodeNavProto || !(member in nodeNavProto))) {
+          patchPrototypeMember(proto, member)
+        }
+      }
+      proto = Object.getPrototypeOf(proto)
     }
   }
 }
