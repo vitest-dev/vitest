@@ -1,9 +1,11 @@
 import type { SerializedConfig } from 'vitest'
-import type { PoolOptions, TestUserConfig } from 'vitest/node'
+import type { PoolOptions, PoolWorker, TestUserConfig, WorkerResponse } from 'vitest/node'
+import EventEmitter from 'node:events'
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises'
 import { normalize } from 'pathe'
-import { assert, describe, expect, test, vi } from 'vitest'
+import { assert, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { ForksPoolWorker } from 'vitest/node'
-import { runVitest, StableTestFileOrderSorter } from '../../test-utils'
+import { runInlineTests, runVitest, StableTestFileOrderSorter } from '../../test-utils'
 
 describe.each(['forks', 'threads', 'vmThreads', 'vmForks'])('%s', async (pool) => {
   test('resolves top-level pool', async () => {
@@ -248,6 +250,222 @@ test('worker that fails to start is not re-used', async () => {
     ]
   `)
 })
+
+function createRecordingPool(
+  delays: Record<string, string | number>,
+  options?: { failStartIndices?: Set<number> },
+) {
+  const modes: (string | undefined)[] = []
+  const steps: Record<string, PromiseWithResolvers<void>> = {}
+  let started = 0
+
+  async function waitFor(step: string) {
+    const entry = (steps[step] ??= Promise.withResolvers())
+    await entry.promise
+    // let the stop().finally() callback release the active writer slot
+    await setImmediate()
+    await setImmediate()
+  }
+
+  async function reach(step: string) {
+    const entry = (steps[step] ??= Promise.withResolvers())
+    entry.resolve()
+    const delay = delays[step]
+    if (delay) {
+      await (typeof delay === 'string' ? waitFor(delay) : sleep(delay))
+    }
+  }
+
+  function createPoolWorker(poolOptions: PoolOptions): PoolWorker {
+    const index = started++
+    modes.push(poolOptions.env.VITEST_INTERNAL_COMPILE_CACHE)
+    const emitter = new EventEmitter()
+    const respond = (type: WorkerResponse['type']) => {
+      emitter.emit('message', { type, __vitest_worker_response__: true })
+    }
+    return {
+      name: 'recording',
+      async start() {
+        await reach(`start ${index}`)
+        if (options?.failStartIndices?.has(index)) {
+          throw new Error(`Intentional start failure ${index}`)
+        }
+      },
+      async stop() {
+        await reach(`stop ${index}`)
+        void reach(`stopped ${index}`)
+      },
+      send(message) {
+        if (message.type === 'start') {
+          respond('started')
+        } else if (message.type === 'run') {
+          void reach(`run ${index}`).then(() => respond('testfileFinished'))
+        } else if (message.type === 'stop') {
+          respond('stopped')
+        }
+      },
+      on: (event, callback) => emitter.on(event, callback),
+      off: (event, callback) => emitter.off(event, callback),
+      deserialize: (data) => data,
+    }
+  }
+
+  return { pool: { name: 'recording', createPoolWorker }, modes }
+}
+
+const fourTestFiles = Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`${i}.test.js`, '']))
+const sharedCompileCache = { VITEST_INTERNAL_COMPILE_CACHE: '1', NODE_COMPILE_CACHE: '' }
+
+const firstWriterDelays = { 'stop 0': 'run 2', 'run 2': 'stopped 0' }
+
+function poolErrors(stderr: string) {
+  return stderr
+    .split('\n')
+    .filter((line) => line.includes('[vitest-pool]'))
+    .map((line) => line.replace(/ for test files .+$/, ' for test files <file>.'))
+}
+
+test.for([
+  ['shared', sharedCompileCache, ['write', 'read', 'read', 'write']],
+  ['user', { NODE_COMPILE_CACHE: 'user-cache' }, [undefined, undefined, undefined, undefined]],
+] as const)(
+  'skips overlapping writes only for the shared compile cache (%s)',
+  async ([, env, expected]) => {
+    const { pool, modes } = createRecordingPool(firstWriterDelays)
+    const { stderr } = await runInlineTests(fourTestFiles, {
+      env,
+      maxWorkers: 1,
+      pool,
+    })
+
+    expect(poolErrors(stderr)).toEqual([])
+    expect(modes).toEqual(expected)
+  },
+)
+
+test('fails over to the next worker when the initial cache writer fails to start', async () => {
+  const { pool, modes } = createRecordingPool(
+    { 'run 1': 'start 2', 'stop 2': 'start 3' },
+    { failStartIndices: new Set([0]) },
+  )
+  const { stderr } = await runInlineTests(fourTestFiles, {
+    env: sharedCompileCache,
+    maxWorkers: 2,
+    pool,
+  })
+
+  const errors = stderr
+    .split('\n')
+    .filter((line) => /^(Error|Caused by):/.test(line))
+    .map((line) => line.replace(/ for test files .+$/, ' for test files <file>.'))
+
+  expect(errors).toMatchInlineSnapshot(`
+    [
+      "Error: [vitest-pool]: Failed to start recording worker for test files <file>.",
+      "Caused by: Error: Intentional start failure 0",
+    ]
+  `)
+  expect(modes).toEqual(['write', 'read', 'write', 'read'])
+})
+
+test('type checking does not claim the shared compile cache writer slot', async () => {
+  vi.stubEnv('VITEST_DISABLE_EXPERIMENTAL_LOG', '1')
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
+  const { pool, modes } = createRecordingPool(firstWriterDelays)
+  const { stderr } = await runInlineTests(
+    {
+      ...fourTestFiles,
+      'types.test-d.ts': `import { test } from 'vitest'; test('passes', () => {})`,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          noEmit: true,
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          skipLibCheck: true,
+        },
+        include: ['./*.test-d.ts'],
+      }),
+    },
+    {
+      env: sharedCompileCache,
+      maxWorkers: 1,
+      pool,
+      typecheck: { enabled: true },
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(modes).toEqual(['write', 'read', 'read', 'write'])
+})
+
+test('another worker writes the shared compile cache after teardownTimeout', async () => {
+  const { pool, modes } = createRecordingPool({
+    'run 1': 600,
+    'stop 0': 'stop 2',
+    'stop 2': 'stop 3',
+  })
+  const { stderr } = await runInlineTests(fourTestFiles, {
+    env: sharedCompileCache,
+    maxWorkers: 1,
+    pool,
+    teardownTimeout: 500,
+  })
+
+  expect(poolErrors(stderr)).toMatchInlineSnapshot(`
+    [
+      "[vitest-pool]: Timeout terminating recording worker for test files <file>.",
+    ]
+  `)
+  expect(modes).toEqual(['write', 'read', 'write', 'read'])
+})
+
+test.for([false, true])(
+  'reader fork waits for SIGTERM instead of exiting naturally (stubbed process: %s)',
+  async (stubProcess) => {
+    const events: string[] = []
+
+    class CustomWorker extends ForksPoolWorker {
+      override name = 'custom-forks'
+
+      constructor(options: PoolOptions) {
+        super({
+          ...options,
+          env: { ...options.env, VITEST_INTERNAL_COMPILE_CACHE: 'read' },
+        })
+      }
+
+      override async start() {
+        await super.start()
+        this.on('exit', () => events.push('exit'))
+      }
+
+      override async stop() {
+        await sleep(300)
+        events.push('stop')
+        await super.stop()
+      }
+    }
+
+    const testCode = stubProcess
+      ? `import { test, vi } from 'vitest'; test('stubs process', () => { vi.stubGlobal('process', { env: {} }) })`
+      : `import { test } from 'vitest'; test('passes', () => {})`
+
+    const { stderr } = await runInlineTests(
+      { 'a.test.js': testCode },
+      {
+        pool: {
+          name: 'custom-forks',
+          createPoolWorker: (options) => new CustomWorker(options),
+        },
+      },
+    )
+
+    expect(stderr).toBe('')
+    expect(events).toEqual(['stop', 'exit'])
+  },
+)
 
 async function getConfig<T = SerializedConfig>(
   options: Partial<TestUserConfig>,
