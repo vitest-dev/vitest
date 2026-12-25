@@ -2,6 +2,12 @@ import type { File, FileSpecification, SuiteHooks, VitestRunner } from './types'
 import { processError } from '@vitest/utils/error' // TODO: load dynamically
 import { toArray } from '@vitest/utils/helpers'
 import { calculateSuiteHash, createFileTask, interpretTaskModes } from '../../utils/tasks'
+import {
+  beginDomProbePhase,
+  DOM_PROBE_PHASE_IMPORT,
+  DOM_PROBE_PHASE_SETUP,
+  endDomProbePhase,
+} from '../dom-probe'
 import { collectorContext } from './context'
 import { getHooks, setHooks } from './map'
 import { recordDuplicateIndex } from './seed'
@@ -56,12 +62,22 @@ export async function collectTests(
         runner.onCollectStart?.(file)
 
         clearCollectorContext(file, runner)
+        Object.defineProperty(file, '_domUsed', {
+          value: false,
+          writable: true,
+          configurable: true,
+        })
 
         const setupFiles = toArray(config.setupFiles)
         const fetchBeforeSetup = runner.getModuleFetchDuration?.()
         if (setupFiles.length) {
           const setupStart = now()
-          await runSetupFiles(config, setupFiles, runner)
+          beginDomProbePhase(file, DOM_PROBE_PHASE_SETUP)
+          try {
+            await runSetupFiles(config, setupFiles, runner)
+          } finally {
+            endDomProbePhase()
+          }
           const setupEnd = now()
           file.setupDuration = setupEnd - setupStart
         } else {
@@ -75,37 +91,42 @@ export async function collectTests(
 
         const collectStart = now()
 
-        await runner.importFile(filepath, 'collect')
+        beginDomProbePhase(file, DOM_PROBE_PHASE_IMPORT)
+        try {
+          await runner.importFile(filepath, 'collect')
 
-        const durations = runner.getImportDurations?.()
-        if (durations) {
-          file.importDurations = durations
-        }
-
-        const defaultTasks = await getDefaultSuite().collect(file)
-
-        const fileHooks = createSuiteHooks()
-        mergeHooks(fileHooks, getHooks(defaultTasks))
-
-        const names = new Map<string, number>()
-        for (const c of [...defaultTasks.tasks, ...collectorContext.tasks]) {
-          if (c.type === 'test' || c.type === 'suite') {
-            file.tasks.push(c)
-            recordDuplicateIndex(names, c)
-          } else if (c.type === 'collector') {
-            const suite = await c.collect(file)
-            if (suite.name || suite.tasks.length) {
-              mergeHooks(fileHooks, getHooks(suite))
-              file.tasks.push(suite)
-              recordDuplicateIndex(names, suite)
-            }
-          } else {
-            // check that types are exhausted
-            c satisfies never
+          const durations = runner.getImportDurations?.()
+          if (durations) {
+            file.importDurations = durations
           }
-        }
 
-        setHooks(file, fileHooks)
+          const defaultTasks = await getDefaultSuite().collect(file)
+
+          const fileHooks = createSuiteHooks()
+          mergeHooks(fileHooks, getHooks(defaultTasks))
+
+          const names = new Map<string, number>()
+          for (const c of [...defaultTasks.tasks, ...collectorContext.tasks]) {
+            if (c.type === 'test' || c.type === 'suite') {
+              file.tasks.push(c)
+              recordDuplicateIndex(names, c)
+            } else if (c.type === 'collector') {
+              const suite = await c.collect(file)
+              if (suite.name || suite.tasks.length) {
+                mergeHooks(fileHooks, getHooks(suite))
+                file.tasks.push(suite)
+                recordDuplicateIndex(names, suite)
+              }
+            } else {
+              // check that types are exhausted
+              c satisfies never
+            }
+          }
+
+          setHooks(file, fileHooks)
+        } finally {
+          endDomProbePhase()
+        }
         file.collectDuration = now() - collectStart
         const fetchAfterCollect = runner.getModuleFetchDuration?.()
         if (fetchBeforeCollect != null && fetchAfterCollect != null) {

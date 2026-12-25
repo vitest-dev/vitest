@@ -1129,7 +1129,8 @@ export interface InlineConfig {
      *   time spawning a fresh worker (and re-creating the environment) for
      *   every test file, estimating how much `isolate: false` could save.
      * - `environment`: hint when re-creating a DOM environment for every test
-     *   file dominates the run and a `vm` pool would set it up once per worker.
+     *   file dominates the run, including when test files do not use the DOM
+     *   and can run in `environment: 'node'`.
      * - `import`: hint when test files repeatedly evaluate the same module
      *   graph (typical for barrel-file imports) and `isolate: false` would
      *   evaluate it once per worker.

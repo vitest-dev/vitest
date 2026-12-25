@@ -183,6 +183,107 @@ describe('getEnvironmentDiagnostics', () => {
     ])
     expect(diagnostics.map((diagnostic) => diagnostic.name)).toEqual(['dom'])
   })
+
+  it('includes unusedDom alongside vm pool suggestion when a subset of files do not use the DOM', () => {
+    expect(
+      getEnvironmentDiagnostics([
+        {
+          ...domProject,
+          unusedEnvironmentCount: 25,
+          unusedEnvironmentTime: 12_500,
+        },
+      ]),
+    ).toEqual([
+      {
+        name: 'dom',
+        environment: 'jsdom',
+        environmentTime: 20_000,
+        environmentCount: 40,
+        share: 20_000 / 30_000,
+        suggestIsolate: true,
+        unusedDom: {
+          count: 25,
+          estimatedSaving: 12_500 / 8,
+          suggestVmPool: true,
+        },
+      },
+    ])
+  })
+
+  it('suppresses vm pool suggestion when no files used the DOM at all', () => {
+    expect(
+      getEnvironmentDiagnostics([
+        {
+          ...domProject,
+          unusedEnvironmentCount: 40,
+          unusedEnvironmentTime: 20_000,
+        },
+      ]),
+    ).toEqual([
+      {
+        name: 'dom',
+        environment: 'jsdom',
+        environmentTime: 20_000,
+        environmentCount: 40,
+        share: 20_000 / 30_000,
+        suggestIsolate: true,
+        unusedDom: {
+          count: 40,
+          estimatedSaving: 20_000 / 8,
+          suggestVmPool: false,
+        },
+      },
+    ])
+  })
+
+  it('still reports unusedDom when the user explicitly configured the pool', () => {
+    expect(
+      getEnvironmentDiagnostics([
+        {
+          ...domProject,
+          poolProvided: true,
+          unusedEnvironmentCount: 25,
+          unusedEnvironmentTime: 12_500,
+        },
+      ]),
+    ).toEqual([
+      {
+        name: 'dom',
+        environment: 'jsdom',
+        environmentTime: 20_000,
+        environmentCount: 40,
+        share: 20_000 / 30_000,
+        suggestIsolate: true,
+        unusedDom: {
+          count: 25,
+          estimatedSaving: 12_500 / 8,
+          suggestVmPool: false,
+        },
+      },
+    ])
+  })
+
+  it('omits unusedDom when the DOM-free subset saving is below the noise floor', () => {
+    // 3 files * 500ms / 8 workers = 187.5ms (< 250ms and < 5% of 10s), so only vmThreads is suggested
+    expect(
+      getEnvironmentDiagnostics([
+        {
+          ...domProject,
+          unusedEnvironmentCount: 3,
+          unusedEnvironmentTime: 1_500,
+        },
+      ]),
+    ).toEqual([
+      {
+        name: 'dom',
+        environment: 'jsdom',
+        environmentTime: 20_000,
+        environmentCount: 40,
+        share: 20_000 / 30_000,
+        suggestIsolate: true,
+      },
+    ])
+  })
 })
 
 describe('isSavingWorthHinting', () => {

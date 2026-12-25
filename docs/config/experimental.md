@@ -343,7 +343,8 @@ interface DiagnosticsOptions {
   isolate?: boolean
   /**
    * Hint when re-creating a DOM environment for every test file dominates
-   * the run and a `vm` pool would set it up once per worker.
+   * the run, including when test files do not use the DOM and can run in
+   * `environment: 'node'`.
    * @default true
    */
   environment?: boolean
@@ -395,7 +396,14 @@ Hint when `isolate: true` spends a significant amount of time spawning a fresh w
 - **Type:** `boolean`
 - **Default:** `true`
 
-Hint when re-creating a DOM environment for every test file dominates the run and a `vm` pool would set it up once per worker.
+Hint when re-creating a DOM environment for every test file dominates the run. If enough test files do not access any DOM globals, then the hint reports how many test files can run in `environment: 'node'` instead of paying for a DOM environment. Otherwise, or for the remaining DOM test files, the hint suggests a `vm` pool or `isolate: false` to set up the environment once per worker.
+
+```
+Environment  jsdom was created 40 times · 20.00s total, 67% of tracked time
+             25 of 40 test files did not use the DOM — ~1.56s faster with environment: 'node'
+             or create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+```
 
 ### experimental.diagnostics.import {#experimental-diagnostics-import}
 

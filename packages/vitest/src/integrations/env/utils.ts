@@ -1,3 +1,9 @@
+import {
+  FORCED_DOM_KEYS,
+  installDomProbe,
+  instrumentDomWindow,
+  recordDomAccess,
+} from '../../runtime/dom-probe'
 import { KEYS } from './jsdom-keys'
 
 const skipKeys = ['window', 'self', 'top', 'parent']
@@ -32,6 +38,8 @@ interface PopulateOptions {
   bindFunctions?: boolean
 
   additionalKeys?: string[]
+
+  trackDomUsage?: boolean
 }
 
 export function populateGlobal(
@@ -43,7 +51,7 @@ export function populateGlobal(
   skipKeys: string[]
   originals: Map<string | symbol, PropertyDescriptor>
 } {
-  const { bindFunctions = false } = options
+  const { bindFunctions = false, trackDomUsage = false } = options
   const keys = getWindowKeys(global, win, options.additionalKeys)
 
   const originals = new Map<string | symbol, PropertyDescriptor>()
@@ -55,7 +63,10 @@ export function populateGlobal(
     const boundFunction =
       bindFunctions && typeof win[key] === 'function' && !isClassLikeName(key) && win[key].bind(win)
 
-    if (overriddenKeys.has(key) && key in global) {
+    const existsInGlobal = key in global
+    const trackKey = trackDomUsage && (!existsInGlobal || FORCED_DOM_KEYS.has(key))
+
+    if (overriddenKeys.has(key) && existsInGlobal) {
       // capture the descriptor instead of the value to avoid invoking native
       // lazy getters such as Node's `localStorage`, which warns when accessed
       // without `--localstorage-file`
@@ -68,31 +79,70 @@ export function populateGlobal(
       originals.set(key, descriptor)
     }
 
-    Object.defineProperty(global, key, {
-      get() {
-        if (overrideObject.has(key)) {
-          return overrideObject.get(key)
-        }
-        if (boundFunction) {
-          return boundFunction
-        }
-        return win[key]
-      },
-      set(v) {
-        overrideObject.set(key, v)
-        // propagate changes to underlying window implementation,
-        // which can affect other window API behavior internally, e.g.
-        // updating `innerWidth` affects `matchMedia("(max-width: *)")` on happy-dom.
-        win[key] = v
-      },
-      configurable: true,
-    })
+    if (trackKey) {
+      Object.defineProperty(global, key, {
+        get() {
+          recordDomAccess()
+          if (overrideObject.has(key)) {
+            return overrideObject.get(key)
+          }
+          if (boundFunction) {
+            return boundFunction
+          }
+          return win[key]
+        },
+        set(v) {
+          recordDomAccess()
+          overrideObject.set(key, v)
+          win[key] = v
+        },
+        configurable: true,
+      })
+    } else {
+      Object.defineProperty(global, key, {
+        get() {
+          if (overrideObject.has(key)) {
+            return overrideObject.get(key)
+          }
+          if (boundFunction) {
+            return boundFunction
+          }
+          return win[key]
+        },
+        set(v) {
+          overrideObject.set(key, v)
+          // propagate changes to underlying window implementation,
+          // which can affect other window API behavior internally, e.g.
+          // updating `innerWidth` affects `matchMedia("(max-width: *)")` on happy-dom.
+          win[key] = v
+        },
+        configurable: true,
+      })
+    }
   }
 
-  global.window = global
-  global.self = global
-  global.top = global
-  global.parent = global
+  if (trackDomUsage) {
+    for (const k of skipKeys) {
+      let current = global
+      Object.defineProperty(global, k, {
+        get() {
+          recordDomAccess()
+          return current
+        },
+        set(v) {
+          recordDomAccess()
+          current = v
+        },
+        configurable: true,
+        enumerable: true,
+      })
+    }
+  } else {
+    global.window = global
+    global.self = global
+    global.top = global
+    global.parent = global
+  }
 
   if (global.global) {
     global.global = global
@@ -101,10 +151,20 @@ export function populateGlobal(
   // rewrite defaultView to reference the same global context
   if (global.document && global.document.defaultView) {
     Object.defineProperty(global.document, 'defaultView', {
-      get: () => global,
+      get: trackDomUsage
+        ? () => {
+            recordDomAccess()
+            return global
+          }
+        : () => global,
       enumerable: true,
       configurable: true,
     })
+  }
+
+  if (trackDomUsage) {
+    instrumentDomWindow(win)
+    installDomProbe()
   }
 
   skipKeys.forEach((k) => keys.add(k))

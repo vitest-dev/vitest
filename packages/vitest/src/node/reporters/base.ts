@@ -954,15 +954,28 @@ export abstract class BaseReporter implements Reporter {
 
     const executionTime = this.end - this.start
     const maxWorkers = this.ctx.config.maxWorkers
+    // When `.only`, `-t` or `--tags-filter` skips tests inside a file, a file
+    // whose DOM tests were skipped cannot be classified as DOM-free.
+    const hasTestFilter = Boolean(
+      this.ctx.config.testNamePattern ||
+      this.ctx.config.tagsFilter?.length ||
+      (this.ctx.config.allowOnly && files.some((file) => file.containsOnly)),
+    )
     const inputs = this.ctx.projects.map((project) => {
       const projectFiles = files.filter((file) => (file.projectName || '') === project.name)
       let environmentTime = 0
       let environmentCount = 0
+      let unusedEnvironmentTime = 0
+      let unusedEnvironmentCount = 0
       let trackedTime = 0
       for (const file of projectFiles) {
         if (file.environmentLoad) {
           environmentTime += file.environmentLoad
           environmentCount++
+          if (!hasTestFilter && file.result?.state === 'pass' && file.result.domUsed === false) {
+            unusedEnvironmentTime += file.environmentLoad
+            unusedEnvironmentCount++
+          }
         }
         trackedTime += trackedFileTime(file)
       }
@@ -976,6 +989,8 @@ export abstract class BaseReporter implements Reporter {
         isolateProvided: project.config.providedOptions.isolate,
         environmentTime,
         environmentCount,
+        unusedEnvironmentTime,
+        unusedEnvironmentCount,
         trackedTime,
         parallelism: Math.max(1, Math.min(environmentCount, maxWorkers)),
         executionTime,
@@ -998,15 +1013,30 @@ export abstract class BaseReporter implements Reporter {
             ` · ${formatTime(diagnostic.environmentTime)} total, ${Math.round(diagnostic.share * 100)}% of tracked time`,
           ),
       )
-      const alternative = diagnostic.suggestIsolate
-        ? c.dim(' (keeps per-file isolation) or ') +
-          c.yellow('isolate: false') +
-          c.dim(' (shares it across files)')
-        : c.dim(' (keeps per-file isolation)')
-      this.log(
-        padSummaryTitle(''),
-        c.dim('create it once per worker with ') + c.yellow(`pool: 'vmThreads'`) + alternative,
-      )
+      const { unusedDom } = diagnostic
+      if (unusedDom) {
+        const filesLabel =
+          unusedDom.count === diagnostic.environmentCount
+            ? 'no test files used the DOM'
+            : `${unusedDom.count} of ${diagnostic.environmentCount} test files did not use the DOM`
+        this.log(
+          padSummaryTitle(''),
+          c.yellow(filesLabel) +
+            c.dim(` — ~${formatTime(unusedDom.estimatedSaving)} faster with `) +
+            c.yellow(`environment: 'node'`),
+        )
+      }
+      if (!unusedDom || unusedDom.suggestVmPool) {
+        const prefix = unusedDom
+          ? 'or create it once per worker with '
+          : 'create it once per worker with '
+        const alternative = diagnostic.suggestIsolate
+          ? c.dim(' (keeps per-file isolation) or ') +
+            c.yellow('isolate: false') +
+            c.dim(' (shares it across files)')
+          : c.dim(' (keeps per-file isolation)')
+        this.log(padSummaryTitle(''), c.dim(prefix) + c.yellow(`pool: 'vmThreads'`) + alternative)
+      }
       this.log(
         padSummaryTitle(''),
         c.dim('learn more: https://vitest.dev/guide/improving-performance#test-environments'),

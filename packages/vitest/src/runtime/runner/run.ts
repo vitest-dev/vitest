@@ -33,6 +33,12 @@ import { getSafeTimers } from '@vitest/utils/timers'
 import { limitConcurrency } from '../../utils/limit-concurrency'
 import { getRepeatSeed } from '../../utils/random'
 import { countSameFailures, getRepeatRun, getRetryCount, hasFailed } from '../../utils/tasks'
+import {
+  beginDomProbePhase,
+  DOM_PROBE_PHASE_RUN,
+  endDomProbePhase,
+  isDomProbeInstalled,
+} from '../dom-probe'
 import { collectTests } from './collect'
 import { abortContextSignal, resetContextSignal } from './context'
 import { createRandomCallLog, findDivergence } from './divergence'
@@ -1147,6 +1153,10 @@ function markPendingTasksAsSkipped(suite: Suite, runner: VitestRunner, note?: st
   })
 }
 
+function isFileSuite(suite: Suite): suite is File {
+  return 'filepath' in suite
+}
+
 async function runSuite(suite: Suite, runner: VitestRunner): Promise<void> {
   await runner.onBeforeRunSuite?.(suite)
 
@@ -1264,6 +1274,9 @@ async function runSuite(suite: Suite, runner: VitestRunner): Promise<void> {
     }
 
     suite.result.duration = now() - start
+    if (isFileSuite(suite) && isDomProbeInstalled()) {
+      suite.result.domUsed = Boolean(suite._domUsed)
+    }
 
     await runner.onAfterRunSuite?.(suite)
 
@@ -1317,14 +1330,19 @@ async function runFiles(files: File[], runner: VitestRunner): Promise<void> {
         }
       }
     }
-    await runner.trace!(
-      'run.spec',
-      {
-        'code.file.path': file.filepath,
-        'vitest.suite.tasks.length': file.tasks.length,
-      },
-      () => runInCurrentContext({ task: file }, () => runSuite(file, runner)),
-    )
+    beginDomProbePhase(file, DOM_PROBE_PHASE_RUN)
+    try {
+      await runner.trace!(
+        'run.spec',
+        {
+          'code.file.path': file.filepath,
+          'vitest.suite.tasks.length': file.tasks.length,
+        },
+        () => runInCurrentContext({ task: file }, () => runSuite(file, runner)),
+      )
+    } finally {
+      endDomProbePhase()
+    }
   }
 }
 
