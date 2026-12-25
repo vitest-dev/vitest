@@ -160,7 +160,9 @@ export function serializeConfig(project: TestProject): SerializedConfig {
         config.isolate &&
         !config.browser.enabled &&
         (config.pool === 'forks' || config.pool === 'threads') &&
-        !!globalConfig.experimental.diagnostics.environment,
+        (config.environment === 'jsdom' || config.environment === 'happy-dom') &&
+        !!globalConfig.experimental.diagnostics.environment &&
+        !!config.experimental.diagnostics.environment,
     },
     tags: config.tags || [],
     tagsFilter: config.tagsFilter,

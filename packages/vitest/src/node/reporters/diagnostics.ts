@@ -35,6 +35,7 @@ export interface EnvironmentDiagnosticInput {
   unusedEnvironmentTime?: number
   unusedEnvironmentCount?: number
   unusedSetupUsedDom?: boolean
+  partialRun?: boolean
   /** Summed time of all tracked phases of this project. */
   trackedTime: number
   /** How many workers the environment setups were spread across. */
@@ -306,7 +307,9 @@ export function getEnvironmentDiagnostics(
       diagnostic.unusedDom = {
         count: unusedCount,
         estimatedSaving: unusedSaving,
-        suggestVmPool: canSuggestVmPool && unusedCount < project.environmentCount,
+        suggestVmPool:
+          canSuggestVmPool &&
+          (Boolean(project.partialRun) || unusedCount < project.environmentCount),
         ...(project.unusedSetupUsedDom ? { setupUsedDom: true } : undefined),
       }
     }

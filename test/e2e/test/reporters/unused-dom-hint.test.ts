@@ -45,9 +45,10 @@ function makeMixedFiles(pureCount = 12) {
         const target = new EventTarget()
         expect([1, 2, 3]).toContain(2)
         expect('vitest').toContain('test')
-        expect({ ok: true }).toMatchInlineSnapshot(\`
+        expect({ ok: true, window: 60_000 }).toMatchInlineSnapshot(\`
           {
             "ok": true,
+            "window": 60000,
           }
         \`)
         expect(bytes.length).toBeGreaterThan(0)
@@ -84,6 +85,10 @@ function makeMixedFiles(pureCount = 12) {
       expect(spy.length).toBe(2)
       localStorage.setItem('k', 'v')
       expect(localStorage.getItem('k')).toBe('v')
+      Object.defineProperty(Storage.prototype, 'clear', {
+        value: Storage.prototype.clear,
+        configurable: false,
+      })
     })
   `
 
@@ -155,6 +160,16 @@ test('reports exact count of DOM-free files alongside vmThreads and notes setupF
   expect(getEnvironmentHint(vitest.stdout)).toMatchInlineSnapshot(`
     "Environment  jsdom was created 14 times · <time> total, <pct>% of tracked time
                  12 of 14 test files did not use the DOM — ~<time> faster with environment: 'node' (setupFiles used the DOM)
+                 or create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+                 learn more: https://vitest.dev/guide/improving-performance#test-environments"
+  `)
+
+  const filtered = await runVitestCli({ nodeOptions: { cwd: fs.root } }, 'run', 'pure-')
+  await filtered.waitForClose()
+  expect(filtered.exitCode).toBe(0)
+  expect(getEnvironmentHint(filtered.vitest.stdout)).toMatchInlineSnapshot(`
+    "Environment  jsdom was created 12 times · <time> total, <pct>% of tracked time
+                 12 of 12 test files did not use the DOM — ~<time> faster with environment: 'node' (setupFiles used the DOM)
                  or create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
                  learn more: https://vitest.dev/guide/improving-performance#test-environments"
   `)
@@ -233,7 +248,7 @@ test('works with happy-dom and excludes files overridden to node from DOM creati
   `)
 }, 60_000)
 
-test('does not install accessors or prototype wrappers when diagnostics are disabled', async () => {
+test('does not install accessors or prototype wrappers when diagnostics are disabled or project uses node', async () => {
   const { stderr, exitCode } = await runInlineTests(
     {
       'descriptors.test.js': `
@@ -257,4 +272,23 @@ test('does not install accessors or prototype wrappers when diagnostics are disa
 
   expect(stderr).toBe('')
   expect(exitCode).toBe(0)
+
+  const nodeOverride = await runInlineTests(
+    {
+      'dom-override.test.js': `
+        // @vitest-environment jsdom
+        import { expect, test } from 'vitest'
+        test('docblock jsdom in a node project stays uninstrumented', () => {
+          expect(Object.getOwnPropertyDescriptor(globalThis, 'window')?.get).toBeUndefined()
+        })
+      `,
+    },
+    {
+      environment: 'node',
+      experimental: { diagnostics: { environment: true } },
+    },
+  )
+
+  expect(nodeOverride.stderr).toBe('')
+  expect(nodeOverride.exitCode).toBe(0)
 })

@@ -95,16 +95,19 @@ export function installDomProbe(): void {
 }
 
 export function uninstallDomProbe(): void {
-  for (let i = probeState.cleanups.length - 1; i >= 0; i--) {
-    probeState.cleanups[i]()
+  try {
+    for (let i = probeState.cleanups.length - 1; i >= 0; i--) {
+      probeState.cleanups[i]()
+    }
+  } finally {
+    probeState.cleanups.length = 0
+    probeState.installed = false
+    probeState.phase = DOM_PROBE_PHASE_IDLE
+    probeState.internalIgnoreDepth = 0
+    probeState.setupIgnoreDepth = 0
+    probeState.externalModule = false
+    probeState.activeFile = undefined
   }
-  probeState.cleanups.length = 0
-  probeState.installed = false
-  probeState.phase = DOM_PROBE_PHASE_IDLE
-  probeState.internalIgnoreDepth = 0
-  probeState.setupIgnoreDepth = 0
-  probeState.externalModule = false
-  probeState.activeFile = undefined
 }
 
 export function isDomProbeInstalled(): boolean {
@@ -152,7 +155,7 @@ export function withDomUsageIgnored<T>(fn: () => T): T {
 
 export function recordDomAccess(): void {
   const file = probeState.activeFile
-  if (!file || probeState.internalIgnoreDepth > 0) {
+  if (!file || typeof file._domUsed !== 'boolean' || probeState.internalIgnoreDepth > 0) {
     return
   }
   if (probeState.setupIgnoreDepth > 0 || probeState.phase === DOM_PROBE_PHASE_SETUP) {
@@ -314,7 +317,7 @@ function patchPrototypeMember(proto: object, name: string): boolean {
   trackedSet.add(name)
   probeState.cleanups.push(() => {
     trackedSet.delete(name)
-    Object.defineProperty(proto, name, desc)
+    Reflect.defineProperty(proto, name, desc)
   })
   return true
 }

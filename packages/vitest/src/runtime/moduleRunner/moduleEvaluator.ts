@@ -373,11 +373,10 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
     ): ((...args: Args) => Promise<unknown>) =>
       trackDomImport
         ? async (...args) => {
-            const callerExternal = getDomProbeExternalModule()
             try {
               return await fn(...args)
             } finally {
-              setDomProbeExternalModule(evaluatingTopLevel ? isExternalMod : callerExternal)
+              setDomProbeExternalModule(evaluatingTopLevel ? isExternalMod : false)
             }
           }
         : fn

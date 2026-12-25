@@ -201,13 +201,21 @@ export const JestChaiExpect: ChaiPlugin = (chai, utils) => {
       actual,
     )
   })
+  function hasProp(obj: object, key: string): boolean {
+    try {
+      return key in obj
+    } catch {
+      return true
+    }
+  }
+
   def('toContain', function (item) {
     const actual = this._obj as Iterable<unknown> | string | Node | DOMTokenList
 
     if (
       typeof actual === 'object' &&
       actual !== null &&
-      'nodeType' in actual &&
+      hasProp(actual, 'nodeType') &&
       typeof Node !== 'undefined' &&
       actual instanceof Node
     ) {
@@ -229,7 +237,7 @@ export const JestChaiExpect: ChaiPlugin = (chai, utils) => {
     if (
       typeof actual === 'object' &&
       actual !== null &&
-      'contains' in actual &&
+      hasProp(actual, 'contains') &&
       typeof DOMTokenList !== 'undefined' &&
       actual instanceof DOMTokenList
     ) {

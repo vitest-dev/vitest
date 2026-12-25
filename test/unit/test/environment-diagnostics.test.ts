@@ -236,6 +236,19 @@ describe('getEnvironmentDiagnostics', () => {
     ])
   })
 
+  it('keeps vm pool suggestion on partial runs even when all selected files were DOM-free', () => {
+    expect(
+      getEnvironmentDiagnostics([
+        {
+          ...domProject,
+          unusedEnvironmentCount: 40,
+          unusedEnvironmentTime: 20_000,
+          partialRun: true,
+        },
+      ])[0]?.unusedDom?.suggestVmPool,
+    ).toBe(true)
+  })
+
   it('still reports unusedDom when the user explicitly configured the pool', () => {
     expect(
       getEnvironmentDiagnostics([
