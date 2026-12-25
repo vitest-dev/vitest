@@ -32,10 +32,9 @@ export interface EnvironmentDiagnosticInput {
   environmentTime: number
   /** Number of files that created an environment. */
   environmentCount: number
-  /** Summed time spent creating the environment for files that never accessed the DOM. */
   unusedEnvironmentTime?: number
-  /** Number of files that created the environment without accessing the DOM. */
   unusedEnvironmentCount?: number
+  unusedSetupUsedDom?: boolean
   /** Summed time of all tracked phases of this project. */
   trackedTime: number
   /** How many workers the environment setups were spread across. */
@@ -47,8 +46,8 @@ export interface EnvironmentDiagnosticInput {
 interface UnusedDomDiagnostic {
   count: number
   estimatedSaving: number
-  /** Whether the `vmThreads` / `isolate: false` line should also be printed. */
   suggestVmPool: boolean
+  setupUsedDom?: boolean
 }
 
 export interface EnvironmentDiagnostic {
@@ -60,7 +59,6 @@ export interface EnvironmentDiagnostic {
   share: number
   /** Whether suggesting `isolate: false` is appropriate. */
   suggestIsolate: boolean
-  /** Present when switching DOM-free files to `environment: 'node'` is worth hinting. */
   unusedDom?: UnusedDomDiagnostic
 }
 
@@ -309,6 +307,7 @@ export function getEnvironmentDiagnostics(
         count: unusedCount,
         estimatedSaving: unusedSaving,
         suggestVmPool: canSuggestVmPool && unusedCount < project.environmentCount,
+        ...(project.unusedSetupUsedDom ? { setupUsedDom: true } : undefined),
       }
     }
     diagnostics.push(diagnostic)

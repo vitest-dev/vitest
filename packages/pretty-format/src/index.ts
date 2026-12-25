@@ -47,7 +47,13 @@ function getConstructorName(val: new (...args: Array<any>) => unknown) {
 
 /** Is val is equal to global window object? Works even if it does not exist :) */
 function isWindow(val: unknown) {
-  return typeof window !== 'undefined' && val === window
+  return (
+    val !== null &&
+    typeof val === 'object' &&
+    'window' in val &&
+    typeof window !== 'undefined' &&
+    val === window
+  )
 }
 
 const SYMBOL_REGEXP = /^Symbol\((.*)\)(.*)$/

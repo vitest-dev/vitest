@@ -204,7 +204,13 @@ export const JestChaiExpect: ChaiPlugin = (chai, utils) => {
   def('toContain', function (item) {
     const actual = this._obj as Iterable<unknown> | string | Node | DOMTokenList
 
-    if (typeof Node !== 'undefined' && actual instanceof Node) {
+    if (
+      typeof actual === 'object' &&
+      actual !== null &&
+      'nodeType' in actual &&
+      typeof Node !== 'undefined' &&
+      actual instanceof Node
+    ) {
       if (!(item instanceof Node)) {
         throw new TypeError(
           `toContain() expected a DOM node as the argument, but got ${typeof item}`,
@@ -220,7 +226,13 @@ export const JestChaiExpect: ChaiPlugin = (chai, utils) => {
       )
     }
 
-    if (typeof DOMTokenList !== 'undefined' && actual instanceof DOMTokenList) {
+    if (
+      typeof actual === 'object' &&
+      actual !== null &&
+      'contains' in actual &&
+      typeof DOMTokenList !== 'undefined' &&
+      actual instanceof DOMTokenList
+    ) {
       assertTypes(item, 'class name', ['string'])
       const isNot = utils.flag(this, 'negate') as boolean
       const expectedClassList = isNot

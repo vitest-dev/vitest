@@ -7,6 +7,7 @@ import {
   DOM_PROBE_PHASE_IMPORT,
   DOM_PROBE_PHASE_SETUP,
   endDomProbePhase,
+  isDomProbeInstalled,
 } from '../dom-probe'
 import { collectorContext } from './context'
 import { getHooks, setHooks } from './map'
@@ -62,11 +63,19 @@ export async function collectTests(
         runner.onCollectStart?.(file)
 
         clearCollectorContext(file, runner)
-        Object.defineProperty(file, '_domUsed', {
-          value: false,
-          writable: true,
-          configurable: true,
-        })
+        const hasSpecFilter = Boolean(
+          testLocations?.length ||
+          testIds?.length ||
+          testNames?.length ||
+          testNamePattern ||
+          testTagsFilter,
+        )
+        if (isDomProbeInstalled() && !hasSpecFilter) {
+          Object.defineProperties(file, {
+            _domUsed: { value: false, writable: true, configurable: true },
+            _domUsedInSetup: { value: false, writable: true, configurable: true },
+          })
+        }
 
         const setupFiles = toArray(config.setupFiles)
         const fetchBeforeSetup = runner.getModuleFetchDuration?.()

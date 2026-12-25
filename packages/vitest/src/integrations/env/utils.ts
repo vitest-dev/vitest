@@ -79,46 +79,31 @@ export function populateGlobal(
       originals.set(key, descriptor)
     }
 
-    if (trackKey) {
-      Object.defineProperty(global, key, {
-        get() {
+    Object.defineProperty(global, key, {
+      get() {
+        if (trackKey) {
           recordDomAccess()
-          if (overrideObject.has(key)) {
-            return overrideObject.get(key)
-          }
-          if (boundFunction) {
-            return boundFunction
-          }
-          return win[key]
-        },
-        set(v) {
+        }
+        if (overrideObject.has(key)) {
+          return overrideObject.get(key)
+        }
+        if (boundFunction) {
+          return boundFunction
+        }
+        return win[key]
+      },
+      set(v) {
+        if (trackKey) {
           recordDomAccess()
-          overrideObject.set(key, v)
-          win[key] = v
-        },
-        configurable: true,
-      })
-    } else {
-      Object.defineProperty(global, key, {
-        get() {
-          if (overrideObject.has(key)) {
-            return overrideObject.get(key)
-          }
-          if (boundFunction) {
-            return boundFunction
-          }
-          return win[key]
-        },
-        set(v) {
-          overrideObject.set(key, v)
-          // propagate changes to underlying window implementation,
-          // which can affect other window API behavior internally, e.g.
-          // updating `innerWidth` affects `matchMedia("(max-width: *)")` on happy-dom.
-          win[key] = v
-        },
-        configurable: true,
-      })
-    }
+        }
+        overrideObject.set(key, v)
+        // propagate changes to underlying window implementation,
+        // which can affect other window API behavior internally, e.g.
+        // updating `innerWidth` affects `matchMedia("(max-width: *)")` on happy-dom.
+        win[key] = v
+      },
+      configurable: true,
+    })
   }
 
   if (trackDomUsage) {

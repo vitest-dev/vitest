@@ -155,6 +155,12 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
       // browser mode records its own trace through `browser.traceView`
       traceTimeline: !!config.experimental.traceTimeline && !config.browser.enabled,
+      environmentDiagnostics:
+        !globalConfig.watch &&
+        config.isolate &&
+        !config.browser.enabled &&
+        (config.pool === 'forks' || config.pool === 'threads') &&
+        !!globalConfig.experimental.diagnostics.environment,
     },
     tags: config.tags || [],
     tagsFilter: config.tagsFilter,

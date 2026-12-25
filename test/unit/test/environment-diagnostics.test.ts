@@ -263,6 +263,34 @@ describe('getEnvironmentDiagnostics', () => {
     ])
   })
 
+  it('flags setupUsedDom when setupFiles accessed the DOM', () => {
+    expect(
+      getEnvironmentDiagnostics([
+        {
+          ...domProject,
+          unusedEnvironmentCount: 25,
+          unusedEnvironmentTime: 12_500,
+          unusedSetupUsedDom: true,
+        },
+      ]),
+    ).toEqual([
+      {
+        name: 'dom',
+        environment: 'jsdom',
+        environmentTime: 20_000,
+        environmentCount: 40,
+        share: 20_000 / 30_000,
+        suggestIsolate: true,
+        unusedDom: {
+          count: 25,
+          estimatedSaving: 12_500 / 8,
+          suggestVmPool: true,
+          setupUsedDom: true,
+        },
+      },
+    ])
+  })
+
   it('omits unusedDom when the DOM-free subset saving is below the noise floor', () => {
     // 3 files * 500ms / 8 workers = 187.5ms (< 250ms and < 5% of 10s), so only vmThreads is suggested
     expect(

@@ -406,11 +406,10 @@ export interface TaskResult {
    * @internal
    */
   pending?: boolean
-  /**
-   * Whether a file running in a DOM environment accessed any DOM-only globals.
-   * @internal
-   */
+  /** @internal */
   domUsed?: boolean
+  /** @internal */
+  domUsedInSetup?: boolean
 }
 
 /** The time spent importing & executing a non-externalized file. */
@@ -560,6 +559,8 @@ export interface File extends Suite {
   environmentLoad?: number
   /** @internal */
   _domUsed?: boolean
+  /** @internal */
+  _domUsedInSetup?: boolean
 
   concurrencyId: number
   workerId: number

@@ -343,8 +343,7 @@ interface DiagnosticsOptions {
   isolate?: boolean
   /**
    * Hint when re-creating a DOM environment for every test file dominates
-   * the run, including when test files do not use the DOM and can run in
-   * `environment: 'node'`.
+   * the run and a `vm` pool would set it up once per worker.
    * @default true
    */
   environment?: boolean
@@ -396,7 +395,7 @@ Hint when `isolate: true` spends a significant amount of time spawning a fresh w
 - **Type:** `boolean`
 - **Default:** `true`
 
-Hint when re-creating a DOM environment for every test file dominates the run. If enough test files do not access any DOM globals, then the hint reports how many test files can run in `environment: 'node'` instead of paying for a DOM environment. Otherwise, or for the remaining DOM test files, the hint suggests a `vm` pool or `isolate: false` to set up the environment once per worker.
+Hint when re-creating a DOM environment for every test file dominates the run. When passing test files never access DOM globals, the hint reports how many can run in `environment: 'node'`; otherwise, or for the remaining DOM files, it suggests a `vm` pool or `isolate: false`.
 
 ```
 Environment  jsdom was created 40 times · 20.00s total, 67% of tracked time

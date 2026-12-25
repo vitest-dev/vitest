@@ -367,15 +367,19 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
 
     const trackDomImport = isDomProbeInstalled()
     const isExternalMod = trackDomImport && isNodeModulesId(module.file || module.id)
-    const wrapImportForDomProbe = <T extends (...args: any[]) => Promise<any>>(fn: T): T =>
+    let evaluatingTopLevel = true
+    const wrapImportForDomProbe = <Args extends unknown[]>(
+      fn: (...args: Args) => Promise<unknown>,
+    ): ((...args: Args) => Promise<unknown>) =>
       trackDomImport
-        ? ((async (...args: any[]) => {
+        ? async (...args) => {
+            const callerExternal = getDomProbeExternalModule()
             try {
               return await fn(...args)
             } finally {
-              setDomProbeExternalModule(isExternalMod)
+              setDomProbeExternalModule(evaluatingTopLevel ? isExternalMod : callerExternal)
             }
-          }) as T)
+          }
         : fn
 
     const argumentsValues: unknown[] = [
@@ -473,6 +477,7 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       }
       throw error
     } finally {
+      evaluatingTopLevel = false
       if (trackDomImport) {
         setDomProbeExternalModule(prevExternal)
       }

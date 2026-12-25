@@ -3,7 +3,7 @@ import type { Environment } from '../../types/environment'
 import type { JSDOMOptions } from '../../types/jsdom-options'
 import { createRequire } from 'node:module'
 import { URL as NodeURL } from 'node:url'
-import { recordDomAccess, uninstallDomProbe } from '../../runtime/dom-probe'
+import { isDomProbeEnabled, recordDomAccess, uninstallDomProbe } from '../../runtime/dom-probe'
 import { populateGlobal } from './utils'
 
 function catchWindowErrors(window: DOMWindow) {
@@ -222,9 +222,10 @@ export default <Environment>{
 
     const clearAddEventListenerPatch = patchAddEventListener(dom.window)
 
+    const trackDomUsage = isDomProbeEnabled() && global === globalThis
     const { keys, originals } = populateGlobal(global, dom.window, {
       bindFunctions: true,
-      trackDomUsage: true,
+      trackDomUsage,
     })
 
     const clearWindowErrors = catchWindowErrors(global)
@@ -239,25 +240,31 @@ export default <Environment>{
       }
     }
 
-    let jsdomRef: any = dom
-    Object.defineProperty(global, 'jsdom', {
-      get() {
-        recordDomAccess()
-        return jsdomRef
-      },
-      set(v) {
-        recordDomAccess()
-        jsdomRef = v
-      },
-      configurable: true,
-      enumerable: true,
-    })
+    if (trackDomUsage) {
+      let jsdomRef: unknown = dom
+      Object.defineProperty(global, 'jsdom', {
+        get() {
+          recordDomAccess()
+          return jsdomRef
+        },
+        set(v) {
+          recordDomAccess()
+          jsdomRef = v
+        },
+        configurable: true,
+        enumerable: true,
+      })
+    } else {
+      global.jsdom = dom
+    }
     global.Request = createCompatRequest(utils)
     global.URL = createJSDOMCompatURL(utils)
 
     return {
       teardown(global) {
-        uninstallDomProbe()
+        if (trackDomUsage) {
+          uninstallDomProbe()
+        }
         clearAddEventListenerPatch()
         clearWindowErrors()
         dom.window.close()

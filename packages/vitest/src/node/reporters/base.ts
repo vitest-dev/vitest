@@ -954,27 +954,31 @@ export abstract class BaseReporter implements Reporter {
 
     const executionTime = this.end - this.start
     const maxWorkers = this.ctx.config.maxWorkers
-    // When `.only`, `-t` or `--tags-filter` skips tests inside a file, a file
-    // whose DOM tests were skipped cannot be classified as DOM-free.
-    const hasTestFilter = Boolean(
-      this.ctx.config.testNamePattern ||
-      this.ctx.config.tagsFilter?.length ||
-      (this.ctx.config.allowOnly && files.some((file) => file.containsOnly)),
-    )
     const inputs = this.ctx.projects.map((project) => {
       const projectFiles = files.filter((file) => (file.projectName || '') === project.name)
       let environmentTime = 0
       let environmentCount = 0
       let unusedEnvironmentTime = 0
       let unusedEnvironmentCount = 0
+      let unusedSetupUsedDom = false
       let trackedTime = 0
       for (const file of projectFiles) {
-        if (file.environmentLoad) {
+        if (file.environmentLoad && file.viteEnvironment !== 'ssr') {
           environmentTime += file.environmentLoad
           environmentCount++
-          if (!hasTestFilter && file.result?.state === 'pass' && file.result.domUsed === false) {
-            unusedEnvironmentTime += file.environmentLoad
-            unusedEnvironmentCount++
+          if (
+            !this.ctx.isCancelling &&
+            file.result?.state === 'pass' &&
+            file.result.domUsed === false
+          ) {
+            const tests = getTests(file)
+            if (tests.length > 0 && tests.every((t) => t.result?.state === 'pass')) {
+              unusedEnvironmentTime += file.environmentLoad
+              unusedEnvironmentCount++
+              if (file.result.domUsedInSetup) {
+                unusedSetupUsedDom = true
+              }
+            }
           }
         }
         trackedTime += trackedFileTime(file)
@@ -991,6 +995,7 @@ export abstract class BaseReporter implements Reporter {
         environmentCount,
         unusedEnvironmentTime,
         unusedEnvironmentCount,
+        unusedSetupUsedDom,
         trackedTime,
         parallelism: Math.max(1, Math.min(environmentCount, maxWorkers)),
         executionTime,
@@ -1019,11 +1024,13 @@ export abstract class BaseReporter implements Reporter {
           unusedDom.count === diagnostic.environmentCount
             ? 'no test files used the DOM'
             : `${unusedDom.count} of ${diagnostic.environmentCount} test files did not use the DOM`
+        const setupNote = unusedDom.setupUsedDom ? c.dim(' (setupFiles used the DOM)') : ''
         this.log(
           padSummaryTitle(''),
           c.yellow(filesLabel) +
             c.dim(` — ~${formatTime(unusedDom.estimatedSaving)} faster with `) +
-            c.yellow(`environment: 'node'`),
+            c.yellow(`environment: 'node'`) +
+            setupNote,
         )
       }
       if (!unusedDom || unusedDom.suggestVmPool) {

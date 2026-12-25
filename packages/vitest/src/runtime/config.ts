@@ -185,6 +185,7 @@ export interface SerializedConfig {
     nodeLoader: boolean
     recordDependencies: boolean
     traceTimeline: boolean
+    environmentDiagnostics?: boolean
   }
   mergeReportsLabel: string | undefined
   slowTestThreshold: number | undefined

@@ -79,7 +79,7 @@ export function serializeValue(val: any, seen: WeakMap<WeakKey, any> = new WeakM
   ) {
     return 'Promise'
   }
-  if (typeof Element !== 'undefined' && val instanceof Element) {
+  if ('tagName' in val && typeof Element !== 'undefined' && val instanceof Element) {
     return val.tagName
   }
   if (typeof val.toJSON === 'function') {

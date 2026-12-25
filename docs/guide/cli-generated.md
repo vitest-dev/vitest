@@ -1120,7 +1120,7 @@ Print a hint estimating how much time `isolate: false` would save when `isolate:
 - **CLI:** `--experimental.diagnostics.environment`
 - **Config:** [experimental.diagnostics.environment](/config/experimental#experimental-diagnostics-environment)
 
-Print a hint when re-creating a DOM environment for every test file dominates the run, including when test files do not use the DOM and can run in `environment: 'node'`. (default: `true`)
+Print a hint when re-creating a DOM environment for every test file dominates the run and a `vm` pool would set it up once per worker. (default: `true`)
 
 ### experimental.diagnostics.import
 

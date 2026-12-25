@@ -9,6 +9,7 @@ import { setupChaiConfig } from '../../integrations/chai/config'
 import { loadEnvironment } from '../../integrations/env/loader'
 import { nativeImports } from '../../utils/module-dependencies'
 import { Traces } from '../../utils/traces'
+import { setDomProbeEnabled } from '../dom-probe'
 import { emitModuleRunner } from '../listeners'
 import { listenForErrors } from '../moduleRunner/errorCatcher'
 import { VitestEvaluatedModules } from '../moduleRunner/evaluatedModules'
@@ -121,6 +122,7 @@ export async function setupBaseEnvironment(
   _environmentModules = loader
     ? Array.from(loader.evaluatedModules.idToModuleMap.keys())
     : (_nativeDependencies ?? [])
+  setDomProbeEnabled(Boolean(config.experimental.environmentDiagnostics))
   const env = await otel.$(
     'vitest.runtime.environment.setup',
     {

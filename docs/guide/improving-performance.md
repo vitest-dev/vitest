@@ -127,7 +127,7 @@ export default defineConfig({
 
 Prefer `isolate: false` with `threads` if the tests tolerate shared state: it is the fastest option and keeps memory behavior simple. Use `vmThreads` when every file needs a fresh `window` and the per-file environment cost dominates the run. `happy-dom` is cheaper to create than `jsdom` in every setup.
 
-If a suite configures `jsdom` or `happy-dom` globally, then pure logic test files pay the DOM setup cost on every file even when they never touch the DOM. Move DOM-free test files into a separate [`projects`](/guide/projects) entry with `environment: 'node'`, or add a `// @vitest-environment node` comment at the top of those files. This keeps full per-file isolation without creating a DOM window.
+If a suite sets `jsdom` or `happy-dom` globally, pure logic test files still pay the per-file DOM setup cost. Move DOM-free files into a separate [`projects`](/guide/projects) entry with `environment: 'node'`, or add `// @vitest-environment node` at the top of those files (`// @vitest-environment node` still runs project [`setupFiles`](/config/setupfiles), so guard any DOM setup code first).
 
 ## Limiting Directory Search
 

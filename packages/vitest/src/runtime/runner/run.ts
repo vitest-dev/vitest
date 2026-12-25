@@ -1274,8 +1274,11 @@ async function runSuite(suite: Suite, runner: VitestRunner): Promise<void> {
     }
 
     suite.result.duration = now() - start
-    if (isFileSuite(suite) && isDomProbeInstalled()) {
-      suite.result.domUsed = Boolean(suite._domUsed)
+    if (isFileSuite(suite) && isDomProbeInstalled() && typeof suite._domUsed === 'boolean') {
+      suite.result.domUsed = suite._domUsed
+      if (suite._domUsedInSetup) {
+        suite.result.domUsedInSetup = true
+      }
     }
 
     await runner.onAfterRunSuite?.(suite)

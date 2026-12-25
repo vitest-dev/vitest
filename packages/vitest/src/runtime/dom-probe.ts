@@ -1,5 +1,4 @@
 const DOM_PROBE_STATE_KEY = Symbol.for('vitest.dom-probe')
-const DOM_PROBE_PATCHED_KEY = Symbol.for('vitest.dom-probe.patched')
 
 const DOM_PROBE_PHASE_IDLE = 0
 export const DOM_PROBE_PHASE_SETUP = 1
@@ -14,26 +13,45 @@ export type DomProbePhase =
 
 export interface DomProbeFileTarget {
   _domUsed?: boolean
+  _domUsedInSetup?: boolean
+}
+
+export interface DomWindowLike {
+  document?: unknown
+  Node?: { prototype?: object }
+  Storage?: { prototype?: object }
 }
 
 interface DomProbeState {
+  enabled: boolean
   installed: boolean
   phase: DomProbePhase
-  ignoreDepth: number
+  internalIgnoreDepth: number
+  setupIgnoreDepth: number
   externalModule: boolean
   activeFile: DomProbeFileTarget | undefined
+  patchedProtos: WeakMap<object, Set<string>>
+  cleanups: Array<() => void>
+}
+
+type GlobalWithDomProbe = typeof globalThis & {
+  [DOM_PROBE_STATE_KEY]?: DomProbeState
 }
 
 // Symbol on globalThis shares state across the index, runtime, and module-evaluator chunks.
-const probeState: DomProbeState = ((globalThis as any)[DOM_PROBE_STATE_KEY] ??= {
+const probeState: DomProbeState = ((globalThis as GlobalWithDomProbe)[DOM_PROBE_STATE_KEY] ??= {
+  enabled: false,
   installed: false,
   phase: DOM_PROBE_PHASE_IDLE,
-  ignoreDepth: 0,
+  internalIgnoreDepth: 0,
+  setupIgnoreDepth: 0,
   externalModule: false,
   activeFile: undefined,
+  patchedProtos: new WeakMap(),
+  cleanups: [],
 })
 
-// Node 22.12+ and 25+ expose experimental webstorage getters that fail without --localstorage-file.
+// Node 25+ defines Web Storage on globalThis, where localStorage is undefined without --localstorage-file.
 export const FORCED_DOM_KEYS: ReadonlySet<string> = new Set([
   'localStorage',
   'sessionStorage',
@@ -45,7 +63,9 @@ const TRACKED_DOCUMENT_MEMBERS = [
   'head',
   'documentElement',
   'cookie',
+  'title',
   'activeElement',
+  'visibilityState',
   'createElement',
   'createElementNS',
   'createTextNode',
@@ -60,16 +80,29 @@ const TRACKED_DOCUMENT_MEMBERS = [
   'querySelectorAll',
 ]
 
-const TRACKED_STORAGE_METHODS = ['getItem', 'setItem', 'removeItem', 'clear']
+const TRACKED_STORAGE_MEMBERS = ['getItem', 'setItem', 'removeItem', 'clear', 'key', 'length']
+
+export function setDomProbeEnabled(enabled: boolean): void {
+  probeState.enabled = enabled
+}
+
+export function isDomProbeEnabled(): boolean {
+  return probeState.enabled
+}
 
 export function installDomProbe(): void {
   probeState.installed = true
 }
 
 export function uninstallDomProbe(): void {
+  for (let i = probeState.cleanups.length - 1; i >= 0; i--) {
+    probeState.cleanups[i]()
+  }
+  probeState.cleanups.length = 0
   probeState.installed = false
   probeState.phase = DOM_PROBE_PHASE_IDLE
-  probeState.ignoreDepth = 0
+  probeState.internalIgnoreDepth = 0
+  probeState.setupIgnoreDepth = 0
   probeState.externalModule = false
   probeState.activeFile = undefined
 }
@@ -81,11 +114,17 @@ export function isDomProbeInstalled(): boolean {
 export function beginDomProbePhase(file: DomProbeFileTarget, phase: DomProbePhase): void {
   probeState.activeFile = file
   probeState.phase = phase
+  probeState.internalIgnoreDepth = 0
+  probeState.setupIgnoreDepth = 0
+  probeState.externalModule = false
 }
 
 export function endDomProbePhase(): void {
   probeState.activeFile = undefined
   probeState.phase = DOM_PROBE_PHASE_IDLE
+  probeState.internalIgnoreDepth = 0
+  probeState.setupIgnoreDepth = 0
+  probeState.externalModule = false
 }
 
 export function getDomProbeExternalModule(): boolean {
@@ -97,66 +136,74 @@ export function setDomProbeExternalModule(isExternal: boolean): void {
 }
 
 export function isNodeModulesId(id: string): boolean {
-  return id.includes('/node_modules/') || id.includes('\\node_modules\\')
-}
-
-function enterDomIgnore(): void {
-  probeState.ignoreDepth++
-}
-
-function exitDomIgnore(): void {
-  if (probeState.ignoreDepth > 0) {
-    probeState.ignoreDepth--
-  }
+  return /[\\/]+node_modules[\\/]/.test(id)
 }
 
 export function withDomUsageIgnored<T>(fn: () => T): T {
-  probeState.ignoreDepth++
+  probeState.internalIgnoreDepth++
   try {
     return fn()
   } finally {
-    if (probeState.ignoreDepth > 0) {
-      probeState.ignoreDepth--
+    if (probeState.internalIgnoreDepth > 0) {
+      probeState.internalIgnoreDepth--
     }
   }
 }
 
 export function recordDomAccess(): void {
   const file = probeState.activeFile
-  if (!file || file._domUsed || probeState.ignoreDepth > 0) {
+  if (!file || probeState.internalIgnoreDepth > 0) {
     return
   }
-  const phase = probeState.phase
-  if (phase === DOM_PROBE_PHASE_RUN) {
-    file._domUsed = true
-  } else if (phase === DOM_PROBE_PHASE_IMPORT && !probeState.externalModule) {
+  if (probeState.setupIgnoreDepth > 0 || probeState.phase === DOM_PROBE_PHASE_SETUP) {
+    file._domUsedInSetup = true
+    return
+  }
+  if (file._domUsed || probeState.externalModule) {
+    return
+  }
+  if (probeState.phase === DOM_PROBE_PHASE_RUN || probeState.phase === DOM_PROBE_PHASE_IMPORT) {
     file._domUsed = true
   }
 }
 
-function wrapCleanupFn<T extends Function>(fn: T): T {
+function exitSetupIgnore(): void {
+  if (probeState.setupIgnoreDepth > 0) {
+    probeState.setupIgnoreDepth--
+  }
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as PromiseLike<unknown>).then === 'function'
+  )
+}
+
+function wrapSetupIgnored<T extends Function>(fn: T, wrapReturnedFn = false): T {
   const wrapped = function (this: unknown, ...args: unknown[]) {
-    probeState.ignoreDepth++
+    probeState.setupIgnoreDepth++
     let isAsync = false
     try {
       const result = fn.apply(this, args)
-      if (result != null && typeof (result as PromiseLike<unknown>).then === 'function') {
+      if (isThenable(result)) {
         isAsync = true
-        return (result as Promise<unknown>).then(
+        return Promise.resolve(result).then(
           (value) => {
-            exitDomIgnore()
-            return value
+            exitSetupIgnore()
+            return wrapReturnedFn && typeof value === 'function' ? wrapSetupIgnored(value) : value
           },
           (error) => {
-            exitDomIgnore()
+            exitSetupIgnore()
             throw error
           },
         )
       }
-      return result
+      return wrapReturnedFn && typeof result === 'function' ? wrapSetupIgnored(result) : result
     } finally {
       if (!isAsync) {
-        exitDomIgnore()
+        exitSetupIgnore()
       }
     }
   }
@@ -167,54 +214,29 @@ export function wrapSetupHook<T extends Function>(fn: T): T {
   if (!probeState.installed || probeState.phase !== DOM_PROBE_PHASE_SETUP) {
     return fn
   }
-  const wrapped = function (this: unknown, ...args: unknown[]) {
-    probeState.ignoreDepth++
-    let isAsync = false
-    try {
-      const result = fn.apply(this, args)
-      if (result != null && typeof (result as PromiseLike<unknown>).then === 'function') {
-        isAsync = true
-        return (result as Promise<unknown>).then(
-          (value) => {
-            exitDomIgnore()
-            return typeof value === 'function' ? wrapCleanupFn(value) : value
-          },
-          (error) => {
-            exitDomIgnore()
-            throw error
-          },
-        )
-      }
-      return typeof result === 'function' ? wrapCleanupFn(result) : result
-    } finally {
-      if (!isAsync) {
-        exitDomIgnore()
-      }
-    }
-  }
-  return wrapped as unknown as T
+  return wrapSetupIgnored(fn, true)
 }
 
 export function wrapSetupAroundHook<T extends Function>(fn: T): T {
   if (!probeState.installed || probeState.phase !== DOM_PROBE_PHASE_SETUP) {
     return fn
   }
-  const outer = wrapCleanupFn(fn)
+  const outer = wrapSetupIgnored(fn)
   const wrapped = function (this: unknown, runInner: Function, ...rest: unknown[]) {
     const trackedInner = function (this: unknown, ...innerArgs: unknown[]) {
-      exitDomIgnore()
+      exitSetupIgnore()
       let isAsync = false
       try {
         const result = runInner.apply(this, innerArgs)
-        if (result != null && typeof (result as PromiseLike<unknown>).then === 'function') {
+        if (isThenable(result)) {
           isAsync = true
-          return (result as Promise<unknown>).then(
+          return Promise.resolve(result).then(
             (value) => {
-              enterDomIgnore()
+              probeState.setupIgnoreDepth++
               return value
             },
             (error) => {
-              enterDomIgnore()
+              probeState.setupIgnoreDepth++
               throw error
             },
           )
@@ -222,7 +244,7 @@ export function wrapSetupAroundHook<T extends Function>(fn: T): T {
         return result
       } finally {
         if (!isAsync) {
-          enterDomIgnore()
+          probeState.setupIgnoreDepth++
         }
       }
     }
@@ -231,66 +253,79 @@ export function wrapSetupAroundHook<T extends Function>(fn: T): T {
   return wrapped as unknown as T
 }
 
+function copyFnMetadata(target: Function, source: Function): void {
+  const lengthDesc = Object.getOwnPropertyDescriptor(source, 'length')
+  const nameDesc = Object.getOwnPropertyDescriptor(source, 'name')
+  if (lengthDesc) {
+    Object.defineProperty(target, 'length', lengthDesc)
+  }
+  if (nameDesc) {
+    Object.defineProperty(target, 'name', nameDesc)
+  }
+}
+
 function patchPrototypeMember(proto: object, name: string): boolean {
   const desc = Object.getOwnPropertyDescriptor(proto, name)
   if (!desc || !desc.configurable) {
     return false
   }
-  let patchedSet: Set<string> | undefined = (proto as any)[DOM_PROBE_PATCHED_KEY]
+  let patchedSet = probeState.patchedProtos.get(proto)
   if (!patchedSet) {
-    patchedSet = new Set<string>()
-    Object.defineProperty(proto, DOM_PROBE_PATCHED_KEY, {
-      value: patchedSet,
-      enumerable: false,
-      configurable: true,
-    })
+    patchedSet = new Set()
+    probeState.patchedProtos.set(proto, patchedSet)
   }
   if (patchedSet.has(name)) {
     return true
   }
   if (typeof desc.value === 'function') {
     const original = desc.value
-    Object.defineProperty(proto, name, {
-      ...desc,
-      value(this: unknown, ...args: unknown[]) {
-        recordDomAccess()
-        return original.apply(this, args)
-      },
-    })
-    patchedSet.add(name)
-    return true
-  }
-  if (desc.get || desc.set) {
+    const wrapped = function (this: unknown, ...args: unknown[]) {
+      recordDomAccess()
+      return original.apply(this, args)
+    }
+    copyFnMetadata(wrapped, original)
+    Object.defineProperty(proto, name, { ...desc, value: wrapped })
+  } else if (desc.get || desc.set) {
     const origGet = desc.get
     const origSet = desc.set
-    Object.defineProperty(proto, name, {
-      ...desc,
-      get: origGet
-        ? function (this: unknown) {
-            recordDomAccess()
-            return origGet.call(this)
-          }
-        : undefined,
-      set: origSet
-        ? function (this: unknown, v: unknown) {
-            recordDomAccess()
-            return origSet.call(this, v)
-          }
-        : undefined,
-    })
-    patchedSet.add(name)
-    return true
+    const get = origGet
+      ? function (this: unknown) {
+          recordDomAccess()
+          return origGet.call(this)
+        }
+      : undefined
+    const set = origSet
+      ? function (this: unknown, v: unknown) {
+          recordDomAccess()
+          return origSet.call(this, v)
+        }
+      : undefined
+    if (get && origGet) {
+      copyFnMetadata(get, origGet)
+    }
+    if (set && origSet) {
+      copyFnMetadata(set, origSet)
+    }
+    Object.defineProperty(proto, name, { ...desc, get, set })
+  } else {
+    return false
   }
-  return false
+  const trackedSet = patchedSet
+  trackedSet.add(name)
+  probeState.cleanups.push(() => {
+    trackedSet.delete(name)
+    Object.defineProperty(proto, name, desc)
+  })
+  return true
 }
 
 // Catches DOM calls made through references that setupFiles cached during module load.
-export function instrumentDomWindow(win: any): void {
+export function instrumentDomWindow(win: DomWindowLike | null | undefined): void {
   const doc = win?.document
   if (doc && typeof doc === 'object') {
     const stopProto = win.Node?.prototype ?? Object.prototype
     for (const member of TRACKED_DOCUMENT_MEMBERS) {
-      let proto = Object.getPrototypeOf(doc)
+      let proto: object | null = Object.getPrototypeOf(doc)
       while (proto && proto !== stopProto && proto !== Object.prototype) {
         if (patchPrototypeMember(proto, member)) {
           break
@@ -300,9 +335,9 @@ export function instrumentDomWindow(win: any): void {
     }
   }
   const storageProto = win?.Storage?.prototype
-  if (storageProto && typeof storageProto === 'object') {
-    for (const method of TRACKED_STORAGE_METHODS) {
-      patchPrototypeMember(storageProto, method)
+  if (storageProto) {
+    for (const member of TRACKED_STORAGE_MEMBERS) {
+      patchPrototypeMember(storageProto, member)
     }
   }
 }

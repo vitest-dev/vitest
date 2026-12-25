@@ -3,11 +3,10 @@ import { stripVTControlCharacters } from 'node:util'
 import { expect, test } from 'vitest'
 import { runInlineTests, runVitestCli, useTmpFS } from '../../../test-utils'
 
-function makeMixedFiles() {
+function makeMixedFiles(pureCount = 12) {
   const files: Record<string, string> = {
     'setup.js': `
       import { afterEach, beforeAll } from 'vitest'
-      // Setup-level DOM initialization and cleanup hooks must not mark DOM-free files as DOM-used
       document.body.innerHTML = '<div id="root"></div>'
       beforeAll(() => {
         window.dispatchEvent(new Event('load'))
@@ -22,7 +21,6 @@ function makeMixedFiles() {
       main: './index.js',
     }),
     'node_modules/fake-ui-lib/index.js': `
-      // Simulate @vue/runtime-dom feature detection at module import time
       const container = typeof document !== 'undefined' ? document.createElement('template') : null
       export const hasContainer = Boolean(container)
       export function mountBox(label) {
@@ -34,18 +32,24 @@ function makeMixedFiles() {
     `,
   }
 
-  // 10 DOM-free files using Node-shared globals, fake timers, and importing fake-ui-lib without mounting
-  for (let i = 1; i <= 10; i++) {
+  for (let i = 1; i <= pureCount; i++) {
     files[`pure-${i}.test.js`] = `
       import { expect, test, vi } from 'vitest'
       import { hasContainer } from 'fake-ui-lib'
 
-      test('uses Node-shared globals and fake timers without DOM (${i})', () => {
+      test('uses Node-shared globals, matchers, snapshots, and fake timers without DOM (${i})', () => {
         vi.useFakeTimers()
         const url = new URL('https://example.com/?i=${i}')
         const bytes = new TextEncoder().encode(url.searchParams.get('i'))
         const ac = new AbortController()
         const target = new EventTarget()
+        expect([1, 2, 3]).toContain(2)
+        expect('vitest').toContain('test')
+        expect({ ok: true }).toMatchInlineSnapshot(\`
+          {
+            "ok": true,
+          }
+        \`)
         expect(bytes.length).toBeGreaterThan(0)
         expect(typeof crypto.randomUUID()).toBe('string')
         expect(typeof fetch).toBe('function')
@@ -58,21 +62,26 @@ function makeMixedFiles() {
     `
   }
 
-  // 2 files that genuinely use the DOM
   files['dom-1.test.js'] = `
-    import { expect, test } from 'vitest'
+    import { expect, test, vi } from 'vitest'
     import { mountBox } from 'fake-ui-lib'
 
-    test('mounts an element into document.body', () => {
+    test('mounts an element into document.body and preserves spy metadata', () => {
+      const spy = vi.spyOn(document, 'createElement')
+      expect(spy.getMockName()).toBe('createElement')
+      expect(spy.length).toBe(1)
       const el = mountBox('hello')
       expect(document.body.textContent).toBe('hello')
       expect(el.tagName).toBe('DIV')
     })
   `
   files['dom-2.test.js'] = `
-    import { expect, test } from 'vitest'
+    import { expect, test, vi } from 'vitest'
 
-    test('uses localStorage', () => {
+    test('uses localStorage and preserves Storage spy metadata', () => {
+      const spy = vi.spyOn(Storage.prototype, 'setItem')
+      expect(spy.getMockName()).toBe('setItem')
+      expect(spy.length).toBe(2)
       localStorage.setItem('k', 'v')
       expect(localStorage.getItem('k')).toBe('v')
     })
@@ -81,13 +90,13 @@ function makeMixedFiles() {
   return files
 }
 
-function makeAllDomFreeFiles(count = 12) {
+function makeAllDomFreeFiles(count = 14) {
   const files: Record<string, string> = {}
   for (let i = 1; i <= count; i++) {
     files[`pure-${i}.test.js`] = `
       import { expect, test } from 'vitest'
       test('pure math ${i}', () => {
-        expect(${i} + 1).toBe(${i + 1})
+        expect([${i}, ${i + 1}]).toContain(${i + 1})
       })
     `
   }
@@ -123,7 +132,7 @@ function runDomSuite(structure: Record<string, string>, config?: RunVitestConfig
   })
 }
 
-test('reports exact count of DOM-free files alongside vmThreads when pool is default', async () => {
+test('reports exact count of DOM-free files alongside vmThreads and notes setupFiles DOM usage', async () => {
   const fs = useTmpFS({
     ...makeMixedFiles(),
     'vitest.config.js': `
@@ -144,8 +153,8 @@ test('reports exact count of DOM-free files alongside vmThreads when pool is def
   await waitForClose()
   expect(exitCode).toBe(0)
   expect(getEnvironmentHint(vitest.stdout)).toMatchInlineSnapshot(`
-    "Environment  jsdom was created 12 times · <time> total, <pct>% of tracked time
-                 10 of 12 test files did not use the DOM — ~<time> faster with environment: 'node'
+    "Environment  jsdom was created 14 times · <time> total, <pct>% of tracked time
+                 12 of 14 test files did not use the DOM — ~<time> faster with environment: 'node' (setupFiles used the DOM)
                  or create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
                  learn more: https://vitest.dev/guide/improving-performance#test-environments"
   `)
@@ -161,8 +170,8 @@ test('still reports unused DOM files without vmThreads when pool is explicitly c
   expect(stderr).toBe('')
   expect(exitCode).toBe(0)
   expect(getEnvironmentHint(stdout)).toMatchInlineSnapshot(`
-    "Environment  jsdom was created 12 times · <time> total, <pct>% of tracked time
-                 10 of 12 test files did not use the DOM — ~<time> faster with environment: 'node'
+    "Environment  jsdom was created 14 times · <time> total, <pct>% of tracked time
+                 12 of 14 test files did not use the DOM — ~<time> faster with environment: 'node' (setupFiles used the DOM)
                  learn more: https://vitest.dev/guide/improving-performance#test-environments"
   `)
 }, 60_000)
@@ -173,17 +182,30 @@ test('suggests only environment: node when no files used the DOM at all', async 
   expect(stderr).toBe('')
   expect(exitCode).toBe(0)
   expect(getEnvironmentHint(stdout)).toMatchInlineSnapshot(`
-    "Environment  jsdom was created 12 times · <time> total, <pct>% of tracked time
+    "Environment  jsdom was created 14 times · <time> total, <pct>% of tracked time
                  no test files used the DOM — ~<time> faster with environment: 'node'
                  learn more: https://vitest.dev/guide/improving-performance#test-environments"
   `)
 }, 60_000)
 
-test('does not classify files as DOM-free when -t filters tests', async () => {
-  const { stdout, stderr, exitCode } = await runDomSuite(makeMixedFiles(), {
-    setupFiles: ['./setup.js'],
-    server: { deps: { inline: ['fake-ui-lib'] } },
-    testNamePattern: 'Node-shared',
+test('does not classify files with skipped DOM tests as DOM-free', async () => {
+  const files: Record<string, string> = {}
+  for (let i = 1; i <= 14; i++) {
+    files[`mixed-${i}.test.js`] = `
+      import { expect, test } from 'vitest'
+      test('pure branch', () => {
+        expect(1 + 1).toBe(2)
+      })
+      test('dom branch', () => {
+        expect(document.createElement('span').tagName).toBe('SPAN')
+      })
+    `
+  }
+
+  const { stdout, stderr, exitCode } = await runDomSuite(files, {
+    pool: 'forks',
+    testNamePattern: 'pure branch',
+    experimental: { diagnostics: { environment: true, preParse: false } },
   })
 
   expect(stderr).toBe('')
@@ -191,8 +213,8 @@ test('does not classify files as DOM-free when -t filters tests', async () => {
   expect(getEnvironmentHint(stdout)).toBe(null)
 }, 60_000)
 
-test('works with happy-dom and excludes files already overridden to node via docblock', async () => {
-  const files = makeAllDomFreeFiles(20)
+test('works with happy-dom and excludes files overridden to node from DOM creation count', async () => {
+  const files = makeAllDomFreeFiles(26)
   files['already-node-1.test.js'] = `// @vitest-environment node\n${files['pure-1.test.js']}`
   files['already-node-2.test.js'] = `// @vitest-environment node\n${files['pure-2.test.js']}`
   delete files['pure-1.test.js']
@@ -205,8 +227,34 @@ test('works with happy-dom and excludes files already overridden to node via doc
   expect(stderr).toBe('')
   expect(exitCode).toBe(0)
   expect(getEnvironmentHint(stdout)).toMatchInlineSnapshot(`
-    "Environment  happy-dom was created 20 times · <time> total, <pct>% of tracked time
-                 18 of 20 test files did not use the DOM — ~<time> faster with environment: 'node'
+    "Environment  happy-dom was created 24 times · <time> total, <pct>% of tracked time
+                 no test files used the DOM — ~<time> faster with environment: 'node'
                  learn more: https://vitest.dev/guide/improving-performance#test-environments"
   `)
 }, 60_000)
+
+test('does not install accessors or prototype wrappers when diagnostics are disabled', async () => {
+  const { stderr, exitCode } = await runInlineTests(
+    {
+      'descriptors.test.js': `
+        import { expect, test } from 'vitest'
+        test('window and jsdom stay plain data properties', () => {
+          const winDesc = Object.getOwnPropertyDescriptor(globalThis, 'window')
+          const jsdomDesc = Object.getOwnPropertyDescriptor(globalThis, 'jsdom')
+          expect(winDesc?.value).toBe(globalThis)
+          expect(winDesc?.get).toBeUndefined()
+          expect(jsdomDesc?.get).toBeUndefined()
+          expect(Document.prototype.createElement.name).toBe('createElement')
+          expect(Document.prototype.createElement.length).toBe(1)
+        })
+      `,
+    },
+    {
+      environment: 'jsdom',
+      experimental: { diagnostics: false },
+    },
+  )
+
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+})
