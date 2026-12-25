@@ -309,6 +309,7 @@ function spawnHost(
     if (startupPrinted || !child.stderr) {
       return
     }
+    startupPrinted = true
     child.stderr.off('data', keep)
     for (const chunk of startupOutput.splice(0)) {
       errorStream.write(chunk)
@@ -570,6 +571,9 @@ async function startHost(
     blob = canUseSnapshotBlob(options.execArgv, options.env.NODE_OPTIONS)
       ? await getSnapshotBlob(startTimeout)
       : undefined
+    if (registry.closed) {
+      throw new Error('[@vitest/pool-node-instances] The pool is closed.')
+    }
     readyToSpawn = true
   } finally {
     registry.starting--

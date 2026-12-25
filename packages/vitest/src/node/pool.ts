@@ -6,13 +6,14 @@ import type { PoolRunnerInitializer, PoolTask } from './pools/types'
 import type { TestProject } from './project'
 import type { TestSpecification } from './test-specification'
 import type { ResolvedConfig } from './types/config'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire, findPackageJSON } from 'node:module'
 import * as nodeos from 'node:os'
 import process from 'node:process'
 import { isatty } from 'node:tty'
 import { pathToFileURL } from 'node:url'
 import { join, resolve } from 'pathe'
+import c from 'tinyrainbow'
 import { version as viteVersion } from 'vite'
 import { rootDir } from '../paths'
 import { isWindows } from '../utils/env'
@@ -210,7 +211,7 @@ export function createPool(ctx: Vitest): ProcessPool {
           nodeInstancesRoots.add(project.config.root)
         }
       }
-      nodeInstancesPromise ??= loadNodeInstancesPool([
+      nodeInstancesPromise ??= loadNodeInstancesPool(ctx, [
         ctx.config.root,
         ...nodeInstancesRoots,
       ]).catch((error) => {
@@ -281,24 +282,48 @@ export function createPool(ctx: Vitest): ProcessPool {
   }
 }
 
-async function loadNodeInstancesPool(roots: string[]): Promise<PoolRunnerInitializer> {
+async function loadNodeInstancesPool(ctx: Vitest, roots: string[]): Promise<PoolRunnerInitializer> {
   const pkgName = '@vitest/pool-node-instances'
   let mod: unknown
+  let packageJsonPath: string | undefined
   try {
     let specifier = pkgName
     for (const root of new Set(roots)) {
       try {
-        const req = createRequire(join(root, 'package.json'))
+        const base = join(root, 'package.json')
+        const req = createRequire(base)
         specifier = pathToFileURL(req.resolve(pkgName)).href
+        packageJsonPath = findPackageJSON?.(pkgName, pathToFileURL(base))
         break
       } catch {}
     }
+    packageJsonPath ??= findPackageJSON?.(specifier, import.meta.url)
     mod = await import(/* @vite-ignore */ specifier)
   } catch (error) {
     throw new Error(
       `Failed to load "${pkgName}". Make sure it is installed to use the "node-instances" pool.`,
       { cause: error },
     )
+  }
+  if (packageJsonPath) {
+    try {
+      const pkg: unknown = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
+      if (
+        typeof pkg === 'object' &&
+        pkg !== null &&
+        'version' in pkg &&
+        typeof pkg.version === 'string' &&
+        pkg.version !== ctx.version
+      ) {
+        ctx.logger.warn(
+          c.yellow(
+            `Loaded ${c.inverse(c.yellow(` vitest@${ctx.version} `))} and ${c.inverse(c.yellow(` ${pkgName}@${pkg.version} `))}.` +
+              '\nRunning mixed versions is not supported and may lead into bugs' +
+              '\nUpdate your dependencies and make sure the versions match.',
+          ),
+        )
+      }
+    } catch {}
   }
   if (
     typeof mod !== 'object' ||

@@ -308,20 +308,14 @@ test('close() terminates all child processes across active, waiting, SIGTERM-ign
       await closeAndAssertNoHosts(vitest, ranPids)
     }
 
-    // 5. PoolRunner.stop() throws before calling worker.stop() (e.g. STOP_TIMEOUT)
+    // 5. worker.stop() throws before freeing the Environment
     {
       const base = nodeInstances()
       const pool = {
         ...base,
         createPoolWorker(options: PoolOptions) {
           const worker = base.createPoolWorker(options)
-          const origSend = worker.send.bind(worker)
-          worker.send = (message) => {
-            if (message?.__vitest_worker_request__ && message.type === 'stop') {
-              throw new Error('teardown timed out')
-            }
-            origSend(message)
-          }
+          worker.stop = () => Promise.reject(new Error('worker stop failed'))
           return worker
         },
       }
