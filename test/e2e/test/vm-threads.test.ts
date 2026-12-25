@@ -410,6 +410,54 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+test.for(['vmThreads', 'vmForks'] as const)(
+  '%s supports import() in CommonJS dependencies',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'node_modules/esm-dep/package.json': JSON.stringify({
+          name: 'esm-dep',
+          type: 'module',
+          exports: './index.js',
+        }),
+        'node_modules/esm-dep/index.js': `export const value = 'package'`,
+        'node_modules/cjs-dep/package.json': JSON.stringify({
+          name: 'cjs-dep',
+          main: './index.cjs',
+        }),
+        'node_modules/cjs-dep/index.cjs': `
+          exports.importPackage = () => import('esm-dep')
+          exports.importRelative = () => import('./relative.cjs')
+        `,
+        'node_modules/cjs-dep/relative.cjs': `exports.value = 'relative'`,
+        'basic.test.js': `
+          import { expect, test } from 'vitest'
+          import { importPackage, importRelative } from 'cjs-dep'
+
+          test('imports a package', async () => {
+            expect(await importPackage()).toBe(await import('esm-dep'))
+          })
+
+          test('imports a relative file', async () => {
+            expect((await importRelative()).value).toBe('relative')
+          })
+        `,
+      },
+      { pool },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.js": {
+          "imports a package": "passed",
+          "imports a relative file": "passed",
+        },
+      }
+    `)
+  },
+)
+
 // The module-sync condition was added in Node 22.12/20.19 when require(esm)
 // was unflagged. The fix uses the _resolveFilename conditions option which
 // is only available on Node 22.12+. Node 20 is unfixable and reaches EOL
