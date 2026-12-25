@@ -1,7 +1,9 @@
 import type { Writable } from 'node:stream'
+import type { TestProject } from '../../project'
 import type { PoolOptions, PoolWorker, WorkerRequest } from '../types'
 import { resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { acquireCompileCache } from '../compileCache'
 import { streamFlushed } from './utils'
 
 /** @experimental */
@@ -11,6 +13,8 @@ export class ThreadsPoolWorker implements PoolWorker {
   protected readonly entrypoint: string
   protected execArgv: string[]
   protected env: Partial<NodeJS.ProcessEnv>
+  private _project: TestProject
+  private _releaseCompileCache?: () => void
 
   private _thread?: Worker
   private stdout: NodeJS.WriteStream | Writable
@@ -19,6 +23,7 @@ export class ThreadsPoolWorker implements PoolWorker {
   constructor(options: PoolOptions) {
     this.execArgv = options.execArgv
     this.env = options.env
+    this._project = options.project
     this.stdout = options.project.vitest.logger.outputStream
     this.stderr = options.project.vitest.logger.errorStream
 
@@ -40,12 +45,29 @@ export class ThreadsPoolWorker implements PoolWorker {
 
   async start(): Promise<void> {
     // This can be called multiple times if the runtime is shared.
-    this._thread ||= new Worker(this.entrypoint, {
-      env: this.env,
-      execArgv: this.execArgv,
-      stdout: true,
-      stderr: true,
-    })
+    if (!this._thread) {
+      const prevEnv = this.env
+      const { env, release } = acquireCompileCache(this.name, prevEnv, this._project)
+      try {
+        this._thread = new Worker(this.entrypoint, {
+          env,
+          execArgv: this.execArgv,
+          stdout: true,
+          stderr: true,
+        })
+      } catch (error) {
+        release()
+        throw error
+      }
+      this.env = env
+      this._releaseCompileCache = () => {
+        release()
+        if (this.env === env) {
+          this.env = prevEnv
+        }
+      }
+      this._thread.once('exit', release)
+    }
 
     // `end: false`: the logger streams are shared by every worker, so one
     // ending worker stream must not end them for everyone else
@@ -72,6 +94,7 @@ export class ThreadsPoolWorker implements PoolWorker {
     this.stderr.setMaxListeners(this.stderr.getMaxListeners() - 1)
 
     this._thread = undefined
+    this._releaseCompileCache?.()
   }
 
   deserialize(data: unknown): unknown {
