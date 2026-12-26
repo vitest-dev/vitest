@@ -1,0 +1,181 @@
+name: Node instances
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/node-instances.yml'
+      - '.github/workflows/publish.yml'
+      - 'packages/pool-node-instances/**'
+      - 'test/pool-node-instances/**'
+      - 'packages/vitest/package.json'
+      - 'packages/vitest/src/node/cli/cli-api.ts'
+      - 'packages/vitest/src/node/pool.ts'
+      - 'packages/vitest/src/node/pools/**'
+      - 'packages/vitest/src/runtime/**'
+      - 'packages/coverage-v8/**'
+      - 'packages/coverage-istanbul/**'
+      - 'scripts/build-utils.js'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+  pull_request:
+    paths:
+      - '.github/workflows/node-instances.yml'
+      - '.github/workflows/publish.yml'
+      - 'packages/pool-node-instances/**'
+      - 'test/pool-node-instances/**'
+      - 'packages/vitest/package.json'
+      - 'packages/vitest/src/node/cli/cli-api.ts'
+      - 'packages/vitest/src/node/pool.ts'
+      - 'packages/vitest/src/node/pools/**'
+      - 'packages/vitest/src/runtime/**'
+      - 'packages/coverage-v8/**'
+      - 'packages/coverage-istanbul/**'
+      - 'scripts/build-utils.js'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-instances-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+jobs:
+  build-glibc:
+    name: Build and test ${{ matrix.target }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Build against the oldest glibc supported by Node.js 26.
+          - target: linux-x64-glibc
+            runner: ubuntu-24.04
+            image: quay.io/pypa/manylinux_2_28_x86_64@sha256:9555ba6c479fa69a2aa80ad1dc57154a60d562b19df159361d9379a02beb1e36
+          - target: linux-arm64-glibc
+            runner: ubuntu-24.04-arm
+            image: quay.io/pypa/manylinux_2_28_aarch64@sha256:cb37f0d66c8a75abb93cf6085cad1f1427cd7208f0c0fc48359bb1eea9924f21
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+      options: --init
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.11.0
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - name: Build and test the native pool
+        run: bash test/pool-node-instances/prebuild.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-instances-${{ matrix.target }}
+          path: packages/pool-node-instances/prebuilds
+          if-no-files-found: error
+
+  build:
+    name: Build and test ${{ matrix.target }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-26
+          - target: darwin-x64
+            runner: macos-26-intel
+          - target: win32-x64
+            runner: windows-latest
+          - target: linux-x64-musl
+            runner: ubuntu-24.04
+          - target: linux-arm64-musl
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: "!endsWith(matrix.target, '-musl')"
+        with:
+          node-version: 26.11.0
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        if: "!endsWith(matrix.target, '-musl')"
+
+      - name: Build and test the native pool
+        if: "!endsWith(matrix.target, '-musl')"
+        shell: bash
+        run: bash test/pool-node-instances/prebuild.sh
+
+      # Run JavaScript actions on the host. Alpine provides Node.js 26.11.1, not 26.11.0.
+      - name: Build and test the native pool on Alpine
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          docker run --rm --init -i -v "$PWD:/workspace" -w /workspace -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD \
+            node:26.11.1-alpine@sha256:143494b1da2945f061539253adc65e4f1569ddf07da2d384c022c791a9d90a4a \
+            sh -e <<'ALPINE'
+          apk add --no-cache bash build-base python3 git
+          npm install -g "$(node -p 'require("./package.json").packageManager')"
+          bash test/pool-node-instances/prebuild.sh
+          ALPINE
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-instances-${{ matrix.target }}
+          path: packages/pool-node-instances/prebuilds
+          if-no-files-found: error
+
+  package:
+    name: Check the packed node instances pool
+    needs: [build-glibc, build]
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.11.0
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - run: pnpm install --frozen-lockfile --filter '!docs'
+      - run: pnpm build
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: node-instances-*
+          merge-multiple: true
+          path: packages/pool-node-instances/prebuilds
+
+      - run: node packages/pool-node-instances/scripts/check-prebuilds.mjs
+      - run: bash test/pool-node-instances/install-check.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          check-latest: true
+          package-manager-cache: false
+
+      - run: bash test/pool-node-instances/install-check.sh

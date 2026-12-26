@@ -1,0 +1,52 @@
+{
+  "name": "@vitest/pool-node-instances",
+  "type": "module",
+  "version": "5.2.0-beta.3",
+  "description": "A Vitest pool that isolates test files in separate Node.js environments and reuses child processes",
+  "license": "MIT",
+  "funding": "https://opencollective.com/vitest",
+  "homepage": "https://vitest.dev/config/pool#node-instances",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vitest-dev/vitest.git",
+    "directory": "packages/pool-node-instances"
+  },
+  "bugs": {
+    "url": "https://github.com/vitest-dev/vitest/issues"
+  },
+  "keywords": [
+    "vite",
+    "vitest",
+    "test",
+    "pool",
+    "node"
+  ],
+  "sideEffects": false,
+  "gypfile": false,
+  "exports": {
+    ".": {
+      "__vitest_source__": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "prebuilds"
+  ],
+  "scripts": {
+    "build": "premove dist && rollup -c",
+    "build:native": "node scripts/build-addon.ts",
+    "copy-prebuild": "node scripts/copy-prebuild.ts",
+    "dev": "rollup -c --watch --watch.include 'src/**'"
+  },
+  "peerDependencies": {
+    "vitest": "workspace:*"
+  },
+  "devDependencies": {
+    "node-gyp": "catalog:"
+  }
+}

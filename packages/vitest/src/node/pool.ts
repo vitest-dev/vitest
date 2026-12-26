@@ -2,15 +2,18 @@ import type { Awaitable } from '@vitest/utils'
 import type { ContextTestEnvironment } from '../types/worker'
 import type { Vitest } from './core'
 import type { BrowserPool } from './pools/browser'
-import type { PoolTask } from './pools/types'
+import type { PoolRunnerInitializer, PoolTask } from './pools/types'
 import type { TestProject } from './project'
 import type { TestSpecification } from './test-specification'
 import type { ResolvedConfig } from './types/config'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire, findPackageJSON } from 'node:module'
 import * as nodeos from 'node:os'
 import process from 'node:process'
 import { isatty } from 'node:tty'
+import { pathToFileURL } from 'node:url'
 import { join, resolve } from 'pathe'
+import c from 'tinyrainbow'
 import { version as viteVersion } from 'vite'
 import { rootDir } from '../paths'
 import { isWindows } from '../utils/env'
@@ -57,6 +60,7 @@ export function createPool(ctx: Vitest): ProcessPool {
   const options = resolveOptions(ctx)
 
   let browserPool: BrowserPool | undefined
+  let nodeInstancesPromise: Promise<PoolRunnerInitializer> | undefined
 
   async function executeTests(
     method: 'run' | 'collect',
@@ -188,6 +192,35 @@ export function createPool(ctx: Vitest): ProcessPool {
       }
     }
 
+    const nodeInstancesRoots = new Set<string>()
+    for (const { tasks } of taskGroups) {
+      for (const task of tasks) {
+        if (task.worker === 'node-instances' && !task.project.config.poolRunner) {
+          nodeInstancesRoots.add(task.project.config.root)
+        }
+      }
+    }
+    if (nodeInstancesRoots.size > 0) {
+      for (const project of ctx.projects) {
+        if (
+          !project.config.browser.enabled &&
+          !(project.config.typecheck.enabled && project.config.typecheck.only) &&
+          project.config.pool === 'node-instances' &&
+          !project.config.poolRunner
+        ) {
+          nodeInstancesRoots.add(project.config.root)
+        }
+      }
+      nodeInstancesPromise ??= loadNodeInstancesPool(ctx, [
+        ctx.config.root,
+        ...nodeInstancesRoots,
+      ]).catch((error) => {
+        nodeInstancesPromise = undefined
+        throw error
+      })
+      pool.registerPoolRunner(await nodeInstancesPromise)
+    }
+
     const results: PromiseSettledResult<void>[] = []
 
     for (const { tasks, browserSpecs, maxWorkers } of taskGroups) {
@@ -247,6 +280,60 @@ export function createPool(ctx: Vitest): ProcessPool {
       ])
     },
   }
+}
+
+async function loadNodeInstancesPool(ctx: Vitest, roots: string[]): Promise<PoolRunnerInitializer> {
+  const pkgName = '@vitest/pool-node-instances'
+  let mod: unknown
+  let packageJsonPath: string | undefined
+  try {
+    let specifier = pkgName
+    for (const root of new Set(roots)) {
+      try {
+        const base = join(root, 'package.json')
+        const req = createRequire(base)
+        specifier = pathToFileURL(req.resolve(pkgName)).href
+        packageJsonPath = findPackageJSON?.(pkgName, pathToFileURL(base))
+        break
+      } catch {}
+    }
+    packageJsonPath ??= findPackageJSON?.(specifier, import.meta.url)
+    mod = await import(/* @vite-ignore */ specifier)
+  } catch (error) {
+    throw new Error(
+      `Failed to load "${pkgName}". Make sure it is installed to use the "node-instances" pool.`,
+      { cause: error },
+    )
+  }
+  if (packageJsonPath) {
+    try {
+      const pkg: unknown = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
+      if (
+        typeof pkg === 'object' &&
+        pkg !== null &&
+        'version' in pkg &&
+        typeof pkg.version === 'string' &&
+        pkg.version !== ctx.version
+      ) {
+        ctx.logger.warn(
+          c.yellow(
+            `Loaded ${c.inverse(c.yellow(` vitest@${ctx.version} `))} and ${c.inverse(c.yellow(` ${pkgName}@${pkg.version} `))}.` +
+              '\nRunning mixed versions is not supported and may lead into bugs' +
+              '\nUpdate your dependencies and make sure the versions match.',
+          ),
+        )
+      }
+    } catch {}
+  }
+  if (
+    typeof mod !== 'object' ||
+    mod === null ||
+    !('nodeInstances' in mod) ||
+    typeof mod.nodeInstances !== 'function'
+  ) {
+    throw new TypeError(`Failed to load "${pkgName}". Export "nodeInstances" is missing.`)
+  }
+  return mod.nodeInstances()
 }
 
 function resolveOptions(ctx: Vitest) {

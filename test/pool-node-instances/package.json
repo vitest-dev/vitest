@@ -1,0 +1,21 @@
+{
+  "name": "@vitest/test-pool-node-instances",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#test-utils": "@vitest/internal-testing-helpers"
+  },
+  "scripts": {
+    "test": "vitest run --project unit",
+    "test:native": "vitest run --project native"
+  },
+  "devDependencies": {
+    "@vitest/coverage-istanbul": "workspace:*",
+    "@vitest/coverage-v8": "workspace:*",
+    "@vitest/internal-testing-helpers": "workspace:*",
+    "@vitest/pool-node-instances": "workspace:*",
+    "node-gyp": "catalog:",
+    "pathe": "catalog:",
+    "vitest": "workspace:*"
+  }
+}
