@@ -1,6 +1,7 @@
 import type { Span } from '@opentelemetry/api'
 import type { ContextTestEnvironment } from '../../types/worker'
 import type { Logger } from '../logger'
+import type { TestProject } from '../project'
 import type { StateManager } from '../state'
 import type { PoolOptions, PoolTask, WorkerResponse } from './types'
 import { PoolRunner } from './poolRunner'
@@ -12,6 +13,14 @@ import { VmForksPoolWorker } from './workers/vmForksWorker'
 import { VmThreadsPoolWorker } from './workers/vmThreadsWorker'
 
 const WORKER_START_TIMEOUT = 90_000
+
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number)
+
+export const supportsReadOnlyCompileCache: boolean =
+  nodeMajor > 26 || (nodeMajor === 26 && nodeMinor >= 8)
+
+type CompileCacheKey = string | TestProject
+type CompileCacheMode = 'write' | 'read' | 'readonly'
 
 interface Options {
   distPath: string
@@ -38,6 +47,7 @@ export class Pool {
   private sharedRunners: PoolRunner[] = []
   private exitPromises: Promise<void>[] = []
   private _isCancelling: boolean = false
+  private activeCacheWriters = new Set<CompileCacheKey>()
 
   constructor(
     private options: Options,
@@ -76,10 +86,11 @@ export class Pool {
     }
 
     const { task, resolver, method } = this.queue.shift()!
+    const compileCache = this.acquireCompileCache(task)
 
     try {
       let isMemoryLimitReached = false
-      const runner = this.getPoolRunner(task, method)
+      const runner = this.getPoolRunner(task, method, compileCache?.mode)
 
       // `setMaxWorkers` can replace the map for the next group before this id is freed
       const workerIds = this.workerIds
@@ -147,6 +158,10 @@ export class Pool {
           .finally(() => clearTimeout(id))
       }
 
+      if (resolver.isRejected) {
+        compileCache?.release()
+      }
+
       let span: Span | undefined
 
       if (!resolver.isRejected) {
@@ -179,18 +194,20 @@ export class Pool {
       // Runner terminations are started but not awaited until the end of full run.
       // Runner termination can also already start from task cancellation.
       if (!runner.isTerminated) {
-        const id = setTimeout(
-          () =>
-            this.logger.error(
-              `[vitest-pool]: Timeout terminating ${task.worker} worker for test files ${formatFiles(task)}.`,
-            ),
-          this.options.teardownTimeout,
-        )
+        const id = setTimeout(() => {
+          this.logger.error(
+            `[vitest-pool]: Timeout terminating ${task.worker} worker for test files ${formatFiles(task)}.`,
+          )
+          compileCache?.release()
+        }, this.options.teardownTimeout)
 
         this.exitPromises.push(
           runner
             .stop({ force: resolver.isRejected })
-            .finally(() => clearTimeout(id))
+            .finally(() => {
+              clearTimeout(id)
+              compileCache?.release()
+            })
             .catch((error) =>
               this.logger.error(
                 `[vitest-pool]: Failed to terminate ${task.worker} worker for test files ${formatFiles(task)}.`,
@@ -198,6 +215,8 @@ export class Pool {
               ),
             ),
         )
+      } else {
+        compileCache?.release()
       }
 
       workerIds.set(poolId, true)
@@ -205,6 +224,7 @@ export class Pool {
 
     // This is mostly to avoid zombie workers when/if Vitest internals run into errors
     catch (error) {
+      compileCache?.release()
       return resolver.reject(error)
     }
 
@@ -246,7 +266,34 @@ export class Pool {
     stopWatchdog()
   }
 
-  private getPoolRunner(task: PoolTask, method: 'run' | 'collect'): PoolRunner {
+  private acquireCompileCache(task: PoolTask) {
+    if (!task.env.VITEST_INTERNAL_COMPILE_CACHE || !task.isolate || task.worker === 'typescript') {
+      return
+    }
+    const cacheKey: CompileCacheKey = task.env.NODE_COMPILE_CACHE || task.project
+    if (this.activeCacheWriters.has(cacheKey)) {
+      const mode: CompileCacheMode =
+        supportsReadOnlyCompileCache && task.env.NODE_COMPILE_CACHE ? 'readonly' : 'read'
+      return { mode, release() {} }
+    }
+    this.activeCacheWriters.add(cacheKey)
+    let released = false
+    return {
+      mode: 'write' as const,
+      release: () => {
+        if (!released) {
+          released = true
+          this.activeCacheWriters.delete(cacheKey)
+        }
+      },
+    }
+  }
+
+  private getPoolRunner(
+    task: PoolTask,
+    method: 'run' | 'collect',
+    compileCacheMode?: CompileCacheMode,
+  ): PoolRunner {
     if (task.isolate === false) {
       const index = this.sharedRunners.findIndex((runner) => isEqualRunner(runner, task))
 
@@ -257,12 +304,21 @@ export class Pool {
       }
     }
 
+    let env = task.env
+    if (compileCacheMode) {
+      env = {
+        ...task.env,
+        VITEST_INTERNAL_COMPILE_CACHE: compileCacheMode,
+        ...(compileCacheMode === 'readonly' ? { NODE_COMPILE_CACHE_READONLY: '1' } : {}),
+      }
+    }
+
     const options: PoolOptions = {
       distPath: this.options.distPath,
       project: task.project,
       method,
       environment: task.context.environment,
-      env: task.env,
+      env,
       execArgv: task.execArgv,
     }
 

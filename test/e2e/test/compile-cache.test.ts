@@ -1,15 +1,19 @@
 import type { TestModule } from 'vitest/node'
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { runInlineTests, runVitestCli } from '../../test-utils'
+import { runInlineTests, runVitestCli, StableTestFileOrderSorter } from '../../test-utils'
 
 const fixture = resolve(import.meta.dirname, '../fixtures/compile-cache')
 const cacheDir = resolve(fixture, 'node_modules/.cache/compile-cache-test')
 
-function cacheEntries(): string[] {
-  return readdirSync(cacheDir, { recursive: true, encoding: 'utf-8' }).filter((file) =>
-    statSync(join(cacheDir, file)).isFile(),
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number)
+const supportsReadOnlyCompileCache = nodeMajor > 26 || (nodeMajor === 26 && nodeMinor >= 8)
+
+function cacheEntries(dir = cacheDir): string[] {
+  return readdirSync(dir, { recursive: true, encoding: 'utf-8' }).filter((file) =>
+    statSync(join(dir, file)).isFile(),
   )
 }
 
@@ -95,7 +99,11 @@ import { test } from 'vitest'
 
 test('probe', ({ task }) => {
   const cache = module.getCompileCacheDir() ? 'on' : 'off'
-  const variables = [process.env.NODE_COMPILE_CACHE, process.env.VITEST_INTERNAL_COMPILE_CACHE].filter(Boolean)
+  const variables = [
+    process.env.NODE_COMPILE_CACHE,
+    process.env.NODE_COMPILE_CACHE_READONLY,
+    process.env.VITEST_INTERNAL_COMPILE_CACHE,
+  ].filter(Boolean)
   task.meta.probe = 'cache ' + cache + ', variables ' + variables.length
 })
 `
@@ -120,23 +128,30 @@ async function rerunFirstProbe(result: Awaited<ReturnType<typeof runInlineTests>
 }
 
 // the shared cache is used only on Linux
-const cacheWithTenFiles = process.platform === 'linux' ? 'cache on' : 'cache off'
+const forksCacheOnLinux = process.platform === 'linux' ? 'cache on' : 'cache off'
+const threadsCacheOnLinux =
+  process.platform === 'linux' && supportsReadOnlyCompileCache ? 'cache on' : 'cache off'
 
 test.for([
-  [10, `${cacheWithTenFiles}, variables 0`],
-  [9, 'cache off, variables 0'],
-] as const)('%i test files with maxWorkers 1 in watch mode: %s', async ([count, expected]) => {
-  const result = await runInlineTests(probeFiles(count), {
-    pool: 'forks',
-    maxWorkers: 1,
-    watch: true,
-  })
+  ['forks', 10, `${forksCacheOnLinux}, variables 0`],
+  ['forks', 9, 'cache off, variables 0'],
+  ['threads', 10, `${threadsCacheOnLinux}, variables 0`],
+  ['threads', 9, 'cache off, variables 0'],
+] as const)(
+  '%s: %i test files with maxWorkers 1 in watch mode: %s',
+  async ([pool, count, expected]) => {
+    const result = await runInlineTests(probeFiles(count), {
+      pool,
+      maxWorkers: 1,
+      watch: true,
+    })
 
-  expect(result.stderr).toBe('')
-  expect(probeResults(result.results)).toEqual([expected])
-  // a rerun of one file uses the cache only if the previous run created it
-  expect(await rerunFirstProbe(result)).toEqual([expected])
-})
+    expect(result.stderr).toBe('')
+    expect(probeResults(result.results)).toEqual([expected])
+    // a rerun of one file uses the cache only if the previous run created it
+    expect(await rerunFirstProbe(result)).toEqual([expected])
+  },
+)
 
 test('type checking in the same project keeps the shared compile cache', async () => {
   vi.stubEnv('VITEST_DISABLE_EXPERIMENTAL_LOG', '1')
@@ -170,13 +185,27 @@ test('types', () => {
 
   expect(stderr).toBe('')
   const probes = results.filter((module) => module.moduleId.endsWith('.test.js'))
-  expect(probeResults(probes)).toEqual([`${cacheWithTenFiles}, variables 0`])
+  expect(probeResults(probes)).toEqual([`${forksCacheOnLinux}, variables 0`])
 })
 
 test.for([
-  ['isolate: false', { isolate: false }],
-  ['NODE_DISABLE_COMPILE_CACHE', { env: { NODE_DISABLE_COMPILE_CACHE: '1' } }],
-] as const)('%s keeps the shared compile cache off', async ([, config]) => {
+  ['isolate: false', { isolate: false }, 'cache off, variables 0'],
+  [
+    'NODE_DISABLE_COMPILE_CACHE',
+    { env: { NODE_DISABLE_COMPILE_CACHE: '1' } },
+    'cache off, variables 0',
+  ],
+  [
+    'NODE_COMPILE_CACHE_PORTABLE',
+    { env: { NODE_COMPILE_CACHE_PORTABLE: '1' } },
+    'cache off, variables 0',
+  ],
+  [
+    'NODE_COMPILE_CACHE_READONLY',
+    { env: { NODE_COMPILE_CACHE_READONLY: '1' } },
+    'cache off, variables 1',
+  ],
+] as const)('%s keeps the shared compile cache off', async ([, config, expected]) => {
   const { stderr, results } = await runInlineTests(probeFiles(10), {
     pool: 'forks',
     maxWorkers: 1,
@@ -184,5 +213,115 @@ test.for([
   })
 
   expect(stderr).toBe('')
-  expect(probeResults(results)).toEqual(['cache off, variables 0'])
+  expect(probeResults(results)).toEqual([expected])
 })
+
+// Each file loads a module of a unique size, so cache entries map back to files.
+// The initial writer flushes Vitest modules before starting its test and stays in
+// teardown until all other workers enter theirs, so concurrent workers only read.
+function makeSingleWriterFiles() {
+  return {
+    'env.js': `
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const directory = join(import.meta.dirname, 'stopped')
+
+export default {
+  name: 'env',
+  viteEnvironment: 'ssr',
+  setup() {
+    mkdirSync(directory, { recursive: true })
+    const workerId = process.env.VITEST_WORKER_ID
+    return {
+      async teardown() {
+        writeFileSync(join(directory, String(workerId)), '')
+        while (workerId === '1' && readdirSync(directory).length < 6) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      },
+    }
+  },
+}
+`,
+    ...Object.fromEntries(
+      Array.from({ length: 6 }, (_, i) => [
+        `own-${i}.cjs`,
+        `module.exports = '${'x'.repeat(1_000_000 + i * 100_000)}'`,
+      ]),
+    ),
+    ...Object.fromEntries(
+      Array.from({ length: 6 }, (_, i) => [
+        `own-${i}.test.js`,
+        `
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import module, { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+
+const writerStarted = join(import.meta.dirname, 'writer-started')
+
+test('initializes once and reads concurrently', async () => {
+  createRequire(import.meta.url)('./own-${i}.cjs')
+  const cacheDir = module.getCompileCacheDir()
+  if (${i} === 0) {
+    writeFileSync(writerStarted, '')
+  }
+  if (${i} === 1) {
+    await expect.poll(() => existsSync(writerStarted), { timeout: 30_000 }).toBe(true)
+  } else {
+    expect(cacheDir).toBeTruthy()
+    expect(readdirSync(cacheDir).length).toBeGreaterThan(10)
+  }
+  expect(
+    [
+      process.env.NODE_COMPILE_CACHE,
+      process.env.NODE_COMPILE_CACHE_READONLY,
+      process.env.VITEST_INTERNAL_COMPILE_CACHE,
+    ].filter(Boolean),
+  ).toEqual([])
+})
+`,
+      ]),
+    ),
+  }
+}
+
+const poolsToTest = supportsReadOnlyCompileCache
+  ? (['forks', 'threads'] as const)
+  : (['forks'] as const)
+
+test.for(poolsToTest)(
+  '%s: flushes the shared compile cache after setup and skips overlapping writes',
+  async (pool) => {
+    const tempCacheDir = mkdtempSync(join(tmpdir(), 'vitest-shared-cc-'))
+    vi.stubEnv('NODE_COMPILE_CACHE', tempCacheDir)
+    vi.stubEnv('VITEST_INTERNAL_COMPILE_CACHE', '1')
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+      rmSync(tempCacheDir, { recursive: true, force: true })
+    })
+
+    const { stderr, results } = await runInlineTests(makeSingleWriterFiles(), {
+      pool,
+      maxWorkers: 2,
+      environment: './env.js',
+      sequence: { sequencer: StableTestFileOrderSorter },
+      testTimeout: 0,
+      teardownTimeout: 60_000,
+    })
+    expect(stderr).toBe('')
+    expect(results).toHaveLength(6)
+    expect(results.every((mod) => mod.state() === 'passed')).toBe(true)
+
+    await expect
+      .poll(
+        () =>
+          cacheEntries(tempCacheDir)
+            .map((file) => Math.floor(statSync(join(tempCacheDir, file)).size / 100_000) - 10)
+            .filter((index) => index >= 0),
+        { timeout: 30_000 },
+      )
+      .toEqual([0])
+  },
+)
