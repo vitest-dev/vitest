@@ -407,6 +407,11 @@ export function resolveTestConfig(
     ? resolveMaxWorkers(resolved.maxWorkers)
     : getDefaultMaxWorkers(resolved.watch)
 
+  if (process.env.VITEST_MAX_WORKERS) {
+    resolved.maxWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS)
+    resolved.providedOptions.maxWorkers = true
+  }
+
   // `browser.fileParallelism` was replaced by the top-level `fileParallelism`. Map
   // it (only when browser is enabled, since it was a browser-only option) so
   // existing configs keep working instead of being silently ignored.
@@ -751,11 +756,6 @@ export function resolveTestConfig(
     if (options.isolate === undefined) {
       resolved.isolate = browserIsolate
     }
-  }
-
-  if (process.env.VITEST_MAX_WORKERS) {
-    resolved.maxWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS)
-    resolved.providedOptions.maxWorkers = true
   }
 
   if (typeof resolved.diff === 'string') {
