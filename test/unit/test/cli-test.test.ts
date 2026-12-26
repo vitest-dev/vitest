@@ -665,6 +665,77 @@ test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (comm
   }
 })
 
+test.each([
+  ['--since-last-run', 'sinceLastRun'],
+  ['--last-failed', 'lastFailed'],
+  ['--pass-with-no-tests', 'passWithNoTests'],
+])('%s does not consume the file filter', (flag, option) => {
+  const { filter, options } = parseCLI(`vitest run ${flag} src/a.test.ts`)
+  expect(filter).toEqual(['src/a.test.ts'])
+  expect(options).toMatchObject({ [option]: true })
+
+  const disabled = parseCLI(`vitest run ${flag} false src/a.test.ts`)
+  expect(disabled.filter).toEqual(['src/a.test.ts'])
+  expect(disabled.options).toMatchObject({ [option]: false })
+})
+
+test('every nested option accepts both spellings', () => {
+  const toKebabCase = (name: string) => name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
+  const options = createCLI().globalCommand.options.filter(
+    (option) => option.name.includes('.') && toKebabCase(option.name) !== option.name,
+  )
+  expect(options.length).toBeGreaterThan(0)
+  for (const { name, isBoolean } of options) {
+    const suffixes = isBoolean ? [[], ['false']] : [['1']]
+    for (const suffix of suffixes) {
+      const parse = (flag: string) =>
+        parseCLI(['vitest', 'run', `--${flag}`, ...suffix, 'a.test.ts'])
+      const expected = parse(name)
+      expect(expected.filter).toEqual(['a.test.ts'])
+      expect(parse(toKebabCase(name)), name).toEqual(expected)
+    }
+    expect(parseCLI(`vitest --no-${toKebabCase(name)}`), name).toEqual(
+      parseCLI(`vitest --no-${name}`),
+    )
+  }
+})
+
+test.each([
+  ['--expect.require-assertion', '--expect.require-assertion'],
+  ['--experimental.fsCache', '--experimental.fsCache'],
+  ['--no-coverage.skipFul', '--coverage.skipFul'],
+  ['--coverage.thresholds.line=80', '--coverage.thresholds.line'],
+  ['--coverage.thresholds.src/**.lines=80', '--coverage.thresholds.src/**.lines'],
+  ['--open-telemetry.unknown', '--openTelemetry.unknown'],
+  ['--root.nested=1', '--root.nested'],
+  ['--pool.nested=1', '--pool.nested'],
+])('unknown nested option %s throws an error', (flag, name) => {
+  for (const command of ['', 'run ', 'list ']) {
+    expect(() => parseCLI(`vitest ${command}${flag}`)).toThrow(`Unknown option \`${name}\``)
+  }
+  expect(() => parseCLI(`vitest ${flag}`, { allowUnknownOptions: true })).not.toThrow(
+    'Unknown option',
+  )
+})
+
+test('nested options with custom keys keep the keys as they are', () => {
+  expect(getCLIOptions('--output-file.my-reporter=./report.txt')).toEqual({
+    outputFile: { 'my-reporter': './report.txt' },
+  })
+})
+
+test('nested config options without a CLI description are accepted', () => {
+  expect(parseCLI('vitest --sequence.group-order=1').options).toMatchObject({
+    sequence: { groupOrder: 1 },
+  })
+  expect(parseCLI('vitest --browser.viewport.width=100').options).toMatchObject({
+    browser: { viewport: { width: 100 } },
+  })
+  expect(parseCLI('vitest --experimental.fsModuleCache').options).toMatchObject({
+    experimental: { fsModuleCache: true },
+  })
+})
+
 test.each(['', 'run', 'list'])('help uses camelCase for sinceLastRun (%s)', (command) => {
   const cli = createCLI()
   let helpText = ''

@@ -82,7 +82,13 @@ import {
   shrinkFailedSeeds,
 } from './shrink-attempt'
 import { finishSometimesCheck, startSometimesCheck } from './sometimes'
-import { addRunningTest, getRunningTests, runInCurrentContext, setCurrentTest } from './test-state'
+import {
+  addRunningTest,
+  getCurrentContext,
+  getRunningTests,
+  runInCurrentContext,
+  setCurrentTest,
+} from './test-state'
 import { partitionSuiteChildren } from './utils/suite'
 
 const now = globalThis.performance
@@ -623,7 +629,17 @@ function passesRetryCondition(retry: Test['retry'], errors: TestError[] | undefi
 
 // the hooks, the fixtures and the function of a single attempt. Returns `false` if the fakes of the test
 // or the fixtures that start before them fail, so the test does not run
-export async function runTestAttempt(
+export function runTestAttempt(
+  test: Test,
+  runner: VitestRunner,
+  options: TestTryOptions,
+): Promise<boolean> {
+  return runInCurrentContext({ ...getCurrentContext(), task: test, attempt: options }, () =>
+    runTestAttemptInContext(test, runner, options),
+  )
+}
+
+async function runTestAttemptInContext(
   test: Test,
   runner: VitestRunner,
   options: TestTryOptions,

@@ -170,10 +170,7 @@ export function setup(ctx: Vitest, _server?: ViteDevServer): void {
             result.transformTime = transformDuration
           }
           try {
-            const diagnostic = await ctx.experimental_getSourceModuleDiagnostic(
-              moduleId,
-              testModule,
-            )
+            const diagnostic = await ctx.getSourceModuleDiagnostic(moduleId, testModule)
             result.modules = diagnostic.modules
             result.untrackedModules = diagnostic.untrackedModules
           } catch {}

@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { isAbsolute, resolve } from 'pathe'
+import { getEnvironmentPackageName } from '../utils/environments'
 import { getSpecificationDocblock } from '../utils/test-helpers'
 import { getStaticMocks, resolveStaticMocks } from './environments/staticMocks'
 
@@ -247,7 +248,7 @@ export class AffectedModulesResolver implements ModulesResolver {
       return resolve(root, name)
     }
     const resolved = await project.vite.environments.__vitest__.pluginContainer
-      .resolveId(`vitest-environment-${name}`, undefined)
+      .resolveId(getEnvironmentPackageName(name), undefined)
       .catch(() => null)
     return resolved ? cleanUrl(resolved.id) : resolve(root, name)
   }

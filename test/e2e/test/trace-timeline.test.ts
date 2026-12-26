@@ -276,6 +276,61 @@ test.runIf(tracksCurrentTask)(
   },
 )
 
+test.runIf(tracksCurrentTask)(
+  'keeps leftover steps of a timed out attempt out of the retry',
+  async () => {
+    const { stderr, errorTree } = await runInlineTests(
+      {
+        'basic.test.ts': /* ts */ `
+      import { expect, test, vi } from 'vitest'
+
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+      let attempt = 0
+
+      test('fail', { retry: 1, timeout: 200 }, async () => {
+        attempt++
+        if (attempt === 1) {
+          await sleep(250)
+          await vi.waitFor(() => {}, { message: 'attempt 1' })
+          return
+        }
+        await vi.waitFor(
+          () => {
+            throw new Error('fail')
+          },
+          { timeout: 150, message: 'attempt 2' },
+        )
+      })
+    `,
+      },
+      {
+        reporters: 'default',
+        experimental: { traceTimeline: true },
+      },
+    )
+
+    expect(errorTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "fail": [
+            "Test timed out in 200ms.
+      If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".",
+            "attempt 2: fail",
+          ],
+        },
+      }
+    `)
+    expect(extractTimelines(stderr)).toMatchInlineSnapshot(`
+      [
+        "Trace (retry 1):
+      step                    start    duration  location
+      attempt 2 (vi.waitFor)  +<time>  <time>    basic.test.ts:15:18",
+      ]
+    `)
+  },
+)
+
 test('resolves locations like errors', async () => {
   const { stderr, errorTree } = await runInlineTests(
     {

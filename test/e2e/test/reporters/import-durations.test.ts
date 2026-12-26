@@ -1,7 +1,8 @@
 import { stripVTControlCharacters } from 'node:util'
 import { resolve } from 'pathe'
 import { describe, expect, it } from 'vitest'
-import { runVitest } from '#test-utils'
+import { parseCLI } from 'vitest/node'
+import { resolveTestConfig, runVitest } from '#test-utils'
 
 /**
  * Extract import durations section and normalize variable values for snapshot testing.
@@ -35,7 +36,7 @@ describe('import durations', () => {
     const { ctx, stderr } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
-      experimental: { importDurations: { limit: 10 } },
+      importDurations: { limit: 10 },
     })
 
     expect(stderr).toBe('')
@@ -69,7 +70,7 @@ describe('import durations', () => {
     const { ctx } = await runVitest({
       root,
       include: ['**/ok.test.ts'],
-      experimental: { importDurations: { limit: 10 } },
+      importDurations: { limit: 10 },
     })
 
     const capturedFiles = ctx!.state.getFiles()
@@ -90,7 +91,7 @@ describe('import durations', () => {
     const { exitCode, ctx } = await runVitest({
       root,
       include: ['**/import-durations-throws.test.ts'],
-      experimental: { importDurations: { limit: 10 } },
+      importDurations: { limit: 10 },
     })
 
     expect(exitCode).toBe(1)
@@ -111,11 +112,9 @@ describe('import durations', () => {
     const { stdout, stderr } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
-      experimental: {
-        importDurations: {
-          print: true,
-          limit: 3,
-        },
+      importDurations: {
+        print: true,
+        limit: 3,
       },
     })
 
@@ -149,11 +148,9 @@ describe('import durations', () => {
     const { stdout: stdoutHigh } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
-      experimental: {
-        importDurations: {
-          print: 'on-warn',
-          thresholds: { warn: 500 },
-        },
+      importDurations: {
+        print: 'on-warn',
+        thresholds: { warn: 500 },
       },
     })
 
@@ -163,11 +160,9 @@ describe('import durations', () => {
     const { stdout: stdoutLow } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
-      experimental: {
-        importDurations: {
-          print: 'on-warn',
-          thresholds: { warn: 50 },
-        },
+      importDurations: {
+        print: 'on-warn',
+        thresholds: { warn: 50 },
       },
     })
 
@@ -179,10 +174,8 @@ describe('import durations', () => {
     const { ctx: ctxDefault, stderr: stderrDefault } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
-      experimental: {
-        importDurations: {
-          failOnDanger: true,
-        },
+      importDurations: {
+        failOnDanger: true,
       },
     })
 
@@ -199,11 +192,9 @@ describe('import durations', () => {
     } = await runVitest({
       root,
       include: ['**/import-durations.test.ts'],
-      experimental: {
-        importDurations: {
-          failOnDanger: true,
-          thresholds: { danger: 50 },
-        },
+      importDurations: {
+        failOnDanger: true,
+        thresholds: { danger: 50 },
       },
     })
 
@@ -211,4 +202,75 @@ describe('import durations', () => {
     expect(stderrLow).toContain('exceeded the danger threshold')
     expect(stdoutLow).toContain('Import Duration Breakdown')
   })
+})
+
+describe('deprecated experimental.importDurations', () => {
+  const thresholds = { warn: 100, danger: 500 }
+
+  it('is used as importDurations with one warning, also with projects', async () => {
+    const { config, stderr } = await resolveTestConfig({
+      experimental: { importDurations: { print: true, thresholds: { warn: 50 } } },
+      projects: [{ test: { name: 'node' } }, { test: { name: 'edge' } }],
+    })
+    const expected = {
+      print: true,
+      failOnDanger: false,
+      limit: 10,
+      thresholds: { warn: 50, danger: 500 },
+    }
+    expect(stderr).toMatchInlineSnapshot(`
+      " DEPRECATED  \`experimental.importDurations\` is deprecated. Use the top-level \`importDurations\` option instead.
+      "
+    `)
+    expect(config.test.importDurations).toEqual(expected)
+    expect(config.test.resolvedProjects.map((p) => p.projectConfig.importDurations)).toEqual([
+      expected,
+      expected,
+    ])
+  })
+
+  it('warns when only a project sets it', async () => {
+    const { config, stderr } = await resolveTestConfig({
+      projects: [
+        { test: { name: 'node', experimental: { importDurations: { limit: 5 } } } },
+        { test: { name: 'edge' } },
+      ],
+    })
+    expect(stderr).toMatchInlineSnapshot(`
+      " DEPRECATED  \`experimental.importDurations\` is deprecated. Use the top-level \`importDurations\` option instead.
+      "
+    `)
+    expect(config.test.importDurations.limit).toBe(0)
+    expect(config.test.resolvedProjects.map((p) => p.projectConfig.importDurations.limit)).toEqual([
+      5, 0,
+    ])
+  })
+
+  it('importDurations overrides its values', async () => {
+    const { config } = await resolveTestConfig({
+      importDurations: { limit: 3, thresholds: { warn: 20 } },
+      experimental: {
+        importDurations: { print: true, limit: 5, thresholds: { warn: 50, danger: 200 } },
+      },
+    })
+    expect(config.test.importDurations).toEqual({
+      print: true,
+      failOnDanger: false,
+      limit: 3,
+      thresholds: { warn: 20, danger: 200 },
+    })
+  })
+
+  it.for(['--importDurations', '--experimental.importDurations'])(
+    '%s prints the breakdown',
+    async (flag) => {
+      const { config } = await resolveTestConfig({
+        $cliOptions: parseCLI(`vitest ${flag}`).options,
+        projects: [{ test: { name: 'node' } }],
+      })
+      const expected = { print: true, failOnDanger: false, limit: 10, thresholds }
+      expect(config.test.importDurations).toEqual(expected)
+      expect(config.test.resolvedProjects[0].projectConfig.importDurations).toEqual(expected)
+    },
+  )
 })

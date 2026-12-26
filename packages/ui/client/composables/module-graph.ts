@@ -13,7 +13,7 @@ export type ModuleGraphController = GraphController<ModuleType, ModuleNode, Modu
 const NODE_MODULES_RE = /[/\\]node_modules[/\\]/
 
 export function getDurationClass(duration: number) {
-  const thresholds = config.value.experimental?.importDurations.thresholds
+  const thresholds = config.value.importDurations?.thresholds
   if (duration >= (thresholds?.danger ?? 500)) {
     return 'text-fail'
   }

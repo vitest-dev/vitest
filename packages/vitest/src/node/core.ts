@@ -18,6 +18,7 @@ import type { ProcessPool } from './pool'
 import type { Report } from './reporters/report'
 import type { TestModule } from './reporters/reported-tasks'
 import type { TestSequencer } from './sequencers/types'
+import type { UnmatchedNamePattern } from './test-run'
 import type { TestSpecification } from './test-specification'
 import type { ParentProjectBrowser } from './types/browser'
 import type { ResolvedConfig, TestProjectConfiguration } from './types/config'
@@ -38,7 +39,7 @@ import { distDir } from '../paths'
 import { createTagsFilter } from '../runtime/runner/utils/tags'
 import { limitConcurrency } from '../utils/limit-concurrency'
 import { NativeModuleRunner } from '../utils/nativeModuleRunner'
-import { convertTasksToEvents, getTasks, hasFailed, interpretTaskModes } from '../utils/tasks'
+import { convertTasksToEvents, getTests, hasFailed, interpretTaskModes } from '../utils/tasks'
 import { Traces } from '../utils/traces'
 import { astCollectTests, createFailedFileTask } from './ast-collect'
 import { BrowserSessions } from './browser/sessions'
@@ -171,6 +172,7 @@ export class Vitest {
     total: number
     otherSeeds: [seed: string, files: number][]
   }
+  /** @internal */ _unmatchedNamePattern?: UnmatchedNamePattern
   /** @internal */ _cliArgs: string[] = []
   /** @internal */ runningPromise?: Promise<TestRunResult>
   /** @internal */ closingPromise?: Promise<void>
@@ -1148,10 +1150,9 @@ export class Vitest {
    * Returns module's diagnostic. If `testModule` is not provided, `selfTime` and `totalTime` will be aggregated across all tests.
    *
    * If the module was not transformed or executed, the diagnostic will be empty.
-   * @experimental
    * @see {@link https://vitest.dev/api/advanced/vitest#getsourcemodulediagnostic}
    */
-  public async experimental_getSourceModuleDiagnostic(
+  public async getSourceModuleDiagnostic(
     moduleId: string,
     testModule?: TestModule,
   ): Promise<SourceModuleDiagnostic> {
@@ -1191,6 +1192,19 @@ export class Vitest {
         { modules: [], untracked: [] },
       ),
     )
+  }
+
+  /**
+   * @deprecated Use `getSourceModuleDiagnostic` instead.
+   */
+  public experimental_getSourceModuleDiagnostic(
+    moduleId: string,
+    testModule?: TestModule,
+  ): Promise<SourceModuleDiagnostic> {
+    this.logger.deprecate(
+      `The "experimental_getSourceModuleDiagnostic" method is deprecated. Use "getSourceModuleDiagnostic" instead.`,
+    )
+    return this.getSourceModuleDiagnostic(moduleId, testModule)
   }
 
   /**
@@ -1505,8 +1519,8 @@ export class Vitest {
         return (
           !files.length ||
           files.some((file) => {
-            const tasks = getTasks(file)
-            return !tasks.length || tasks.some((task) => testNamePattern.test(task.name))
+            const tests = getTests(file)
+            return !tests.length || tests.some((test) => testNamePattern.test(test.fullTestName))
           })
         )
       })

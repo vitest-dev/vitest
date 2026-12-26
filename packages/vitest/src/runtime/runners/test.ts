@@ -357,7 +357,7 @@ export class TestRunner implements VitestTestRunner {
   }
 
   getImportDurations(): Record<string, ImportDuration> {
-    const { limit } = this.config.experimental.importDurations
+    const { limit } = this.config.importDurations
     // skip sorting if limit is 0
     if (limit === 0) {
       return {}

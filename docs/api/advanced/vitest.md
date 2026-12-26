@@ -661,10 +661,10 @@ Deletes all Vitest caches, including [`fsModuleCache`](/config/fsmodulecache).
 
 This was available since Vitest 4.0.11 as experimental `experimental_clearCache` method.
 
-## experimental_getSourceModuleDiagnostic <Version type="experimental">4.0.15</Version> <Experimental /> {#getsourcemodulediagnostic}
+## getSourceModuleDiagnostic <Version>5.2.0</Version> {#getsourcemodulediagnostic}
 
 ```ts
-export function experimental_getSourceModuleDiagnostic(
+function getSourceModuleDiagnostic(
   moduleId: string,
   testModule?: TestModule,
 ): Promise<SourceModuleDiagnostic>
@@ -719,6 +719,8 @@ Returns module's diagnostic. If [`testModule`](/api/advanced/test-module) is not
 ::: warning
 At the moment, the [browser](/guide/browser/) modules are not supported.
 :::
+
+This was available since Vitest 4.0.15 as experimental `experimental_getSourceModuleDiagnostic` method.
 
 ## createReport <Version>5.0.0</Version> {#createreport}
 

@@ -337,7 +337,8 @@ export interface InlineConfig {
    *
    * Supports 'node', 'jsdom', 'happy-dom', 'edge-runtime'
    *
-   * If used unsupported string, will try to load the package `vitest-environment-${env}`
+   * If used unsupported string, will try to load the package `vitest-environment-${env}`,
+   * or `env` itself if it is a scoped package name
    *
    * @default 'node'
    */
@@ -1007,6 +1008,50 @@ export interface InlineConfig {
   }
 
   /**
+   * Configure import duration collection and display.
+   *
+   * The `limit` option controls how many imports to collect and display.
+   * The `print` option controls CLI terminal output.
+   * UI can always toggle the breakdown display regardless of `print` setting.
+   */
+  importDurations?: {
+    /**
+     * When to print import breakdown to CLI terminal after tests finish.
+     * - `true`: Always print
+     * - `false`: Never print (default)
+     * - `'on-warn'`: Print only when any import exceeds the warn threshold
+     * @default false
+     */
+    print?: boolean | 'on-warn'
+    /**
+     * Maximum number of imports to collect and display.
+     * @default 0 (or 10 if `print` or UI is enabled)
+     */
+    limit?: number
+    /**
+     * Fail the test run if any import exceeds the danger threshold.
+     * When failing, the breakdown is always printed regardless of `print` setting.
+     * @default false
+     */
+    failOnDanger?: boolean
+    /**
+     * Duration thresholds in milliseconds for coloring and warnings.
+     */
+    thresholds?: {
+      /**
+       * Warning threshold - imports exceeding this are shown in yellow/orange.
+       * @default 100
+       */
+      warn?: number
+      /**
+       * Danger threshold - imports exceeding this are shown in red.
+       * @default 500
+       */
+      danger?: number
+    }
+  }
+
+  /**
    * Experimental features
    *
    * @experimental
@@ -1017,48 +1062,9 @@ export interface InlineConfig {
      */
     openTelemetry?: InlineConfig['openTelemetry']
     /**
-     * Configure import duration collection and display.
-     *
-     * The `limit` option controls how many imports to collect and display.
-     * The `print` option controls CLI terminal output.
-     * UI can always toggle the breakdown display regardless of `print` setting.
+     * @deprecated Use the top-level `importDurations` option instead.
      */
-    importDurations?: {
-      /**
-       * When to print import breakdown to CLI terminal after tests finish.
-       * - `true`: Always print
-       * - `false`: Never print (default)
-       * - `'on-warn'`: Print only when any import exceeds the warn threshold
-       * @default false
-       */
-      print?: boolean | 'on-warn'
-      /**
-       * Maximum number of imports to collect and display.
-       * @default 0 (or 10 if `print` or UI is enabled)
-       */
-      limit?: number
-      /**
-       * Fail the test run if any import exceeds the danger threshold.
-       * When failing, the breakdown is always printed regardless of `print` setting.
-       * @default false
-       */
-      failOnDanger?: boolean
-      /**
-       * Duration thresholds in milliseconds for coloring and warnings.
-       */
-      thresholds?: {
-        /**
-         * Warning threshold - imports exceeding this are shown in yellow/orange.
-         * @default 100
-         */
-        warn?: number
-        /**
-         * Danger threshold - imports exceeding this are shown in red.
-         * @default 500
-         */
-        danger?: number
-      }
-    }
+    importDurations?: InlineConfig['importDurations']
 
     /**
      * Controls whether Vitest uses Vite's module runner to run the code or fallback to the native `import`.
@@ -1129,6 +1135,8 @@ export interface InlineConfig {
      *   evaluate it once per worker.
      * - `transform`: hint when transforming modules dominates the run and
      *   `fsModuleCache` would persist the results across runs.
+     * - `preParse`: hint when `.only`, `testNamePattern` or `tagsFilter` is used
+     *   and `preParse` would avoid running files without matching tests.
      * @default true
      */
     diagnostics?:
@@ -1142,6 +1150,8 @@ export interface InlineConfig {
           import?: boolean
           /** @default true */
           transform?: boolean
+          /** @default true */
+          preParse?: boolean
         }
   }
 
@@ -1338,6 +1348,7 @@ export interface ResolvedConfig extends Omit<
   | 'ui'
   | 'inspector'
   | 'openTelemetry'
+  | 'importDurations'
 > {
   name: ProjectName['label']
   color?: ProjectName['color']
@@ -1444,21 +1455,23 @@ export interface ResolvedConfig extends Omit<
   tagsFilter?: string[]
   mergeReportsLabel?: string
 
-  experimental: Omit<Required<UserConfig>['experimental'], 'importDurations' | 'diagnostics'> & {
-    importDurations: {
-      print: boolean | 'on-warn'
-      limit: number
-      failOnDanger: boolean
-      thresholds: {
-        warn: number
-        danger: number
-      }
+  importDurations: {
+    print: boolean | 'on-warn'
+    limit: number
+    failOnDanger: boolean
+    thresholds: {
+      warn: number
+      danger: number
     }
+  }
+
+  experimental: Omit<Required<UserConfig>['experimental'], 'diagnostics'> & {
     diagnostics: {
       isolate: boolean
       environment: boolean
       import: boolean
       transform: boolean
+      preParse: boolean
     }
   }
 
@@ -1475,6 +1488,7 @@ export interface ResolvedConfig extends Omit<
     fsModuleCache: boolean
     silent: boolean
     maxWorkers: boolean
+    preParse: boolean
   }
 
   cliOptions: CliOptions

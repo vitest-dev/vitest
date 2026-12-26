@@ -30,10 +30,8 @@ it('correctly inherit from the cli', async () => {
       testNamePattern: 'math',
       passWithNoTests: true,
       bail: 100,
-      experimental: {
-        importDurations: {
-          print: true,
-        },
+      importDurations: {
+        print: true,
       },
     },
   })
@@ -51,11 +49,9 @@ it('correctly inherit from the cli', async () => {
     repeats: 3,
     passWithNoTests: true,
     bail: 100,
-    experimental: {
-      importDurations: {
-        print: true,
-        limit: 10,
-      },
+    importDurations: {
+      print: true,
+      limit: 10,
     },
   })
   expect(config.testNamePattern?.test('math')).toBe(true)

@@ -168,7 +168,8 @@ function createFileTask(
     .sort((a, b) => a.start - b.start)
     .forEach((definition) => {
       const latestSuite = updateLatestSuite(definition.start)
-      let mode = definition.mode
+      // type tests are never executed, so their conditions cannot be evaluated
+      let mode = definition.conditional && pool === 'typescript' ? 'skip' : definition.mode
       if (latestSuite.mode !== 'run') {
         // inherit suite mode, if it's set
         mode = latestSuite.mode
