@@ -1,12 +1,12 @@
 import { test } from 'vitest'
 
-test('annotated test', async ({ annotate }) => {
+test('annotated test', { meta: { locale: 'en-US' } }, async ({ annotate }) => {
   await annotate('hello world')
   await annotate('second annotation')
 })
 
 test('annotated typed test', async ({ annotate }) => {
-  await annotate('beware!', 'warning')
+  await annotate('Missing translation: greeting\nFalling back to English.', 'warning')
 })
 
 test('annotated file test', async ({ annotate }) => {
@@ -18,6 +18,12 @@ test('annotated file test', async ({ annotate }) => {
 test('annotated image test', async ({ annotate }) => {
   await annotate('image annotation', {
     path: './cute-puppy.jpg'
+  })
+  await annotate('checking the icon')
+  await annotate('icon preview', 'warning', {
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle cx="24" cy="24" r="20" fill="teal"/></svg>',
+    bodyEncoding: 'utf-8',
   })
 })
 
@@ -35,3 +41,9 @@ test('annotated with body utf-8', async ({ annotate }) => {
     bodyEncoding: 'utf-8',
   })
 })
+
+declare module 'vitest' {
+  interface TaskMeta {
+    locale?: string
+  }
+}

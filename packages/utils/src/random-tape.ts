@@ -422,6 +422,7 @@ class TapeRandom extends SeededRandom {
     const base = {
       uint32: this.uint32,
       int: this.int,
+      bigint: this.bigint,
       float: this.float,
       bool: this.bool,
       pick: this.pick,
@@ -440,6 +441,7 @@ class TapeRandom extends SeededRandom {
     // a read inside another method is not a separate part, so it reads directly
     this.uint32 = () => (tape.calls > 0 ? this.read() : this.callMethod('uint32', this.read))
     this.int = (min, max, options) => this.callMethod('int', base.int, min, max, options)
+    this.bigint = (min, max, options) => this.callMethod('bigint', base.bigint, min, max, options)
     this.float = (min, max, options) => this.callMethod('float', base.float, min, max, options)
     this.bool = (probability) => this.callMethod('bool', base.bool, probability)
     this.pick = <T>(items: readonly T[]) => this.callMethod('pick', base.pick<T>, items)

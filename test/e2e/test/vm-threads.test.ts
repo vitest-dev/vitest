@@ -68,6 +68,49 @@ test.for(['vmThreads', 'vmForks'] as const)(
   },
 )
 
+// the second test file must not see the module file that the first one overwrote
+test.for([
+  ['vmThreads', true],
+  ['vmForks', true],
+  ['vmForks', false],
+] as const)(
+  '%s reads a module file once per worker (fsModuleCache: %s)',
+  async ([pool, fsModuleCache]) => {
+    const testFile = `
+    import { writeFileSync } from 'node:fs'
+    import { expect, test } from 'vitest'
+    import './dep.js'
+
+    test('reads the module file once', () => {
+      const modules = globalThis.__vitest_worker__.evaluatedModules.idToModuleMap.values()
+      const dep = [...modules].find(m => m.id.endsWith('/dep.js'))
+      expect(dep.meta.code).not.toBe('export const value = 2')
+      writeFileSync(dep.meta.tmp, 'export const value = 2')
+    })
+  `
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'dep.js': 'export const value = 1',
+        'a.test.js': testFile,
+        'b.test.js': testFile,
+      },
+      { pool, maxWorkers: 1, fsModuleCache },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.js": {
+        "reads the module file once": "passed",
+      },
+      "b.test.js": {
+        "reads the module file once": "passed",
+      },
+    }
+  `)
+  },
+)
+
 // https://github.com/vitest-dev/vitest/issues/12209
 test.for(['vmThreads', 'vmForks'] as const)(
   '%s supports import() inside runtime-generated functions',

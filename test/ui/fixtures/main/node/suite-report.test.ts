@@ -16,7 +16,8 @@ describe('hook failure suite', () => {
 
 describe('child failure suite', () => {
   it('failing child', () => {
-    throw new Error('direct-child-marker')
+    expect({ delivery: 'Standard shipping', items: 2 }, 'direct-child-marker')
+      .toEqual({ delivery: 'Express shipping', items: 2 })
   })
 })
 

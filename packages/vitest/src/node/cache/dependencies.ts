@@ -13,7 +13,7 @@ import { getFileStamp, getRootRelativePath, isPartialRun } from './results'
 
 const debug = createDebugger('vitest:cache:dependencies')
 
-const DEPENDENCIES_VERSION = 2
+const DEPENDENCIES_VERSION = 3
 
 export interface DependencyRecord {
   /** Start time of the run that recorded the dependencies. */
@@ -209,14 +209,19 @@ export class DependenciesCache {
   }
 
   private intern(project: ProjectDependencies, files: string[]): number[] {
-    return files.map((file) => {
+    const indices: number[] = []
+    for (const file of files) {
       let index = project.moduleIndex.get(file)
-      if (index === undefined) {
+      // virtual modules can have an absolute id, like `/@vite/client`
+      if (index === undefined && existsSync(file)) {
         index = project.modules.push(file) - 1
         project.moduleIndex.set(file, index)
       }
-      return index
-    })
+      if (index !== undefined) {
+        indices.push(index)
+      }
+    }
+    return indices
   }
 
   private getProjectDependencies(name: string): ProjectDependencies {

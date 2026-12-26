@@ -104,10 +104,26 @@ Because everything is inlined, you can open `<outputDir>/index.html` directly in
 `singleFile` has two caveats:
 
 - The file can grow very large because everything is embedded inline. It can be slow to open, memory-hungry, or exceed the size limits of artifact viewers and static hosts.
-- Coverage HTML reports are not inlined yet and remain as separate files.
+- The coverage report is embedded only when the coverage `html` reporter also uses `singleFile`. Otherwise it is copied into `<outputDir>/coverage` as separate files.
 
-Prefer the default multi-file report when the suite has many or large attachments, or when you need coverage included in the bundle.
+Prefer the default multi-file report when the suite has many or large attachments.
 :::
+
+To include the coverage report in the same file, enable `singleFile` on the coverage `html` reporter as well:
+
+```ts [vitest.config.ts]
+export default defineConfig({
+  test: {
+    reporters: [
+      ['html', { singleFile: true }],
+    ],
+    coverage: {
+      enabled: true,
+      reporter: [['html', { singleFile: true }]],
+    },
+  },
+})
+```
 
 ### View Reports from CI
 
@@ -201,15 +217,19 @@ The bottom part depends on the module type. If the module is external, you will 
 <img alt="The module info view for an external module" img-light src="/ui/light-module-info-external.png">
 <img alt="The module info view for an external module" img-dark src="/ui/dark-module-info-external.png">
 
-If the module was inlined, you will see three more windows:
+If the module was inlined, you will see two windows side by side:
 
 - Source: unchanged source code of the module
 - Transformed: the transformed code that Vitest executes using Vite's [module runner](https://vite.dev/guide/api-environment-runtimes#modulerunner)
-- Source Map (v3): source map mappings
+
+If the module has a source map, the "Source map" button in the header switches both windows to a source map preview. Hover over a piece of code in either window to highlight the code it maps to in the other one, or click it to keep the mapping selected. Click the button again to return to the normal view.
+
+<img alt="The source map preview in the module info view" img-light src="/ui/light-module-info-source-map.png">
+<img alt="The source map preview in the module info view" img-dark src="/ui/dark-module-info-source-map.png">
 
 All static imports in the "Source" window show a total time it took to evaluate them by the current module. If the import was already evaluated in the module graph, it will show `0ms` because it is cached by that point.
 
-If the module took longer than the [`danger` threshold](/config/experimental#experimental-importdurations-thresholds) (default: 500ms) to load, the time will be displayed in red. If the module took longer than the [`warn` threshold](/config/experimental#experimental-importdurations-thresholds) (default: 100ms), the time will be displayed in orange.
+If the module took longer than the [`danger` threshold](/config/importdurations#importdurations-thresholds) (default: 500ms) to load, the time will be displayed in red. If the module took longer than the [`warn` threshold](/config/importdurations#importdurations-thresholds) (default: 100ms), the time will be displayed in orange.
 
 You can click on an import source to jump into that module and traverse the graph further (note `./support/assertions/index.ts` below).
 
@@ -226,14 +246,10 @@ If another plugin injects a module import during transformation, those imports w
 <img alt="The module info view for an internal module" img-dark src="/ui/dark-module-info-shadow.png">
 
 ::: tip
-If you are developing a custom integration on top of Vitest, you can use [`vitest.experimental_getSourceModuleDiagnostic`](/api/advanced/vitest#getsourcemodulediagnostic) to retrieve this information.
+If you are developing a custom integration on top of Vitest, you can use [`vitest.getSourceModuleDiagnostic`](/api/advanced/vitest#getsourcemodulediagnostic) to retrieve this information.
 :::
 
 ### Import Breakdown
-
-::: tip FEEDBACK
-Please, leave feedback regarding this feature in a [GitHub Discussion](https://github.com/vitest-dev/vitest/discussions/9224).
-:::
 
 The Module Graph tab also provides an Import Breakdown with a list of modules that take the longest time to load (top 10 by default), sorted by Total Time.
 
@@ -244,6 +260,6 @@ You can click on the module to see the Module Info. If the module is external, i
 
 The breakdown shows a list of modules with self time, total time, and a percentage relative to the time it took to load the whole test file.
 
-The "Show Import Breakdown" icon will have a red color if there is at least one file that took longer than the [`danger` threshold](/config/experimental#experimental-importdurations-thresholds) (default: 500ms) to load, and it will be orange if there is at least one file that took longer than the [`warn` threshold](/config/experimental#experimental-importdurations-thresholds) (default: 100ms).
+The "Show Import Breakdown" icon will have a red color if there is at least one file that took longer than the [`danger` threshold](/config/importdurations#importdurations-thresholds) (default: 500ms) to load, and it will be orange if there is at least one file that took longer than the [`warn` threshold](/config/importdurations#importdurations-thresholds) (default: 100ms).
 
-You can use [`experimental.importDurations.limit`](/config/experimental#experimental-importdurationslimit) to control the number of imports displayed.
+You can use [`importDurations.limit`](/config/importdurations#importdurations-limit) to control the number of imports displayed.

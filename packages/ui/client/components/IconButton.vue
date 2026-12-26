@@ -10,13 +10,13 @@ defineProps<{
 <template>
   <button
     :aria-label="title"
-    role="button"
+    type="button"
     :disabled="disabled"
-    class="w-1.4em h-1.4em flex rounded"
+    class="w-1.5em h-1.5em shrink-0 flex rounded transition-colors"
     :class="{
-      op10: disabled,
-      op70: !disabled,
-      'bg-gray-500:35': active,
+      'op35 cursor-not-allowed': disabled,
+      op70: !disabled && !active,
+      'text-$accent bg-$accent-soft': active,
       'hover:bg-active hover:op100': !disabled && !active,
     }"
   >

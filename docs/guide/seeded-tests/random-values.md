@@ -16,7 +16,7 @@ test('a time survives a round trip through ISO text', ({ random }) => {
 })
 ```
 
-`random.int(0, Date.UTC(2100, 0, 1))` returns a different time on every run, so with time the test checks moments that you would not write by hand. The source also makes floats, booleans, strings, UUIDs, arrays, and picks from a list. The [Random API](/api/random) describes all methods.
+`random.int(0, Date.UTC(2100, 0, 1))` returns a different time on every run, so with time the test checks moments that you would not write by hand. The source also makes floats, BigInts, booleans, strings, UUIDs, arrays, and picks from a list. The [Random API](/api/random) describes all methods.
 
 ## What to Assert {#what-to-assert}
 
@@ -370,4 +370,4 @@ The random source covers the values that the test makes itself. For the random v
 
 - Code that calls `Math.random()` or `crypto.randomUUID()`: see [Fake Random Functions](/guide/seeded-tests/fake-random).
 - faker: give it a `randomizer` that reads from the random source. See [Reproducible Fake Data](/guide/recipes/reproducible-fake-data).
-- Generators of fast-check: use [`random.draw`](/api/random#draw). See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed).
+- Generators of fast-check: use [`random.draw`](/api/random#draw). See [Property-Based Tests with fast-check](/guide/recipes/property-based-seed). To write such generators with `random` itself, see [Property-Based Tests without a Library](/guide/recipes/random-generators).

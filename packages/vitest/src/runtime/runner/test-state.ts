@@ -1,8 +1,10 @@
 import type { RandomSource } from '@vitest/utils/random-source'
-import type { Suite, Task, TaskPopulated, Test } from './types'
+import type { Suite, Task, TaskPopulated, Test, TestTryOptions } from './types'
 
 export interface CurrentContext {
   task: Test | Suite | undefined
+  // the attempt of `task` that runs this code
+  attempt?: TestTryOptions
   // the random values of a file or worker fixture
   fixtureRandom?: FixtureRandom
   // hooks of a single task that run at the same time

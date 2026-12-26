@@ -180,6 +180,9 @@ function captureProvidedOptions(
     ),
     silent: sources.some((source) => source?.silent != null),
     maxWorkers: sources.some((source) => source?.maxWorkers != null),
+    preParse: sources.some(
+      (source) => source?.preParse != null || source?.experimental?.preParse != null,
+    ),
   }
 }
 
@@ -1072,6 +1075,12 @@ export function resolveTestConfig(
     }
     resolved.openTelemetry = { ...legacyOpenTelemetry, ...resolved.openTelemetry }
   }
+  if (!globalConfig && resolved.experimental.preParse != null) {
+    logger.deprecate(
+      '`experimental.preParse` is deprecated. Use the top-level `preParse` option instead.',
+    )
+    resolved.preParse ??= resolved.experimental.preParse
+  }
   if (resolved.openTelemetry?.sdkPath) {
     const sdkPath = resolve(resolved.root, resolved.openTelemetry.sdkPath)
     resolved.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
@@ -1082,24 +1091,41 @@ export function resolveTestConfig(
       resolved.openTelemetry.browserSdkPath,
     )
   }
-  resolved.experimental.importDurations ??= {} as any
-  resolved.experimental.importDurations.print ??= false
-  resolved.experimental.importDurations.failOnDanger ??= false
-  if (resolved.experimental.importDurations.limit == null) {
-    const shouldCollect =
-      resolved.experimental.importDurations.print ||
-      resolved.experimental.importDurations.failOnDanger ||
-      resolved.ui
-    resolved.experimental.importDurations.limit = shouldCollect ? 10 : 0
+
+  const legacyImportDurations = resolved.experimental.importDurations
+  // projects inherit the root option, so they warn only when they set it themselves
+  if (legacyImportDurations && !globalConfig?.experimental.importDurations) {
+    logger.deprecate(
+      '`experimental.importDurations` is deprecated. Use the top-level `importDurations` option instead.',
+    )
   }
-  resolved.experimental.importDurations.thresholds ??= {} as any
-  resolved.experimental.importDurations.thresholds.warn ??= 100
-  resolved.experimental.importDurations.thresholds.danger ??= 500
+  const importDurations: NonNullable<UserConfig['importDurations']> = deepMerge(
+    {},
+    legacyImportDurations ?? {},
+    options.importDurations ?? {},
+  )
+  const print = importDurations.print ?? false
+  const failOnDanger = importDurations.failOnDanger ?? false
+  resolved.importDurations = {
+    print,
+    failOnDanger,
+    limit: importDurations.limit ?? (print || failOnDanger || resolved.ui ? 10 : 0),
+    thresholds: {
+      warn: importDurations.thresholds?.warn ?? 100,
+      danger: importDurations.thresholds?.danger ?? 500,
+    },
+  }
 
   const diagnostics =
     (resolved.experimental.diagnostics as
       | boolean
-      | { isolate?: boolean; environment?: boolean; import?: boolean; transform?: boolean }
+      | {
+          isolate?: boolean
+          environment?: boolean
+          import?: boolean
+          transform?: boolean
+          preParse?: boolean
+        }
       | undefined) ?? true
   resolved.experimental.diagnostics =
     typeof diagnostics === 'boolean'
@@ -1108,12 +1134,14 @@ export function resolveTestConfig(
           environment: diagnostics,
           import: diagnostics,
           transform: diagnostics,
+          preParse: diagnostics,
         }
       : {
           isolate: diagnostics.isolate ?? true,
           environment: diagnostics.environment ?? true,
           import: diagnostics.import ?? true,
           transform: diagnostics.transform ?? true,
+          preParse: diagnostics.preParse ?? true,
         }
 
   if (
