@@ -69,6 +69,7 @@ export async function hideDetailsPanel() {
   const token = ++panelResizeToken
   disablePanelDetailsResizing.value = true
   try {
+    await nextTick()
     // detailSizes has [<browser panel size>,<main panel size>]
     detailSizes.value = [100, detailSizes.value[1]]
     panels.details.browser = 100
