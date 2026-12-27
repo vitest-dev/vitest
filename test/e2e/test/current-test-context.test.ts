@@ -1,9 +1,13 @@
-import { expect, test } from 'vitest'
+import { expect, test, TestRunner } from 'vitest'
 import { runInlineTests } from '../../test-utils'
 
 // Vitest tracks the current task only on Node 24 and later
 const tracksCurrentTask = Number(process.versions.node.split('.')[0]) >= 24
 const testWithTaskContext = test.runIf(tracksCurrentTask)
+
+test('reports whether concurrent tasks are tracked', () => {
+  expect(TestRunner.tracksConcurrentTask()).toBe(tracksCurrentTask)
+})
 
 testWithTaskContext('attributes .resolves to its own concurrent test', async () => {
   const { errorTree } = await runInlineTests({
