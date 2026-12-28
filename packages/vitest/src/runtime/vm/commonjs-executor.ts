@@ -2,6 +2,7 @@ import type { CodeCache } from './code-cache'
 import type { FileMap } from './file-map'
 import type { VMSyntheticModule } from './types'
 import { Module as _Module, createRequire, isBuiltin } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import { basename, dirname, extname } from 'pathe'
 import { createV8ModuleWithCacheReset } from './code-cache'
@@ -159,7 +160,7 @@ export class CommonjsExecutor {
             codeCache!.delete(filename)
           }
           // @ts-expect-error mark script with current identifier
-          script.identifier = filename
+          script.identifier = pathToFileURL(filename).href
           cjsScriptCache.set(filename, script)
         }
         const fn = script.runInContext(executor.context)
