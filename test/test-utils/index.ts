@@ -397,6 +397,11 @@ async function waitForWatcherReady(ctx: Vitest): Promise<void> {
     return
   }
 
+  // new files are not reported in full bundle mode, so the probe would never be seen
+  if (ctx.vite.config.experimental.bundledDev) {
+    return
+  }
+
   const deadline = Date.now() + 10_000
   const probe = resolve(root, '.vitest-watcher-ready-probe')
   const suppressRerun = () => {
