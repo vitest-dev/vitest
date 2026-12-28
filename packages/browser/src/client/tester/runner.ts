@@ -16,7 +16,9 @@ import type {
 } from 'vitest'
 import type { VitestBrowserClientMocker } from './mocker'
 import type { CommandsManager } from './tester-utils'
+import type { BrowserTraceAttempt } from './trace'
 import { globalChannel, onCancel } from '@vitest/browser/client'
+import { getTraceAbortStepName } from '@vitest/utils/trace'
 import { basename, resolve } from 'pathe'
 import { recordArtifact, TestRunner } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
@@ -99,7 +101,24 @@ function createBrowserRunner(
         return
       }
       if (shouldTraceView) {
-        getBrowserState().browserTraceAttempts.set(test.id, { retry, repeats, startTime: now() })
+        const attempt: BrowserTraceAttempt = { retry, repeats, startTime: now() }
+        getBrowserState().browserTraceAttempts.set(test.id, attempt)
+        const signal = test.context.signal
+        signal.addEventListener(
+          'abort',
+          () => {
+            // an abort alone is already shown by the error
+            if (attempt.hasEntries) {
+              attempt.abortEntry = recordBrowserTraceEntry(test, {
+                name: getTraceAbortStepName(signal.reason?.name, test.timeout),
+                kind: 'lifecycle',
+              }).catch((error) => {
+                console.error('[vitest] Failed to record the abort trace step', error)
+              })
+            }
+          },
+          { once: true },
+        )
       } else {
         getBrowserState().browserTraceAttempts.delete(test.id)
       }
@@ -129,8 +148,9 @@ function createBrowserRunner(
       { retry, repeats }: { retry: number; repeats: number },
     ) => {
       this.testAttemptIndexMap.delete(test.id)
-      const hasActiveTraceView = getBrowserState().browserTraceAttempts.has(test.id)
-      if (hasActiveTraceView) {
+      const traceAttempt = getBrowserState().browserTraceAttempts.get(test.id)
+      if (traceAttempt) {
+        await traceAttempt.abortEntry
         const status = test.result?.state
         const stack = status === 'fail' ? test.result?.errors?.[0].stack : undefined
         const location = test.location ? { ...test.location, file: test.file.filepath } : undefined

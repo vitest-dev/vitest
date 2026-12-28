@@ -1,5 +1,6 @@
 import type { BrowserTraceData, BrowserTraceEntry } from '@vitest/utils/trace'
 import type { Test } from './runner/types'
+import { getTraceAbortStepName } from '@vitest/utils/trace'
 import { recordArtifact } from './runner/artifact'
 import { getCurrentContext, getCurrentTest, isCurrentTestDefinite } from './runner/test-state'
 
@@ -27,29 +28,13 @@ export function startTraceAttempt(test: Test, options: { retry: number; repeats:
       // an abort alone is already shown by the error
       if (attempt?.entries.length) {
         recordTraceEntry(attempt, {
-          name: getAbortStepName(test, signal.reason?.name),
+          name: getTraceAbortStepName(signal.reason?.name, test.timeout),
           kind: 'lifecycle',
         })
       }
     },
     { once: true },
   )
-}
-
-function getAbortStepName(test: Test, errorName: string | undefined): string {
-  switch (errorName) {
-    case 'TestTimeoutError':
-      return `test timed out (${test.timeout}ms)`
-    case 'HookTimeoutError':
-      return 'hook timed out'
-    case 'AroundHookSetupError':
-    case 'AroundHookTeardownError':
-      return 'aroundEach timed out'
-    case 'TestRunAbortError':
-      return 'test run cancelled'
-    default:
-      return errorName ? `test aborted (${errorName})` : 'test aborted'
-  }
 }
 
 export function getTraceAttempt(test: Test): TraceAttempt | undefined {

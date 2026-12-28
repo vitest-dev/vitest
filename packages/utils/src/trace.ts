@@ -62,6 +62,22 @@ export interface NormalizedBrowserTraceEntry extends BrowserTraceEntry {
   startSnapshot?: BrowserTraceSnapshot
 }
 
+export function getTraceAbortStepName(errorName: string | undefined, testTimeout: number): string {
+  switch (errorName) {
+    case 'TestTimeoutError':
+      return `test timed out (${testTimeout}ms)`
+    case 'HookTimeoutError':
+      return 'hook timed out'
+    case 'AroundHookSetupError':
+    case 'AroundHookTeardownError':
+      return 'aroundEach timed out'
+    case 'TestRunAbortError':
+      return 'test run cancelled'
+    default:
+      return errorName ? `test aborted (${errorName})` : 'test aborted'
+  }
+}
+
 export function getTraceAttemptKey(trace: { retry: number; repeats: number }): string {
   return `${trace.repeats}:${trace.retry}`
 }
