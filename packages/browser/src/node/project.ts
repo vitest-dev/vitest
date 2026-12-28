@@ -90,6 +90,12 @@ export class ProjectBrowser implements IProjectBrowser {
     const config = wrapConfig(this.project.serializedConfig)
     config.env ??= {}
     config.env.VITEST_BROWSER_DEBUG = process.env.VITEST_BROWSER_DEBUG || ''
+    if (config.openTelemetry?.browserSdkPath) {
+      config.openTelemetry = {
+        ...config.openTelemetry,
+        browserSdkPath: this.toUrl(config.openTelemetry.browserSdkPath),
+      }
+    }
     return config
   }
 
@@ -118,6 +124,14 @@ export class ProjectBrowser implements IProjectBrowser {
     // detach first so the next run can create a new provider while this one closes
     this.provider = undefined
     await provider.close(options)
+  }
+
+  public toUrl(id: string): string {
+    return this.parent.toUrl(id)
+  }
+
+  public toId(url: string): string {
+    return this.parent.toId(url)
   }
 
   public parseErrorStacktrace(e: TestError, options: StackTraceParserOptions = {}): ParsedStack[] {

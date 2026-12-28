@@ -11,10 +11,8 @@ import {
   RedirectedModule,
 } from '@vitest/mocker'
 import { getManualMockId, getManualMockUrl, ServerMockResolver } from '@vitest/mocker/node'
-import { cleanUrl } from '@vitest/utils/helpers'
-import { extname, join } from 'pathe'
-import { isCSSRequest } from 'vitest/node'
-import { slash } from './utils'
+import { join } from 'pathe'
+import { injectQuery, markExplicitImport, slash } from './utils'
 
 export interface FactoryExportResolver {
   sessionId: string
@@ -47,12 +45,15 @@ export function createMockHandlers(
   })
   const mocker = project.browser?.provider?.mocker
 
+  // the browser takes the importer from a stack trace, so it can be a url
+  const toImporterId = (importer: string) => project.browser!.toId(importer)
+
   return {
     resolveId(id, importer) {
-      return mockResolver.resolveId(id, importer)
+      return mockResolver.resolveId(id, importer && toImporterId(importer))
     },
     resolveMock(rawId, importer, options) {
-      return mockResolver.resolveMock(rawId, importer, options)
+      return mockResolver.resolveMock(rawId, toImporterId(importer), options)
     },
     invalidate(ids) {
       return mockResolver.invalidate(ids)
@@ -75,8 +76,8 @@ export function createMockHandlers(
         // a setup file, is not added when the test file restores the module
         if (
           testFile &&
-          importer !== testFile &&
-          (await getStaticUnmocks(vite, mockResolver, testFile)).has(module.id)
+          toImporterId(importer) !== testFile &&
+          (await getStaticUnmocks(project, mockResolver, testFile)).has(module.id)
         ) {
           return
         }
@@ -164,22 +165,6 @@ export function createMockHandlers(
   }
 }
 
-// the new query goes first, like in Vite
-function injectQuery(url: string, query: string): string {
-  const file = cleanUrl(url)
-  const postfix = url.slice(file.length)
-  return `${file}?${query}${postfix[0] === '?' ? `&${postfix.slice(1)}` : postfix}`
-}
-
-const knownJsSrcRE = /\.(?:[jt]sx?|m[jt]s|vue|marko|svelte|astro|imba|mdx)$/
-
-// Vite imports every module that is not JS or CSS with an `import` query
-function markExplicitImport(url: string): string {
-  const file = cleanUrl(url)
-  const isJS = knownJsSrcRE.test(file) || (!extname(file) && !file.endsWith('/'))
-  return isJS || isCSSRequest(url) ? url : injectQuery(url, 'import')
-}
-
 // the specifier must be the exact URL that import analysis emits in the browser,
 // including the dependency version and the HMR timestamp
 function resolveMockImportMapRule(
@@ -211,13 +196,12 @@ const staticUnmocks = new WeakMap<TransformResult, Promise<Set<string>>>()
 
 // resolved ids of the modules that a test file restores with a static `vi.unmock` call
 async function getStaticUnmocks(
-  vite: ViteDevServer,
+  project: TestProject,
   resolver: ServerMockResolver,
   testFile: string,
 ): Promise<Set<string>> {
-  const environment = vite.environments.client
-  // the url the tester requests, so the transform is shared with the import
-  const url = /^\w:/.test(testFile) ? `/@fs/${testFile}` : testFile
+  const environment = project.vite.environments.client
+  const url = project.browser!.toUrl(testFile)
   // a test file that fails to transform reports the error when it is imported
   const transformed = await environment.transformRequest(url).catch(() => null)
   const id = (await environment.moduleGraph.getModuleByUrl(url))?.id

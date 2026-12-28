@@ -29,7 +29,7 @@ import {
 } from 'vitest/internal/browser'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
-import { getBrowserState, getWorkerState, moduleRunner, now } from '../utils'
+import { getBrowserState, getWorkerState, importModule, moduleRunner, now } from '../utils'
 import { rpc } from './rpc'
 import { VitestBrowserSnapshotEnvironment } from './snapshot'
 import { recordBrowserTraceEntry } from './trace'
@@ -351,10 +351,6 @@ function createBrowserRunner(
         this.hashMap.set(filepath, hash)
       }
 
-      // on Windows we need the unit to resolve the test file
-      const prefix = `/${/^\w:/.test(filepath) ? '@fs/' : ''}`
-      const query = `browserv=${hash}`
-      const importpath = `${prefix}${filepath}?${query}`.replace(/\/+/g, '/')
       // start tracing before the test file is imported
       const trace = this.config.browser.trace
       if (mode === 'collect' && (trace === 'on' || trace === 'retain-on-failure')) {
@@ -363,7 +359,7 @@ function createBrowserRunner(
       // static imports don't wait for mocks queued by a setup file
       await mocker.prepare()
       try {
-        await import(/* @vite-ignore */ importpath)
+        await importModule(filepath, hash)
       } catch (err) {
         throw new Error(`Failed to import test file ${filepath}`, { cause: err })
       }

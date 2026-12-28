@@ -3,7 +3,6 @@ import type { Plugin } from 'vitest/config'
 import type { BrowserProvider, BrowserServerContribution } from 'vitest/node'
 import type { ParentBrowserProject } from '../projectParent'
 import { fileURLToPath } from 'node:url'
-import { slash } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
 
 const VIRTUAL_ID_CONTEXT = '\0vitest/browser'
@@ -56,11 +55,15 @@ async function generateContextFile(this: Rollup.PluginContext, globalServer: Par
     })
     .join('\n')
 
-  const userEventNonProviderImport = await getUserEventImport(provider, this.resolve.bind(this))
-  const distContextPath = slash(`/@fs/${resolve(__dirname, 'context.js')}`)
+  const userEventNonProviderImport = await getUserEventImport(
+    globalServer,
+    provider,
+    this.resolve.bind(this),
+  )
+  const distContextUrl = globalServer.toUrl(resolve(__dirname, 'context.js'))
 
   return `
-import { page, createUserEvent, cdp, locators, utils } from '${distContextPath}'
+import { page, createUserEvent, cdp, locators, utils } from '${distContextUrl}'
 ${userEventNonProviderImport}
 
 export const server = {
@@ -80,6 +83,7 @@ export { page, cdp, locators, utils }
 }
 
 async function getUserEventImport(
+  globalServer: ParentBrowserProject,
   provider: BrowserProvider | undefined,
   resolve: (id: string, importer: string) => Promise<null | { id: string }>,
 ) {
@@ -92,6 +96,6 @@ async function getUserEventImport(
     throw new Error(`Failed to resolve user-event package from ${previewDistRoot}`)
   }
   return `\
-import { userEvent as _userEventSetup } from '${slash(`/@fs/${resolved.id}`)}'
+import { userEvent as _userEventSetup } from '${globalServer.toUrl(resolved.id)}'
 `
 }

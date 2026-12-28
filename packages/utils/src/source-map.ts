@@ -38,6 +38,7 @@ const stackIgnorePatterns: (string | RegExp)[] = [
   /node:\w+/,
   /__vitest_test__/,
   /__vitest_browser__/,
+  '/__vitest_module__/',
   '/@id/__x00__vitest/browser',
   /\/deps\/vitest_/,
   '/deps/vitest.js',

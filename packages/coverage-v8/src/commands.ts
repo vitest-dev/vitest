@@ -94,7 +94,7 @@ function filterResult(url: string, origin: string, pageUrl: string): boolean {
     return false
   }
 
-  if (url.includes('/@id/@vitest/')) {
+  if (url.includes('/__vitest_module__/') || url.includes('/coverage-v8/dist/')) {
     return false
   }
 

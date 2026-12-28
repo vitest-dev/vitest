@@ -3,7 +3,6 @@ import type { Connect } from 'vite'
 import type { ProjectBrowser } from './project'
 import type { ParentBrowserProject } from './projectParent'
 import crypto from 'node:crypto'
-import { join } from 'pathe'
 import { replacer } from './utils'
 
 export async function resolveTester(
@@ -66,7 +65,7 @@ export async function resolveTester(
         typeof browserProject.testerHtml === 'string'
           ? browserProject.testerHtml
           : await browserProject.testerHtml
-      const url = join('/@fs/', browserProject.testerFilepath)
+      const url = browserProject.toUrl(browserProject.testerFilepath)
       return await browserProject.vite.transformIndexHtml(url, testerHtml)
     })()
     const indexhtml = await browserProject.testerHtmlTransformed

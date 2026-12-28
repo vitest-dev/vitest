@@ -5,24 +5,21 @@ import type { IframeOrchestrator } from './orchestrator'
 import type { CommandsManager } from './tester/tester-utils'
 import type { BrowserTraceAttempt } from './tester/trace'
 
-async function importId(id: string): Promise<any> {
-  const name = `/@id/${id}`.replace(/\\/g, '/')
-  return getBrowserState().wrapModule(() => import(/* @vite-ignore */ name))
-}
-
-async function importFs(id: string): Promise<any> {
-  const name = `/@fs/${id}`.replace(/\\/g, '/')
-  return getBrowserState().wrapModule(() => import(/* @vite-ignore */ name))
+/**
+ * Imports a module by its file path or package name. A module is evaluated again
+ * for every new `version`.
+ */
+export async function importModule(id: string, version = ''): Promise<any> {
+  const query = new URLSearchParams({ id, version })
+  const { module } = await import(/* @vite-ignore */ `/__vitest_module__/import.js?${query}`)
+  return module
 }
 
 export const moduleRunner = {
   isBrowser: true,
 
   import: (id: string): Promise<any> => {
-    if (id[0] === '/' || id[1] === ':') {
-      return importFs(id)
-    }
-    return importId(id)
+    return getBrowserState().wrapModule(() => importModule(id))
   },
 }
 

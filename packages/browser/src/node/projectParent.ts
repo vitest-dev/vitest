@@ -11,7 +11,9 @@ import type {
 } from 'vitest/node'
 import type { BrowserServerState } from './state'
 import { readFile } from 'node:fs/promises'
+import { getModuleUrl } from '@vitest/mocker/node'
 import { distClientRoot as uiClientRoot } from '@vitest/ui'
+import { slash } from '@vitest/utils/helpers'
 import { parseErrorStacktrace, parseStacktrace } from '@vitest/utils/source-map'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
 import { join, resolve } from 'pathe'
@@ -19,7 +21,6 @@ import { BrowserServerCDPHandler } from './cdp'
 import builtinCommands from './commands/index'
 import { distRoot } from './constants'
 import { ProjectBrowser } from './project'
-import { slash } from './utils'
 
 export class ParentBrowserProject {
   public orchestratorScripts: string | undefined
@@ -33,9 +34,7 @@ export class ParentBrowserProject {
   private stackTraceOptions: StackTraceParserOptions
   public orchestratorHtml: Promise<string> | string
   public injectorJs: Promise<string> | string
-  public errorCatcherUrl: string
   public locatorsUrl: string | undefined
-  public matchersUrl: string
   public stateJs: Promise<string> | string
 
   public initScripts: string[] = []
@@ -88,25 +87,7 @@ export class ParentBrowserProject {
 
         return result?.map
       },
-      getUrlId: (id) => {
-        const moduleGraph = this.vite.environments.client.moduleGraph
-        const mod = moduleGraph.getModuleById(id)
-        if (mod) {
-          return id
-        }
-        const resolvedPath = resolve(this.vite.config.root, id.slice(1))
-        const modUrl = moduleGraph.getModuleById(resolvedPath)
-        if (modUrl) {
-          return resolvedPath
-        }
-        // some browsers (looking at you, safari) don't report queries in stack traces
-        // the next best thing is to try the first id that this file resolves to
-        const files = moduleGraph.getModulesByFile(resolvedPath)
-        if (files && files.size) {
-          return files.values().next().value!.id!
-        }
-        return id
-      },
+      getUrlId: (url) => this.toId(url),
     }
 
     for (const [name, command] of Object.entries(builtinCommands)) {
@@ -139,9 +120,6 @@ export class ParentBrowserProject {
     this.injectorJs = readFile(resolve(distRoot, 'client/esm-client-injector.js'), 'utf8').then(
       (js) => (this.injectorJs = js),
     )
-    this.errorCatcherUrl = join('/@fs/', resolve(distRoot, 'client/error-catcher.js'))
-
-    this.matchersUrl = join('/@fs/', distRoot, 'expect-element.js')
     this.stateJs = readFile(resolve(distRoot, 'state.js'), 'utf-8').then(
       (js) => (this.stateJs = js),
     )
@@ -149,6 +127,33 @@ export class ParentBrowserProject {
 
   public setServer(vite: Vite.ViteDevServer): void {
     this.vite = vite
+  }
+
+  public get errorCatcherUrl(): string {
+    return this.toUrl(resolve(distRoot, 'client/error-catcher.js'))
+  }
+
+  public get matchersUrl(): string {
+    return this.toUrl(resolve(distRoot, 'expect-element.js'))
+  }
+
+  public toUrl(id: string): string {
+    return getModuleUrl(this.vite.config.root, slash(id))
+  }
+
+  public toId(url: string): string {
+    const { moduleGraph } = this.vite.environments.client
+    if (moduleGraph.getModuleById(url)) {
+      return url
+    }
+    const path = resolve(this.vite.config.root, url.slice(1))
+    if (moduleGraph.getModuleById(path)) {
+      return path
+    }
+    // some browsers (looking at you, safari) don't report queries in stack traces
+    // the next best thing is to try the first id that this file resolves to
+    const [mod] = moduleGraph.getModulesByFile(path) ?? []
+    return mod?.id ?? url
   }
 
   public spawn(project: TestProject): ProjectBrowser {
@@ -246,7 +251,7 @@ export class ParentBrowserProject {
             ...(async ? { async: '' } : {}),
             ...(srcLink
               ? {
-                  src: srcLink.startsWith('http') ? srcLink : slash(`/@fs/${srcLink}`),
+                  src: srcLink.startsWith('http') ? srcLink : this.toUrl(srcLink),
                 }
               : {}),
           },
