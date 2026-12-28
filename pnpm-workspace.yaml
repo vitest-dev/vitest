@@ -79,8 +79,8 @@ catalog:
   magicast: ^0.5.5
   msw: ^3.0.11
   obug: ^3.0.0
-  oxfmt: ^0.82.0
-  oxlint: ^1.97.0
+  oxfmt: ^0.84.0
+  oxlint: ^1.99.0
   pathe: ^2.0.3
   playwright: ^1.66.0
   pure-rand: ^8.4.2
