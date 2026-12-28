@@ -333,3 +333,74 @@ test('error location', () => {
     `)
   }
 })
+
+test('resolves relative paths from the source file that calls the mocking API', async () => {
+  const { stderr, errorTree } = await runInlineBrowserTests(
+    {
+      'src/dep.ts': `export const value = 'original'`,
+      'src/helper.ts': `
+import { vi } from 'vitest'
+
+export async function loadActual() {
+  return await vi.importActual('./dep')
+}
+
+export function mockWithOriginal() {
+  vi.doMock('./dep', async (importOriginal) => {
+    const { value } = await importOriginal()
+    return { value: 'mocked ' + value }
+  })
+}
+
+export function restore() {
+  vi.doUnmock('./dep')
+}
+`,
+      'basic.test.ts': `
+import { expect, test } from 'vitest'
+import { loadActual, mockWithOriginal } from './src/helper'
+
+test('importActual', async () => {
+  const { value } = await loadActual()
+  expect(value).toBe('original')
+})
+
+test('importOriginal', async () => {
+  mockWithOriginal()
+  const { value } = await import('./src/dep')
+  expect(value).toBe('mocked original')
+})
+`,
+      'unmock.test.ts': `
+import { expect, test, vi } from 'vitest'
+import { restore } from './src/helper'
+
+test('doUnmock', async () => {
+  vi.doMock('./src/dep', () => ({ value: 'mocked' }))
+  restore()
+  const { value } = await import('./src/dep')
+  expect(value).toBe('original')
+})
+`,
+    },
+    // an import map rule cannot be removed, so vi.doUnmock needs request interception
+    { browser: { importMapMocks: false } },
+  )
+
+  expect(stderr).toReportNoErrors()
+  const trees = errorTree({ project: true })
+  expect(Object.keys(trees).sort()).toEqual(instances.map(({ browser }) => browser).sort())
+  for (const tree of Object.values(trees)) {
+    expect(tree).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "importActual": "passed",
+          "importOriginal": "passed",
+        },
+        "unmock.test.ts": {
+          "doUnmock": "passed",
+        },
+      }
+    `)
+  }
+})
