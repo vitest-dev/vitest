@@ -338,6 +338,12 @@ test('resolves relative paths from the source file that calls the mocking API', 
   const { stderr, errorTree } = await runInlineBrowserTests(
     {
       'src/dep.ts': `export const value = 'original'`,
+      'src/unmocked.ts': `export const value = 'original'`,
+      'setup.ts': `
+import { vi } from 'vitest'
+
+vi.mock('./src/unmocked', () => ({ value: 'mocked' }))
+`,
       'src/helper.ts': `
 import { vi } from 'vitest'
 
@@ -353,12 +359,12 @@ export function mockWithOriginal() {
 }
 
 export function restore() {
-  vi.doUnmock('./dep')
+  vi.doUnmock('./unmocked')
 }
 `,
       'basic.test.ts': `
 import { expect, test } from 'vitest'
-import { loadActual, mockWithOriginal } from './src/helper'
+import { loadActual, mockWithOriginal, restore } from './src/helper'
 
 test('importActual', async () => {
   const { value } = await loadActual()
@@ -370,16 +376,71 @@ test('importOriginal', async () => {
   const { value } = await import('./src/dep')
   expect(value).toBe('mocked original')
 })
-`,
-      'unmock.test.ts': `
-import { expect, test, vi } from 'vitest'
-import { restore } from './src/helper'
 
 test('doUnmock', async () => {
-  vi.doMock('./src/dep', () => ({ value: 'mocked' }))
   restore()
-  const { value } = await import('./src/dep')
+  const { value } = await import('./src/unmocked')
   expect(value).toBe('original')
+})
+`,
+    },
+    // an import map rule cannot be removed, so vi.doUnmock needs request interception
+    { setupFiles: ['./setup.ts'], browser: { importMapMocks: false } },
+  )
+
+  expect(stderr).toReportNoErrors()
+  const trees = errorTree({ project: true })
+  expect(Object.keys(trees).sort()).toEqual(instances.map(({ browser }) => browser).sort())
+  for (const tree of Object.values(trees)) {
+    expect(tree).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "doUnmock": "passed",
+          "importActual": "passed",
+          "importOriginal": "passed",
+        },
+      }
+    `)
+  }
+})
+
+test('mocks and unmocks of the same module apply in the order they are called', async () => {
+  const ids = Array.from({ length: 100 }, (_, index) => index)
+  const { stderr, errorTree } = await runInlineBrowserTests(
+    {
+      ...Object.fromEntries(
+        ids.flatMap((id) => [
+          [`src/unmocked${id}.ts`, `export const value = 'original'`],
+          [`src/remocked${id}.ts`, `export const value = 'original'`],
+        ]),
+      ),
+      'basic.test.ts': `
+import { expect, test, vi } from 'vitest'
+
+const modules = import.meta.glob('./src/*.ts')
+const ids = ${JSON.stringify(ids)}
+
+async function load(name) {
+  const values = await Promise.all(
+    ids.map(async (id) => (await modules['./src/' + name + id + '.ts']()).value),
+  )
+  return [...new Set(values)]
+}
+
+test('doUnmock after doMock', async () => {
+  for (const id of ids) {
+    vi.doMock('./src/unmocked' + id, () => ({ value: 'mocked' }))
+    vi.doUnmock('./src/unmocked' + id)
+  }
+  expect(await load('unmocked')).toEqual(['original'])
+})
+
+test('doMock after doMock', async () => {
+  for (const id of ids) {
+    vi.doMock('./src/remocked' + id, () => ({ value: 'first' }))
+    vi.doMock('./src/remocked' + id, () => ({ value: 'second' }))
+  }
+  expect(await load('remocked')).toEqual(['second'])
 })
 `,
     },
@@ -394,11 +455,8 @@ test('doUnmock', async () => {
     expect(tree).toMatchInlineSnapshot(`
       {
         "basic.test.ts": {
-          "importActual": "passed",
-          "importOriginal": "passed",
-        },
-        "unmock.test.ts": {
-          "doUnmock": "passed",
+          "doMock after doMock": "passed",
+          "doUnmock after doMock": "passed",
         },
       }
     `)

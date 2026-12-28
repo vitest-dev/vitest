@@ -13,6 +13,8 @@ export class ModuleMocker implements TestModuleMocker {
   protected registry: MockerRegistry = new MockerRegistry()
 
   private queue = new Set<Promise<void>>()
+  private lastResolved: Promise<unknown> = Promise.resolve()
+  private lastOperations = new Map<string, Promise<void>>()
   private mockedIds = new Set<string>()
 
   constructor(
@@ -65,6 +67,7 @@ export class ModuleMocker implements TestModuleMocker {
     await this.rpc.invalidate(ids)
     await this.interceptor.invalidate()
     this.registry.clear()
+    this.lastOperations.clear()
   }
 
   public async importActual<T>(id: string, importer: string): Promise<T> {
@@ -185,17 +188,13 @@ export class ModuleMocker implements TestModuleMocker {
     importer: string,
     factoryOrOptions?: ModuleMockOptions | (() => any),
   ): void {
-    const promise = this.rpc
-      .resolveMock(rawId, importer, {
-        mock:
-          typeof factoryOrOptions === 'function'
-            ? 'factory'
-            : factoryOrOptions?.spy
-              ? 'spy'
-              : 'auto',
-      })
-      .then(async ({ redirectUrl, resolvedId, resolvedUrl, needsInterop, mockType }) => {
-        const mockUrl = this.resolveMockPath(cleanVersion(resolvedUrl))
+    const resolving = this.rpc.resolveMock(rawId, importer, {
+      mock:
+        typeof factoryOrOptions === 'function' ? 'factory' : factoryOrOptions?.spy ? 'spy' : 'auto',
+    })
+    this.enqueue(resolving, ({ redirectUrl, resolvedId, resolvedUrl, needsInterop, mockType }) => {
+      const mockUrl = this.resolveMockPath(cleanVersion(resolvedUrl))
+      return this.runInOrder(mockUrl, async () => {
         this.mockedIds.add(resolvedId)
         const factory =
           typeof factoryOrOptions === 'function'
@@ -227,28 +226,40 @@ export class ModuleMocker implements TestModuleMocker {
 
         await this.interceptor.register(module, importer)
       })
+    })
+  }
+
+  public queueUnmock(id: string, importer: string): void {
+    this.enqueue(this.rpc.resolveId(id, importer), async (resolved) => {
+      if (!resolved) {
+        return
+      }
+      const mockUrl = this.resolveMockPath(cleanVersion(resolved.url))
+      await this.runInOrder(mockUrl, async () => {
+        this.mockedIds.add(resolved.id)
+        this.registry.delete(mockUrl)
+        await this.interceptor.delete(mockUrl)
+      })
+    })
+  }
+
+  // modules are resolved in parallel, but the results are applied in the call order
+  private enqueue<T>(resolving: Promise<T>, apply: (resolved: T) => Promise<void>): void {
+    const previous = this.lastResolved
+    this.lastResolved = Promise.allSettled([resolving, previous]).then(() => {})
+    const promise = Promise.all([resolving, previous])
+      .then(([resolved]) => apply(resolved))
       .finally(() => {
         this.queue.delete(promise)
       })
     this.queue.add(promise)
   }
 
-  public queueUnmock(id: string, importer: string): void {
-    const promise = this.rpc
-      .resolveId(id, importer)
-      .then(async (resolved) => {
-        if (!resolved) {
-          return
-        }
-        const mockUrl = this.resolveMockPath(cleanVersion(resolved.url))
-        this.mockedIds.add(resolved.id)
-        this.registry.delete(mockUrl)
-        await this.interceptor.delete(mockUrl)
-      })
-      .finally(() => {
-        this.queue.delete(promise)
-      })
-    this.queue.add(promise)
+  private runInOrder(mockUrl: string, operation: () => Promise<void>): Promise<void> {
+    const previous = this.lastOperations.get(mockUrl)
+    const promise = previous ? previous.then(operation, operation) : operation()
+    this.lastOperations.set(mockUrl, promise)
+    return promise
   }
 
   // We need to await mock registration before importing the actual module
@@ -292,6 +303,7 @@ export class ModuleMocker implements TestModuleMocker {
     this.registry.clear()
     this.mockedIds.clear()
     this.queue.clear()
+    this.lastOperations.clear()
   }
 
   private resolveMockPath(path: string) {
