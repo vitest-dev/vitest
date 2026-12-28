@@ -702,6 +702,8 @@ function stubEnv<T extends string>(
 
 Changes the value of environmental variable on `process.env` and `import.meta.env`. You can restore its value by calling `vi.unstubAllEnvs`.
 
+In [Browser Mode](/guide/browser/), `vi.stubEnv` only changes `import.meta.env` and does not modify `process.env`, even when a `process.env` object is available on the page.
+
 ```ts
 import { vi } from 'vitest'
 
@@ -737,7 +739,7 @@ import.meta.env.MODE = 'test'
 function unstubAllEnvs(): Vitest
 ```
 
-Restores all `import.meta.env` and `process.env` values that were changed with `vi.stubEnv`. When it's called for the first time, Vitest remembers the original value and will store it, until `unstubAllEnvs` is called again.
+Restores all `import.meta.env` and `process.env` values that were changed with `vi.stubEnv`. When it's called for the first time, Vitest remembers the original value and will store it, until `unstubAllEnvs` is called again. In [Browser Mode](/guide/browser/), only `import.meta.env` values are restored.
 
 ```ts
 import { vi } from 'vitest'
