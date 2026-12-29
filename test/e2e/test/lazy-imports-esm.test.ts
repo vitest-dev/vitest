@@ -902,9 +902,10 @@ test.for(['forks', 'vmThreads'])(
         import * as eager from './eager.js'
         for (const [name, namespace] of [['lazy', lazy], ['eager', eager]]) {
           log(name, types.isModuleNamespaceObject(namespace), inspect(namespace))
+          // the message depends on the version of Node
           log(name, attempt(() => {
             namespace.extra = 1
-          }))
+          }).split(':')[0])
           log(name, Object.isExtensible(namespace), Object.prototype.toString.call(namespace))
         }
       `,
@@ -958,10 +959,10 @@ test.for(['forks', 'vmThreads'])(
         ],
         "namespace-object": [
           "lazy true [Module: null prototype] { a: [Function: a], b: 2 }",
-          "lazy TypeError: Cannot add property extra, object is not extensible",
+          "lazy TypeError",
           "lazy false [object Module]",
           "eager true [Module: null prototype] { a: 1, b: 'undefined' }",
-          "eager TypeError: Cannot add property extra, object is not extensible",
+          "eager TypeError",
           "eager false [object Module]",
         ],
         "re-export-after-the-source-ran": [

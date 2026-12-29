@@ -54,7 +54,10 @@ export class ModuleLoader implements InstanceHost {
     this.mocks = options.mocks
     this.client = {
       fetchModuleGraph: options.fetchModuleGraph,
-      canRequire: (id) => options.evaluator.canRequireExternalModule(id),
+      canRequire: (id) =>
+        options.evaluator.canRequireExternalModule(
+          options.getVitestExternal?.(id)?.externalize ?? id,
+        ),
     }
     this.selection = new ModuleSelection(this.graph)
     this.externals = new ExternalModules({
@@ -681,6 +684,20 @@ export class ModuleLoader implements InstanceHost {
     return instance.exports
   }
 
+  // a module with hoisted mocks reads Vitest before it can wait for an import
+  private importVitest(instance: ModuleInstance): Promise<unknown> | undefined {
+    const pending: Promise<unknown>[] = []
+    for (const target of instance.record.targets) {
+      if (isExternal(target) && this.options.getVitestExternal?.(target.externalize)) {
+        const loading = this.externals.importAsync(target, instance)
+        if (loading) {
+          pending.push(loading)
+        }
+      }
+    }
+    return pending.length ? Promise.all(pending) : undefined
+  }
+
   // like ES modules, the static imports of an async module start before
   // its own code, and only the async ones are awaited
   private evaluateAsync(
@@ -692,7 +709,7 @@ export class ModuleLoader implements InstanceHost {
     let evaluation: Promise<unknown>
     try {
       const pending = instance.record.hoistedMocks
-        ? undefined
+        ? this.importVitest(instance)
         : this.mocks?.ordersImports(instance.record)
           ? this.requestInOrder(instance, undefined, 'walk')
           : this.requestAll(instance, undefined, 'walk')

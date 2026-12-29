@@ -86,7 +86,7 @@ test.for(['threads', 'vmThreads'] as const)(
       import esModule, { other } from 'cjs-esmodule'
       import esmDefault, { value } from 'esm-dep'
       import fs from 'node:fs'
-      import { join } from 'node:path'
+      import { basename } from 'node:path'
       import * as os from 'os'
 
       test('packages', async () => {
@@ -97,7 +97,7 @@ test.for(['threads', 'vmThreads'] as const)(
         expect(esmDefault).toBe('esm-default')
         expect(value).toBe('esm')
         expect(typeof fs.readFileSync).toBe('function')
-        expect(join('a', 'b')).toBe('a/b')
+        expect(basename('a/b')).toBe('b')
         expect(typeof os.platform()).toBe('string')
         const dynamic = await import('cjs-dep')
         expect(dynamic.named).toBe('named')
@@ -372,12 +372,12 @@ test('an environment that runs in the client environment', async () => {
       'basic.test.ts': /* ts */ `
         import { expect, test } from 'vitest'
         import { readFileSync } from 'node:fs'
-        import { join } from 'node:path'
+        import { basename } from 'node:path'
         import { value } from './src/value'
 
         test('client', () => {
           expect(typeof readFileSync).toBe('function')
-          expect(join('a', 'b')).toBe('a/b')
+          expect(basename('a/b')).toBe('b')
           expect(value).toBe(1)
         })
       `,
@@ -476,13 +476,13 @@ test('a plugin that imports a module with the SSR runner', async () => {
 test('vm pools', async () => {
   const { classic, lazy } = await runInBothModes(
     {
-      'src/value.ts': `import { join } from 'node:path'\nexport const value = join('a', 'b')`,
+      'src/value.ts': `import { basename } from 'node:path'\nexport const value = basename('a/b')`,
       'basic.test.ts': /* ts */ `
         import { expect, test } from 'vitest'
         import { value } from './src/value'
 
         test('vm', () => {
-          expect(value).toBe('a/b')
+          expect(value).toBe('b')
         })
       `,
     },
