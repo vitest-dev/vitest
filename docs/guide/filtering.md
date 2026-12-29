@@ -17,10 +17,10 @@ To avoid this, always pass a file path alongside your filter so Vitest only load
 vitest utils.test.ts -t "handles empty input"
 ```
 
-Alternatively, you can use the [`--experimental.preParse`](/config/experimental#experimental-preparse) flag, which parses test files to discover test names without fully executing them:
+Alternatively, you can use the [`--preParse`](/config/preparse) flag, which parses test files to discover test names without fully executing them:
 
 ```bash
-vitest --experimental.preParse -t "handles empty input"
+vitest --preParse -t "handles empty input"
 ```
 
 :::
@@ -58,6 +58,8 @@ vitest utils -t "handles empty input"
 ```
 
 This runs only tests whose name matches `"handles empty input"` inside files matching `utils`.
+
+If no test matches the pattern, Vitest suggests similar test names and exits with code 1. Use [`--passWithNoTests`](/config/passwithnotests) to exit with code 0 instead, for example when you run the same command in every package of a monorepo.
 
 ## Filtering by Line Number
 

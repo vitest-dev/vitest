@@ -1,12 +1,14 @@
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'pathe'
+import { dirname, join } from 'pathe'
 import { expect, test } from 'vitest'
-import { runInlineTests, runVitest } from '#test-utils'
+import { readModuleCacheFolders, runInlineTests, runVitest } from '#test-utils'
 
 function readManifest(cachePath: string) {
-  const manifests = readdirSync(cachePath).filter((file) => file.startsWith('_manifest-'))
+  const folders = readModuleCacheFolders(cachePath)
+  expect(folders).toHaveLength(1)
+  const manifests = readdirSync(folders[0]).filter((file) => file.startsWith('_manifest-'))
   expect(manifests).toHaveLength(1)
-  const path = join(cachePath, manifests[0])
+  const path = join(folders[0], manifests[0])
   return { path, manifest: JSON.parse(readFileSync(path, 'utf-8')) }
 }
 
@@ -71,7 +73,7 @@ test('the manifest maps every module to its cache file, which can be edited', as
     }"
   `)
 
-  const mathCache = join(cachePath, manifest.modules.ssr['/src/math.ts'])
+  const mathCache = join(dirname(path), manifest.modules.ssr['/src/math.ts'])
   const code = readFileSync(mathCache, 'utf-8')
   // Vite 7 indents with spaces and Vite 8 with tabs
   const transformed = code.slice(0, code.indexOf('\n//# vitestCache=')).replaceAll('\t', '  ')

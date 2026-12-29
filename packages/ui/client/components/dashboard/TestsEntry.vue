@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { explorerTree } from '~/composables/explorer'
 import { filter } from '~/composables/explorer/state'
+import { explorerVisible } from '~/composables/navigation'
 import DashboardEntry from './DashboardEntry.vue'
 
 function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total') {
+  explorerVisible.value = true
   // Reset all filters first
   filter.success = false
   filter.failed = false
@@ -19,9 +21,12 @@ function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total')
 </script>
 
 <template>
-  <div class="flex flex-wrap justify-evenly gap-2 px-4 relative" data-testid="tests-entry">
+  <div class="flex flex-wrap gap-2" data-testid="tests-entry">
     <DashboardEntry
-      class="text-green-700 dark:text-green-500 cursor-pointer hover:op80"
+      class="text-pass"
+      interactive
+      icon="i-carbon:checkmark-outline"
+      :aria-pressed="filter.success"
       data-testid="pass-entry"
       @click="toggleFilter('success')"
     >
@@ -31,12 +36,11 @@ function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total')
       </template>
     </DashboardEntry>
     <DashboardEntry
-      :class="{
-        'text-red-700 dark:text-red-500': explorerTree.summary.testsFailed,
-        op50: !explorerTree.summary.testsFailed,
-      }"
+      :class="explorerTree.summary.testsFailed ? 'text-fail' : 'text-muted'"
+      interactive
+      icon="i-carbon:close-outline"
+      :aria-pressed="filter.failed"
       data-testid="fail-entry"
-      class="cursor-pointer hover:op80"
       @click="toggleFilter('failed')"
     >
       <template #header> Fail </template>
@@ -46,7 +50,8 @@ function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total')
     </DashboardEntry>
     <DashboardEntry
       v-if="explorerTree.summary.testsExpectedFail"
-      class="text-cyan-700 dark:text-cyan-500"
+      class="text-cyan-700 dark:text-cyan-400"
+      icon="i-carbon:checkmark-outline-error"
       data-testid="expected-fail-entry"
     >
       <template #header> Expected Fail </template>
@@ -56,7 +61,10 @@ function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total')
     </DashboardEntry>
     <DashboardEntry
       v-if="explorerTree.summary.testsSkipped"
-      class="text-purple-700 dark:text-purple-400 cursor-pointer hover:op80"
+      class="text-skip"
+      interactive
+      icon="i-carbon:skip-forward"
+      :aria-pressed="filter.skipped"
       data-testid="skipped-entry"
       @click="toggleFilter('skipped')"
     >
@@ -65,16 +73,21 @@ function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total')
         {{ explorerTree.summary.testsSkipped }}
       </template>
     </DashboardEntry>
-    <DashboardEntry v-if="explorerTree.summary.testsTodo" class="op50" data-testid="todo-entry">
+    <DashboardEntry
+      v-if="explorerTree.summary.testsTodo"
+      class="text-muted"
+      icon="i-carbon:document-blank"
+      data-testid="todo-entry"
+    >
       <template #header> Todo </template>
       <template #body>
         {{ explorerTree.summary.testsTodo }}
       </template>
     </DashboardEntry>
     <DashboardEntry
-      :tail="true"
+      interactive
+      icon="i-carbon:list-checked"
       data-testid="total-entry"
-      class="cursor-pointer hover:op80"
       @click="toggleFilter('total')"
     >
       <template #header> Total </template>
@@ -84,7 +97,10 @@ function toggleFilter(type: 'success' | 'failed' | 'skipped' | 'slow' | 'total')
     </DashboardEntry>
     <DashboardEntry
       v-if="explorerTree.summary.testsSlow"
-      class="text-yellow-700 dark:text-yellow-500 cursor-pointer hover:op80"
+      class="text-warn"
+      interactive
+      icon="i-carbon:timer"
+      :aria-pressed="filter.slow"
       data-testid="slow-entry"
       @click="toggleFilter('slow')"
     >

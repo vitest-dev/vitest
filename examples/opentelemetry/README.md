@@ -10,11 +10,11 @@
 docker compose up -d
 
 # Run tests (exports with OTLP HTTP by default)
-pnpm test --experimental.openTelemetry.enabled
+pnpm test --openTelemetry.enabled
 
 # Use console exporter for quick debugging
-OTEL_TRACES_EXPORTER=console pnpm test --experimental.openTelemetry.enabled
+OTEL_TRACES_EXPORTER=console pnpm test --openTelemetry.enabled
 
 # Run browser mode
-pnpm test --experimental.openTelemetry.enabled --browser.enabled
+pnpm test --openTelemetry.enabled --browser.enabled
 ```

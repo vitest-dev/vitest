@@ -571,7 +571,7 @@ test('preParse applies .only across files', async () => {
       'first.test.ts': `import { test } from 'vitest'\ntest.only('only', () => {})\ntest('other', () => {})`,
       'second.test.ts': `import { test } from 'vitest'\ntest('skipped', () => {})`,
     },
-    { experimental: { preParse: true }, allowOnly: true },
+    { preParse: true, allowOnly: true },
   )
   expect(classic.stderr).toBe('')
   expect(classic.tests).toMatchInlineSnapshot(`

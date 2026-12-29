@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
+import { sum } from './sum'
 
 test('pass', async () => {
+  expect(sum(1, 2)).toBe(3)
 })
 
 test('fail', async () => {

@@ -17,6 +17,8 @@ const positionClass = computed(() => {
       return 'bottom-0 left-0 top-0 border-r'
     case 'right':
       return 'bottom-0 top-0 right-0 border-l'
+    case 'center':
+      return 'inset-0 sm:inset-4 lg:inset-6 sm:rounded-xl sm:border shadow-xl'
     default:
       return ''
   }
@@ -32,6 +34,8 @@ const transform = computed(() => {
       return 'translateX(-100%)'
     case 'right':
       return 'translateX(100%)'
+    case 'center':
+      return 'scale(0.98)'
     default:
       return ''
   }
@@ -41,15 +45,24 @@ const closeModal = () => (modelValue.value = false)
 </script>
 
 <template>
-  <div class="fixed inset-0 z-40" :class="modelValue ? '' : 'pointer-events-none'">
+  <div
+    class="fixed inset-0 z-40"
+    :inert="!modelValue"
+    :class="{ 'pointer-events-none': !modelValue }"
+  >
     <div
-      class="bg-base inset-0 absolute transition-opacity duration-500 ease-out"
-      :class="modelValue ? 'opacity-50' : 'opacity-0'"
+      class="inset-0 absolute transition-opacity ease-out"
+      :class="[
+        direction === 'center'
+          ? 'bg-black/30 dark:bg-black/60 backdrop-blur-2px duration-200'
+          : 'bg-base duration-500',
+        { 'opacity-0': !modelValue, 'opacity-50': modelValue && direction !== 'center' },
+      ]"
       @click="closeModal"
     />
     <div
       class="bg-base border-base absolute transition-all duration-200 ease-out scrolls"
-      :class="[positionClass]"
+      :class="[positionClass, { 'invisible opacity-0': !modelValue && direction === 'center' }]"
       :style="modelValue ? {} : { transform }"
     >
       <slot />

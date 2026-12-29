@@ -276,7 +276,9 @@ export class VitestMocker extends BareModuleMocker {
       },
     })
 
-    node.exports = moduleExports
+    if (this.getDependencyMock(mock.id) === mock) {
+      node.exports = moduleExports
+    }
 
     return moduleExports
   }
@@ -335,7 +337,7 @@ export class VitestMocker extends BareModuleMocker {
     mock: MockedModule,
   ): Promise<any> {
     return this._otel.$('vitest.mocker.evaluate', async (span) => {
-      const mockId = this.getMockPath(evaluatedNode.id)
+      const mockId = this.getMockPath(mock.id)
 
       span.setAttributes({
         'vitest.module.id': mockId,

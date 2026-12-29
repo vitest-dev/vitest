@@ -62,17 +62,20 @@ test('nested coverage options have correct types', async () => {
 
     --coverage.ignoreClassMethods method1
     --coverage.ignoreClassMethods method2
+    --coverage.mcdc
 
     --coverage.processingConcurrency 2
     --coverage.thresholds.statements 80
     --coverage.thresholds.lines 100
     --coverage.thresholds.functions 30
     --coverage.thresholds.branches 25
+    --coverage.thresholds.mcdc 20
 
     --coverage.watermarks.statements 50,80
     --coverage.watermarks.lines=30,40
     --coverage.watermarks.branches=70,80
     --coverage.watermarks.functions 20,60
+    --coverage.watermarks.mcdc 10,90
   `).coverage,
   ).toEqual({
     enabled: true,
@@ -87,12 +90,14 @@ test('nested coverage options have correct types', async () => {
     allowExternal: false,
     skipFull: true,
     ignoreClassMethods: ['method1', 'method2'],
+    mcdc: true,
     processingConcurrency: 2,
     thresholds: {
       statements: 80,
       lines: 100,
       functions: 30,
       branches: 25,
+      mcdc: 20,
       perFile: true,
       autoUpdate: true,
       100: true,
@@ -102,6 +107,7 @@ test('nested coverage options have correct types', async () => {
       lines: [30, 40],
       branches: [70, 80],
       functions: [20, 60],
+      mcdc: [10, 90],
     },
   })
 })
@@ -455,6 +461,19 @@ test('silent', () => {
   )
 })
 
+test('shrink', () => {
+  expect(getCLIOptions('--shrink')).toEqual({ shrink: true })
+  expect(getCLIOptions('--shrink=true')).toEqual({ shrink: true })
+  expect(getCLIOptions('--shrink=yes')).toEqual({ shrink: true })
+
+  expect(getCLIOptions('--no-shrink')).toEqual({ shrink: false })
+  expect(getCLIOptions('--shrink=false')).toEqual({ shrink: false })
+  expect(getCLIOptions('--shrink=no')).toEqual({ shrink: false })
+
+  expect(getCLIOptions('--shrink=5000')).toEqual({ shrink: 5000 })
+  expect(getCLIOptions('--shrink 5000')).toEqual({ shrink: 5000 })
+})
+
 test('public parseCLI works correctly', () => {
   expect(parseCLI('vitest dev')).toEqual({
     filter: [],
@@ -618,6 +637,25 @@ test('public parseCLI works correctly', () => {
   })
 })
 
+test('public parseCLI validates options and required arguments like the CLI', () => {
+  expect(() => parseCLI('vitest --not-a-real-option')).toThrow('Unknown option `--notA-realOption`')
+  expect(() => parseCLI('vitest --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest run --pool')).toThrow('option `--pool <pool>` value is missing')
+  expect(() => parseCLI('vitest init')).toThrow(
+    'missing required args for command `init <project>`',
+  )
+
+  expect(
+    parseCLI('vitest --not-a-real-option', { allowUnknownOptions: true }).options,
+  ).toMatchObject({
+    'notA-realOption': true,
+  })
+  expect(parseCLI('vitest --pool=forks').options).toMatchObject({ pool: 'forks' })
+  expect(parseCLI('vitest init browser').filter).toEqual(['browser'])
+  expect(parseCLI('vitest init --help --typo').options).toMatchObject({ help: true })
+  expect(parseCLI('vitest --version --pool').options).toMatchObject({ version: true })
+})
+
 test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (command) => {
   for (const flag of ['--sinceLastRun', '--since-last-run']) {
     expect(getCLIOptions(`${command} ${flag}`)).toEqual({ sinceLastRun: true })
@@ -625,6 +663,77 @@ test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (comm
       sinceLastRun: false,
     })
   }
+})
+
+test.each([
+  ['--since-last-run', 'sinceLastRun'],
+  ['--last-failed', 'lastFailed'],
+  ['--pass-with-no-tests', 'passWithNoTests'],
+])('%s does not consume the file filter', (flag, option) => {
+  const { filter, options } = parseCLI(`vitest run ${flag} src/a.test.ts`)
+  expect(filter).toEqual(['src/a.test.ts'])
+  expect(options).toMatchObject({ [option]: true })
+
+  const disabled = parseCLI(`vitest run ${flag} false src/a.test.ts`)
+  expect(disabled.filter).toEqual(['src/a.test.ts'])
+  expect(disabled.options).toMatchObject({ [option]: false })
+})
+
+test('every nested option accepts both spellings', () => {
+  const toKebabCase = (name: string) => name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
+  const options = createCLI().globalCommand.options.filter(
+    (option) => option.name.includes('.') && toKebabCase(option.name) !== option.name,
+  )
+  expect(options.length).toBeGreaterThan(0)
+  for (const { name, isBoolean } of options) {
+    const suffixes = isBoolean ? [[], ['false']] : [['1']]
+    for (const suffix of suffixes) {
+      const parse = (flag: string) =>
+        parseCLI(['vitest', 'run', `--${flag}`, ...suffix, 'a.test.ts'])
+      const expected = parse(name)
+      expect(expected.filter).toEqual(['a.test.ts'])
+      expect(parse(toKebabCase(name)), name).toEqual(expected)
+    }
+    expect(parseCLI(`vitest --no-${toKebabCase(name)}`), name).toEqual(
+      parseCLI(`vitest --no-${name}`),
+    )
+  }
+})
+
+test.each([
+  ['--expect.require-assertion', '--expect.require-assertion'],
+  ['--experimental.fsCache', '--experimental.fsCache'],
+  ['--no-coverage.skipFul', '--coverage.skipFul'],
+  ['--coverage.thresholds.line=80', '--coverage.thresholds.line'],
+  ['--coverage.thresholds.src/**.lines=80', '--coverage.thresholds.src/**.lines'],
+  ['--open-telemetry.unknown', '--openTelemetry.unknown'],
+  ['--root.nested=1', '--root.nested'],
+  ['--pool.nested=1', '--pool.nested'],
+])('unknown nested option %s throws an error', (flag, name) => {
+  for (const command of ['', 'run ', 'list ']) {
+    expect(() => parseCLI(`vitest ${command}${flag}`)).toThrow(`Unknown option \`${name}\``)
+  }
+  expect(() => parseCLI(`vitest ${flag}`, { allowUnknownOptions: true })).not.toThrow(
+    'Unknown option',
+  )
+})
+
+test('nested options with custom keys keep the keys as they are', () => {
+  expect(getCLIOptions('--output-file.my-reporter=./report.txt')).toEqual({
+    outputFile: { 'my-reporter': './report.txt' },
+  })
+})
+
+test('nested config options without a CLI description are accepted', () => {
+  expect(parseCLI('vitest --sequence.group-order=1').options).toMatchObject({
+    sequence: { groupOrder: 1 },
+  })
+  expect(parseCLI('vitest --browser.viewport.width=100').options).toMatchObject({
+    browser: { viewport: { width: 100 } },
+  })
+  expect(parseCLI('vitest --experimental.fsModuleCache').options).toMatchObject({
+    experimental: { fsModuleCache: true },
+  })
 })
 
 test.each(['', 'run', 'list'])('help uses camelCase for sinceLastRun (%s)', (command) => {

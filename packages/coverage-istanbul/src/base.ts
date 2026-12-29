@@ -19,10 +19,14 @@ export const BaseCoverageProviderModule = {
     }
 
     for (const filename in coverageMap) {
-      const branches = coverageMap[filename].b
+      for (const metric of ['b', 'd'] as const) {
+        const entry = coverageMap[filename][metric]
 
-      for (const key in branches) {
-        branches[key] = branches[key].map(() => 0)
+        if (entry) {
+          for (const key in entry) {
+            entry[key].fill(0)
+          }
+        }
       }
 
       for (const metric of ['f', 's'] as const) {

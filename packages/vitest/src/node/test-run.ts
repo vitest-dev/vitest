@@ -31,7 +31,16 @@ import { parseErrorStacktrace, parseStacktrace } from '@vitest/utils/source-map'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
 import mime from 'mime/lite'
 import { basename, extname, relative, resolve } from 'pathe'
+import { getTests } from '../utils/tasks'
 import { withLabel } from './reporters/renderers/utils'
+import { findSimilarTestNames } from './similar-names'
+
+export interface UnmatchedNamePattern {
+  pattern: RegExp
+  tests: number
+  files: number
+  similarNames: string[]
+}
 
 export class TestRun {
   private externalSourceMaps = new Map<string, unknown>()
@@ -45,6 +54,7 @@ export class TestRun {
     this.externalSourceMaps.clear()
     this.attachmentProjects.clear()
     this.warnedProjectPairs.clear()
+    this.vitest._unmatchedNamePattern = undefined
     const filepaths = specifications.map((spec) => spec.moduleId)
     this.vitest.state.collectPaths(filepaths)
 
@@ -69,7 +79,9 @@ export class TestRun {
 
   async log(log: UserConsoleLog): Promise<void> {
     this.vitest.state.updateUserLog(log)
-    await this.vitest.report('onUserConsoleLog', log)
+    await this.vitest.report('onUserConsoleLog', log).catch((error) => {
+      this.vitest.state.catchError(serializeValue(error), 'Unhandled Reporter Error')
+    })
   }
 
   async recordBenchmark(testId: string, benchmark: TestBenchmark): Promise<void> {
@@ -105,23 +117,11 @@ export class TestRun {
       )
     }
 
-    // trace locations of browser tests need the browser server's source maps here,
-    // while node trace stacks are already mapped in the worker except for external modules
     if (artifact.type === 'internal:browserTrace') {
       const { entries } = artifact.data as BrowserTraceData
-      const project = testCase.project
-      const isBrowser = testCase.task.file.pool === 'browser'
       for (const entry of entries) {
         if (entry.stack && !entry.location) {
-          const [stack] = isBrowser
-            ? project.browser?.parseStacktrace(entry.stack, { firstOnly: true }) || []
-            : parseStacktrace(entry.stack, {
-                firstOnly: true,
-                getSourceMap: (file) => this.getExternalSourceMap(project, file),
-              })
-          if (stack) {
-            entry.location = { file: stack.file, line: stack.line, column: stack.column }
-          }
+          entry.location = this.getStackLocation(testCase.project, testCase.task.file, entry.stack)
         }
       }
     }
@@ -172,19 +172,52 @@ export class TestRun {
 
     const modules = specifications.map((spec) => spec.testModule).filter((s) => s != null)
 
-    const state: TestRunEndReason = this.vitest.isCancelling
+    // by this point, the run will be marked as failed if there are any errors,
+    // should it be done by testRun.end?
+    let state: TestRunEndReason = this.vitest.isCancelling
       ? 'interrupted'
-      : // by this point, the run will be marked as failed if there are any errors,
-        // should it be done by testRun.end?
-        this.hasFailed(modules)
+      : this.hasFailed(modules)
         ? 'failed'
         : 'passed'
+
+    if (!errors.length && (state === 'passed' || (state === 'failed' && !modules.length))) {
+      const unmatched = this.getUnmatchedNamePattern(specifications)
+      this.vitest._unmatchedNamePattern = unmatched
+
+      const { watch, shard, passWithNoTests } = this.vitest.config
+      // the matching tests can be in another shard
+      if (unmatched && !watch && !shard && !passWithNoTests) {
+        state = 'failed'
+      }
+    }
 
     if (state !== 'passed') {
       process.exitCode = 1
     }
 
     await this.vitest.report('onTestRunEnd', modules, [...errors] as SerializedError[], state)
+  }
+
+  private getUnmatchedNamePattern(
+    specifications: TestSpecification[],
+  ): UnmatchedNamePattern | undefined {
+    const pattern = this.vitest.getGlobalTestNamePattern()
+    if (!pattern || specifications.some((spec) => spec.testNamePattern)) {
+      return
+    }
+    // includes the files that `preParse` or the watcher excluded from this run
+    const files = this.vitest.state.getFiles()
+    const names = getTests(files).map((test) => test.fullTestName)
+    // unlike `test`, `search` ignores `lastIndex` of global patterns
+    if (!names.length || names.some((name) => name.search(pattern) !== -1)) {
+      return
+    }
+    return {
+      pattern,
+      tests: names.length,
+      files: files.length,
+      similarNames: findSimilarTestNames(pattern, names),
+    }
   }
 
   private hasFailed(modules: TestModule[]) {
@@ -203,7 +236,8 @@ export class TestRun {
     update.forEach(([taskId, result]) => {
       const task = this.vitest.state.idMap.get(taskId)
       const isBrowser = task && task.file.pool === 'browser'
-      // the worker sends all errors of the task again in each update
+      // the worker sends the whole result in each update, so the stacks that the previous update
+      // parsed are kept
       const previous = task?.result
 
       result?.errors?.forEach((error, i) => {
@@ -230,7 +264,51 @@ export class TestRun {
           })
         }
       })
+
+      result?.attempts?.forEach((attempt, i) => {
+        attempt.shrink?.calls.forEach((call, j) => {
+          if (!task || !call.stack || call.location) {
+            return
+          }
+          const mapped = previous?.attempts?.[i]?.shrink?.calls[j]
+          if (mapped?.stack === call.stack) {
+            call.location = mapped.location
+            return
+          }
+          const project = this.vitest.getProjectByName(task.file.projectName || '')
+          call.location = this.getStackLocation(project, task.file, call.stack)
+        })
+        attempt.divergence?.nextRun?.calls?.forEach((call, j) => {
+          if (!task || !call.stack || call.location) {
+            return
+          }
+          const mapped = previous?.attempts?.[i]?.divergence?.nextRun?.calls?.[j]
+          if (mapped?.stack === call.stack) {
+            call.location = mapped.location
+            return
+          }
+          const project = this.vitest.getProjectByName(task.file.projectName || '')
+          call.location = this.getStackLocation(project, task.file, call.stack)
+        })
+      })
     })
+  }
+
+  // locations of browser tests need the browser server's source maps here, while node stacks are
+  // already mapped in the worker except for external modules
+  private getStackLocation(
+    project: TestProject,
+    file: RunnerTestFile,
+    stack: string,
+  ): { file: string; line: number; column: number } | undefined {
+    const [frame] =
+      file.pool === 'browser'
+        ? project.browser?.parseStacktrace(stack, { firstOnly: true }) || []
+        : parseStacktrace(stack, {
+            firstOnly: true,
+            getSourceMap: (file) => this.getExternalSourceMap(project, file),
+          })
+    return frame && { file: frame.file, line: frame.line, column: frame.column }
   }
 
   private getExternalSourceMap(project: TestProject, file: string): unknown {
@@ -307,6 +385,10 @@ export class TestRun {
 
     if (event === 'test-finished' && entity.type === 'test') {
       return await this.vitest.report('onTestCaseResult', entity)
+    }
+
+    if (event === 'test-shrink' && entity.type === 'test' && data?.shrink) {
+      return await this.vitest.report('onTestCaseShrink', entity, data.shrink)
     }
 
     if (event.startsWith('before-hook') || event.startsWith('after-hook')) {

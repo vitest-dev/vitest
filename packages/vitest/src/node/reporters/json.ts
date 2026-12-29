@@ -1,9 +1,10 @@
 import type { CoverageMap } from '@vitest/istanbul-lib-coverage'
 import type { SnapshotSummary } from '@vitest/snapshot'
+import type { SerializedError } from '@vitest/utils'
 import type { File, Suite, TaskMeta, TaskState, TestBenchmark } from '../../runtime/runner/types'
 import type { FailedSeed } from '../../types/general'
 import type { Vitest } from '../core'
-import type { Reporter } from '../types/reporter'
+import type { Reporter, TestRunEndReason } from '../types/reporter'
 import type { TestModule } from './reported-tasks'
 import { existsSync, promises as fs } from 'node:fs'
 import { dirname, resolve } from 'pathe'
@@ -45,7 +46,6 @@ export interface JsonAssertionResult {
   benchmarks: TestBenchmark[]
   /**
    * The seeds of the failed attempts that used `context.random` or `vi.useFakeRandom()`.
-   * @experimental
    */
   failedSeeds?: FailedSeed[]
 }
@@ -78,7 +78,6 @@ export interface JsonTestResults {
   coverageMap?: CoverageMap | null | undefined
   /**
    * The seed of the run. In a merged report, it is set only if all blobs have the same seed.
-   * @experimental
    */
   runSeed?: string
   // numRuntimeErrorTestSuites: number
@@ -117,7 +116,11 @@ export class JsonReporter implements Reporter {
     this.coverageMap = coverageMap as CoverageMap
   }
 
-  async onTestRunEnd(testModules: ReadonlyArray<TestModule>): Promise<void> {
+  async onTestRunEnd(
+    testModules: ReadonlyArray<TestModule>,
+    _unhandledErrors: ReadonlyArray<SerializedError>,
+    reason: TestRunEndReason,
+  ): Promise<void> {
     const files = testModules.map((testModule) => testModule.task)
 
     const suites = getSuites(files)
@@ -152,7 +155,8 @@ export class JsonReporter implements Reporter {
     const success =
       !!(files.length > 0 || this.ctx.config.passWithNoTests) &&
       numFailedTestSuites === 0 &&
-      numFailedTests === 0
+      numFailedTests === 0 &&
+      !(this.ctx._unmatchedNamePattern && reason === 'failed')
     const { filterMeta } = this.options
 
     for (const file of files) {

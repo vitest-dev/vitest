@@ -3,7 +3,7 @@ title: restoreRandom | Config
 outline: deep
 ---
 
-# restoreRandom <Experimental /> <Version type="experimental">5.2.0</Version> {#restorerandom}
+# restoreRandom <Version>5.2.0</Version> {#restorerandom}
 
 - **Type:** `boolean`
 - **Default:** `false`

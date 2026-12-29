@@ -12,6 +12,16 @@ export type ModuleGraphController = GraphController<ModuleType, ModuleNode, Modu
 
 const NODE_MODULES_RE = /[/\\]node_modules[/\\]/
 
+export function getDurationClass(duration: number) {
+  const thresholds = config.value.importDurations?.thresholds
+  if (duration >= (thresholds?.danger ?? 500)) {
+    return 'text-fail'
+  }
+  if (duration >= (thresholds?.warn ?? 100)) {
+    return 'text-warn'
+  }
+}
+
 function defineExternalModuleNodes(modules: string[]): ModuleNode[] {
   const labels = modules.map((module) => createModuleLabelItem(module))
   const map = calcExternalLabels(labels)

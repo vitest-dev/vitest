@@ -88,6 +88,7 @@ export class BareModuleMocker implements TestModuleMocker {
       for (const url of registry.keys()) {
         this.invalidateModuleById(registry.get(url)!.id)
       }
+      registry.clear()
     }
     this.registries.clear()
     BareModuleMocker.pendingIds = []

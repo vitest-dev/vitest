@@ -154,6 +154,10 @@ pnpm run test
 bun test
 ```
 
+```bash [vlt]
+vlt run test
+```
+
 :::
 
 Vitest uses `tsc --noEmit` or `vue-tsc --noEmit`, depending on your configuration, so you can remove these scripts from your pipeline.

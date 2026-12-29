@@ -18,6 +18,7 @@ import { existsSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { deepClone, deepMerge, slash, toArray } from '@vitest/utils/helpers'
 import { isSeed } from '@vitest/utils/random-source'
+import { decodeRandomTape } from '@vitest/utils/random-tape'
 import { resolveModule } from 'local-pkg'
 import { join, normalize, relative, resolve } from 'pathe'
 import { isDynamicPattern } from 'tinyglobby'
@@ -28,6 +29,7 @@ import { benchmarkConfigDefaults, configDefaults } from '../../defaults'
 import { isInspectorOpen } from '../../runtime/inspector'
 import { wildcardPatternToRegExp } from '../../utils/base'
 import { isAgent, isCI, stdProvider } from '../../utils/env'
+import { DEFAULT_SHRINK_TIME, shortenTape } from '../../utils/random'
 import { getDefaultMaxWorkers, resolveMaxWorkers } from '../../utils/workers'
 import { resolveLazyImports } from '../moduleLoader/environment'
 import { BrowserLoaderPlugin } from '../plugins/browserLoader'
@@ -179,6 +181,9 @@ function captureProvidedOptions(
     ),
     silent: sources.some((source) => source?.silent != null),
     maxWorkers: sources.some((source) => source?.maxWorkers != null),
+    preParse: sources.some(
+      (source) => source?.preParse != null || source?.experimental?.preParse != null,
+    ),
   }
 }
 
@@ -321,11 +326,14 @@ export function resolveTestConfig(
     if (tag.priority != null && (typeof tag.priority !== 'number' || tag.priority < 0)) {
       throw new TypeError(`Tag "${tag.name}": priority must be a non-negative number.`)
     }
-    // a kept seed belongs to 1 test
+    // a kept seed and an example belong to a single test
     if ('seeds' in tag && tag.seeds != null) {
       throw new TypeError(
         `Tag "${tag.name}": a tag cannot set "seeds". Set them on the test or on its suite.`,
       )
+    }
+    if ('examples' in tag && tag.examples != null) {
+      throw new TypeError(`Tag "${tag.name}": a tag cannot set "examples". Set them on the test.`)
     }
     definedTags.add(tag.name)
   })
@@ -890,6 +898,9 @@ export function resolveTestConfig(
   if (globalConfig) {
     resolved.seed = globalConfig.seed
     resolved.replaySeed = globalConfig.replaySeed
+    resolved.shrink = globalConfig.shrink
+    resolved.shrinkFromCli = globalConfig.shrinkFromCli
+    resolved.replayTape = globalConfig.replayTape
   } else {
     // projects inherit the root option, so only the root config warns
     if (options.sequence?.seed != null) {
@@ -898,13 +909,10 @@ export function resolveTestConfig(
     const seed = options.seed ?? options.sequence?.seed
     resolved.seed = seed != null ? resolveSeed(seed) : (lastSeed ?? createRandomSeed())
 
-    const { replaySeed } = options as CliOptions
-    if (replaySeed != null && !isSeed(replaySeed)) {
-      throw new TypeError(
-        `The "--replay-seed" flag must have 16 hexadecimal digits, received ${JSON.stringify(replaySeed)}.`,
-      )
-    }
-    resolved.replaySeed = replaySeed?.toLowerCase()
+    const replay = resolveReplaySeed(options as CliOptions)
+    resolved.replaySeed = replay?.seed
+    resolved.replayTape = replay?.tape
+    resolved.shrink = resolveShrink(options.shrink)
   }
 
   resolved.typecheck = {
@@ -1063,35 +1071,68 @@ export function resolveTestConfig(
 
   resolved.experimental ??= {} as any
   resolved.sharedViteServer ??= true
-  if (resolved.experimental.openTelemetry?.sdkPath) {
-    const sdkPath = resolve(resolved.root, resolved.experimental.openTelemetry.sdkPath)
-    resolved.experimental.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
+
+  const legacyOpenTelemetry = resolved.experimental.openTelemetry
+  if (legacyOpenTelemetry) {
+    // projects inherit the root option, so they warn only when they set it themselves
+    if (!globalConfig?.experimental.openTelemetry) {
+      logger.deprecate(
+        '`experimental.openTelemetry` is deprecated. Use the top-level `openTelemetry` option instead.',
+      )
+    }
+    resolved.openTelemetry = { ...legacyOpenTelemetry, ...resolved.openTelemetry }
   }
-  if (resolved.experimental.openTelemetry?.browserSdkPath) {
-    const browserSdkPath = resolve(
-      resolved.root,
-      resolved.experimental.openTelemetry.browserSdkPath,
+  if (!globalConfig && resolved.experimental.preParse != null) {
+    logger.deprecate(
+      '`experimental.preParse` is deprecated. Use the top-level `preParse` option instead.',
     )
-    resolved.experimental.openTelemetry.browserSdkPath = browserSdkPath
+    resolved.preParse ??= resolved.experimental.preParse
   }
-  resolved.experimental.importDurations ??= {} as any
-  resolved.experimental.importDurations.print ??= false
-  resolved.experimental.importDurations.failOnDanger ??= false
-  if (resolved.experimental.importDurations.limit == null) {
-    const shouldCollect =
-      resolved.experimental.importDurations.print ||
-      resolved.experimental.importDurations.failOnDanger ||
-      resolved.ui
-    resolved.experimental.importDurations.limit = shouldCollect ? 10 : 0
+  if (resolved.openTelemetry?.sdkPath) {
+    const sdkPath = resolve(resolved.root, resolved.openTelemetry.sdkPath)
+    resolved.openTelemetry.sdkPath = pathToFileURL(sdkPath).toString()
   }
-  resolved.experimental.importDurations.thresholds ??= {} as any
-  resolved.experimental.importDurations.thresholds.warn ??= 100
-  resolved.experimental.importDurations.thresholds.danger ??= 500
+  if (resolved.openTelemetry?.browserSdkPath) {
+    resolved.openTelemetry.browserSdkPath = resolve(
+      resolved.root,
+      resolved.openTelemetry.browserSdkPath,
+    )
+  }
+
+  const legacyImportDurations = resolved.experimental.importDurations
+  // projects inherit the root option, so they warn only when they set it themselves
+  if (legacyImportDurations && !globalConfig?.experimental.importDurations) {
+    logger.deprecate(
+      '`experimental.importDurations` is deprecated. Use the top-level `importDurations` option instead.',
+    )
+  }
+  const importDurations: NonNullable<UserConfig['importDurations']> = deepMerge(
+    {},
+    legacyImportDurations ?? {},
+    options.importDurations ?? {},
+  )
+  const print = importDurations.print ?? false
+  const failOnDanger = importDurations.failOnDanger ?? false
+  resolved.importDurations = {
+    print,
+    failOnDanger,
+    limit: importDurations.limit ?? (print || failOnDanger || resolved.ui ? 10 : 0),
+    thresholds: {
+      warn: importDurations.thresholds?.warn ?? 100,
+      danger: importDurations.thresholds?.danger ?? 500,
+    },
+  }
 
   const diagnostics =
     (resolved.experimental.diagnostics as
       | boolean
-      | { isolate?: boolean; environment?: boolean; import?: boolean; transform?: boolean }
+      | {
+          isolate?: boolean
+          environment?: boolean
+          import?: boolean
+          transform?: boolean
+          preParse?: boolean
+        }
       | undefined) ?? true
   resolved.experimental.diagnostics =
     typeof diagnostics === 'boolean'
@@ -1100,12 +1141,14 @@ export function resolveTestConfig(
           environment: diagnostics,
           import: diagnostics,
           transform: diagnostics,
+          preParse: diagnostics,
         }
       : {
           isolate: diagnostics.isolate ?? true,
           environment: diagnostics.environment ?? true,
           import: diagnostics.import ?? true,
           transform: diagnostics.transform ?? true,
+          preParse: diagnostics.preParse ?? true,
         }
 
   if (
@@ -1294,6 +1337,9 @@ export async function resolveConfig(
   }
 
   rootConfig.cliOptions = cliOptionsCopy
+  // a plain `--shrink` only turns the search on, so the time limit of a test still applies
+  rootConfig.shrinkFromCli =
+    cliOptionsCopy.shrink === false || typeof cliOptionsCopy.shrink === 'number'
   rootConfig.viteOverrides = viteOverridesCopy
   rootConfig._browserContribution = captures.browserContribution
   rootConfig._cliFilters = cliFilters
@@ -1393,6 +1439,42 @@ function resolveSeed(seed: unknown): string {
   throw new TypeError(
     `The "seed" option must be a non-empty string or a finite number, received ${typeof seed === 'number' ? seed : JSON.stringify(seed)}.`,
   )
+}
+
+function resolveShrink(shrink: unknown): number | undefined {
+  if (shrink == null || shrink === false) {
+    return undefined
+  }
+  const time = shrink === true ? DEFAULT_SHRINK_TIME : shrink
+  if (typeof time !== 'number' || !Number.isFinite(time) || time <= 0) {
+    throw new TypeError(
+      `The "shrink" option expects a boolean or a time limit in milliseconds, received ${JSON.stringify(shrink)}.`,
+    )
+  }
+  return time
+}
+
+// `<seed>:<tape>` replays the smaller input that a search found
+function resolveReplaySeed({
+  replaySeed,
+}: CliOptions): { seed: string; tape: string | undefined } | undefined {
+  if (replaySeed == null) {
+    return undefined
+  }
+  const separator = typeof replaySeed === 'string' ? replaySeed.indexOf(':') : -1
+  const seed = separator === -1 ? replaySeed : replaySeed.slice(0, separator)
+  const tape = separator === -1 ? undefined : replaySeed.slice(separator + 1).trim()
+  if (!isSeed(seed)) {
+    throw new TypeError(
+      `The "--replay-seed" flag must have 16 hexadecimal digits, received ${JSON.stringify(typeof replaySeed === 'string' ? shortenTape(replaySeed) : replaySeed)}.`,
+    )
+  }
+  if (tape !== undefined && !decodeRandomTape(tape)) {
+    throw new TypeError(
+      `The "--replay-seed" flag received a tape that is not valid: ${JSON.stringify(shortenTape(tape))}.`,
+    )
+  }
+  return { seed: seed.toLowerCase(), tape }
 }
 
 // `--last-failed` reuses the seed of the failed tests, so a failure that depends on the seed fails again

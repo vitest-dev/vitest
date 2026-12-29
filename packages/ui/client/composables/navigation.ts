@@ -1,7 +1,7 @@
 import type { RunnerTestFile as File, RunnerTask as Task } from 'vitest'
 import type { Params } from './params'
-import { useLocalStorage, watchOnce } from '@vueuse/core'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useLocalStorage, useMediaQuery, watchOnce } from '@vueuse/core'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { viewport } from './browser'
 import { browserState, client, config, findById } from './client'
 import { testRunState } from './client/state'
@@ -9,6 +9,10 @@ import { showTaskSource } from './codemirror'
 import { activeFileId, columnNumber, lineNumber, selectedTest, viewMode } from './params'
 
 export const currentModule = ref<File>()
+export const compactLayout = useMediaQuery('(max-width: 700px)')
+export const explorerVisible = ref(!compactLayout.value)
+watch(compactLayout, (compact) => (explorerVisible.value = !compact))
+
 export const dashboardVisible = ref(true)
 export const coverageVisible = ref(false)
 export const disableCoverage = ref(true)
@@ -21,15 +25,13 @@ export const mainSizes = useLocalStorage<[left: number, right: number]>(
   'vitest-ui_splitpanes-mainSizes',
   [33, 67],
 )
+const defaultPreviewSize = 45
 export const detailSizes = useLocalStorage<[left: number, right: number]>(
   'vitest-ui_splitpanes-detailSizes',
-  [
-    // @ts-expect-error "browserState" is not initialised yet
-    window.__vitest_browser_runner__?.provider === 'webdriverio'
-      ? (viewport.value[0] / window.outerWidth) * 100
-      : 33,
-    67,
-  ],
+  // @ts-expect-error "browserState" is not initialised yet
+  window.__vitest_browser_runner__?.provider === 'webdriverio'
+    ? [(viewport.value[0] / window.outerWidth) * 100, 67]
+    : [defaultPreviewSize, 100 - defaultPreviewSize],
 )
 export const traceViewSplitSizes = useLocalStorage<[steps: number, iframe: number]>(
   'vitest-ui_splitpanes-traceViewSplitSizes',
@@ -48,16 +50,6 @@ nextTick(() => {
   })
 })
 
-export function hideDetailsPanel() {
-  // setTimeout is used to avoid splitpanes throwing a race condition error
-  setTimeout(() => {
-    detailsPanelVisible.value = false
-  }, 0)
-}
-export function showDetailsPanel() {
-  detailsPanelVisible.value = true
-}
-
 // live sizes of panels in percentage
 export const panels = reactive({
   navigation: mainSizes.value[0],
@@ -68,6 +60,49 @@ export const panels = reactive({
     main: detailSizes.value[1],
   },
 })
+
+export const disablePanelDetailsResizing = shallowRef(false)
+
+let panelResizeToken = 0
+
+export async function hideDetailsPanel() {
+  const token = ++panelResizeToken
+  disablePanelDetailsResizing.value = true
+  try {
+    await nextTick()
+    // detailSizes has [<browser panel size>,<main panel size>]
+    detailSizes.value = [100, detailSizes.value[1]]
+    panels.details.browser = 100
+    panels.details.main = 0
+    detailsPanelVisible.value = false
+    // avoid race with useDebounceFn at index.vue
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  } finally {
+    if (token === panelResizeToken) {
+      disablePanelDetailsResizing.value = false
+    }
+  }
+}
+
+export async function showDetailsPanel() {
+  const token = ++panelResizeToken
+  disablePanelDetailsResizing.value = true
+  try {
+    await nextTick()
+    // detailSizes has [100,<main panel size>]
+    const mainSize = detailSizes.value[1] || 100 - defaultPreviewSize
+    panels.details.main = mainSize
+    panels.details.browser = 100 - mainSize
+    detailSizes.value = [panels.details.browser, panels.details.main]
+    detailsPanelVisible.value = true
+    // avoid race with useDebounceFn at index.vue
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  } finally {
+    if (token === panelResizeToken) {
+      disablePanelDetailsResizing.value = false
+    }
+  }
+}
 
 watch(
   testRunState,
@@ -101,6 +136,9 @@ export function initializeNavigation() {
 }
 
 export function showDashboard(show: boolean) {
+  if (compactLayout.value) {
+    explorerVisible.value = false
+  }
   dashboardVisible.value = show
   coverageVisible.value = false
   if (show) {
@@ -141,6 +179,9 @@ export function clickOnTask(task: Task) {
 }
 
 export function showCoverage() {
+  if (compactLayout.value) {
+    explorerVisible.value = false
+  }
   coverageVisible.value = true
   dashboardVisible.value = false
   currentModule.value = undefined
@@ -156,10 +197,11 @@ function calculateBrowserPanel() {
     const tabWidth = ((viewport.value[0] + 20) / parentWindow) * 100
     return tabWidth
   }
-  return 33
+  return defaultPreviewSize
 }
 
 export function showNavigationPanel() {
+  explorerVisible.value = true
   panels.navigation = 33
   panels.details.size = 67
   mainSizes.value = [33, 67]
@@ -179,10 +221,6 @@ export function updateBrowserPanel() {
 }
 
 export function toggleDetailsPosition() {
+  // just change the layout, the sizes should be preserved
   detailsPosition.value = detailsPosition.value === 'right' ? 'bottom' : 'right'
-  // Reset to default sizes when changing orientation
-  const defaultSize = detailsPosition.value === 'bottom' ? 33 : 50
-  detailSizes.value = [defaultSize, 100 - defaultSize]
-  panels.details.browser = defaultSize
-  panels.details.main = 100 - defaultSize
 }

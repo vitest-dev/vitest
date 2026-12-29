@@ -137,7 +137,9 @@ export function createModuleRequire(
   url: string,
   vmOptions: VitestVmOptions | undefined,
 ): NodeJS.Require | ((id: string) => never) {
-  if (url.startsWith('data:')) {
+  // on Windows, a virtual module like `/@virtual` has a file url without a drive letter
+  const isVirtual = isWindows && /^file:\/\/\/(?![a-z]:)/i.test(url)
+  if (isVirtual || url.startsWith('data:')) {
     const _require = (id: string): never => {
       throw new SyntaxError(
         `require() is not supported in virtual modules. Trying to call require("${id}") in ${url}`,

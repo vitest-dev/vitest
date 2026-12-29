@@ -2,6 +2,7 @@
 
 declare interface Window {
   HTML_REPORT_METADATA?: Promise<Uint8Array>
+  HTML_REPORT_COVERAGE?: string
 }
 
 declare interface Error {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { TraceSelection } from '~/composables/trace-view'
-import { useClipboard } from '@vueuse/core'
-import { computed } from 'vue'
+import { useElementSize } from '@vueuse/core'
+import { computed, useTemplateRef } from 'vue'
+import CopyButton from '~/components/CopyButton.vue'
 import IconButton from '~/components/IconButton.vue'
 import { getFailureReport } from '~/composables/failures'
 import { layoutMode, params } from '~/composables/params'
@@ -23,6 +24,7 @@ const props = defineProps<{
   selection: TraceSelection
 }>()
 
+const { width } = useElementSize(useTemplateRef('pane'))
 const trace = computed(() => getSelectedTrace(props.selection))
 const attemptLabel = computed(() =>
   trace.value ? getTraceAttemptLabel(props.selection.test, trace.value) : '',
@@ -36,7 +38,9 @@ const replayCommand = computed(
       ({ seed }) => seed === attemptSeed.value,
     )?.command,
 )
-const { copy, copied } = useClipboard({ legacy: true })
+const viewport = computed(
+  () => trace.value?.entries[props.selection.selectedStepIndex]?.snapshot?.viewport,
+)
 const { snapshotViewMode, hasAriaSnapshot, showAriaSnapshot } = useTraceSnapshotViewMode(
   () => trace.value,
 )
@@ -66,84 +70,171 @@ const traceLayoutPageUrl = computed(() => {
 </script>
 
 <template>
-  <div data-testid="trace-view" class="h-full min-h-0 flex flex-col">
-    <div class="h-10 flex items-center gap-2 border-b border-base bg-header p-3">
-      <div class="i-carbon:data-vis-4" />
+  <div ref="pane" data-testid="trace-view" class="trace-view h-full min-h-0 flex flex-col">
+    <header
+      class="trace-toolbar flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-base bg-header"
+    >
+      <span class="i-carbon:timeline text-lg text-$accent shrink-0" />
       <div
         v-if="layoutMode === 'trace'"
         data-testid="trace-view-title"
-        class="min-w-0 flex-auto overflow-hidden truncate ws-nowrap pl-1 text-sm"
+        class="min-w-0 flex-1 truncate text-sm"
       >
-        <span class="font-bold">{{ selection.test.name }}</span>
-        <span v-if="ancestorNames" class="ml-2 op-50">{{ ancestorNames }}</span>
+        <span class="font-semibold">{{ selection.test.name }}</span>
+        <span v-if="ancestorNames" class="ml-2 text-muted font-mono text-xs">{{
+          ancestorNames
+        }}</span>
       </div>
-      <span v-else data-testid="trace-view-title" class="flex-auto pl-1 text-sm font-bold"
-        >Trace Viewer</span
+      <span v-else data-testid="trace-view-title" class="text-sm font-semibold whitespace-nowrap"
+        >Trace<span class="viewer-label"> Viewer</span></span
       >
-      <select
-        v-if="traceAttempts.length > 1"
-        v-model="selectedAttemptKey"
-        aria-label="Trace attempt"
-        class="max-w-40 cursor-pointer border border-base rounded bg-base px-2 py-1 text-xs"
-      >
-        <option v-for="attempt in traceAttempts" :key="attempt.key" :value="attempt.key">
-          {{ attempt.label }}
-        </option>
-      </select>
-      <span v-else-if="attemptLabel" class="text-xs opacity-70">
-        {{ attemptLabel }}
+      <span v-if="trace?.entries.length" class="step-count badge text-muted" title="Selected step">
+        {{ selection.selectedStepIndex + 1 }} / {{ trace.entries.length }}
       </span>
-      <span
-        v-if="attemptSeed"
-        class="text-xs font-mono opacity-70 ws-nowrap"
-        data-testid="trace-attempt-seed"
+      <div
+        v-if="traceAttempts.length > 1 || attemptLabel || attemptSeed"
+        class="attempt flex flex-wrap items-center gap-2"
       >
-        Seed {{ attemptSeed }}
-      </span>
-      <IconButton
-        v-if="replayCommand"
-        v-tooltip.bottom="'Copy the replay command'"
-        title="Copy the replay command"
-        :icon="copied ? 'i-carbon:checkmark' : 'i-carbon:copy'"
-        @click="copy(replayCommand)"
-      />
-      <select
-        v-if="hasAriaSnapshot"
-        v-model="snapshotViewMode"
-        aria-label="Trace snapshot view"
-        class="cursor-pointer border border-base rounded bg-base px-2 py-1 text-xs"
-      >
-        <option value="dom">DOM</option>
-        <option value="aria">Aria</option>
-      </select>
-      <TraceZoomControl v-if="trace" :disabled="showAriaSnapshot" />
-      <label
-        class="flex items-center gap-1 text-xs ws-nowrap select-none"
-        :class="showAriaSnapshot ? 'op-50 cursor-not-allowed' : 'cursor-pointer'"
-      >
-        <input v-model="showTraceSelectorHighlight" type="checkbox" :disabled="showAriaSnapshot" />
-        <span>Show highlight</span>
-      </label>
-      <a
-        v-if="layoutMode !== 'trace'"
-        v-tooltip.bottom="'Open Trace Viewer in New Tab'"
-        :href="traceLayoutPageUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Open Trace Viewer in New Tab"
-        class="w-1.4em h-1.4em flex op70 rounded hover:bg-active hover:op100"
-      >
-        <span class="i-carbon:launch m-auto block" />
-      </a>
-      <IconButton
-        v-if="layoutMode !== 'trace'"
-        v-tooltip.bottom="'Close Trace Viewer'"
-        title="Close Trace Viewer"
-        icon="i-carbon:close"
-        @click="closeTrace()"
-      />
+        <select
+          v-if="traceAttempts.length > 1"
+          v-model="selectedAttemptKey"
+          aria-label="Trace attempt"
+          class="preview-control max-w-40"
+        >
+          <option v-for="attempt in traceAttempts" :key="attempt.key" :value="attempt.key">
+            {{ attempt.label }}
+          </option>
+        </select>
+        <span v-else-if="attemptLabel" class="badge text-muted">
+          {{ attemptLabel }}
+        </span>
+        <span
+          v-if="attemptSeed"
+          class="text-xs font-mono text-muted whitespace-nowrap"
+          data-testid="trace-attempt-seed"
+        >
+          Seed {{ attemptSeed }}
+        </span>
+        <CopyButton v-if="replayCommand" :text="replayCommand" label="Copy the replay command" />
+      </div>
+      <div class="trace-tools flex items-center gap-1.5 ml-auto">
+        <span
+          v-if="viewport && !showAriaSnapshot"
+          class="dimensions text-muted text-xs font-mono mr-1 whitespace-nowrap"
+        >
+          {{ viewport.width }} × {{ viewport.height }}
+        </span>
+        <select
+          v-if="hasAriaSnapshot"
+          v-model="snapshotViewMode"
+          aria-label="Trace snapshot view"
+          class="preview-control"
+        >
+          <option value="dom">DOM</option>
+          <option value="aria">ARIA</option>
+        </select>
+        <TraceZoomControl v-if="trace" :disabled="showAriaSnapshot || !viewport" />
+        <label
+          v-tooltip.bottom="'Highlight the selected element'"
+          class="highlight-toggle preview-control relative select-none"
+        >
+          <input
+            v-model="showTraceSelectorHighlight"
+            aria-label="Show highlight"
+            type="checkbox"
+            class="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+            :disabled="showAriaSnapshot || !viewport"
+          />
+          <span class="i-carbon:select-window text-base" />
+          <span class="highlight-label">Highlight</span>
+        </label>
+        <span v-if="layoutMode !== 'trace'" class="h-4 border-l border-base mx-0.5" />
+        <a
+          v-if="layoutMode !== 'trace'"
+          v-tooltip.bottom="'Open Trace Viewer in New Tab'"
+          :href="traceLayoutPageUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open Trace Viewer in New Tab"
+          class="w-1.4em h-1.4em flex op70 rounded hover:bg-active hover:op100"
+        >
+          <span class="i-carbon:launch m-auto block" />
+        </a>
+        <IconButton
+          v-if="layoutMode !== 'trace'"
+          v-tooltip.bottom="'Close Trace Viewer'"
+          title="Close Trace Viewer"
+          icon="i-carbon:close"
+          @click="closeTrace()"
+        />
+      </div>
+    </header>
+    <TraceView
+      v-if="trace"
+      :trace="trace"
+      :selection="selection"
+      :stacked="width > 0 && width < 540"
+    />
+    <div v-else class="preview-canvas grid place-items-center text-sm text-muted">
+      No trace found
     </div>
-    <TraceView v-if="trace" :trace="trace" :selection="selection" />
-    <div v-else class="text-sm opacity-50 p-4">No trace found</div>
   </div>
 </template>
+
+<style scoped>
+.trace-view {
+  container-type: inline-size;
+}
+
+.trace-toolbar {
+  min-height: 44px;
+  flex-shrink: 0;
+}
+
+.highlight-toggle:has(:checked:enabled) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+  background: var(--accent-soft);
+}
+
+.highlight-toggle:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+
+.highlight-toggle:has(:disabled) {
+  opacity: 0.45;
+}
+
+@container (max-width: 820px) {
+  .dimensions {
+    display: none;
+  }
+
+  .attempt {
+    order: 1;
+    width: 100%;
+  }
+}
+
+@container (max-width: 555px) {
+  .trace-toolbar {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+
+  .step-count,
+  .highlight-label {
+    display: none;
+  }
+
+  .trace-tools {
+    gap: 4px;
+  }
+}
+
+@container (max-width: 380px) {
+  .viewer-label {
+    display: none;
+  }
+}
+</style>

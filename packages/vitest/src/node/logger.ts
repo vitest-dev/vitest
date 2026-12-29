@@ -3,12 +3,23 @@ import type { TypeCheckError } from '../typecheck/typechecker'
 import type { Vitest } from './core'
 import type { CapturePrintErrorResult } from './printError'
 import type { TestProject } from './project'
+import type { UnmatchedNamePattern } from './test-run'
 import { Console } from 'node:console'
+import { existsSync } from 'node:fs'
 import { toArray } from '@vitest/utils/helpers'
+import { relative } from 'pathe'
 import c from 'tinyrainbow'
 import { highlightCode } from '../utils/colors'
 import { capturePrintError, printError } from './printError'
-import { divider, errorBanner, formatProjectName, withLabel } from './reporters/renderers/utils'
+import {
+  divider,
+  errorBanner,
+  formatProjectName,
+  formatTime,
+  noun,
+  withLabel,
+} from './reporters/renderers/utils'
+import { matchesItself } from './similar-names'
 
 export interface ErrorOptions {
   type?: string
@@ -188,6 +199,10 @@ export class Logger {
       this.error(c.red(`${message}, exiting with code 1\n`))
     }
 
+    if (noAffectedTests && !noFailedTests) {
+      this.printUnaffectedSources()
+    }
+
     if (noAffectedTests || noFailedTests) {
       return
     }
@@ -224,6 +239,68 @@ export class Logger {
     this.console.error()
   }
 
+  private printUnaffectedSources(): void {
+    const { related, changed, root, passWithNoTests, watch } = this.ctx.config
+    const result = this.ctx._sourceFilterResult
+    if (!related?.length || changed || !result || result.affected) {
+      return
+    }
+    const existing: string[] = []
+    const missing: string[] = []
+    for (const file of related) {
+      const files = existsSync(file) ? existing : missing
+      files.push(relative(root, file))
+    }
+    const messages: string[] = []
+    if (existing.length) {
+      const testFiles =
+        result.total === 1
+          ? 'The only test file does not depend on'
+          : `None of the ${result.total} test files depend on`
+      messages.push(`${testFiles} ${existing.join(', ')}, directly or through other modules.`)
+    }
+    if (missing.length) {
+      messages.push(`Files that do not exist: ${missing.join(', ')}`)
+    }
+    const message = `${messages.join('\n')}\n`
+    if (watch || passWithNoTests) {
+      this.log(message)
+    } else {
+      this.error(message)
+    }
+  }
+
+  printUnmatchedNamePattern(unmatched: UnmatchedNamePattern): void {
+    const { watch, shard, passWithNoTests } = this.ctx.config
+    const { pattern, tests, files, similarNames } = unmatched
+    const message =
+      `No tests matched the name pattern ${pattern} ` +
+      `(${tests} ${noun(tests, 'test', 'tests')} in ${files} ${noun(files, 'file', 'files')})`
+
+    if (watch) {
+      this.log(c.red(`${message}. You can change the test name pattern by pressing "t"`))
+    } else if (shard) {
+      this.log(c.yellow(`${message} in shard ${shard.index}/${shard.count}`))
+    } else if (passWithNoTests) {
+      this.log(`${message}, exiting with code 0`)
+    } else {
+      this.error(c.red(`${message}, exiting with code 1`))
+    }
+
+    if (similarNames.length) {
+      this.console.error(c.dim('\nDid you mean:'))
+      similarNames.forEach((name) => this.console.error(`  ${c.yellow(name)}`))
+      if (!similarNames.every(matchesItself)) {
+        this.console.error(
+          c.dim(
+            'The pattern is a regular expression, escape special characters like "(" with "\\".',
+          ),
+        )
+      }
+    }
+    this.console.error()
+  }
+
   printBanner(): void {
     this.log()
 
@@ -233,7 +310,15 @@ export class Logger {
     this.log(withLabel(color, mode, `v${this.ctx.version} `) + c.gray(this.ctx.config.root))
 
     if (this.ctx.config.replaySeed) {
-      this.log(PAD + c.gray(`Replaying seed "${this.ctx.config.replaySeed}"`))
+      const tape = this.ctx.config.replayTape ? ' with its tape' : ''
+      this.log(PAD + c.gray(`Replaying seed "${this.ctx.config.replaySeed}"${tape}`))
+      // a replay of a tape does not search
+      if (this.ctx.config.shrink && !this.ctx.config.replayTape) {
+        this.log(
+          PAD +
+            c.gray(`Shrinking each failed test for up to ${formatTime(this.ctx.config.shrink)}`),
+        )
+      }
     }
 
     const resolvedUrls = this.ctx.vite.resolvedUrls

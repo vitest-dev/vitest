@@ -47,6 +47,7 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
         coverageGlobalScope: 'globalThis',
         coverageGlobalScopeFunc: false,
         ignoreClassMethods: this.options.ignoreClassMethods,
+        mcdc: this.options.mcdc,
       }) as Instrumenter
     } else {
       this.instrumenter = createInstrumenter({
@@ -59,6 +60,7 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
         coverageGlobalScopeFunc: false,
         ignoreClassMethods: this.options.ignoreClassMethods,
         ignoreLines: true,
+        mcdc: this.options.mcdc,
         combineSourceMaps: false,
         inputSourceMap: false,
       })
@@ -95,7 +97,9 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
     }
 
     const sourceMap = pluginCtx.getCombinedSourcemap()
-    sourceMap.sources = sourceMap.sources.map(removeQueryParameters)
+    sourceMap.sources = sourceMap.sources.map((source) =>
+      source == null ? source : removeQueryParameters(source),
+    )
 
     sourceCode = sourceCode
       // Exclude SWC's decorators that are left in source maps

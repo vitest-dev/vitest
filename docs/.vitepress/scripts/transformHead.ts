@@ -1,5 +1,5 @@
 import type { HeadConfig, TransformContext } from 'vitepress'
-import { preconnectHomeLinks, preconnectLinks } from '../meta'
+import { preconnectHomeLinks, preconnectLinks } from '../meta.ts'
 
 export async function transformHead({ pageData }: TransformContext): Promise<HeadConfig[]> {
   const head: HeadConfig[] = []

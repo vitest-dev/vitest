@@ -53,7 +53,7 @@ export interface WebSocketBrowserHandlers {
   onAfterSuiteRun: (meta: AfterSuiteRunMeta) => void
   onOrchestratorReady: (capabilities: OrchestratorCapabilities) => void
   cancelCurrentRun: (reason: CancelReason) => void
-  getCountOfFailedTests: () => number
+  getCountOfFailedTests: (excludedTestId?: string) => number
   readSnapshotFile: (id: string) => Promise<string | null>
   readSnapshotFileData: (id: string) => Promise<Record<string, string> | null>
   saveSnapshotFile: (id: string, content: string) => Promise<void>
@@ -75,6 +75,7 @@ export interface WebSocketBrowserHandlers {
   ) => Promise<ServerMockResolution>
   invalidate: (ids: string[]) => void
   getBrowserFileSourceMap: (id: string) => SourceMap | null | { mappings: '' } | undefined
+  resolveBundledEntry: (file: string) => Promise<string | undefined>
   wdioSwitchContext: (direction: 'iframe' | 'parent') => void
 
   registerMock: (

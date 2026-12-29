@@ -8,7 +8,7 @@ import type {
   ModuleNode,
   ModuleType,
 } from '~/composables/module-graph'
-import { useRefHistory } from '@vueuse/core'
+import { onKeyStroke, useRefHistory } from '@vueuse/core'
 import {
   defineGraphConfig,
   defineNode,
@@ -16,12 +16,22 @@ import {
   Markers,
   PositionInitializers,
 } from 'd3-graph-controller'
-import { computed, onMounted, onUnmounted, ref, shallowRef, toRefs, watch } from 'vue'
-import { config, isReport } from '~/composables/client'
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  toRefs,
+  useTemplateRef,
+  watch,
+} from 'vue'
+import { isReport } from '~/composables/client'
+import { getDurationClass } from '~/composables/module-graph'
 import { currentModule } from '~/composables/navigation'
 import IconButton from '../IconButton.vue'
 import Modal from '../Modal.vue'
-import ViewModuleGraphImportBreakdown from '../ModuleGraphImportBreakdown.vue'
+import ModuleGraphImportBreakdown from '../ModuleGraphImportBreakdown.vue'
 import ModuleTransformResultView from '../ModuleTransformResultView.vue'
 
 const props = defineProps<{
@@ -41,25 +51,27 @@ const selectedModuleHistory = useRefHistory(selectedModule)
 const controller = ref<ModuleGraphController | undefined>()
 const focusedNode = ref<string | null>(null)
 const filteredGraph = shallowRef<ModuleGraph>(graph.value)
-const breakdownIconClass = computed(() => {
-  let textClass = ''
-  const importDurations = currentModule.value?.importDurations
-  const thresholds = config.value.experimental?.importDurations.thresholds
-  if (!importDurations || !thresholds) {
-    return textClass
+const imports = computed(() =>
+  Object.entries(currentModule.value?.importDurations ?? {})
+    .map(([id, duration]) => ({ id, ...duration }))
+    .sort((a, b) => b.totalTime - a.totalTime),
+)
+const breakdownIconClass = computed(() =>
+  imports.value.length ? getDurationClass(imports.value[0].totalTime) : undefined,
+)
+const breakdownShow = ref(breakdownIconClass.value === 'text-fail')
+const breakdownButton = useTemplateRef('breakdownButton')
+
+function closeImportBreakdown() {
+  breakdownShow.value = false
+  breakdownButton.value?.$el.focus()
+}
+
+onKeyStroke('Escape', () => {
+  if (breakdownShow.value && !modalShow.value) {
+    closeImportBreakdown()
   }
-  for (const moduleId in importDurations) {
-    const { totalTime } = importDurations[moduleId]
-    if (totalTime >= thresholds.danger) {
-      textClass = 'text-red'
-      break
-    } else if (totalTime >= thresholds.warn) {
-      textClass = 'text-orange'
-    }
-  }
-  return textClass
 })
-const breakdownShow = ref(breakdownIconClass.value === 'text-red')
 
 onMounted(() => {
   filteredGraph.value = filterGraphByLevels(graph.value, null, 2)
@@ -78,10 +90,6 @@ watch(graph, () => {
 function showFullGraph() {
   filteredGraph.value = graph.value
   resetGraphController()
-}
-
-function toggleImportBreakdown() {
-  breakdownShow.value = !breakdownShow.value
 }
 
 function filterGraphByLevels(
@@ -402,71 +410,75 @@ function bindOnClick(selection: Selection<SVGCircleElement, ModuleNode, SVGGElem
 </script>
 
 <template>
-  <div class="h-full min-h-75 flex-1 overflow-hidden">
-    <div>
-      <div class="flex items-center gap-2 px-3 py-2">
-        <div class="flex gap-1 items-center select-none">
-          <div class="pr-2">
-            {{ filteredGraph.nodes.length }}/{{ graph.nodes.length }}
-            {{ filteredGraph.nodes.length === 1 ? 'module' : 'modules' }}
-          </div>
-          <input id="hide-node-modules" v-model="hideNodeModules" type="checkbox" />
-          <label
-            class="font-light text-sm ws-nowrap overflow-hidden select-none truncate border-b-2 border-$cm-namespace"
-            for="hide-node-modules"
-            >Hide node_modules</label
-          >
+  <div class="graph-panel h-full flex flex-col overflow-hidden grid-canvas">
+    <div
+      class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-13px bg-base border-b border-base"
+    >
+      <div class="flex gap-1 items-center select-none">
+        <div class="pr-2 font-mono text-muted">
+          {{ filteredGraph.nodes.length }}/{{ graph.nodes.length }}
+          {{ filteredGraph.nodes.length === 1 ? 'module' : 'modules' }}
         </div>
-        <div
-          v-for="node of controller?.nodeTypes.sort()"
-          :key="node"
-          class="flex gap-1 items-center select-none"
+        <input id="hide-node-modules" v-model="hideNodeModules" type="checkbox" />
+        <label class="cursor-pointer whitespace-nowrap" for="hide-node-modules"
+          >Hide node_modules</label
         >
-          <input
-            :id="`type-${node}`"
-            type="checkbox"
-            :checked="controller?.nodeTypeFilter.includes(node)"
-            @change="setFilter(node, ($event as any).target.checked)"
-          />
-          <label
-            class="font-light text-sm ws-nowrap overflow-hidden capitalize select-none truncate border-b-2"
-            :for="`type-${node}`"
-            :style="{ 'border-color': `var(--color-node-${node})` }"
-            >{{ node }} Modules</label
-          >
-        </div>
-        <div class="flex-auto" />
-        <div class="flex gap-2 items-center text-xs opacity-60">
-          <span>Click on node: details • Right-click/Shift: expand graph</span>
-        </div>
-        <div>
-          <IconButton
-            v-tooltip.bottom="`${breakdownShow ? 'Hide' : 'Show'} Import Breakdown`"
-            icon="i-carbon-notebook"
-            :class="breakdownIconClass"
-            @click="toggleImportBreakdown()"
-          />
-        </div>
-        <div>
-          <IconButton
-            v-tooltip.bottom="'Show Full Graph'"
-            icon="i-carbon-ibm-cloud-direct-link-2-connect"
-            @click="showFullGraph()"
-          />
-        </div>
-        <div>
-          <IconButton v-tooltip.bottom="'Reset'" icon="i-carbon-reset" @click="resetToRoot()" />
-        </div>
+      </div>
+      <div
+        v-for="node of controller?.nodeTypes.sort()"
+        :key="node"
+        class="flex gap-1 items-center select-none"
+      >
+        <input
+          :id="`type-${node}`"
+          type="checkbox"
+          :style="{ accentColor: `var(--color-node-${node})` }"
+          :checked="controller?.nodeTypeFilter.includes(node)"
+          @change="setFilter(node, ($event as any).target.checked)"
+        />
+        <label class="cursor-pointer whitespace-nowrap capitalize" :for="`type-${node}`"
+          >{{ node }} Modules</label
+        >
+      </div>
+      <div class="ml-auto flex items-center gap-1 text-base">
+        <span v-if="!isReport" class="graph-hint text-xs text-muted mr-2">
+          Click for details · Right-click or Shift-click to expand
+        </span>
+        <IconButton
+          ref="breakdownButton"
+          v-tooltip.bottom="`${breakdownShow ? 'Hide' : 'Show'} Import Breakdown`"
+          :title="`${breakdownShow ? 'Hide' : 'Show'} Import Breakdown`"
+          :active="breakdownShow"
+          :aria-expanded="breakdownShow"
+          @click="breakdownShow = !breakdownShow"
+        >
+          <span class="i-carbon:timer m-auto" :class="breakdownIconClass" />
+        </IconButton>
+        <IconButton
+          v-tooltip.bottom="'Show Full Graph'"
+          title="Show full graph"
+          icon="i-carbon-ibm-cloud-direct-link-2-connect"
+          @click="showFullGraph()"
+        />
+        <IconButton
+          v-tooltip.bottom="'Reset'"
+          title="Reset"
+          icon="i-carbon-reset"
+          @click="resetToRoot()"
+        />
       </div>
     </div>
-    <div
-      v-if="breakdownShow"
-      class="absolute bg-[#eee] dark:bg-[#222] border-base right-0 mr-2 rounded-xl mt-2"
-    >
-      <ViewModuleGraphImportBreakdown @select="(id, type) => setSelectedModule(id, type)" />
+    <div class="relative flex-1 min-h-0">
+      <div ref="el" class="h-full" />
+      <ModuleGraphImportBreakdown
+        v-if="breakdownShow"
+        class="absolute top-2 right-2 z-1"
+        :imports="imports"
+        @select="setSelectedModule"
+        @close="closeImportBreakdown"
+      />
     </div>
-    <div ref="el" />
-    <Modal v-model="modalShow" direction="right">
+    <Modal :model-value="modalShow" direction="center" @update:model-value="closeResultView">
       <template v-if="selectedModule">
         <Suspense>
           <ModuleTransformResultView
@@ -484,30 +496,34 @@ function bindOnClick(selection: Selection<SVGCircleElement, ModuleNode, SVGGElem
   </div>
 </template>
 
+<style scoped>
+.graph-panel {
+  container-type: inline-size;
+}
+
+@container (max-width: 900px) {
+  .graph-hint {
+    display: none;
+  }
+}
+</style>
+
 <style>
 :root {
   --color-link-label: var(--color-text);
   --color-link: #ddd;
-  --color-node-external: #6c5c33;
-  --color-node-inline: #8bc4a0;
-  --color-node-root: #6e9aa5;
+  --color-node-external: var(--warn);
+  --color-node-inline: var(--pass);
+  --color-node-root: #3174ba;
   --color-node-focused: #e67e22;
   --color-node-label: var(--color-text);
   --color-node-stroke: var(--color-text);
 }
 
 html.dark {
-  --color-text: #fff;
-  --color-link: #333;
-  --color-node-external: #c0ad79;
-  --color-node-inline: #468b60;
-  --color-node-root: #467d8b;
+  --color-link: #474747;
+  --color-node-root: #79baff;
   --color-node-focused: #f39c12;
-}
-
-.graph {
-  /* The graph container is offset in its parent. Thus we can't use the default 100% height and have to subtract the offset. */
-  height: calc(100% - 39px) !important;
 }
 
 .graph .node {
@@ -525,11 +541,7 @@ html.dark {
 
 .graph .node__label {
   transform: translateY(20px);
-  font-weight: 100;
-  filter: brightness(0.5);
-}
-
-html.dark .graph .node__label {
-  filter: brightness(1.2);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-weight: 400;
 }
 </style>

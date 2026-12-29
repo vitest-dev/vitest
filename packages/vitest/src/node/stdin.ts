@@ -1,14 +1,15 @@
 import type { Writable } from 'node:stream'
-import type { File, Task } from '../runtime/runner/types'
+import type { File } from '../runtime/runner/types'
 import type { Vitest } from './core'
 import type { FilterObject } from './watch-filter'
 import readline from 'node:readline'
 import { relative, resolve } from 'pathe'
 import prompt from 'prompts'
 import c from 'tinyrainbow'
-import { stdout } from '../utils/base'
+import { escapeRegExp, stdout } from '../utils/base'
 import { isWindows } from '../utils/env'
 import { isCancelAction } from '../utils/stdin'
+import { getTests } from '../utils/tasks'
 import { NodeSnapshotReviewer } from './snapshot-review'
 import { WatchFilter } from './watch-filter'
 
@@ -38,38 +39,33 @@ ${keys
   )
 }
 
-function* traverseFilteredTestNames(
-  parentName: string,
-  filter: RegExp,
-  t: Task,
-): Generator<FilterObject> {
-  if (t.type === 'test') {
-    if (filter.test(t.name)) {
-      const displayName = `${parentName} > ${t.name}`
-      yield { key: t.name, toString: () => displayName }
-    }
-  } else {
-    parentName = parentName.length ? `${parentName} > ${t.name}` : t.name
-    for (const task of t.tasks) {
-      yield* traverseFilteredTestNames(parentName, filter, task)
-    }
-  }
-}
-
-function* getFilteredTestNames(pattern: string, suite: File[]): Generator<FilterObject> {
+function getFilteredTestNames(pattern: string, suite: File[]): FilterObject[] {
+  let reg: RegExp
   try {
-    const reg = new RegExp(pattern)
-    // TODO: we cannot run tests per workspace yet: filtering files
-    const files = new Set<string>()
-    for (const file of suite) {
-      if (!files.has(file.name)) {
-        files.add(file.name)
-        yield* traverseFilteredTestNames('', reg, file)
-      }
-    }
+    reg = new RegExp(pattern)
   } catch {
     // `new RegExp` may throw error when input is invalid regexp
+    return []
   }
+
+  const results: FilterObject[] = []
+  // TODO: we cannot run tests per workspace yet: filtering files
+  const files = new Set<string>()
+  for (const file of suite) {
+    if (files.has(file.name)) {
+      continue
+    }
+    files.add(file.name)
+    for (const { fullTestName } of getTests(file)) {
+      if (reg.test(fullTestName)) {
+        results.push({
+          key: `^${escapeRegExp(fullTestName)}$`,
+          toString: () => `${file.name} > ${fullTestName}`,
+        })
+      }
+    }
+  }
+  return results
 }
 
 export function registerConsoleShortcuts(
@@ -181,9 +177,9 @@ export function registerConsoleShortcuts(
   async function inputNamePattern() {
     off()
     const watchFilter = new WatchFilter<'object'>('Input test name pattern (RegExp)', stdin, stdout)
-    const filter = await watchFilter.filter((str: string) => {
-      return [...getFilteredTestNames(str, ctx.state.getFiles())]
-    })
+    const filter = await watchFilter.filter((str: string) =>
+      getFilteredTestNames(str, ctx.state.getFiles()),
+    )
 
     on()
 

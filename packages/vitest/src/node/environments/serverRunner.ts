@@ -23,6 +23,7 @@ class ServerModuleRunner extends ModuleRunner {
     super(
       {
         hmr: false,
+        rolldownRuntime: environment.config.isBundled,
         evaluatedModules: new VitestEvaluatedModules(),
         transport: {
           async invoke(event) {
@@ -32,6 +33,9 @@ class ServerModuleRunner extends ModuleRunner {
             const { name, data } = event.data
             if (name === 'getBuiltins') {
               return await environment.hot.handleInvoke(event)
+            }
+            if (name === 'resetBundledDevClient') {
+              return { result: undefined }
             }
             if (name !== 'fetchModule') {
               return { error: new Error(`Unknown method: ${name}. Expected "fetchModule".`) }

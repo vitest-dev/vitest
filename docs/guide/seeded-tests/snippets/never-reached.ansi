@@ -1,0 +1,10 @@
+[41m[1m FAIL [22m[49m src/network.test.ts[2m > [22mthe client sends every message
+[31m[1mNeverReachedError[22m: expect.sometimes() was never true for "a lost message" in 100 runs[39m
+[36m [2m❯[22m SimulatedNetwork.send src/simulated-network.ts:[2m11:12[22m[39m
+    [90m  9|[39m   [34msend[39m(message[33m:[39m string)[33m:[39m [35mvoid[39m {
+    [90m 10|[39m     [35mconst[39m lost [33m=[39m [35mthis[39m[33m.[39mrandom[33m.[39m[34mbool[39m([34m0.001[39m)
+    [90m 11|[39m     expect[33m.[39m[34msometimes[39m(lost[33m,[39m [32m'a lost message'[39m)
+    [90m   |[39m            [31m^[39m
+    [90m 12|[39m     [35mif[39m ([33m![39mlost) {
+    [90m 13|[39m       [35mthis[39m[33m.[39msent[33m.[39m[34mpush[39m(message)
+[90m [2m❯[22m src/network.test.ts:[2m6:11[22m[39m

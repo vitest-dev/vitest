@@ -7,6 +7,7 @@ import type { UserConfig, VitestEnvironment, VitestRunMode } from '../types/conf
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'pathe'
 import { CoverageProviderMap } from '../../utils/coverage'
+import { getEnvironmentPackageName } from '../../utils/environments'
 import { createVitest } from '../create'
 import {
   FilesNotFoundError,
@@ -28,9 +29,10 @@ export interface CliOptions extends UserConfig {
    */
   lastFailed?: boolean
   /**
-   * Runs the selected tests 1 time with this seed of `context.random`.
+   * Runs the selected tests once with this seed of `context.random`.
    * The seed has 16 hexadecimal digits, as Vitest prints it for a failed test.
-   * @experimental
+   * `<seed>:<tape>` runs the shrunk input of a failed test,
+   * and does not shrink it again.
    */
   replaySeed?: string
   /**
@@ -309,14 +311,30 @@ export function outputFileList(files: TestSpecification[], options: CliOptions):
   formatFilesAsString(files, options).map((file) => console.log(file))
 }
 
+export function validateJsonOption(json: CliOptions['json']): void {
+  if (typeof json !== 'string' || json.endsWith('.json')) {
+    return
+  }
+  throw new Error(
+    `Expected "--json" to receive a path to a ".json" file, received "${json}". ` +
+      `To filter tests by file, put the filter before the flag: "vitest list ${json} --json". ` +
+      `To write the output to a file, use the ".json" extension: "--json=./tests.json".`,
+  )
+}
+
+function writeJsonFile(path: string, content: unknown, options: CliOptions) {
+  const jsonPath = resolve(options.root || process.cwd(), path)
+  mkdirSync(dirname(jsonPath), { recursive: true })
+  writeFileSync(jsonPath, JSON.stringify(content, null, 2))
+  console.error(`JSON written to ${jsonPath}`)
+}
+
 function outputJsonFileList(files: TestSpecification[], options: CliOptions) {
   if (typeof options.json === 'boolean') {
     return console.log(JSON.stringify(formatFilesAsJSON(files), null, 2))
   }
   if (typeof options.json === 'string') {
-    const jsonPath = resolve(options.root || process.cwd(), options.json)
-    mkdirSync(dirname(jsonPath), { recursive: true })
-    writeFileSync(jsonPath, JSON.stringify(formatFilesAsJSON(files), null, 2))
+    writeJsonFile(options.json, formatFilesAsJSON(files), options)
   }
 }
 
@@ -349,9 +367,7 @@ function processJsonOutput(files: TestModule[], options: CliOptions) {
   }
 
   if (typeof options.json === 'string') {
-    const jsonPath = resolve(options.root || process.cwd(), options.json)
-    mkdirSync(dirname(jsonPath), { recursive: true })
-    writeFileSync(jsonPath, JSON.stringify(formatCollectedAsJSON(files), null, 2))
+    writeJsonFile(options.json, formatCollectedAsJSON(files), options)
   }
 }
 
@@ -427,5 +443,5 @@ function getEnvPackageName(env: VitestEnvironment) {
   if (env[0] === '.' || isAbsolute(env)) {
     return null
   }
-  return `vitest-environment-${env}`
+  return getEnvironmentPackageName(env)
 }

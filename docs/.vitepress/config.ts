@@ -6,8 +6,8 @@ import { defineConfig } from 'vitepress'
 import { groupIconMdPlugin, groupIconVitePlugin } from 'vitepress-plugin-group-icons'
 import llmstxt from 'vitepress-plugin-llms'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
-import { version } from '../../package.json'
-import { teamMembers } from './contributors'
+import packageJSON from '../../package.json' with { type: 'json' }
+import { teamMembers } from './contributors.ts'
 import {
   bluesky,
   contributing,
@@ -20,9 +20,12 @@ import {
   releases,
   vitestDescription,
   vitestName,
-} from './meta'
-import { pwa } from './scripts/pwa'
-import { transformHead } from './scripts/transformHead'
+} from './meta.ts'
+import { markNewItems } from './scripts/new-badge.ts'
+import { pwa } from './scripts/pwa.ts'
+import { transformHead } from './scripts/transformHead.ts'
+
+const version = packageJSON.version
 
 export default ({ mode }: { mode: string }) => {
   return withPwa(
@@ -93,6 +96,10 @@ export default ({ mode }: { mode: string }) => {
                 '.spec.js': 'vscode-icons:file-type-testjs',
                 '.test.js': 'vscode-icons:file-type-testjs',
                 next: '',
+                vlt: {
+                  dark: 'vscode-icons:file-type-vlt',
+                  light: 'vscode-icons:file-type-light-vlt',
+                },
               },
             }),
             llmstxt(),
@@ -211,9 +218,10 @@ export default ({ mode }: { mode: string }) => {
           },
 
           nav: [
-            { text: 'Guides', link: '/guide/', activeMatch: '^/guide/' },
+            { text: 'Guides', link: '/guide/', activeMatch: '^/guide/(?!recipes/)' },
             { text: 'API', link: '/api/test', activeMatch: '^/api/' },
             { text: 'Config', link: '/config/', activeMatch: '^/config/' },
+            { text: 'Recipes', link: '/guide/recipes/', activeMatch: '^/guide/recipes/' },
             {
               text: 'Blog',
               link: '/blog',
@@ -273,16 +281,16 @@ export default ({ mode }: { mode: string }) => {
             },
           ],
 
-          sidebar: {
+          sidebar: markNewItems({
             '/config': [
+              {
+                text: 'Config File',
+                link: '/config/',
+              },
               {
                 text: 'Config Reference',
                 collapsed: false,
                 items: [
-                  {
-                    text: 'Config File',
-                    link: '/config/',
-                  },
                   {
                     text: 'include',
                     link: '/config/include',
@@ -454,10 +462,12 @@ export default ({ mode }: { mode: string }) => {
                   {
                     text: 'restoreRandom',
                     link: '/config/restorerandom',
+                    version: '5.2.0',
                   },
                   {
                     text: 'fakeRandom',
                     link: '/config/fakerandom',
+                    version: '5.2.0',
                   },
                   {
                     text: 'snapshotFormat',
@@ -510,6 +520,12 @@ export default ({ mode }: { mode: string }) => {
                   {
                     text: 'seed',
                     link: '/config/seed',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'shrink',
+                    link: '/config/shrink',
+                    version: '5.2.0',
                   },
                   {
                     text: 'tags',
@@ -624,10 +640,25 @@ export default ({ mode }: { mode: string }) => {
                     link: '/config/changed',
                   },
                   {
+                    text: 'openTelemetry',
+                    link: '/config/opentelemetry',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'preParse',
+                    link: '/config/preparse',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'importDurations',
+                    link: '/config/importdurations',
+                    version: '5.2.0',
+                  },
+                  {
                     text: 'experimental',
                     link: '/config/experimental',
                   },
-                ],
+                ].sort((a, b) => a.text.localeCompare(b.text)),
               },
               {
                 text: 'Browser Mode',
@@ -651,82 +682,84 @@ export default ({ mode }: { mode: string }) => {
                       },
                     ],
                   },
-                  {
-                    text: 'browser.enabled',
-                    link: '/config/browser/enabled',
-                  },
-                  {
-                    text: 'browser.instances',
-                    link: '/config/browser/instances',
-                  },
-                  {
-                    text: 'browser.headless',
-                    link: '/config/browser/headless',
-                  },
-                  {
-                    text: 'browser.testerHtmlPath',
-                    link: '/config/browser/testerhtmlpath',
-                  },
-                  {
-                    text: 'browser.provider',
-                    link: '/config/browser/provider',
-                  },
-                  {
-                    text: 'browser.ui',
-                    link: '/config/browser/ui',
-                  },
-                  {
-                    text: 'browser.detailsPanelPosition',
-                    link: '/config/browser/detailspanelposition',
-                  },
-                  {
-                    text: 'browser.viewport',
-                    link: '/config/browser/viewport',
-                  },
-                  {
-                    text: 'browser.locators',
-                    link: '/config/browser/locators',
-                  },
-                  {
-                    text: 'browser.screenshotDirectory',
-                    link: '/config/browser/screenshotdirectory',
-                  },
-                  {
-                    text: 'browser.screenshotFailures',
-                    link: '/config/browser/screenshotfailures',
-                  },
-                  {
-                    text: 'browser.dependencySourcemaps',
-                    link: '/config/browser/dependencysourcemaps',
-                  },
-                  {
-                    text: 'browser.orchestratorScripts',
-                    link: '/config/browser/orchestratorscripts',
-                  },
-                  {
-                    text: 'browser.commands',
-                    link: '/config/browser/commands',
-                  },
-                  {
-                    text: 'browser.connectTimeout',
-                    link: '/config/browser/connecttimeout',
-                  },
-                  {
-                    text: 'browser.trace',
-                    link: '/config/browser/trace',
-                  },
-                  {
-                    text: 'browser.trackUnhandledErrors',
-                    link: '/config/browser/trackunhandlederrors',
-                  },
-                  {
-                    text: 'browser.importMapMocks',
-                    link: '/config/browser/importmapmocks',
-                  },
-                  {
-                    text: 'browser.expect',
-                    link: '/config/browser/expect',
-                  },
+                  ...[
+                    {
+                      text: 'browser.enabled',
+                      link: '/config/browser/enabled',
+                    },
+                    {
+                      text: 'browser.instances',
+                      link: '/config/browser/instances',
+                    },
+                    {
+                      text: 'browser.headless',
+                      link: '/config/browser/headless',
+                    },
+                    {
+                      text: 'browser.testerHtmlPath',
+                      link: '/config/browser/testerhtmlpath',
+                    },
+                    {
+                      text: 'browser.provider',
+                      link: '/config/browser/provider',
+                    },
+                    {
+                      text: 'browser.ui',
+                      link: '/config/browser/ui',
+                    },
+                    {
+                      text: 'browser.detailsPanelPosition',
+                      link: '/config/browser/detailspanelposition',
+                    },
+                    {
+                      text: 'browser.viewport',
+                      link: '/config/browser/viewport',
+                    },
+                    {
+                      text: 'browser.locators',
+                      link: '/config/browser/locators',
+                    },
+                    {
+                      text: 'browser.screenshotDirectory',
+                      link: '/config/browser/screenshotdirectory',
+                    },
+                    {
+                      text: 'browser.screenshotFailures',
+                      link: '/config/browser/screenshotfailures',
+                    },
+                    {
+                      text: 'browser.dependencySourcemaps',
+                      link: '/config/browser/dependencysourcemaps',
+                    },
+                    {
+                      text: 'browser.orchestratorScripts',
+                      link: '/config/browser/orchestratorscripts',
+                    },
+                    {
+                      text: 'browser.commands',
+                      link: '/config/browser/commands',
+                    },
+                    {
+                      text: 'browser.connectTimeout',
+                      link: '/config/browser/connecttimeout',
+                    },
+                    {
+                      text: 'browser.trace',
+                      link: '/config/browser/trace',
+                    },
+                    {
+                      text: 'browser.trackUnhandledErrors',
+                      link: '/config/browser/trackunhandlederrors',
+                    },
+                    {
+                      text: 'browser.importMapMocks',
+                      link: '/config/browser/importmapmocks',
+                    },
+                    {
+                      text: 'browser.expect',
+                      link: '/config/browser/expect',
+                    },
+                  ].sort((a, b) => a.text.localeCompare(b.text)),
                 ],
               },
               // {
@@ -752,6 +785,117 @@ export default ({ mode }: { mode: string }) => {
               //   text: 'vscode',
               //   link: '/config/vscode',
               // },
+            ],
+            '/guide/recipes': [
+              // Recipes — end-to-end patterns that solve a concrete problem by
+              // combining multiple features. Each entry is titled by the problem
+              // ("Database Transaction per Test"), not the feature. Add a recipe
+              // when a single feature page would over-explain, when the value
+              // comes from composition, or when users would search by intent
+              // rather than by API name.
+              {
+                // text: 'Recipes',
+                collapsed: false,
+                items: [
+                  {
+                    text: 'Reproducible Fake Data',
+                    link: '/guide/recipes/reproducible-fake-data',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Property-Based Tests with fast-check',
+                    link: '/guide/recipes/property-based-seed',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Property-Based Tests without a Library',
+                    link: '/guide/recipes/random-generators',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Seeded Data in a Shared Database',
+                    link: '/guide/recipes/seeded-database',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'A CI Failure on a Local Machine',
+                    link: '/guide/recipes/replay-ci-failure',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'A Failure as a Regression Test',
+                    link: '/guide/recipes/failure-regression-test',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Finding Flaky Tests',
+                    link: '/guide/recipes/find-flaky-tests',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Code That Depends on the Date',
+                    link: '/guide/recipes/date-dependent-code',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'A Full Simulation Setup',
+                    link: '/guide/recipes/simulation-setup',
+                    version: '5.2.0',
+                  },
+                  {
+                    text: 'Database Transaction per Test',
+                    link: '/guide/recipes/db-transaction',
+                  },
+                  {
+                    text: 'Cancelling Long-Running Operations Gracefully',
+                    link: '/guide/recipes/cancellable',
+                  },
+                  {
+                    text: 'Waiting for Async Conditions',
+                    link: '/guide/recipes/wait-for',
+                  },
+                  {
+                    text: 'Type Narrowing in Tests',
+                    link: '/guide/recipes/type-narrowing',
+                  },
+                  {
+                    text: 'Custom Assertion Helpers',
+                    link: '/guide/recipes/custom-assertions',
+                  },
+                  {
+                    text: 'Watching Non-Imported Files',
+                    link: '/guide/recipes/watch-templates',
+                  },
+                  {
+                    text: 'Extending Browser Locators',
+                    link: '/guide/recipes/browser-locators',
+                  },
+                  {
+                    text: 'Schema-Driven Assertions',
+                    link: '/guide/recipes/schema-matching',
+                  },
+                  {
+                    text: 'Auto-Cleanup with `using`',
+                    link: '/guide/recipes/explicit-resources',
+                  },
+                  {
+                    text: 'Conditional Mocking with `vi.when`',
+                    link: '/guide/recipes/conditional-mocking',
+                  },
+                  {
+                    text: 'Per-File Isolation Settings',
+                    link: '/guide/recipes/disable-isolation',
+                  },
+                  {
+                    text: 'Parallel and Sequential Test Files',
+                    link: '/guide/recipes/parallel-sequential',
+                  },
+                  {
+                    text: 'Running Only Affected Tests',
+                    link: '/guide/recipes/affected-tests',
+                  },
+                ],
+              },
             ],
             '/guide': [
               {
@@ -938,10 +1082,6 @@ export default ({ mode }: { mode: string }) => {
                     link: '/guide/test-annotations',
                   },
                   {
-                    text: 'Seeded Tests',
-                    link: '/guide/seeded-tests',
-                  },
-                  {
                     text: 'Extending Matchers',
                     link: '/guide/extending-matchers',
                   },
@@ -956,6 +1096,88 @@ export default ({ mode }: { mode: string }) => {
                   {
                     text: 'In-Source Testing',
                     link: '/guide/in-source',
+                  },
+                ],
+              },
+              // Seeded Tests: random values, time and faults from a seed. The
+              // pages are in reading order: one random value first, a full
+              // simulation last, then the pages for lookup (limits and rules,
+              // glossary). Problem-oriented pages belong in Recipes.
+              {
+                text: 'Seeded Tests',
+                collapsed: false,
+                items: [
+                  {
+                    text: 'Overview',
+                    link: '/guide/seeded-tests/',
+                    version: '5.2.0',
+                    docFooterText: 'Overview | Seeded Tests',
+                  },
+                  {
+                    text: 'Random Values',
+                    link: '/guide/seeded-tests/random-values',
+                    version: '5.2.0',
+                    docFooterText: 'Random Values | Seeded Tests',
+                  },
+                  {
+                    text: 'Fake Random Functions',
+                    link: '/guide/seeded-tests/fake-random',
+                    version: '5.2.0',
+                    docFooterText: 'Fake Random Functions | Seeded Tests',
+                  },
+                  {
+                    text: 'Fake Time',
+                    link: '/guide/seeded-tests/fake-time',
+                    version: '5.2.0',
+                    docFooterText: 'Fake Time | Seeded Tests',
+                  },
+                  {
+                    text: 'Many Seeds',
+                    link: '/guide/seeded-tests/many-seeds',
+                    version: '5.2.0',
+                    docFooterText: 'Many Seeds | Seeded Tests',
+                  },
+                  {
+                    text: 'Failed Seeds',
+                    link: '/guide/seeded-tests/failed-seeds',
+                    version: '5.2.0',
+                    docFooterText: 'Failed Seeds | Seeded Tests',
+                  },
+                  {
+                    text: 'Debugging a Failed Seed',
+                    link: '/guide/seeded-tests/debugging',
+                    version: '5.2.0',
+                    docFooterText: 'Debugging a Failed Seed | Seeded Tests',
+                  },
+                  {
+                    text: 'Shrinking',
+                    link: '/guide/seeded-tests/shrinking',
+                    version: '5.2.0',
+                    docFooterText: 'Shrinking | Seeded Tests',
+                  },
+                  {
+                    text: 'Kept Seeds and Examples',
+                    link: '/guide/seeded-tests/kept-seeds',
+                    version: '5.2.0',
+                    docFooterText: 'Kept Seeds and Examples | Seeded Tests',
+                  },
+                  {
+                    text: 'Simulation Tests',
+                    link: '/guide/seeded-tests/simulation-tests',
+                    version: '5.2.0',
+                    docFooterText: 'Simulation Tests | Seeded Tests',
+                  },
+                  {
+                    text: 'Limits and Rules',
+                    link: '/guide/seeded-tests/limits-and-rules',
+                    version: '5.2.0',
+                    docFooterText: 'Limits and Rules | Seeded Tests',
+                  },
+                  {
+                    text: 'Glossary and FAQ',
+                    link: '/guide/seeded-tests/glossary',
+                    version: '5.2.0',
+                    docFooterText: 'Glossary and FAQ | Seeded Tests',
                   },
                 ],
               },
@@ -1042,70 +1264,6 @@ export default ({ mode }: { mode: string }) => {
                   {
                     text: 'OpenTelemetry',
                     link: '/guide/open-telemetry',
-                  },
-                ],
-              },
-              // Recipes — end-to-end patterns that solve a concrete problem by
-              // combining multiple features. Each entry is titled by the problem
-              // ("Database Transaction per Test"), not the feature. Add a recipe
-              // when a single feature page would over-explain, when the value
-              // comes from composition, or when users would search by intent
-              // rather than by API name.
-              {
-                text: 'Recipes',
-                collapsed: false,
-                items: [
-                  {
-                    text: 'Database Transaction per Test',
-                    link: '/guide/recipes/db-transaction',
-                  },
-                  {
-                    text: 'Cancelling Long-Running Operations Gracefully',
-                    link: '/guide/recipes/cancellable',
-                  },
-                  {
-                    text: 'Waiting for Async Conditions',
-                    link: '/guide/recipes/wait-for',
-                  },
-                  {
-                    text: 'Type Narrowing in Tests',
-                    link: '/guide/recipes/type-narrowing',
-                  },
-                  {
-                    text: 'Custom Assertion Helpers',
-                    link: '/guide/recipes/custom-assertions',
-                  },
-                  {
-                    text: 'Watching Non-Imported Files',
-                    link: '/guide/recipes/watch-templates',
-                  },
-                  {
-                    text: 'Extending Browser Locators',
-                    link: '/guide/recipes/browser-locators',
-                  },
-                  {
-                    text: 'Schema-Driven Assertions',
-                    link: '/guide/recipes/schema-matching',
-                  },
-                  {
-                    text: 'Auto-Cleanup with `using`',
-                    link: '/guide/recipes/explicit-resources',
-                  },
-                  {
-                    text: 'Conditional Mocking with `vi.when`',
-                    link: '/guide/recipes/conditional-mocking',
-                  },
-                  {
-                    text: 'Per-File Isolation Settings',
-                    link: '/guide/recipes/disable-isolation',
-                  },
-                  {
-                    text: 'Parallel and Sequential Test Files',
-                    link: '/guide/recipes/parallel-sequential',
-                  },
-                  {
-                    text: 'Running Only Affected Tests',
-                    link: '/guide/recipes/affected-tests',
                   },
                 ],
               },
@@ -1196,6 +1354,7 @@ export default ({ mode }: { mode: string }) => {
               {
                 text: 'Random',
                 link: '/api/random',
+                version: '5.2.0',
               },
               {
                 text: 'Expect',
@@ -1397,7 +1556,7 @@ export default ({ mode }: { mode: string }) => {
               //   ],
               // },
             ],
-          },
+          }),
         },
         pwa,
         transformHead,

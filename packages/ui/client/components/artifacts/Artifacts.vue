@@ -3,10 +3,14 @@ import type { RunnerTestCase, TestArtifact } from 'vitest'
 import type { Component } from 'vue'
 import { computed } from 'vue'
 import { getLocationString, openLocation } from '~/composables/location'
-import TraceArtifacts from '../trace/TraceArtifacts.vue'
+import { openTrace } from '~/composables/trace-view'
+import ReportSection from '../views/ReportSection.vue'
 import VisualRegression from './visual-regression/VisualRegression.vue'
 
 const { test } = defineProps<{ test: RunnerTestCase }>()
+const hasTrace = computed(() =>
+  test.artifacts.some((artifact) => artifact.type === 'internal:browserTrace'),
+)
 
 interface HandledArtifact {
   artifact: TestArtifact
@@ -25,10 +29,6 @@ const handledArtifacts = computed<readonly HandledArtifact[]>(() => {
 
   for (const artifact of test.artifacts) {
     switch (artifact.type) {
-      case 'internal:browserTrace': {
-        // handled by <TraceArtifacts />
-        continue
-      }
       case 'internal:toMatchScreenshot': {
         if (artifact.kind === 'visual-regression') {
           handledArtifacts.push({
@@ -48,14 +48,26 @@ const handledArtifacts = computed<readonly HandledArtifact[]>(() => {
 </script>
 
 <template>
-  <TraceArtifacts :test="test" />
-
-  <template v-if="handledArtifacts.length">
-    <h1 class="m-2">Test Artifacts</h1>
+  <ReportSection
+    v-if="hasTrace || handledArtifacts.length"
+    title="Artifacts"
+    icon="i-carbon:attachment"
+    :count="handledArtifacts.length + (hasTrace ? 1 : 0)"
+  >
+    <button
+      v-if="hasTrace"
+      data-testid="trace-open-button"
+      type="button"
+      class="self-start flex items-center gap-2 rounded-md border border-base px-3 py-1.5 text-13px text-$accent hover:bg-$accent-soft"
+      @click="openTrace(test)"
+    >
+      <span class="i-carbon:timeline text-base" />
+      Open trace viewer
+    </button>
     <div
       v-for="({ artifact, component, props }, index) of handledArtifacts"
       :key="artifact.type + index"
-      class="bg-yellow-500/10 text-sm text-yellow-500 px-3 py-2 m-2 rounded"
+      class="result-block text-warn"
       role="note"
     >
       <div class="flex gap-2 items-center justify-between overflow-hidden">
@@ -64,14 +76,14 @@ const handledArtifacts = computed<readonly HandledArtifact[]>(() => {
             v-if="artifact.location && artifact.location.file === test.file.filepath"
             v-tooltip.bottom="'Open in Editor'"
             title="Open in Editor"
-            class="flex gap-1 text-yellow-500/80 cursor-pointer ws-nowrap"
+            class="flex gap-1 text-xs font-mono hover:underline cursor-pointer ws-nowrap"
             @click="openLocation(test, artifact.location)"
           >
             {{ getLocationString(artifact.location) }}
           </span>
           <span
             v-else-if="artifact.location && artifact.location.file !== test.file.filepath"
-            class="flex gap-1 text-yellow-500/80 ws-nowrap"
+            class="flex gap-1 text-xs font-mono ws-nowrap"
           >
             {{ getLocationString(artifact.location) }}
           </span>
@@ -79,5 +91,5 @@ const handledArtifacts = computed<readonly HandledArtifact[]>(() => {
       </div>
       <component :is="component" v-bind="props" />
     </div>
-  </template>
+  </ReportSection>
 </template>

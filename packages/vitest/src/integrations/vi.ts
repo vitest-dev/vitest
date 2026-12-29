@@ -7,7 +7,7 @@ import type {
   MaybePartiallyMockedDeep,
   MockInstance,
 } from '@vitest/spy'
-import type { RandomSource } from '@vitest/utils/random-source'
+import type { RandomAdapter, RandomSource } from '@vitest/utils/random-source'
 import type { Disposable } from 'vitest/optional-runtime-types.js'
 import type { RuntimeOptions, SerializedConfig } from '../runtime/config'
 import type { VitestMocker } from '../runtime/moduleRunner/moduleMocker'
@@ -23,8 +23,9 @@ import {
   spyOn,
 } from '@vitest/spy'
 import { assertTypes, createSimpleStackTrace } from '@vitest/utils/helpers'
+import { addRandomAdapter, createRandomSource } from '@vitest/utils/random-source'
 import { getSafeTimers } from '@vitest/utils/timers'
-import { hasOwnRandomFakes } from '../runtime/runner/fakes'
+import { hasOwnRandomFakes, isTimeRange } from '../runtime/runner/fakes'
 import {
   getCurrentFixtureRandom,
   getGlobalsRandom,
@@ -33,7 +34,7 @@ import {
 import { getCurrentContext, tracksCurrentTask } from '../runtime/runner/test-state'
 import { getWorkerState, isChildProcess, resetModules } from '../runtime/utils'
 import { copyStackTrace } from '../utils/errors'
-import { createLabelRandom } from '../utils/random'
+import { createLabelRandom, getLabelSeed } from '../utils/random'
 import { parseSingleStack } from '../utils/source-map'
 import { FakeRandom } from './mock/random'
 import { FakeTimers } from './mock/timers'
@@ -515,29 +516,34 @@ export interface VitestUtils {
    * Returns a random source for code without a test context, such as `beforeAll`, fixtures and module scope.
    * The values depend only on the `seed` option, the project name and the labels,
    * so equal labels return equal values in every file of the project.
-   * @experimental
    * @see {@link https://vitest.dev/api/vi#vi-createrandom}
    */
   createRandom: (label: string, ...labels: string[]) => RandomSource
 
   /**
+   * Registers an adapter, so that `random.draw()` can make values with the generators of another
+   * library. If more than one adapter accepts a generator, the last registered adapter makes the value.
+   * An adapter replaces an earlier adapter with the same label.
+   * @experimental
+   * @see {@link https://vitest.dev/api/vi#vi-addrandomadapter}
+   */
+  addRandomAdapter: <S, C = undefined>(adapter: RandomAdapter<S, C>) => void
+
+  /**
    * Replaces `Math.random`, `crypto.getRandomValues`, `crypto.randomUUID` and the random functions of `node:crypto`
    * with functions that return values from the `seed` option, until [`vi.useRealRandom()`](https://vitest.dev/api/vi#vi-userealrandom) is called.
-   * Each test gets the values of `context.random.fork('vitest:globals')`, so its values do not depend on other tests.
+   * Each test gets its own values, so its values do not depend on other tests.
    * In a concurrent test, the call changes the functions only for that test. On Node.js 22 and in browser mode,
    * the functions throw an error in concurrent tests.
-   * @experimental
    * @see {@link https://vitest.dev/api/vi#vi-usefakerandom}
    */
   useFakeRandom: () => VitestUtils
   /**
    * Restores the functions that [`vi.useFakeRandom()`](https://vitest.dev/api/vi#vi-usefakerandom) replaced.
-   * @experimental
    */
   useRealRandom: () => VitestUtils
   /**
    * Checks if [`vi.useFakeRandom()`](https://vitest.dev/api/vi#vi-usefakerandom) replaced the random functions.
-   * @experimental
    */
   isFakeRandom: () => boolean
 }
@@ -580,11 +586,15 @@ function createVitest(): VitestUtils {
         }
       }
 
-      if (config) {
-        timers().configure({ ...state().config.fakeTimers, ...config })
-      } else {
-        timers().configure(state().config.fakeTimers)
+      const fakeTimers = config
+        ? { ...state().config.fakeTimers, ...config }
+        : state().config.fakeTimers
+      if (isTimeRange(fakeTimers?.now)) {
+        throw new TypeError(
+          'A `now` range takes the time from the seed of a test, so it works only in the `fakeTimers` option of a test: `test(name, { fakeTimers: { now: { min, max } } }, fn)`.',
+        )
       }
+      timers().configure(fakeTimers)
 
       timers().useFakeTimers()
       return utils
@@ -678,7 +688,12 @@ function createVitest(): VitestUtils {
 
     // mocks
 
-    spyOn,
+    spyOn: ((object: any, ...args: [any, any?]) => {
+      if (object?.[Symbol.toStringTag] === 'Module') {
+        assertMockingSupported('vi.spyOn() on a module namespace')
+      }
+      return spyOn(object, ...args)
+    }) as typeof spyOn,
     fn,
     when,
     isWhenChain,
@@ -712,7 +727,8 @@ function createVitest(): VitestUtils {
       if (typeof path !== 'string') {
         throw new TypeError(`vi.mock() expects a string path, but received a ${typeof path}`)
       }
-      const importer = getImporter('mock')
+      assertMockingSupported('vi.mock()')
+      const importer = getImporter()
       _mocker().queueMock(
         path,
         importer,
@@ -726,14 +742,15 @@ function createVitest(): VitestUtils {
       if (typeof path !== 'string') {
         throw new TypeError(`vi.unmock() expects a string path, but received a ${typeof path}`)
       }
-      _mocker().queueUnmock(path, getImporter('unmock'))
+      _mocker().queueUnmock(path, getImporter())
     },
 
     doMock(path: string | Promise<unknown>, factory?: MockOptions | MockFactoryWithHelper) {
       if (typeof path !== 'string') {
         throw new TypeError(`vi.doMock() expects a string path, but received a ${typeof path}`)
       }
-      const importer = getImporter('doMock')
+      assertMockingSupported('vi.doMock()')
+      const importer = getImporter()
       _mocker().queueMock(
         path,
         importer,
@@ -755,22 +772,24 @@ function createVitest(): VitestUtils {
       if (typeof path !== 'string') {
         throw new TypeError(`vi.doUnmock() expects a string path, but received a ${typeof path}`)
       }
-      const importer = getImporter('doUnmock')
+      const importer = getImporter()
       _mocker().queueUnmock(path, importer)
     },
 
     async importActual<T = unknown>(path: string): Promise<T> {
-      const importer = getImporter('importActual')
+      assertMockingSupported('vi.importActual()')
+      const importer = getImporter()
       return _mocker().importActual<T>(path, importer, _mocker().getMockContext().callstack)
     },
 
     async importMock<T>(path: string): Promise<MaybeMockedDeep<T>> {
-      const importer = getImporter('importMock')
+      assertMockingSupported('vi.importMock()')
+      const importer = getImporter()
       return _mocker().importMock(path, importer)
     },
 
     requireActual<T = unknown>(path: string): T {
-      return requireOriginal<T>('vi.requireActual', path, getImporter('requireActual'))
+      return requireOriginal<T>('vi.requireActual', path, getImporter())
     },
 
     requireMock<T>(path: string): MaybeMockedDeep<T> {
@@ -778,7 +797,7 @@ function createVitest(): VitestUtils {
       if (!mocker.requireMock) {
         throw createSyncImportError('vi.requireMock')
       }
-      return mocker.requireMock(path, getImporter('requireMock'))
+      return mocker.requireMock(path, getImporter())
     },
 
     mockObject<T>(value: T, options?: MockOptions) {
@@ -863,6 +882,7 @@ function createVitest(): VitestUtils {
     },
 
     resetModules() {
+      assertMockingSupported('vi.resetModules()')
       resetModules(state().evaluatedModules)
       return utils
     },
@@ -888,6 +908,8 @@ function createVitest(): VitestUtils {
       const config = state().config
       return createLabelRandom(config.seed, config.name ?? '', [label, ...labels])
     },
+
+    addRandomAdapter,
 
     useFakeRandom() {
       const task = getOwnRandomTask()
@@ -961,7 +983,9 @@ function getFakeRandomSource(): RandomSource | undefined {
 
 // the modules that load, and code that runs outside of a file, for example after the last file
 function getWorkerRandom(config: SerializedConfig): RandomSource {
-  return (_workerRandom ??= createLabelRandom(config.seed, config.name ?? '', ['vitest:globals']))
+  return (_workerRandom ??= createRandomSource(
+    getLabelSeed(config.seed, config.name ?? '', ['vitest:globals']),
+  ))
 }
 
 function getOwnRandomTask(): Test | Suite | undefined {
@@ -1005,6 +1029,17 @@ function removeUnusedFakeRandom(): void {
 export const vitest: VitestUtils = createVitest()
 export const vi: VitestUtils = vitest
 
+function assertMockingSupported(api: string) {
+  const { config, environment } = getWorkerState()
+  const viteEnvironment = environment.viteEnvironment || environment.name
+  if (config.bundledEnvironments?.includes(viteEnvironment)) {
+    throw new Error(
+      `${api} is not supported because the "${viteEnvironment}" environment is bundled. ` +
+        `Module mocking doesn't work with Vite's full bundle mode.`,
+    )
+  }
+}
+
 function _mocker(): VitestMocker {
   // @ts-expect-error injected by vite-nide
   return typeof __vitest_mocker__ !== 'undefined'
@@ -1039,19 +1074,20 @@ function createSyncImportError(api: string) {
   return new Error(`[vitest] "${api}" is supported only with "experimental.lazyImports".`)
 }
 
-function getImporter(name: string) {
+function getImporter() {
   const stackTrace = createSimpleStackTrace({ stackTraceLimit: 5 })
   const stackArray = stackTrace.split('\n')
-  // if there is no message in a stack trace, use the item - 1
-  const importerStackIndex = stackArray.findLastIndex((stack) => {
-    return (
-      stack.includes(` at Object.${name}`) ||
-      stack.includes(`${name}@`) ||
-      stack.includes(` at ${name} (`)
-    )
-  })
-  const stack = parseSingleStack(stackArray[importerStackIndex + 1])
-  return stack?.file || ''
+  const currentIndex = stackArray.findIndex((stack) => stack.includes('getImporter'))
+  const [currentStack, ...callerStacks] = stackArray.slice(currentIndex)
+  const currentFile = parseSingleStack(currentStack)?.file
+  // Safari 26.0 repeats the frame of an async method, so there can be several frames from this file
+  for (const stack of callerStacks) {
+    const file = parseSingleStack(stack)?.file
+    if (file !== currentFile) {
+      return file || ''
+    }
+  }
+  return ''
 }
 
 function waitNextTick() {

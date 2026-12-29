@@ -8,7 +8,7 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "types": ["vite/client", "vite-plugin-pwa/client", "vitepress"],
+    "types": ["vite/client", "@unplugin-pwa/core/vanillajs", "vitepress"],
     "strict": true,
     "strictNullChecks": true,
     "noUnusedLocals": true,

@@ -1,5 +1,6 @@
 ---
 title: Database Transaction per Test | Recipes
+description: "Wrap each test in a database transaction that rolls back, with `aroundEach` and a fixture."
 ---
 
 # Database Transaction per Test

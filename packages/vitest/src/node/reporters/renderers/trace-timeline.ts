@@ -3,7 +3,7 @@ import type { TaskResultAttempt, Test } from '../../../runtime/runner/types'
 import { getTraceAttemptKey, groupTraceAttempts } from '@vitest/utils/trace'
 import { relative } from 'pathe'
 import c from 'tinyrainbow'
-import { isRepeatReplay } from '../../../utils/tasks'
+import { getRepeatRun, isSeedReplay } from '../../../utils/tasks'
 import { F_TREE_NODE_END, F_TREE_NODE_MIDDLE } from './figures'
 
 interface TimelineRow {
@@ -29,14 +29,18 @@ export function formatTraceTimeline(
   }
 
   // the test end is already shown by the error location
-  const visible = attempt.entries.filter((step) => step.name !== 'vitest:onAfterRetryTask')
+  const end = attempt.entries.find((step) => step.name === 'vitest:onAfterRetryTask')
+  const visible = attempt.entries.filter((step) => step !== end)
   if (!visible.length) {
     return
   }
   const shown = visible.slice(-MAX_STEPS)
   const prefixes = getTreePrefixes(shown)
   const headerRow: TimelineRow = { cells: ['step', 'locator', 'start', 'duration', 'location'] }
-  const rows = [headerRow, ...shown.map((step, i) => formatStep(step, prefixes[i], root))]
+  const rows = [
+    headerRow,
+    ...shown.map((step, i) => formatStep(step, prefixes[i], root, end?.startTime)),
+  ]
 
   const widths = headerRow.cells.map((_, i) => Math.max(...rows.map((row) => row.cells[i].length)))
   const hasLocator = shown.some((step) => step.element?.locator)
@@ -59,12 +63,15 @@ export function formatTraceTimeline(
   }
 
   const header: string[] = []
+  const { example, repeat } = getRepeatRun(test.result?.repeats, attempt.repeats)
   if (attempt.retry) {
-    const replay = attempt.repeats ? 'replay' : 'replay of initial run'
-    header.push(isRepeatReplay(test, attempt.retry) ? replay : `retry ${attempt.retry}`)
+    const replay = repeat === 0 ? 'replay of initial run' : 'replay'
+    header.push(isSeedReplay(test, attempt.retry) ? replay : `retry ${attempt.retry}`)
   }
-  if (attempt.repeats) {
-    header.push(`repeat ${attempt.repeats}`)
+  if (example !== undefined) {
+    header.push(`example ${example + 1}`)
+  } else if (repeat) {
+    header.push(`repeat ${repeat}`)
   }
   const title = header.length ? `Trace (${header.join(', ')}):` : 'Trace:'
   return [`\n${title}`, ...lines].join('\n')
@@ -89,7 +96,12 @@ function getTreePrefixes(steps: NormalizedBrowserTraceEntry[]): string[] {
   })
 }
 
-function formatStep(step: NormalizedBrowserTraceEntry, prefix: string, root: string): TimelineRow {
+function formatStep(
+  step: NormalizedBrowserTraceEntry,
+  prefix: string,
+  root: string,
+  endTime: number | undefined,
+): TimelineRow {
   const location =
     step.location &&
     `${relative(root, step.location.file)}:${step.location.line}:${step.location.column}`
@@ -98,11 +110,22 @@ function formatStep(step: NormalizedBrowserTraceEntry, prefix: string, root: str
       `${prefix}${formatStepName(step.name)}`,
       step.element?.locator || '-',
       `+${formatMs(step.startTime)}`,
-      step.duration == null ? '-' : formatMs(step.duration),
+      formatDuration(step, endTime),
       location || '-',
     ],
     status: step.status,
   }
+}
+
+function formatDuration(step: NormalizedBrowserTraceEntry, endTime: number | undefined): string {
+  if (step.duration != null) {
+    return formatMs(step.duration)
+  }
+  // a range without an end was still running when the attempt ended
+  if (step.range?.phase === 'start' && endTime != null) {
+    return `>${formatMs(endTime - step.startTime)}`
+  }
+  return '-'
 }
 
 function colorCell(cell: string, format = (text: string) => text): string {

@@ -5,6 +5,7 @@ defineProps<{
   state?: TaskState
   mode?: RunMode
   failedSnapshot?: boolean
+  compact?: boolean
 }>()
 </script>
 
@@ -12,34 +13,36 @@ defineProps<{
   <div
     v-if="state === 'pass'"
     data-testid="status-icon-pass"
-    class="text-green-700 dark:text-green-500 flex-shrink-0 i-carbon:checkmark"
+    class="text-pass shrink-0"
+    :class="compact ? 'i-carbon:checkmark' : 'i-carbon:checkmark-outline'"
   />
   <div
     v-else-if="failedSnapshot"
     v-tooltip.right="'Contains failed snapshot'"
     data-testid="status-icon-failed-snapshot"
-    class="text-red-700 dark:text-red-500 flex-shrink-0 i-carbon:compare"
+    class="text-fail shrink-0 i-carbon:compare"
   />
   <div
     v-else-if="state === 'fail'"
     data-testid="status-icon-fail"
-    class="text-red-700 dark:text-red-500 flex-shrink-0 i-carbon:close"
+    class="text-fail shrink-0"
+    :class="compact ? 'i-carbon:close' : 'i-carbon:close-outline'"
   />
   <div
-    v-else-if="mode === 'todo'"
+    v-else-if="mode === 'todo' || state === 'todo'"
     v-tooltip.right="'Todo'"
     data-testid="status-icon-todo"
-    class="text-gray-500 flex-shrink-0 i-carbon:document-blank"
+    class="text-muted shrink-0 i-carbon:document-blank"
   />
   <div
     v-else-if="mode === 'skip' || state === 'skip'"
     v-tooltip.right="'Skipped'"
     data-testid="status-icon-skip"
-    class="text-gray-500 flex-shrink-0 i-carbon:redo rotate-90"
+    class="text-skip shrink-0 i-carbon:skip-forward"
   />
   <div
     v-else
     data-testid="status-icon-running"
-    class="text-yellow-700 dark:text-yellow-500 flex-shrink-0 i-carbon:circle-dash animate-spin"
+    class="text-warn shrink-0 i-carbon:circle-dash animate-spin"
   />
 </template>

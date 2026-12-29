@@ -16,7 +16,7 @@ import { getCachedVitestImport } from './cachedResolver'
 import { unwrapId, VitestModuleEvaluator } from './moduleEvaluator'
 import { VitestMocker } from './moduleMocker'
 import { VitestModuleRunner } from './moduleRunner'
-import { removeQuery, toModuleNotFoundError } from './utils'
+import { injectQuery, removeQuery, toModuleNotFoundError } from './utils'
 
 const { readFileSync } = fs
 
@@ -56,6 +56,10 @@ export async function startVitestModuleRunner(
 const cwd = process.cwd()
 const isWindows = process.platform === 'win32'
 
+// vm pools fetch every module again for each test file, but the worker already reuses
+// the module's compiled script (`vmInlineScriptCache`), so its text is read only once
+const vmModuleFiles = new Map<string, ReturnType<typeof splitSourceMap>>()
+
 function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestModuleRunner {
   const traces = options.traces
   const state = (): WorkerGlobalState => getSafeWorkerState() || options.state
@@ -91,6 +95,17 @@ function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestMo
           externalModulesExecutor: options.externalModulesExecutor,
         }
       : undefined
+
+  const moduleFiles = vm ? vmModuleFiles : undefined
+
+  const withModuleCode = (result: FetchCachedFileSystemResult) => {
+    let content = moduleFiles?.get(result.tmp)
+    if (!content) {
+      content = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
+      moduleFiles?.set(result.tmp, content)
+    }
+    return { ...content, ...result }
+  }
 
   // A fresh worker pays one sequential `fetch` round-trip per module in its
   // test files' import graphs, even when the server has already processed
@@ -210,11 +225,13 @@ function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestMo
               return {
                 code: '',
                 file: null,
-                id: resolvedMock.id,
+                // each fetch replaces the meta of its node, so the placeholder needs its own id,
+                // the query keeps the file of the original module for the recorded dependencies
+                id: injectQuery(resolvedMock.id, '_vitest_mocked'),
                 url: resolvedMock.url,
                 invalidate: false,
                 // the module node outlives the test file, so it must not keep the mock factory alive
-                mockedModule: true,
+                mockedModule: resolvedMock.id,
               }
             }
           }
@@ -251,8 +268,7 @@ function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestMo
             if (warmResult) {
               if ('tmp' in warmResult) {
                 try {
-                  const { code, sourceMap } = splitSourceMap(readFileSync(warmResult.tmp, 'utf-8'))
-                  return { code, sourceMap, ...warmResult }
+                  return withModuleCode(warmResult)
                 } catch {
                   // the tmp file is gone — fall back to a live fetch
                 }
@@ -267,8 +283,7 @@ function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestMo
             rpc().fetch(id, importer, environment(), options, otelCarrier),
           )
           if ('cached' in result) {
-            const { code, sourceMap } = splitSourceMap(readFileSync(result.tmp, 'utf-8'))
-            return { code, sourceMap, ...result }
+            return withModuleCode(result)
           }
           return result
         } catch (cause: any) {
@@ -282,6 +297,7 @@ function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestMo
     getWorkerState: state,
     vm,
     createImportMeta: options.createImportMeta,
+    rolldownRuntime: state().config.bundledEnvironments?.includes(environment()),
   })
 
   return moduleRunner

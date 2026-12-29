@@ -19,9 +19,9 @@ import type { ParentBrowserProject } from './projectParent'
 import type { BrowserServerState } from './state'
 import { existsSync, promises as fs } from 'node:fs'
 import { evaluateSnapshotFile } from '@vitest/snapshot/environment'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { extractSourcemapFromFile } from '@vitest/utils/source-map/node'
 import { createBirpc } from 'birpc'
-import { parse, stringify } from 'flatted'
 import { dirname, resolve } from 'pathe'
 import {
   BrowserConnectionError,
@@ -30,7 +30,6 @@ import {
   isValidApiRequest,
 } from 'vitest/node'
 import { WebSocketServer } from 'ws'
-import { replaceUndefined, reviveUndefined } from '../shared/serialization'
 import { createMockHandlers } from './mocks'
 import { slash } from './utils'
 
@@ -214,7 +213,7 @@ export function setupBrowserRpc(
   }
 
   function checkFileAccess(path: string) {
-    if (!isFileLoadingAllowed(vite.config, path)) {
+    if (!isFileLoadingAllowed(vite.environments.client.config, path)) {
       throw new Error(
         `Access denied to "${path}". See Vite config documentation for "server.fs": https://vitejs.dev/config/server-options.html#server-fs-strict.`,
       )
@@ -406,6 +405,9 @@ export function setupBrowserRpc(
           await fs.unlink(id)
         },
         getBrowserFileSourceMap(id) {
+          if (globalServer.vite.environments.client.bundledDev) {
+            return globalServer.getBundledSourceMap(id)
+          }
           const mod = globalServer.vite.moduleGraph.getModuleById(id)
           const result = mod?.transformResult
           // handle non-inline source map such as pre-bundled deps in node_modules/.vite
@@ -416,14 +418,18 @@ export function setupBrowserRpc(
           }
           return result?.map
         },
+        async resolveBundledEntry(file) {
+          await globalServer.waitForBundle()
+          return globalServer.resolveBundledEntryUrl(file)
+        },
         cancelCurrentRun(reason) {
           vitest.cancelCurrentRun(reason)
         },
         debug(...args) {
           vitest.logger.console.debug(...args)
         },
-        getCountOfFailedTests() {
-          return vitest.state.getCountOfFailedTests()
+        getCountOfFailedTests(excludedTestId) {
+          return vitest.state.getCountOfFailedTests(excludedTestId)
         },
         async wdioSwitchContext(direction) {
           const provider = project.browser?.provider
@@ -495,8 +501,8 @@ export function setupBrowserRpc(
         post: (msg) => ws.send(msg),
         on: (fn) => ws.on('message', fn),
         eventNames: ['onCancel', 'cdpEvent'],
-        serialize: (data: any) => stringify(data, stringifyReplace),
-        deserialize: (data) => parse(data, reviveUndefined),
+        serialize: (data: any) => stringifyStructured(data, { keepUndefined: true }),
+        deserialize: (data) => parseStructured(data),
         timeout: -1, // createTesters can take a long time
       },
     )
@@ -504,34 +510,5 @@ export function setupBrowserRpc(
     const offCancel = vitest.onCancel((reason) => rpc.onCancel(reason))
 
     return { rpc, offCancel }
-  }
-}
-
-// Serialization support utils.
-function cloneByOwnProperties(value: any) {
-  // Clones the value's properties into a new Object. The simpler approach of
-  // Object.assign() won't work in the case that properties are not enumerable.
-  const clone: Record<string, unknown> = {}
-  for (const prop of Object.getOwnPropertyNames(value)) {
-    clone[prop] = value[prop]
-  }
-  return clone
-}
-
-/**
- * Replacer function for serialization methods such as JS.stringify() or
- * flatted.stringify().
- */
-function stringifyReplace(key: string, value: any): any {
-  if (value instanceof Error) {
-    const cloned = cloneByOwnProperties(value)
-    return {
-      name: value.name,
-      message: value.message,
-      stack: value.stack,
-      ...cloned,
-    }
-  } else {
-    return replaceUndefined(value)
   }
 }

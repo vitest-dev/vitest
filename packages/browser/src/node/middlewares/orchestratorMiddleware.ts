@@ -15,7 +15,17 @@ export function createOrchestratorMiddleware(
       return next()
     }
 
-    const html = await resolveOrchestrator(parentServer, url, res)
+    let html: string | undefined
+    try {
+      html = await resolveOrchestrator(parentServer, url, res)
+    } catch (error: any) {
+      const sessionId = url.searchParams.get('sessionId')
+      const session = sessionId && parentServer.vitest._browserSessions.getSession(sessionId)
+      if (session) {
+        session.fail(error)
+      }
+      return next(error)
+    }
     if (html) {
       disableCache(res)
       allowIframes(res)

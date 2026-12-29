@@ -86,15 +86,15 @@ test.for(['node', 'jsdom'] as const)(
     const fileCoverages = coverageMap.files().map((file) => coverageMap.fileCoverageFor(file))
 
     expect(fileCoverages).toMatchInlineSnapshot(`
-    {
-      "<process-cwd>/fixtures/src/node-built-ins.ts": {
-        "branches": "0/0 (100%)",
-        "functions": "1/1 (100%)",
-        "lines": "1/1 (100%)",
-        "statements": "1/1 (100%)",
-      },
-    }
-  `)
+      {
+        "<process-cwd>/fixtures/src/node-built-ins.ts": {
+          "branches": "0/0 (100%)",
+          "functions": "2/2 (100%)",
+          "lines": "3/3 (100%)",
+          "statements": "3/3 (100%)",
+        },
+      }
+    `)
 
     const lineCoverages = coverageMap.files().reduce(
       (all, file) => ({
@@ -105,11 +105,13 @@ test.for(['node', 'jsdom'] as const)(
     )
 
     expect(lineCoverages).toMatchInlineSnapshot(`
-    {
-      "<process-cwd>/fixtures/src/node-built-ins.ts": {
-        "4": 1,
-      },
-    }
-  `)
+      {
+        "<process-cwd>/fixtures/src/node-built-ins.ts": {
+          "10": 1,
+          "5": 1,
+          "9": 1,
+        },
+      }
+    `)
   },
 )

@@ -32,6 +32,13 @@ Enable watch mode
 
 Run tests with full names matching the specified regexp pattern
 
+### preParse
+
+- **CLI:** `--preParse`
+- **Config:** [preParse](/config/preparse)
+
+Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)
+
 ### dir
 
 - **CLI:** `--dir <path>`
@@ -200,14 +207,14 @@ Shortcut to set all coverage thresholds to 100 (default: `false`)
 - **CLI:** `--coverage.thresholds.perFile <boolean>`
 - **Config:** [coverage.thresholds.perFile](/config/coverage#coverage-thresholds-perfile)
 
-Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches` and `--coverage.thresholds.statements` for the actual thresholds (default: `false`). Object form is available in config files only.
+Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches`, `--coverage.thresholds.statements` and `--coverage.thresholds.mcdc` for the actual thresholds (default: `false`). Object form is available in config files only.
 
 ### coverage.thresholds.autoUpdate
 
 - **CLI:** `--coverage.thresholds.autoUpdate <boolean|function>`
 - **Config:** [coverage.thresholds.autoUpdate](/config/coverage#coverage-thresholds-autoupdate)
 
-Update threshold values: "lines", "functions", "branches" and "statements" to configuration file when current coverage is above the configured thresholds (default: `false`)
+Update threshold values: "lines", "functions", "branches", "statements" and "mcdc" to configuration file when current coverage is above the configured thresholds (default: `false`)
 
 ### coverage.thresholds.lines
 
@@ -233,12 +240,25 @@ Threshold for branches. Visit [istanbuljs](https://github.com/istanbuljs/nyc#cov
 
 Threshold for statements. Visit [istanbuljs](https://github.com/istanbuljs/nyc#coverage-thresholds) for more information. This option is not available for custom providers
 
+### coverage.thresholds.mcdc
+
+- **CLI:** `--coverage.thresholds.mcdc <number>`
+
+Threshold for MC/DC conditions. Checked only when the coverage has MC/DC data, see `--coverage.mcdc`. This option is not available for custom providers
+
 ### coverage.ignoreClassMethods
 
 - **CLI:** `--coverage.ignoreClassMethods <name>`
 - **Config:** [coverage.ignoreClassMethods](/config/coverage#coverage-ignoreclassmethods)
 
 Array of class method names to ignore for coverage. Visit [istanbuljs](https://github.com/istanbuljs/nyc#ignoring-methods) for more information. This option is only available for the istanbul providers (default: `[]`)
+
+### coverage.mcdc
+
+- **CLI:** `--coverage.mcdc`
+- **Config:** [coverage.mcdc](/config/coverage#coverage-mcdc)
+
+Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. This option is only available for the istanbul provider (default: `false`)
 
 ### coverage.processingConcurrency
 
@@ -277,6 +297,12 @@ High and low watermarks for branches in the format of `<high>,<low>`
 - **CLI:** `--coverage.watermarks.functions <watermarks>`
 
 High and low watermarks for functions in the format of `<high>,<low>`
+
+### coverage.watermarks.mcdc
+
+- **CLI:** `--coverage.watermarks.mcdc <watermarks>`
+
+Low and high watermarks for MC/DC in the format of `<low>,<high>`
 
 ### coverage.changed
 
@@ -594,7 +620,14 @@ Seed for the order of shuffled files and tests, and for `context.random`. Accept
 
 - **CLI:** `--replaySeed <seed>`
 
-Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test
+Runs the selected tests once with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the shrunk input of a failed test
+
+### shrink
+
+- **CLI:** `--shrink [time]`
+- **Config:** [shrink](/config/shrink)
+
+Shrinks the random values of a failed test to a simpler input that fails in the same way. The value is the time limit of shrinking for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn shrinking off also for tests that turn it on (default: `false`)
 
 ### inspect
 
@@ -922,6 +955,62 @@ Collect test and suite locations in the `location` property
 
 The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)
 
+### openTelemetry.enabled
+
+- **CLI:** `--openTelemetry.enabled`
+- **Config:** [openTelemetry.enabled](/config/opentelemetry#opentelemetry-enabled)
+
+Collect OpenTelemetry traces (default: `false`)
+
+### openTelemetry.sdkPath
+
+- **CLI:** `--openTelemetry.sdkPath <path>`
+- **Config:** [openTelemetry.sdkPath](/config/opentelemetry#opentelemetry-sdkpath)
+
+Path to a module that exports a started OpenTelemetry SDK for Node.js
+
+### openTelemetry.browserSdkPath
+
+- **CLI:** `--openTelemetry.browserSdkPath <path>`
+- **Config:** [openTelemetry.browserSdkPath](/config/opentelemetry#opentelemetry-browsersdkpath)
+
+Path to a module that exports a started OpenTelemetry SDK for the browser
+
+### importDurations.print
+
+- **CLI:** `--importDurations.print <boolean|on-warn>`
+- **Config:** [importDurations.print](/config/importdurations#importdurations-print)
+
+When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).
+
+### importDurations.limit
+
+- **CLI:** `--importDurations.limit <number>`
+- **Config:** [importDurations.limit](/config/importdurations#importdurations-limit)
+
+Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).
+
+### importDurations.failOnDanger
+
+- **CLI:** `--importDurations.failOnDanger`
+- **Config:** [importDurations.failOnDanger](/config/importdurations#importdurations-failondanger)
+
+Fail the test run if any import exceeds the danger threshold (default: false).
+
+### importDurations.thresholds.warn
+
+- **CLI:** `--importDurations.thresholds.warn <number>`
+- **Config:** [importDurations.thresholds.warn](/config/importdurations#importdurations-thresholds-warn)
+
+Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).
+
+### importDurations.thresholds.danger
+
+- **CLI:** `--importDurations.thresholds.danger <number>`
+- **Config:** [importDurations.thresholds.danger](/config/importdurations#importdurations-thresholds-danger)
+
+Danger threshold - imports exceeding this are shown in red (default: 500).
+
 ### run
 
 - **CLI:** `--run`
@@ -984,41 +1073,6 @@ Should Vitest throw an error if test has a tag that is not defined in the config
 
 Let inline projects that don't modify the Vite config reuse the Vite server of the config that declares them. (default: `true`)
 
-### experimental.importDurations.print
-
-- **CLI:** `--experimental.importDurations.print <boolean|on-warn>`
-- **Config:** [experimental.importDurations.print](/config/experimental#experimental-importdurations-print)
-
-When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).
-
-### experimental.importDurations.limit
-
-- **CLI:** `--experimental.importDurations.limit <number>`
-- **Config:** [experimental.importDurations.limit](/config/experimental#experimental-importdurations-limit)
-
-Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).
-
-### experimental.importDurations.failOnDanger
-
-- **CLI:** `--experimental.importDurations.failOnDanger`
-- **Config:** [experimental.importDurations.failOnDanger](/config/experimental#experimental-importdurations-failondanger)
-
-Fail the test run if any import exceeds the danger threshold (default: false).
-
-### experimental.importDurations.thresholds.warn
-
-- **CLI:** `--experimental.importDurations.thresholds.warn <number>`
-- **Config:** [experimental.importDurations.thresholds.warn](/config/experimental#experimental-importdurations-thresholds-warn)
-
-Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).
-
-### experimental.importDurations.thresholds.danger
-
-- **CLI:** `--experimental.importDurations.thresholds.danger <number>`
-- **Config:** [experimental.importDurations.thresholds.danger](/config/experimental#experimental-importdurations-thresholds-danger)
-
-Danger threshold - imports exceeding this are shown in red (default: 500).
-
 ### experimental.viteModuleRunner
 
 - **CLI:** `--experimental.viteModuleRunner`
@@ -1054,13 +1108,6 @@ Provider for detecting changed files: `git`, `mtime` (requires `experimental.rec
 
 Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)
 
-### experimental.preParse
-
-- **CLI:** `--experimental.preParse`
-- **Config:** [experimental.preParse](/config/experimental#experimental-preparse)
-
-Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)
-
 ### experimental.diagnostics.isolate
 
 - **CLI:** `--experimental.diagnostics.isolate`
@@ -1088,3 +1135,10 @@ Print a hint when test files repeatedly evaluate the same module graph (typical 
 - **Config:** [experimental.diagnostics.transform](/config/experimental#experimental-diagnostics-transform)
 
 Print a hint when transforming modules dominates the run and `fsModuleCache` would persist the results across runs. (default: `true`)
+
+### experimental.diagnostics.preParse
+
+- **CLI:** `--experimental.diagnostics.preParse`
+- **Config:** [experimental.diagnostics.preParse](/config/experimental#experimental-diagnostics-preparse)
+
+Print a hint when `.only`, `--testNamePattern` or `--tagsFilter` is used and `--preParse` would avoid running test files without matching tests. (default: `true`)

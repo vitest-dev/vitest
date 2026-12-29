@@ -31,6 +31,12 @@ export interface SerializedConfig {
   hookTimeout: number
   seed: string
   replaySeed: string | undefined
+  /**
+   * The time limit of shrinking in milliseconds.
+   */
+  shrink: number | undefined
+  shrinkFromCli: boolean
+  replayTape: string | undefined
   retry: SerializableRetry
   repeats?: number
   includeTaskLocation: boolean | undefined
@@ -157,29 +163,30 @@ export interface SerializedConfig {
     projectName: string
   }
   serializedDefines: string
+  bundledEnvironments: string[]
   fsModuleCache: boolean
-  experimental: {
-    importDurations: {
-      print: boolean | 'on-warn'
-      limit: number
-      failOnDanger: boolean
-      thresholds: {
-        warn: number
-        danger: number
+  openTelemetry:
+    | {
+        enabled: boolean
+        sdkPath?: string
+        browserSdkPath?: string
       }
+    | undefined
+  importDurations: {
+    print: boolean | 'on-warn'
+    limit: number
+    failOnDanger: boolean
+    thresholds: {
+      warn: number
+      danger: number
     }
+  }
+  experimental: {
     viteModuleRunner: boolean
     lazyImports: boolean
     nodeLoader: boolean
     recordDependencies: boolean
     traceTimeline: boolean
-    openTelemetry:
-      | {
-          enabled: boolean
-          sdkPath?: string
-          browserSdkPath?: string
-        }
-      | undefined
   }
   mergeReportsLabel: string | undefined
   slowTestThreshold: number | undefined

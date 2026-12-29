@@ -6,6 +6,7 @@ test('module is processed', async () => {
   expect(styles.module).toBe('module')
   expect(styles.someRandomValue).toBeUndefined()
   const element = document.createElement('div')
+  document.body.append(element)
   element.className = `${styles.main} ${styles.module}`
   const computed = window.getComputedStyle(element)
   expect(computed.display).toBe('flex')

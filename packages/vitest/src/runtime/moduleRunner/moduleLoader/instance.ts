@@ -172,6 +172,7 @@ export class ModuleInstance {
   }
 
   // like the binding of an ES module that did not run yet
+  // oxlint-disable-next-line no-unused-private-class-members
   private readBinding(name: string): unknown {
     return this.status === 'linked' ? this.readBeforeRun(name) : Reflect.get(this.exports, name)
   }
@@ -324,6 +325,7 @@ export class ModuleInstance {
 
   // the namespace has the names of the analysis: a lazy module before it runs, or a module
   // whose imports were not mocked, its namespace can only lose names
+  // oxlint-disable-next-line no-unused-private-class-members
   private hasAllNames(): boolean {
     if (this.record.lazy && this.status === 'linked') {
       return true

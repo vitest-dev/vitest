@@ -1,0 +1,10 @@
+[41m[1m FAIL [22m[49m src/session.test.ts[2m > [22ma user can log in[2m (repeats 3-9)[22m
+[31m[1mError[22m: too many sessions[39m
+[36m [2m❯[22m login src/session.js:[2m5:11[22m[39m
+    [90m  3|[39m [35mexport[39m [35mfunction[39m [34mlogin[39m(user) {
+    [90m  4|[39m   [35mif[39m (sessions[33m.[39msize [33m>=[39m [34m3[39m) {
+    [90m  5|[39m     [35mthrow[39m [35mnew[39m [33mError[39m([32m'too many sessions'[39m)
+    [90m   |[39m           [31m^[39m
+    [90m  6|[39m   }
+    [90m  7|[39m   sessions[33m.[39m[35mset[39m([33mSymbol[39m(user)[33m,[39m user)
+[90m [2m❯[22m src/session.test.ts:[2m5:3[22m[39m

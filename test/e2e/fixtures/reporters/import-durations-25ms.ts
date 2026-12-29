@@ -1,3 +1,3 @@
-await new Promise(resolve => setTimeout(resolve, 25))
+export { expect, test } from 'vitest'
 
-export {}
+await new Promise(resolve => setTimeout(resolve, 25))

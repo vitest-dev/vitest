@@ -137,6 +137,7 @@ export type FieldsWithDefaultValues =
   | 'reporter'
   | 'excludeAfterRemap'
   | 'ignoreClassMethods'
+  | 'mcdc'
   | 'skipFull'
   | 'watermarks'
   | 'autoAttachSubprocess'
@@ -243,12 +244,12 @@ export interface CoverageOptions {
     | ({
         [glob: string]: Pick<
           Thresholds,
-          100 | 'statements' | 'functions' | 'branches' | 'lines' | 'perFile'
+          100 | 'statements' | 'functions' | 'branches' | 'lines' | 'mcdc' | 'perFile'
         >
       } & Thresholds)
 
   /**
-   * Watermarks for statements, lines, branches and functions.
+   * Watermarks for statements, lines, branches, functions and MC/DC.
    *
    * Default value is `[50,80]` for each property.
    */
@@ -257,6 +258,7 @@ export interface CoverageOptions {
     functions?: [number, number]
     branches?: [number, number]
     lines?: [number, number]
+    mcdc?: [number, number]
   }
 
   /**
@@ -305,6 +307,16 @@ export interface CoverageOptions {
    * @default []
    */
   ignoreClassMethods?: string[]
+
+  /**
+   * Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions.
+   * A condition is covered when the tests show that it alone changes the outcome of
+   * its expression.
+   * Supported only by `istanbul` provider.
+   *
+   * @default false
+   */
+  mcdc?: boolean
 
   /**
    * Filter to ignore code from coverage based on its AST node.
@@ -384,7 +396,9 @@ interface Thresholds {
    *
    * @default false
    */
-  perFile?: boolean | Pick<Thresholds, 100 | 'statements' | 'functions' | 'branches' | 'lines'>
+  perFile?:
+    | boolean
+    | Pick<Thresholds, 100 | 'statements' | 'functions' | 'branches' | 'lines' | 'mcdc'>
 
   /**
    * Update threshold values automatically when current coverage is higher than earlier thresholds
@@ -405,6 +419,9 @@ interface Thresholds {
 
   /** Thresholds for lines */
   lines?: number
+
+  /** Thresholds for MC/DC conditions, see `coverage.mcdc` */
+  mcdc?: number
 }
 
 /**
@@ -419,6 +436,8 @@ export interface InstrumenterOptions {
   coverageGlobalScopeFunc: boolean
   /** Class method names to exclude from function coverage. */
   ignoreClassMethods: string[]
+  /** Whether to collect modified condition/decision coverage (MC/DC), see `coverage.mcdc`. */
+  mcdc: boolean
 }
 
 /**

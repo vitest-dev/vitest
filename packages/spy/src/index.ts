@@ -15,8 +15,10 @@ import type {
 } from './types'
 import {
   ArrayPrototypeAt,
+  ArrayPrototypeFilter,
   ArrayPrototypePush,
   ArrayPrototypeShift,
+  ArrayPrototypeUnshift,
   FinalizationRegistryPrototypeRegister,
   ObjectDefineProperty,
   ObjectGetOwnPropertyDescriptor,
@@ -129,6 +131,22 @@ export function createMockInstance(
   WeakMapPrototypeSet(MOCKS_BY_STATE, state, mock)
 
   mock._isMockFunction = true
+
+  mock._setCallOverride = (override) => {
+    markDirty(DIRTY_MOCK_CONFIGS, mock)
+    ArrayPrototypeUnshift((config.callOverrides ??= []), override)
+
+    return () => {
+      if (!config.callOverrides) {
+        return
+      }
+
+      const remaining = ArrayPrototypeFilter(config.callOverrides, (entry) => entry !== override)
+
+      config.callOverrides = remaining.length ? remaining : undefined
+    }
+  }
+
   mock.getMockImplementation = () => {
     // Jest only returns `config.mockImplementation` here,
     // but we think it makes sense to return what the next function will be called
@@ -208,23 +226,11 @@ export function createMockInstance(
   }
 
   mock.mockReturnValue = function mockReturnValue(value) {
-    return mock.mockImplementation(function () {
-      if (new.target) {
-        throwConstructorError('mockReturnValue')
-      }
-
-      return value
-    })
+    return mock.mockImplementation(shorthand('mockReturnValue', () => value))
   }
 
   mock.mockReturnValueOnce = function mockReturnValueOnce(value) {
-    return mock.mockImplementationOnce(function () {
-      if (new.target) {
-        throwConstructorError('mockReturnValueOnce')
-      }
-
-      return value
-    })
+    return mock.mockImplementationOnce(shorthand('mockReturnValueOnce', () => value))
   }
 
   mock.mockThrow = function mockThrow(value) {
@@ -242,52 +248,32 @@ export function createMockInstance(
   }
 
   mock.mockResolvedValue = function mockResolvedValue(value) {
-    return mock.mockImplementation(function () {
-      if (new.target) {
-        throwConstructorError('mockResolvedValue')
-      }
-
-      return Promise.resolve(value)
-    })
+    return mock.mockImplementation(shorthand('mockResolvedValue', () => Promise.resolve(value)))
   }
 
   mock.mockResolvedValueOnce = function mockResolvedValueOnce(value) {
-    return mock.mockImplementationOnce(function () {
-      if (new.target) {
-        throwConstructorError('mockResolvedValueOnce')
-      }
-
-      return Promise.resolve(value)
-    })
+    return mock.mockImplementationOnce(
+      shorthand('mockResolvedValueOnce', () => Promise.resolve(value)),
+    )
   }
 
   mock.mockRejectedValue = function mockRejectedValue(value) {
-    return mock.mockImplementation(function () {
-      if (new.target) {
-        throwConstructorError('mockRejectedValue')
-      }
-
-      return Promise.reject(value)
-    })
+    return mock.mockImplementation(shorthand('mockRejectedValue', () => Promise.reject(value)))
   }
 
   mock.mockRejectedValueOnce = function mockRejectedValueOnce(value) {
-    return mock.mockImplementationOnce(function () {
-      if (new.target) {
-        throwConstructorError('mockRejectedValueOnce')
-      }
-
-      return Promise.reject(value)
-    })
+    return mock.mockImplementationOnce(
+      shorthand('mockRejectedValueOnce', () => Promise.reject(value)),
+    )
   }
 
   mock.mockClear = function mockClear() {
-    state.calls = []
-    state.contexts = []
-    state.instances = []
-    state.invocationCallOrder = []
-    state.results = []
-    state.settledResults = []
+    clearArray(state.calls)
+    clearArray(state.contexts)
+    clearArray(state.instances)
+    state.invocationCallOrder.length = 0
+    clearArray(state.results)
+    clearArray(state.settledResults)
     unmarkDirty(DIRTY_MOCK_STATES, mock)
     return mock
   }
@@ -296,7 +282,8 @@ export function createMockInstance(
     mock.mockClear()
     config.mockImplementation = resetToMockImplementation ? mockImplementation : undefined
     config.mockName = resetToMockName ? mock.name || 'vi.fn()' : 'vi.fn()'
-    config.onceMockImplementations = []
+    clearArray(config.onceMockImplementations)
+    config.callOverrides = undefined
     unmarkDirty(DIRTY_MOCK_CONFIGS, mock)
     updateMockPrototype()
     return mock
@@ -524,6 +511,37 @@ function assert(condition: any, message: string): asserts condition {
 
 let invocationCallCounter = 1
 
+const kShorthand = Symbol('vitest.spy.shorthand')
+
+function shorthand<T extends Procedure>(
+  name: string,
+  implementation: T & { [kShorthand]?: string },
+): T {
+  implementation[kShorthand] = name
+  return implementation
+}
+
+// overwrite elements before truncating so V8 minor GC can collect them
+function clearArray(array: unknown[]): void {
+  for (let i = 0; i < array.length; i++) {
+    array[i] = undefined
+  }
+  array.length = 0
+}
+
+function resolveCallOverride(
+  overrides: NonNullable<MockConfig['callOverrides']>,
+  args: any[],
+): Procedure | undefined {
+  for (let i = 0; i < overrides.length; i++) {
+    const implementation = ReflectApply(overrides[i], undefined, args)
+
+    if (implementation !== undefined) {
+      return implementation
+    }
+  }
+}
+
 function createMock({
   state,
   config,
@@ -573,9 +591,12 @@ function createMock({
       )
       const [contextIndex, contextPrototypeIndex] = registerContext(context, state, prototypeState)
 
-      const implementation: Procedure | Constructable =
-        ArrayPrototypeShift(config.onceMockImplementations) ||
+      const implementation: (Procedure | Constructable) & { [kShorthand]?: string } =
+        (config.callOverrides && resolveCallOverride(config.callOverrides, args)) ||
+        shiftOnceImplementation(!new.target) ||
         config.mockImplementation ||
+        (prototypeConfig?.callOverrides &&
+          resolveCallOverride(prototypeConfig.callOverrides, args)) ||
         (prototypeConfig && ArrayPrototypeShift(prototypeConfig.onceMockImplementations)) ||
         prototypeConfig?.mockImplementation ||
         original ||
@@ -596,6 +617,9 @@ function createMock({
               mock,
               implementation === noopImplementation ? undefined : implementation,
             )
+          }
+          if (implementation[kShorthand]) {
+            throwConstructorError(implementation[kShorthand])
           }
           returnValue = ReflectConstruct(implementation, args, new.target)
 
@@ -685,6 +709,16 @@ function createMock({
     } as Mock,
   }
   const mock = namedObject[name] as Mock<Procedure | Constructable>
+  function shiftOnceImplementation(reparent: boolean) {
+    const implementation = ArrayPrototypeShift(config.onceMockImplementations)
+    if (implementation && reparent && prototypeMembers.length === 0) {
+      reparentMockPrototype(
+        mock,
+        config.onceMockImplementations[0] || config.mockImplementation || original,
+      )
+    }
+    return implementation
+  }
   const copyPropertiesFrom = original || pseudoOriginal
   if (copyPropertiesFrom) {
     copyOriginalStaticProperties(mock, copyPropertiesFrom)
@@ -819,6 +853,7 @@ function getDefaultConfig(original?: Procedure | Constructable): MockConfig {
     mockOriginal: original,
     mockName: 'vi.fn()',
     onceMockImplementations: [],
+    callOverrides: undefined,
   }
 }
 
@@ -838,10 +873,21 @@ function getDefaultState(): MockContext {
 }
 
 export function restoreAllMocks(): void {
+  const errors: unknown[] = []
   for (const restore of MOCK_RESTORE) {
-    restore()
+    try {
+      restore()
+    } catch (error) {
+      ArrayPrototypePush(errors, error)
+    }
   }
   SetPrototypeClear(MOCK_RESTORE)
+  if (errors.length === 1) {
+    throw errors[0]
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, 'Multiple mocks could not be restored.')
+  }
 }
 
 export function clearAllMocks(): void {

@@ -1,0 +1,2 @@
+[2m     Failed [22m 71 of 100 runs
+[2m     Replay [22m [2mvitest run src/queue.test.ts -t '^the queue keeps every job$' --seed 0 --replay-seed 46f01f11a800ae42[22m

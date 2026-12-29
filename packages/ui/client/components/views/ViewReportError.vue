@@ -5,6 +5,7 @@ import { showLocationSource } from '~/composables/codemirror'
 import { isDark } from '~/composables/dark'
 import { createAnsiToHtmlFilter, isTestFile, openInEditor } from '~/composables/error'
 import { escapeHtml } from '~/utils/escape'
+import AssertionDiff from './AssertionDiff.vue'
 
 const props = defineProps<{
   fileId: string
@@ -22,14 +23,6 @@ function relative(p: string) {
 
 const filter = computed(() => createAnsiToHtmlFilter(isDark.value))
 
-const isDiffShowable = computed(() => {
-  return !!props.error?.diff
-})
-
-const diff = computed(() =>
-  props.error.diff ? filter.value.toHtml(escapeHtml(props.error.diff)) : undefined,
-)
-
 const message = computed(() => filter.value.toHtml(escapeHtml(props.error.message || '')))
 
 function showCode(stack: ParsedStack) {
@@ -41,34 +34,30 @@ function showCode(stack: ParsedStack) {
 </script>
 
 <template>
-  <div class="scrolls scrolls-rounded task-error">
-    <pre><b>{{ error.name }}</b>: <span v-html="message" /></pre>
+  <div class="scrolls mt-1 leading-relaxed">
+    <pre
+      class="text-$color-text"
+    ><b class="text-fail">{{ error.name }}</b>: <span v-html="message" /></pre>
     <div
       v-for="(stack, i) of error.stacks"
       :key="i"
-      class="op80 flex gap-x-2 items-center"
+      class="text-muted text-xs flex gap-x-2 items-center"
       data-testid="stack"
     >
       <pre> - {{ relative(stack.file) }}:{{ stack.line }}:{{ stack.column }}</pre>
       <div
         v-tooltip.bottom="'Open in Editor'"
-        class="i-carbon-launch c-red-700 dark:c-red-400 hover:cursor-pointer min-w-1em min-h-1em"
+        class="i-carbon-launch hover:text-$accent hover:cursor-pointer min-w-1em min-h-1em"
         tabindex="0"
         aria-label="Open in Editor"
         @click.passive="showCode(stack)"
       />
     </div>
-    <template v-if="isDiffShowable">
-      <pre data-testid="diff" v-html="diff" />
-    </template>
   </div>
+  <AssertionDiff
+    v-if="error.diff"
+    :diff="error.diff"
+    :expected="error.expected"
+    :actual="error.actual"
+  />
 </template>
-
-<style scoped>
-.task-error {
-  --cm-ttc-c-thumb: #ccc;
-}
-html.dark .task-error {
-  --cm-ttc-c-thumb: #444;
-}
-</style>

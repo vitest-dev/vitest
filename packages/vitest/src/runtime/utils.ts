@@ -43,22 +43,11 @@ export function isChildProcess(): boolean {
   return typeof process !== 'undefined' && !!process.send
 }
 
-export function resetModules(
-  modules: EvaluatedModules & { resets?: number },
-  resetMocks = false,
-): void {
-  const skipPaths = [
-    // Vitest
-    /\/vitest\/dist\//,
-    // yarn's .store folder
-    /vitest-virtual-\w+\/dist/,
-    // cnpm
-    /@vitest\/dist/,
-    // don't clear mocks
-    ...(!resetMocks ? [/^mock:/] : []),
-  ]
+export function resetModules(modules: EvaluatedModules & { resets?: number }): void {
   modules.idToModuleMap.forEach((node, path) => {
-    if (skipPaths.some((re) => re.test(path))) {
+    // keep mocked modules, so modules imported after the reset get the same mock as the test
+    // https://github.com/vitest-dev/vitest/issues/1645
+    if (path.startsWith('mock:')) {
       return
     }
 

@@ -1,6 +1,11 @@
 import type { Awaitable } from '@vitest/utils'
 import type { Writable } from 'node:stream'
-import type { ResolvedConfig as ResolvedViteConfig, ViteDevServer } from 'vite'
+import type {
+  DevEnvironment,
+  ResolvedConfig as ResolvedViteConfig,
+  Rollup,
+  ViteDevServer,
+} from 'vite'
 import type { SerializedCoverageConfig, SerializedRootConfig } from '../runtime/config'
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import type { CancelReason, File, Test } from '../runtime/runner/types'
@@ -18,6 +23,7 @@ import type { ProcessPool } from './pool'
 import type { Report } from './reporters/report'
 import type { TestModule } from './reporters/reported-tasks'
 import type { TestSequencer } from './sequencers/types'
+import type { UnmatchedNamePattern } from './test-run'
 import type { TestSpecification } from './test-specification'
 import type { ParentProjectBrowser } from './types/browser'
 import type { ResolvedConfig, TestProjectConfiguration } from './types/config'
@@ -38,13 +44,14 @@ import { distDir } from '../paths'
 import { createTagsFilter } from '../runtime/runner/utils/tags'
 import { limitConcurrency } from '../utils/limit-concurrency'
 import { NativeModuleRunner } from '../utils/nativeModuleRunner'
-import { convertTasksToEvents, getTasks, hasFailed, interpretTaskModes } from '../utils/tasks'
+import { convertTasksToEvents, getTests, hasFailed, interpretTaskModes } from '../utils/tasks'
 import { Traces } from '../utils/traces'
 import { astCollectTests, createFailedFileTask } from './ast-collect'
 import { BrowserSessions } from './browser/sessions'
 import { VitestCache } from './cache'
 import { matchesProjectFilter, resolveConfig } from './config/resolveConfig'
 import { getCoverageProvider } from './coverage'
+import { getBundledSourceMap, waitForLatestBundle } from './environments/bundledEnvironments'
 import { createServerModuleRunner } from './environments/serverRunner'
 import { ModuleTransformService } from './environments/transformService'
 import { FilesNotFoundError } from './errors'
@@ -171,6 +178,7 @@ export class Vitest {
     total: number
     otherSeeds: [seed: string, files: number][]
   }
+  /** @internal */ _unmatchedNamePattern?: UnmatchedNamePattern
   /** @internal */ _cliArgs: string[] = []
   /** @internal */ runningPromise?: Promise<TestRunResult>
   /** @internal */ closingPromise?: Promise<void>
@@ -272,10 +280,9 @@ export class Vitest {
       onUnhandledError: resolved.onUnhandledError,
     })
     this.cache = new VitestCache(this)
-    const otelSdkPath = this.config.experimental.openTelemetry?.sdkPath
     this._traces = new Traces({
-      enabled: !!this.config.experimental.openTelemetry?.enabled,
-      sdkPath: otelSdkPath,
+      enabled: !!this.config.openTelemetry?.enabled,
+      sdkPath: this.config.openTelemetry?.sdkPath,
       watchMode: this.config.watch,
     })
     this.snapshot = new SnapshotManager({ ...resolved.snapshotOptions })
@@ -334,6 +341,20 @@ export class Vitest {
     )
     this._harness.setVitest(this)
     await this._start(config)
+  }
+
+  /**
+   * @internal
+   */
+  _waitForBundle(environment: DevEnvironment): Promise<void> {
+    return waitForLatestBundle(environment)
+  }
+
+  /**
+   * @internal
+   */
+  _getBundledSourceMap(environment: DevEnvironment, id: string): Rollup.SourceMap | undefined {
+    return getBundledSourceMap(environment, id)
   }
 
   /**
@@ -810,9 +831,7 @@ export class Vitest {
     logs.sort((log1, log2) => log1.time - log2.time)
 
     for (const log of logs) {
-      await this._testRun.log(log).catch((error) => {
-        this.state.catchError(serializeValue(error), 'Unhandled Reporter Error')
-      })
+      await this._testRun.log(log)
     }
 
     await this._testRun.updated(packs, events).catch((error) => {
@@ -917,7 +936,7 @@ export class Vitest {
           },
         )
 
-        specifications = this.config.experimental.preParse
+        specifications = this.config.preParse
           ? await this.preParseSpecifications(specifications)
           : await this._shardSpecifications(specifications)
 
@@ -1151,10 +1170,9 @@ export class Vitest {
    * Returns module's diagnostic. If `testModule` is not provided, `selfTime` and `totalTime` will be aggregated across all tests.
    *
    * If the module was not transformed or executed, the diagnostic will be empty.
-   * @experimental
    * @see {@link https://vitest.dev/api/advanced/vitest#getsourcemodulediagnostic}
    */
-  public async experimental_getSourceModuleDiagnostic(
+  public async getSourceModuleDiagnostic(
     moduleId: string,
     testModule?: TestModule,
   ): Promise<SourceModuleDiagnostic> {
@@ -1194,6 +1212,19 @@ export class Vitest {
         { modules: [], untracked: [] },
       ),
     )
+  }
+
+  /**
+   * @deprecated Use `getSourceModuleDiagnostic` instead.
+   */
+  public experimental_getSourceModuleDiagnostic(
+    moduleId: string,
+    testModule?: TestModule,
+  ): Promise<SourceModuleDiagnostic> {
+    this.logger.deprecate(
+      `The "experimental_getSourceModuleDiagnostic" method is deprecated. Use "getSourceModuleDiagnostic" instead.`,
+    )
+    return this.getSourceModuleDiagnostic(moduleId, testModule)
   }
 
   /**
@@ -1508,8 +1539,8 @@ export class Vitest {
         return (
           !files.length ||
           files.some((file) => {
-            const tasks = getTasks(file)
-            return !tasks.length || tasks.some((task) => testNamePattern.test(task.name))
+            const tests = getTests(file)
+            return !tests.length || tests.some((test) => testNamePattern.test(test.fullTestName))
           })
         )
       })
@@ -1642,6 +1673,7 @@ export class Vitest {
 
       this.snapshot.clear()
       let files = Array.from(this.watcher.changedTests)
+      this.watcher.changedTests.clear()
 
       if (this.filenamePattern) {
         const filteredFiles = await this.globTestSpecifications(this.filenamePattern)
@@ -1652,8 +1684,6 @@ export class Vitest {
           return
         }
       }
-
-      this.watcher.changedTests.clear()
 
       const triggerLabel = relative(this.config.root, triggerId)
       // get file specifications and filter them if needed

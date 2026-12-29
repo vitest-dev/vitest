@@ -45,6 +45,9 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     diff: serializeDiffOptions(config.diff),
     seed: globalConfig.seed,
     replaySeed: globalConfig.replaySeed,
+    shrink: globalConfig.shrink,
+    shrinkFromCli: globalConfig.shrinkFromCli,
+    replayTape: globalConfig.replayTape,
     retry: config.retry,
     repeats: config.repeats,
     disableConsoleIntercept: config.disableConsoleIntercept,
@@ -143,16 +146,19 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     },
     // the browser initialized them via `@vite/env` import
     serializedDefines: config.browser.enabled ? '' : project._serializedDefines || '',
+    bundledEnvironments: Object.keys(viteConfig.environments).filter(
+      (name) => viteConfig.environments[name].isBundled,
+    ),
     fsModuleCache: config.fsModuleCache ?? false,
+    openTelemetry: config.openTelemetry,
+    importDurations: config.importDurations,
     experimental: {
-      importDurations: config.experimental.importDurations,
       viteModuleRunner: config.experimental.viteModuleRunner ?? true,
       lazyImports: !!config.experimental.lazyImports,
       nodeLoader: config.experimental.nodeLoader ?? true,
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
       // browser mode records its own trace through `browser.traceView`
       traceTimeline: !!config.experimental.traceTimeline && !config.browser.enabled,
-      openTelemetry: config.experimental.openTelemetry,
     },
     tags: config.tags || [],
     tagsFilter: config.tagsFilter,

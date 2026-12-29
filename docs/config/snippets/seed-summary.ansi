@@ -1,0 +1,9 @@
+[1m[30m[46m RUN [49m[39m[22m [36mv5.2.0 [39m[90m/home/user/project[39m
+
+ [32m✓[39m src/queue.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m12 passed[39m[22m[90m (12)[39m
+[2m       Seed [22m 158412337095872
+[2m   Start at [22m 10:24:31
+[2m   Duration [22m 412ms

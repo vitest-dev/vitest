@@ -10,6 +10,46 @@ import { isAgent, isForceColor } from '../../utils/env'
 import { cliOptionsConfig, collectCliOptionsConfig } from './cli-config'
 import { setupTabCompletions } from './completions'
 
+// removed from the config types, but still reported as deprecated when the config is resolved
+const DEPRECATED_NESTED_OPTIONS = [
+  'browser.api',
+  'browser.fileParallelism',
+  'browser.isolate',
+  'cache.dir',
+  'experimental.fsModuleCache',
+  'experimental.fsModuleCachePath',
+]
+
+function resolveNestedName(rootOption: CLIOption<any>, name: string): string | null {
+  if (DEPRECATED_NESTED_OPTIONS.some((key) => name === key || name.startsWith(`${key}.`))) {
+    return name
+  }
+  const [root, ...keys] = name.split('.')
+  const path = [root]
+  let option = rootOption
+  for (let i = 0; i < keys.length; i++) {
+    const subcommands: CLIOptionsConfig<any> = ('subcommands' in option && option.subcommands) || {}
+    const key = Object.keys(subcommands).find(
+      (key) => key === keys[i] || toKebabCase(key) === keys[i],
+    )
+    if (!key) {
+      return option.allowCustomKeys ? [...path, ...keys.slice(i)].join('.') : null
+    }
+    path.push(key)
+    const subcommand = subcommands[key]
+    // a config option that is not documented in the CLI
+    if (!subcommand) {
+      return [...path, ...keys.slice(i + 1)].join('.')
+    }
+    option = subcommand
+  }
+  return path.join('.')
+}
+
+function toKebabCase(name: string): string {
+  return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`)
+}
+
 function addCommand(cli: CAC | Command, name: string, option: CLIOption<any>) {
   const commandName = option.alias || name
   let command = option.shorthand ? `-${option.shorthand}, --${commandName}` : `--${commandName}`
@@ -47,6 +87,7 @@ function addCommand(cli: CAC | Command, name: string, option: CLIOption<any>) {
     cli.option(command, description, {
       type: transform,
       string: option.string,
+      resolveNestedName: (name) => resolveNestedName(option, name),
     })
   }
 
@@ -235,9 +276,16 @@ export function parseCLI(
   }
   arrayArgs[0] = '/index.js'
   arrayArgs.unshift('node')
-  let { args, options } = createCLI(config).parse(arrayArgs, {
+  const cli = createCLI(config)
+  let { args, options } = cli.parse(arrayArgs, {
     run: false,
   })
+  const command = cli.matchedCommand
+  if (command) {
+    command.checkUnknownOptions()
+    command.checkOptionValue()
+    command.checkRequiredArgs()
+  }
   if (arrayArgs[2] === 'watch' || arrayArgs[2] === 'dev') {
     options.watch = true
   }
@@ -356,7 +404,9 @@ async function init(project: string) {
 
 async function collect(cliFilters: string[], options: CliOptions): Promise<void> {
   try {
-    const { prepareVitest, processCollected, outputFileList } = await import('./cli-api')
+    const { prepareVitest, processCollected, outputFileList, validateJsonOption } =
+      await import('./cli-api')
+    validateJsonOption(options.json)
     const ctx = await prepareVitest(
       {
         ...normalizeCliOptions(cliFilters, options),

@@ -80,32 +80,38 @@ export function printError(
     screenshotPaths: options.screenshotPaths,
     printProperties: options.verbose,
     parseErrorStacktrace(error) {
-      if (error.stacks) {
-        if (options.fullStack) {
-          return error.stacks
-        } else {
-          return error.stacks.filter((stack) => {
-            return !defaultStackIgnorePatterns.some((p) => stack.file.match(p))
-          })
-        }
-      }
-
-      // browser stack trace needs to be processed differently,
-      // so there is a separate method for that
-      if (project.browser) {
-        return project.browser.parseErrorStacktrace(error, {
-          frameFilter: project.config.onStackTrace,
-          ignoreStackEntries: options.fullStack ? [] : undefined,
-        })
-      }
-
-      // node.js stack trace already has correct source map locations
-      return parseErrorStacktrace(error, {
-        frameFilter: project.config.onStackTrace,
-        ignoreStackEntries: options.fullStack ? [] : undefined,
+      const stacks = parseStacks(error, project, options.fullStack)
+      const userStacks = stacks.filter((stack) => {
+        return !defaultStackIgnorePatterns.some((p) => stack.file.match(p))
       })
+      // keep internal frames if there is nothing else to show
+      return options.fullStack && !userStacks.length ? stacks : userStacks
     },
   })
+}
+
+function parseStacks(
+  error: TestError,
+  project: TestProject,
+  fullStack: boolean | undefined,
+): ParsedStack[] {
+  if (error.stacks) {
+    return error.stacks
+  }
+
+  const options = {
+    frameFilter: project.config.onStackTrace,
+    ignoreStackEntries: fullStack ? [] : undefined,
+  }
+
+  // browser stack trace needs to be processed differently,
+  // so there is a separate method for that
+  if (project.browser) {
+    return project.browser.parseErrorStacktrace(error, options)
+  }
+
+  // node.js stack trace already has correct source map locations
+  return parseErrorStacktrace(error, options)
 }
 
 function printErrorInner(
@@ -148,6 +154,10 @@ function printErrorInner(
           try {
             const environments = Object.values(project.vite.environments || {})
             const hasResult = environments.some((environment) => {
+              // bundled environments don't populate the module graph
+              if (environment.bundledDev) {
+                return !stack.file.includes('/node_modules/')
+              }
               const modules = environment.moduleGraph.getModulesByFile(stack.file)
               return [...(modules?.values() || [])].some((module) => !!module.transformResult)
             })
@@ -257,6 +267,16 @@ function printErrorInner(
       ),
     )
   }
+  const hiddenRun = (e as any).VITEST_HIDDEN_RUN
+  if (hiddenRun) {
+    const count: number = (e as any).VITEST_HIDDEN_RUN_COUNT ?? 1
+    logger.error(
+      c.red(
+        `Vitest ran "${c.bold(hiddenRun)}" with inputs that the report does not show, for example in the search for a smaller input. The error can come from one of these runs.` +
+          (count > 1 ? `\nThe same error was thrown ${count} times at this place.` : ''),
+      ),
+    )
+  }
 
   if (e.cause != null) {
     let cause: any = e.cause
@@ -309,6 +329,9 @@ const skipErrorProperties = new Set([
   'VITEST_CONTEXT_TASK_TYPE',
   'VITEST_CONTEXT_TASK_NAME',
   'VITEST_TEST_PATH',
+  'VITEST_HIDDEN_RUN',
+  'VITEST_HIDDEN_RUN_ID',
+  'VITEST_HIDDEN_RUN_COUNT',
   '__vitest_rollup_error__',
   '__vitest_error_context__',
   '__vitest_test_syntax_error__',

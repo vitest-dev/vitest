@@ -172,7 +172,7 @@ For HTTP requests specifically, consider using [Mock Service Worker](https://msw
 
 ### Non-Deterministic Values
 
-If your code depends on the current date, a random number, or a UUID generator, mock those to make your tests predictable. Vitest provides [`vi.useFakeTimers()`](/api/vi#vi-usefaketimers) and [`vi.setSystemTime()`](/api/vi#vi-setsystemtime) for controlling time in tests.
+If your code depends on the current date, a random number, or a UUID generator, mock those to make your tests predictable. Vitest provides [`vi.useFakeTimers()`](/api/vi#vi-usefaketimers) and [`vi.setSystemTime()`](/api/vi#vi-setsystemtime) for controlling time in tests. For random numbers and UUIDs, the [`fakeRandom`](/guide/seeded-tests/fake-random) test option makes `Math.random()` and `crypto` return values from a seed, so a run with the same seed gets the same values.
 
 ### What Not to Mock
 

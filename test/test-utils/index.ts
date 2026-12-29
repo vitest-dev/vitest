@@ -397,6 +397,11 @@ async function waitForWatcherReady(ctx: Vitest): Promise<void> {
     return
   }
 
+  // new files are not reported in full bundle mode, so the probe would never be seen
+  if (ctx.vite.config.experimental.bundledDev) {
+    return
+  }
+
   const deadline = Date.now() + 10_000
   const probe = resolve(root, '.vitest-watcher-ready-probe')
   const suppressRerun = () => {
@@ -595,6 +600,13 @@ export function restoreFile(file: string, content: string, stat?: fs.Stats) {
 export function resolvePath(baseUrl: string, path: string) {
   const filename = fileURLToPath(baseUrl)
   return resolve(dirname(filename), path)
+}
+
+export function readModuleCacheFolders(cachePath: string): string[] {
+  return fs
+    .readdirSync(cachePath, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => resolve(cachePath, entry.name))
 }
 
 export type TestFsStructure = Record<

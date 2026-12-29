@@ -1,5 +1,6 @@
 ---
 title: Type Narrowing in Tests | Recipes
+description: "Narrow a value that can be `null` or `undefined` with `expect.assert`, without casts."
 ---
 
 # Type Narrowing in Tests

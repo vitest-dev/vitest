@@ -14,10 +14,11 @@ import {
 } from '../utils/module-dependencies'
 import { detectAsyncLeaks } from './detect-async-leaks'
 import { closeInspector } from './inspector'
+import { reportUnhandledError } from './moduleRunner/errorCatcher'
 import { collectTests, startTests } from './runner/run'
 import { resolveTestRunner } from './runners'
 import { setupGlobalEnv } from './setup-node'
-import { getWorkerState, resetModules } from './utils'
+import { getWorkerState } from './utils'
 
 // browser shouldn't call this!
 export async function run(
@@ -46,7 +47,9 @@ export async function run(
     }),
   ])
 
+  let isCancelled = false
   const offCancel = workerState.onCancel((reason) => {
+    isCancelled = true
     closeInspector(config)
     testRunner.cancel?.(reason)
   })
@@ -62,9 +65,8 @@ export async function run(
   try {
     await traces.$(`vitest.test.runner.${method}`, async () => {
       for (const file of files) {
-        if (config.isolate) {
-          moduleRunner.mocker?.reset()
-          resetModules(workerState.evaluatedModules, true)
+        if (isCancelled) {
+          break
         }
 
         workerState.filepath = file.filepath
@@ -104,7 +106,11 @@ export async function run(
         // reset after tests, because user might call `vi.setConfig` in setupFile
         vi.resetConfig()
         // mocks should not affect different files
-        vi.restoreAllMocks()
+        try {
+          vi.restoreAllMocks()
+        } catch (error) {
+          reportUnhandledError(workerState, error, 'Unhandled Error')
+        }
         moduleRunner.mocker?.reset()
       }
     })

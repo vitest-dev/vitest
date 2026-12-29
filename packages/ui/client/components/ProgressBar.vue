@@ -1,89 +1,35 @@
 <script setup lang="ts">
-import { useWindowSize } from '@vueuse/core'
-import { computed } from 'vue'
 import { finished } from '~/composables/client/state'
 import { explorerTree } from '~/composables/explorer'
 
-const { width } = useWindowSize()
-const classes = computed(() => {
-  return [
-    explorerTree.summary.files === 0 && '!bg-gray-4 !dark:bg-gray-7',
-    !finished.value && 'in-progress',
-  ]
-    .filter(Boolean)
-    .join(' ')
-})
-
-const widthPass = computed(() => {
-  const t = explorerTree.summary.files
-  return t > 0 ? (width.value * explorerTree.summary.filesSuccess) / t : 0
-})
-const widthFailed = computed(() => {
-  const t = explorerTree.summary.files
-  return t > 0 ? (width.value * explorerTree.summary.filesFailed) / t : 0
-})
-const pending = computed(() => {
-  const t = explorerTree.summary.files
-  return t - explorerTree.summary.filesFailed - explorerTree.summary.filesSuccess
-})
-const widthPending = computed(() => {
-  const t = explorerTree.summary.files
-  return t > 0 ? (width.value * pending.value) / t : 0
-})
+const { summary } = explorerTree
 </script>
 
 <template>
-  <div
-    class="absolute pointer-events-none p-0 h-3px grid auto-cols-max justify-items-center w-screen"
-    :class="classes"
-  >
-    <div class="px-0 h-3px relative overflow-hidden w-screen">
-      <div
-        class="absolute bg-red-700 dark:bg-red-500 h-3px"
-        :class="classes"
-        :style="`width: ${widthFailed}px;`"
-      >
-        &#160;
-      </div>
-      <div
-        class="absolute bg-green-700 dark:bg-green-500 h-3px"
-        :class="classes"
-        :style="`left: ${widthFailed}px; width: ${widthPass}px;`"
-      >
-        &#160;
-      </div>
-      <div
-        class="absolute bg-yellow-700 dark:bg-yellow-500 h-3px"
-        :class="classes"
-        :style="`left: ${widthPass + widthFailed}px; width: ${widthPending}px;`"
-      >
-        &#160;
-      </div>
-    </div>
+  <div class="flex overflow-hidden bg-active" :class="{ running: !finished }" aria-hidden="true">
+    <div v-if="summary.filesSuccess" class="bg-$pass" :style="{ flexGrow: summary.filesSuccess }" />
+    <div v-if="summary.filesFailed" class="bg-$fail" :style="{ flexGrow: summary.filesFailed }" />
+    <div
+      v-if="summary.filesSkipped || summary.filesTodo"
+      class="bg-$skip"
+      :style="{ flexGrow: summary.filesSkipped + summary.filesTodo }"
+    />
+    <div v-if="summary.filesRunning" class="bg-$warn" :style="{ flexGrow: summary.filesRunning }" />
   </div>
 </template>
 
 <style scoped>
-.in-progress {
-  background-image: linear-gradient(
-    45deg,
-    rgba(255, 255, 255, 0.15) 25%,
-    transparent 25%,
-    transparent 50%,
-    rgba(255, 255, 255, 0.15) 50%,
-    rgba(255, 255, 255, 0.15) 75%,
-    transparent 75%,
-    transparent
-  );
-  background-size: 40px 40px;
-  animation: in-progress-stripes 2s linear infinite;
-}
-@keyframes in-progress-stripes {
-  from {
-    background-position: 40px 0;
+@media (prefers-reduced-motion: no-preference) {
+  .running > div {
+    background-image: repeating-linear-gradient(45deg, #fff3 0 5px, transparent 5px 10px);
+    background-size: 14.14px 100%;
+    animation: progress 0.6s linear infinite;
   }
+}
+
+@keyframes progress {
   to {
-    background-position: 0 0;
+    background-position-x: 14.14px;
   }
 }
 </style>

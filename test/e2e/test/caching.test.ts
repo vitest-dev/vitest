@@ -504,7 +504,7 @@ test('pre-parsing test files reuses the cache', async () => {
         test: {
           fsModuleCache: true,
           fsModuleCachePath: './node_modules/.vitest-fs-cache',
-          experimental: { preParse: true },
+          preParse: true,
         },
       })
     `,

@@ -8,6 +8,8 @@ import type {
   Suite as RunnerTestSuite,
   SerializableRetry,
   TaskMeta,
+  TaskResultShrink,
+  TaskShrinkProgress,
   TestAnnotation,
   TestArtifact,
   TestBenchmark,
@@ -16,6 +18,7 @@ import type { UserConsoleLog } from '../../types/general'
 import type { TestProject } from '../project'
 import type { TestSpecification } from '../test-specification'
 import { getRepeatSeed } from '../../utils/random'
+import { getRepeatRun } from '../../utils/tasks'
 
 class ReportedTaskImplementation {
   /**
@@ -208,6 +211,8 @@ export class TestCase extends ReportedTaskImplementation {
       repeatIndex: attempt.repeatIndex,
       replay: attempt.replay === true,
       seed: attempt.seed,
+      example: attempt.example,
+      shrink: attempt.shrink,
     }))
     const repeats = this.task.result?.repeats
     if (!repeats) {
@@ -227,6 +232,8 @@ export class TestCase extends ReportedTaskImplementation {
             repeatIndex,
             replay: false,
             seed: repeats.seeded[repeatIndex] ? getRepeatSeed(repeats, repeatIndex) : undefined,
+            example: getRepeatRun(repeats, repeatIndex).example,
+            shrink: undefined,
           },
         ],
     )
@@ -671,16 +678,28 @@ export interface TestAttempt {
    * Whether the attempt is the second run of a failed seed. Vitest runs it to check that the
    * seed fails again in the same way. It is not a retry, although it has a `retryIndex` of 1.
    * Its errors are only in this attempt, not in `result().errors`.
-   * @experimental
    */
   readonly replay: boolean
   /**
    * The seed of `context.random` as 16 hexadecimal digits, if the attempt used it
    * or the functions of `vi.useFakeRandom()`.
-   * @experimental
    */
   readonly seed: string | undefined
+  /**
+   * The zero-based index of the entry in the `examples` option, if the attempt ran an example.
+   * The examples run before the other repeats, and an example has no seed.
+   */
+  readonly example: number | undefined
+  /**
+   * The result of shrinking: the simplest random input that fails in the same way. The errors of every
+   * run of the seed are the errors of that input.
+   */
+  readonly shrink: Readonly<TestAttemptShrink> | undefined
 }
+
+export type TestAttemptShrink = TaskResultShrink
+
+export type TestShrinkProgress = TaskShrinkProgress
 
 export type TestResult = TestResultPassed | TestResultFailed | TestResultSkipped | TestResultPending
 

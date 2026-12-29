@@ -1,6 +1,6 @@
 import type { WorkerGlobalState } from '../../types/worker'
 import { serializeValue } from '@vitest/utils/serialize'
-import { getCurrentTask } from '../runner/test-state'
+import { getCurrentTask, getLastShrinkSearchRun } from '../runner/test-state'
 
 // Store globals in case tests overwrite them
 const processListeners = process.listeners.bind(process)
@@ -8,6 +8,29 @@ const processOn = process.on.bind(process)
 const processOff = process.off.bind(process)
 
 const dispose: (() => void)[] = []
+
+export function reportUnhandledError(worker: WorkerGlobalState, err: unknown, type: string): void {
+  const error = serializeValue(err)
+
+  if (typeof error === 'object' && error != null) {
+    const task = getCurrentTask()
+    const current = task ?? worker.current
+    error.VITEST_TEST_NAME = current?.type === 'test' ? current.name : undefined
+    if (task && task !== task.file) {
+      error.VITEST_CONTEXT_TASK_TYPE = task.type
+      error.VITEST_CONTEXT_TASK_NAME = task.name
+    }
+    const hiddenRun = getLastShrinkSearchRun(worker.filepath)
+    if (hiddenRun) {
+      error.VITEST_HIDDEN_RUN = hiddenRun.name
+      error.VITEST_HIDDEN_RUN_ID = hiddenRun.id
+    }
+    if (worker.filepath) {
+      error.VITEST_TEST_PATH = worker.filepath
+    }
+  }
+  worker.rpc.onUnhandledError(error, type)
+}
 
 export function listenForErrors(state: () => WorkerGlobalState): void {
   dispose.forEach((fn) => fn())
@@ -23,21 +46,7 @@ export function listenForErrors(state: () => WorkerGlobalState): void {
       return
     }
 
-    const error = serializeValue(err)
-
-    if (typeof error === 'object' && error != null) {
-      const task = getCurrentTask()
-      const current = task ?? worker.current
-      error.VITEST_TEST_NAME = current?.type === 'test' ? current.name : undefined
-      if (task && task !== task.file) {
-        error.VITEST_CONTEXT_TASK_TYPE = task.type
-        error.VITEST_CONTEXT_TASK_NAME = task.name
-      }
-      if (worker.filepath) {
-        error.VITEST_TEST_PATH = worker.filepath
-      }
-    }
-    state().rpc.onUnhandledError(error, type)
+    reportUnhandledError(worker, err, type)
   }
 
   const uncaughtException = (e: Error) => catchError(e, 'Uncaught Exception', 'uncaughtException')

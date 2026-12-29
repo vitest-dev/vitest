@@ -1,5 +1,4 @@
 import type { RunnerTask, RunnerTestSuite, SerializedRootConfig } from 'vitest'
-import { isDark } from '~/composables'
 
 export function isSuite(task: RunnerTask): task is RunnerTestSuite {
   return Object.hasOwn(task, 'tasks')
@@ -13,6 +12,9 @@ export function caseInsensitiveMatch(target: string, str2: string) {
 }
 
 export function formatTime(time: number): string {
+  if (time > 0 && time < 1) {
+    return '<1ms'
+  }
   if (time > 1000) {
     return `${(time / 1000).toFixed(2)}s`
   }
@@ -107,54 +109,22 @@ export function getExternalModuleName(module: string) {
   return label.raw
 }
 
-export function getImportDurationType(duration: number) {
-  if (duration >= 500) {
-    return 'danger'
-  }
-  if (duration >= 100) {
-    return 'warning'
-  }
+const badgeColors = {
+  red: 'var(--fail)',
+  green: 'var(--pass)',
+  yellow: 'var(--warn)',
+  cyan: 'var(--cyan)',
+  blue: 'var(--blue)',
+  magenta: 'var(--magenta)',
 }
 
-export function getDurationClass(duration: number) {
-  const type = getImportDurationType(duration)
-  if (type === 'danger') {
-    return 'text-red'
-  }
-  if (type === 'warning') {
-    return 'text-orange'
-  }
-}
-
-export function getBadgeNameColor(name: string | undefined, transparent = false) {
+export function getBadgeNameColor(name: string | undefined) {
   if (!name) {
     return ''
   }
   const index = name.split('').reduce((acc, v, idx) => acc + v.charCodeAt(0) + idx, 0)
-  const colors = isDark.value
-    ? ['yellow', 'cyan', '#006800', 'magenta']
-    : ['#ff5400', '#02a4a4', 'green', 'magenta']
-  const transparentColors = isDark.value
-    ? ['#ffff0091', '#0ff6', '#5dbb5dc9', '#ff00ff80']
-    : ['#ff540091', '#00828266', '#5dbb5dc9', '#ff00ff80']
-  return (transparent ? transparentColors : colors)[index % colors.length]
-}
-
-function getBadgeTextColor(color: string) {
-  switch (color) {
-    case 'blue':
-    case 'green':
-    case 'magenta':
-    case 'black':
-    case 'red':
-      return 'white'
-
-    case 'yellow':
-    case 'cyan':
-    case 'white':
-    default:
-      return 'black'
-  }
+  const colors = [badgeColors.yellow, badgeColors.cyan, badgeColors.blue, badgeColors.magenta]
+  return colors[index % colors.length]
 }
 
 export function getProjectConfigByName(
@@ -169,11 +139,9 @@ export function getProjectBadgeStyle(
   config: Partial<SerializedRootConfig>,
   projectName: string | undefined,
 ) {
-  const backgroundColor =
-    getProjectConfigByName(config, projectName)?.color ?? getBadgeNameColor(projectName)
-
-  return {
-    backgroundColor,
-    color: getBadgeTextColor(backgroundColor),
+  const color = getProjectConfigByName(config, projectName)?.color
+  if (color === 'black' || color === 'white') {
+    return { backgroundColor: color, color: color === 'black' ? 'white' : 'black' }
   }
+  return { color: color ? badgeColors[color] : getBadgeNameColor(projectName) }
 }

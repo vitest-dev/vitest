@@ -1,5 +1,6 @@
 ---
 title: Watching Non-Imported Files | Recipes
+description: "Rerun tests in watch mode when a file changes that the tests do not import, with `watchTriggerPatterns`."
 ---
 
 # Watching Non-Imported Files

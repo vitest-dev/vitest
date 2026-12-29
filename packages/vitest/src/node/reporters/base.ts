@@ -8,7 +8,7 @@ import type {
   TestBenchmark,
   TestBenchmarkTask,
 } from '../../runtime/runner/types'
-import type { AsyncLeak, UserConsoleLog } from '../../types/general'
+import type { AsyncLeak, SeedDetail, UserConsoleLog } from '../../types/general'
 import type { Vitest } from '../core'
 import type { TestSpecification } from '../test-specification'
 import type { Reporter, TestRunEndReason } from '../types/reporter'
@@ -55,7 +55,15 @@ import {
 } from './renderers/benchmark-table'
 import { getShownAnnotations, getShownError, groupTaskErrors } from './renderers/failures'
 import { F_CHECK, F_DOWN_RIGHT, F_POINTER } from './renderers/figures'
-import { getReplaySeed, getSeedDetails, indentSeedDetail } from './renderers/seeds'
+import {
+  formatSeedWarning,
+  getExampleDetails,
+  getReplaySeed,
+  getSearchDuration,
+  getSeedDetails,
+  indentSeedDetail,
+  renderTapeSummary,
+} from './renderers/seeds'
 import { formatTraceTimeline } from './renderers/trace-timeline'
 import {
   divider,
@@ -147,11 +155,15 @@ export abstract class BaseReporter implements Reporter {
     const errors = [...unhandledErrors]
 
     this.end = performance.now()
-    if (!files.length && !errors.length) {
-      this.ctx.logger.printNoTestFound(this.ctx.filenamePattern)
-    } else {
+    const unmatchedNamePattern = this.ctx._unmatchedNamePattern
+    if (files.length || errors.length) {
       this.printPerProjectBenchmarks()
       this.reportSummary(files, errors)
+    } else if (!unmatchedNamePattern) {
+      this.ctx.logger.printNoTestFound(this.ctx.filenamePattern)
+    }
+    if (unmatchedNamePattern) {
+      this.ctx.logger.printUnmatchedNamePattern(unmatchedNamePattern)
     }
   }
 
@@ -485,6 +497,11 @@ export abstract class BaseReporter implements Reporter {
       suffix += c.yellow(` (repeat x${repeatCount})`)
     }
 
+    const searchDuration = getSearchDuration(testCase.task)
+    if (searchDuration) {
+      suffix += c.yellow(` (search ${formatTime(searchDuration)})`)
+    }
+
     if (heap != null) {
       suffix += c.magenta(` ${Math.floor(heap / 1024 / 1024)} MB heap used`)
     }
@@ -798,6 +815,9 @@ export abstract class BaseReporter implements Reporter {
     }
 
     this.printSeedSummary()
+    for (const [index, line] of renderTapeSummary(this.ctx, tests).entries()) {
+      this.log(padSummaryTitle(index === 0 ? 'Tapes' : ''), line)
+    }
     this.printModuleCacheSummary()
     this.log(padSummaryTitle('Start at'), this._timeStart)
 
@@ -841,8 +861,10 @@ export abstract class BaseReporter implements Reporter {
     // at most one hint per family: the environment hint is the most specific,
     // the import hint explains the same `isolate` remedy through module data,
     // and the transform hint (a cache, helping the *next* run) only speaks up
-    // when neither applies
+    // when neither applies. The pre-parse hint goes first because the timings of
+    // files that did not need to run would skew the others
     const hinted =
+      this.reportPreParseDiagnostic(files) ||
       this.reportEnvironmentDiagnostic(files) ||
       this.reportImportDiagnostic(files) ||
       this.reportTransformDiagnostic(files)
@@ -851,6 +873,65 @@ export abstract class BaseReporter implements Reporter {
     }
 
     this.log()
+  }
+
+  /**
+   * Surfaces test files that were executed only to find out that `.only`, `-t`
+   * or `--tags-filter` doesn't match any of their tests.
+   */
+  private reportPreParseDiagnostic(files: File[]): boolean {
+    const { config, state } = this.ctx
+    if (
+      // `preParse` applies only to the initial run in watch mode
+      this.watchFilters ||
+      state.blobs ||
+      config.preParse ||
+      config.providedOptions.preParse ||
+      !config.experimental.diagnostics.preParse
+    ) {
+      return false
+    }
+
+    const hasOnly = config.allowOnly && files.some((file) => file.containsOnly)
+    const filters: string[] = []
+    if (hasOnly) {
+      filters.push('.only')
+    }
+    if (config.testNamePattern) {
+      filters.push('-t')
+    }
+    if (config.tagsFilter?.length) {
+      filters.push('--tags-filter')
+    }
+    if (!filters.length) {
+      return false
+    }
+
+    // `.only` affects just its own file without `preParse`, so other files run their tests
+    const avoidableFiles = files.filter(
+      (file) => file.mode === 'skip' || (hasOnly && !file.containsOnly),
+    )
+    const parallelism = Math.max(1, Math.min(files.length, config.maxWorkers))
+    const estimatedSaving = sum(avoidableFiles, trackedFileTime) / parallelism
+    if (!isSavingWorthHinting(estimatedSaving, this.end - this.start)) {
+      return false
+    }
+
+    this.log()
+    this.log(
+      padSummaryTitle('Pre-parse'),
+      c.yellow(`${avoidableFiles.length} of ${files.length} test files`) +
+        c.dim(` have no tests matching ${filters.join(' and ')}`),
+    )
+    this.log(
+      padSummaryTitle(''),
+      c.dim(`~${formatTime(estimatedSaving)} faster with `) +
+        c.yellow('--preParse') +
+        c.dim(' — skips these files without running them'),
+    )
+    this.log(padSummaryTitle(''), c.dim('learn more: https://vitest.dev/config/preparse'))
+
+    return true
   }
 
   /**
@@ -1128,9 +1209,9 @@ export abstract class BaseReporter implements Reporter {
 
     // Reused workers also keep evaluated modules alive, so every module a later
     // file would re-evaluate is saved as well. Per-module evaluation times are
-    // only collected when `experimental.importDurations` is enabled — without
+    // only collected when `importDurations` is enabled — without
     // them the spawn saving is reported as a lower bound ("at least").
-    const measuresModules = this.ctx.config.experimental.importDurations.limit > 0
+    const measuresModules = this.ctx.config.importDurations.limit > 0
     let moduleSavings = 0
     if (measuresModules) {
       // vm pools re-create the module graph per VM context regardless of
@@ -1188,7 +1269,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   private reportImportDurations() {
-    const { print, failOnDanger, thresholds } = this.ctx.config.experimental.importDurations
+    const { print, failOnDanger, thresholds } = this.ctx.config.importDurations
     if (!print && !failOnDanger) {
       return
     }
@@ -1250,7 +1331,7 @@ export abstract class BaseReporter implements Reporter {
 
     const sortedImports = allImports.sort((a, b) => b.totalTime - a.totalTime)
     const maxTotalTime = sortedImports[0].totalTime
-    const limit = this.ctx.config.experimental.importDurations.limit
+    const limit = this.ctx.config.importDurations.limit
     const topImports = sortedImports.slice(0, limit)
     const slowestImport = sortedImports[0]
 
@@ -1320,7 +1401,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   private importDurationTime(duration: number) {
-    const { thresholds } = this.ctx.config.experimental.importDurations
+    const { thresholds } = this.ctx.config.importDurations
     const color =
       duration >= thresholds.danger
         ? c.red
@@ -1525,20 +1606,14 @@ export abstract class BaseReporter implements Reporter {
     }
   }
 
-  private printSeedDetails(
-    test: Test,
-    attempts: (TaskResultAttempt | undefined)[],
-    replaySeed: string,
-    showName: boolean,
-  ): void {
+  private printSeedDetails(test: Test, details: SeedDetail[], showName: boolean): void {
     const log = (key: string, value: string) =>
       this.error(`${padSummaryTitle(key)} ${indentSeedDetail(value)}`)
     if (showName) {
       log('Test', this.getFullName(test, separator))
     }
-    const details = getSeedDetails(this.ctx, test, attempts, replaySeed)
     for (const { key, value, warning } of details) {
-      log(key, warning ? c.yellow(value) : key === 'Replay' ? c.dim(value) : value)
+      log(key, warning ? formatSeedWarning(value) : key === 'Replay' ? c.dim(value) : value)
     }
     this.error()
   }
@@ -1556,6 +1631,20 @@ export abstract class BaseReporter implements Reporter {
           task,
           task.type === 'test' ? getReplaySeed(task, attempts) : undefined,
         ]),
+      )
+      const seedDetails = new Map(
+        [...attemptsByTask].map(([task, attempts]): [Task, SeedDetail[]] => {
+          const replaySeed = replaySeeds.get(task)
+          if (task.type !== 'test') {
+            return [task, []]
+          }
+          return [
+            task,
+            replaySeed
+              ? getSeedDetails(this.ctx, task, attempts, replaySeed)
+              : getExampleDetails(this.ctx, task, attempts),
+          ]
+        }),
       )
       const error = getShownError(group, replaySeeds.get(sources[0].task))
       // with many seeds, only the runs of the replay seed show their screenshots and traces
@@ -1579,7 +1668,7 @@ export abstract class BaseReporter implements Reporter {
         let name = this.getFullName(task, separator)
 
         // the seed details show the attempts below the error
-        const attemptLabel = !replaySeeds.get(task) && formatErrorAttempts(task, attempts)
+        const attemptLabel = !seedDetails.get(task)?.length && formatErrorAttempts(task, attempts)
         if (attemptLabel) {
           name += c.dim(` (${attemptLabel})`)
         }
@@ -1619,10 +1708,9 @@ export abstract class BaseReporter implements Reporter {
         this.error()
       }
 
-      for (const [task, attempts] of attemptsByTask) {
-        const replaySeed = replaySeeds.get(task)
-        if (task.type === 'test' && replaySeed) {
-          this.printSeedDetails(task, attempts, replaySeed, attemptsByTask.size > 1)
+      for (const [task, details] of seedDetails) {
+        if (task.type === 'test' && details.length) {
+          this.printSeedDetails(task, details, attemptsByTask.size > 1)
         }
       }
 

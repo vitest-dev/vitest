@@ -41,6 +41,13 @@ test.describe('orchestrator UI on preview provider', () => {
     const testerFrame = page.frameLocator('iframe[data-vitest="true"]')
     await expect(testerFrame.getByRole('button')).toHaveText('hello')
 
+    // Scaling the preview must preserve the requested viewport inside the test page.
+    await page.getByRole('button', { name: 'Browser viewport' }).click()
+    await page.getByRole('button', { name: /Tablet/ }).click()
+    await expect
+      .poll(() => testerFrame.locator('html').evaluate((el) => [el.clientWidth, el.clientHeight]))
+      .toEqual([834, 1112])
+
     await vitest.close()
   })
 

@@ -4,8 +4,8 @@ import { relative } from 'node:path'
 import { Writable } from 'node:stream'
 import { getSafeTimers } from '@vitest/utils/timers'
 import c from 'tinyrainbow'
-import { getCurrentTask } from './runner/test-state'
-import { EnvironmentTeardownError, getWorkerState } from './utils'
+import { getCurrentTask, isShrinkSearchRun } from './runner/test-state'
+import { getWorkerState } from './utils'
 
 const RealDate = globalThis.Date
 
@@ -70,7 +70,7 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
     const taskId = task?.id || getTaskIdByStack(s.config.root)
     const attempt = task?.type === 'test' ? s.getCurrentAttempt?.(task) : undefined
     const key = attempt ? `${taskId}:${attempt.repeatIndex}:${attempt.retryIndex}` : taskId
-    return { key, taskId, attempt }
+    return { key, taskId, attempt, task }
   }
 
   // group sync console.log calls with micro task
@@ -128,27 +128,24 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
   ) {
     const timer = timers.get(key)!
     const time = type === 'stderr' ? timer.stderrTime : timer.stdoutTime
-    state()
-      .rpc.onUserConsoleLog({
-        type,
-        content: content || '<empty line>',
-        taskId: timer.taskId,
-        time: time || RealDate.now(),
-        size,
-        origin,
-        ...timer.attempt,
-      })
-      .catch((error) => {
-        // the log is already sent, the worker only closed before the reporter answered
-        if (!(error instanceof EnvironmentTeardownError)) {
-          throw error
-        }
-      })
+    state().rpc.onUserConsoleLog({
+      type,
+      content: content || '<empty line>',
+      taskId: timer.taskId,
+      time: time || RealDate.now(),
+      size,
+      origin,
+      ...timer.attempt,
+    })
   }
 
   const stdout = new Writable({
     write(data, encoding, callback) {
-      const { key, taskId, attempt } = getLogTarget()
+      const { key, taskId, attempt, task } = getLogTarget()
+      if (isShrinkSearchRun(task)) {
+        callback()
+        return
+      }
       let timer = timers.get(key)
       if (timer) {
         timer.stdoutTime = timer.stdoutTime || RealDate.now()
@@ -182,7 +179,11 @@ export function createCustomConsole(defaultState?: WorkerGlobalState): Console {
   })
   const stderr = new Writable({
     write(data, encoding, callback) {
-      const { key, taskId, attempt } = getLogTarget()
+      const { key, taskId, attempt, task } = getLogTarget()
+      if (isShrinkSearchRun(task)) {
+        callback()
+        return
+      }
       let timer = timers.get(key)
       if (timer) {
         timer.stderrTime = timer.stderrTime || RealDate.now()

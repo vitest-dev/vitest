@@ -4,9 +4,8 @@ import type { CancelReason } from 'vitest'
 import type { MarkOptions } from 'vitest/browser'
 import type { WebSocketBrowserEvents, WebSocketBrowserHandlers } from '../types'
 import type { IframeOrchestrator } from './orchestrator'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { createBirpc } from 'birpc'
-import { parse, stringify } from 'flatted'
-import { replaceUndefined, reviveUndefined } from '../shared/serialization'
 import { getBrowserState } from './utils'
 
 const PAGE_TYPE = getBrowserState().type
@@ -126,23 +125,13 @@ function createClient() {
     {
       post: (msg) => ctx.ws.send(msg),
       on: (fn) => (onMessage = fn),
-      serialize: (e) =>
-        stringify(e, (_, v) => {
-          if (v instanceof Error) {
-            return {
-              name: v.name,
-              message: v.message,
-              stack: v.stack,
-            }
-          }
-          return replaceUndefined(v)
-        }),
-      deserialize: (e) => parse(e, reviveUndefined),
+      serialize: (e) => stringifyStructured(e, { keepUndefined: true }),
+      deserialize: (e) => parseStructured(e),
       timeout: -1, // createTesters can take a while
     },
   )
 
-  let openPromise: Promise<void>
+  const pendingConnections = new Map<() => void, ReturnType<typeof setTimeout>>()
 
   function reconnect(reset = false) {
     if (reset) {
@@ -153,19 +142,13 @@ function createClient() {
   }
 
   function registerWS() {
-    openPromise = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error(`Cannot connect to the server in ${connectTimeout / 1000} seconds`))
-      }, connectTimeout)
-      if (ctx.ws.OPEN === ctx.ws.readyState) {
-        resolve()
-      }
-      // still have a listener even if it's already open to update tries
-      ctx.ws.addEventListener('open', () => {
-        tries = reconnectTries
-        resolve()
+    ctx.ws.addEventListener('open', () => {
+      tries = reconnectTries
+      pendingConnections.forEach((timeout, resolve) => {
         clearTimeout(timeout)
+        resolve()
       })
+      pendingConnections.clear()
     })
     ctx.ws.addEventListener('message', (v) => {
       onMessage(v.data)
@@ -180,8 +163,19 @@ function createClient() {
 
   registerWS()
 
+  // checks the current socket on every call: a cached promise would be stale
+  // after the socket drops or after a reconnect succeeds
   function waitForConnection() {
-    return openPromise
+    if (ctx.ws.readyState === WebSocket.OPEN) {
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        pendingConnections.delete(resolve)
+        reject(new Error(`Cannot connect to the server in ${connectTimeout / 1000} seconds`))
+      }, connectTimeout)
+      pendingConnections.set(resolve, timeout)
+    })
   }
 
   return ctx

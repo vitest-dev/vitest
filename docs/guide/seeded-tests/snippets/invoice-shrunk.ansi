@@ -1,0 +1,3 @@
+[2m     Failed [22m 3 of 100 runs
+[2m     Shrunk [22m to smaller random values in 112 tries (14ms)
+[2m     Values [22m fakeTimers.now → 2024-01-30T00:00:00.000Z

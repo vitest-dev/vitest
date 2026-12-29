@@ -32,6 +32,12 @@ export type {
 export { assert, chai, createExpect, expect, should } from '../integrations/chai'
 export { inject } from '../integrations/inject'
 export type { FakeTimersConfig } from '../integrations/mock/timers'
+export type {
+  When,
+  WhenBehaviorOptions,
+  WhenCalledWith,
+  WhenOptions,
+} from '../integrations/mock/when'
 export { Snapshots } from '../integrations/snapshot/chai'
 export { vi, vitest } from '../integrations/vi'
 export type { VitestUtils } from '../integrations/vi'
@@ -120,7 +126,16 @@ export type {
 } from '../runtime/runner/types'
 
 export type { CancelReason, VitestRunner as VitestTestRunner } from '../runtime/runner/types'
-export type { RandomNumberOptions, RandomSource } from '@vitest/utils/random-source'
+export type {
+  RandomAdapter,
+  RandomDraw,
+  RandomDrawable,
+  RandomGenerated,
+  RandomLengthOptions,
+  RandomManyOptions,
+  RandomNumberOptions,
+  RandomSource,
+} from '@vitest/utils/random-source'
 export { TestRunner } from '../runtime/runners/test'
 export { assertType } from '../typecheck/assertType'
 
@@ -185,6 +200,7 @@ export type {
   MockedFunction,
   MockedObject,
   MockInstance,
+  Procedure as MockProcedure,
   MockResult,
   MockResultIncomplete,
   MockResultReturn,

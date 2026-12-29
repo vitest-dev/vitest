@@ -1,10 +1,12 @@
 import type { BrowserRPC, IframeReceivedEvent } from '@vitest/browser/client'
 import type { FileSpecification } from 'vitest/internal/browser'
 import { channel, client, onCancel, registerPageMarkHandler } from '@vitest/browser/client'
-import { parse } from 'flatted'
+import { parseStructured } from '@vitest/utils/serialize'
+import * as VitestIndex from 'vitest'
 import { page, server, userEvent } from 'vitest/browser'
 import {
   collectTests,
+  getLastShrinkSearchRun,
   setupCommonEnv,
   setupEnv,
   SpyModule,
@@ -28,7 +30,7 @@ const debug =
     ? (...args: unknown[]) => client.rpc.debug?.(...args.map(String))
     : undefined
 
-const otelConfig = getConfig().experimental.openTelemetry
+const otelConfig = getConfig().openTelemetry
 const traces = new Traces({
   enabled: !!(otelConfig?.enabled && otelConfig?.browserSdkPath),
   sdkPath: `/@fs/${otelConfig?.browserSdkPath}`,
@@ -88,7 +90,7 @@ channel.addEventListener('message', async (e) => {
       case 'execute': {
         const { method, files, context, concurrencyId, workerId } = data
         const state = getWorkerState()
-        const parsedContext = parse(context)
+        const parsedContext = parseStructured(context)
 
         state.ctx.concurrencyId = concurrencyId
         state.ctx.workerId = workerId
@@ -275,18 +277,16 @@ async function prepare(options: PrepareOptions) {
   const { config, state } = preparedData
 
   setupEnv(config.env, state.metaEnv)
+  getBrowserState().getLastShrinkSearchRun = getLastShrinkSearchRun
 
   await Promise.all([
     setupCommonEnv(config),
     startCoverageInsideWorker(config.coverage, moduleRunner, { isolate: config.isolate }),
-    (async () => {
-      const VitestIndex = await import('vitest')
-      Object.defineProperty(window, '__vitest_index__', {
-        value: VitestIndex,
-        enumerable: false,
-      })
-    })(),
   ])
+  Object.defineProperty(window, '__vitest_index__', {
+    value: VitestIndex,
+    enumerable: false,
+  })
 
   state.durations.prepare = performance.timeOrigin + performance.now() - options.startTime
   debug?.('prepare time', state.durations.prepare, 'ms')

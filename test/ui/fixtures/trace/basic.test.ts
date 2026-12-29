@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test } from 'vitest'
 import { commands, page } from 'vitest/browser'
+import { markInHelper } from './helper'
 
 // tests for full snapshot/replay integration.
 // partly extracted from artifact metadata tests in
@@ -11,6 +12,12 @@ test('simple', async () => {
 
   document.body.innerHTML = '<button>Another</button>'
   await page.getByRole('button').mark('Render another')
+})
+
+test('helper-mark', async () => {
+  document.body.innerHTML = '<button>Helper</button>'
+  await page.getByRole('button').mark('Render in test')
+  await markInHelper('Render in helper')
 })
 
 test('switch-target', async () => {

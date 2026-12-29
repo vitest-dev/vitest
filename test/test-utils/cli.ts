@@ -9,8 +9,7 @@ export class Cli {
   stdout = ''
   stderr = ''
 
-  private stdoutListeners: Listener[] = []
-  private stderrListeners: Listener[] = []
+  private listeners: Record<Source, Listener[]> = { stdout: [], stderr: [] }
   private stdin: ReadableOrWritable
   private preserveAnsi?: boolean
 
@@ -46,7 +45,7 @@ export class Cli {
   private capture(source: Source, data: any) {
     const msg = this.preserveAnsi ? data.toString() : stripVTControlCharacters(data.toString())
     this[source] += msg
-    this[`${source}Listeners`].forEach((fn) => fn())
+    this.listeners[source].forEach((fn) => fn())
   }
 
   write(data: string) {
@@ -104,7 +103,7 @@ export class Cli {
         }
       }
 
-      this[`${source}Listeners`].push(listener)
+      this.listeners[source].push(listener)
     })
   }
 }

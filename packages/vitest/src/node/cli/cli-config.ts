@@ -16,6 +16,8 @@ export type CLIOption<Value> = {
   normalize?: boolean
   // keep the value as a string: a number with 16 digits loses precision
   string?: boolean
+  // allows nested keys that are not listed in `subcommands`
+  allowCustomKeys?: boolean
 } & (NestedOption<Value> extends never // require subcommands for nested options
   ? object
   : { subcommands: CLIOptions<NestedOption<Value>> | null }) &
@@ -69,6 +71,13 @@ function transformNestedBoolean(value: unknown) {
   return value
 }
 
+function transformImportDurations(value: unknown) {
+  if (typeof value === 'boolean') {
+    return { print: value }
+  }
+  return value
+}
+
 export const cliOptionsConfig: VitestCLIOptions = {
   root: {
     description: 'Root path',
@@ -95,6 +104,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
     description: 'Run tests with full names matching the specified regexp pattern',
     argument: '<pattern>',
     shorthand: 't',
+  },
+  preParse: {
+    description:
+      'Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)',
   },
   dir: {
     description: 'Base directory to scan for the test files',
@@ -156,6 +169,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
     description:
       "Write test results to a file when supporter reporter is also specified, use cac's dot notation for individual outputs of multiple reporters (example: `--outputFile.tap=./tap.txt`)",
     subcommands: null,
+    allowCustomKeys: true,
   },
   coverage: {
     description: 'Enable coverage report',
@@ -217,13 +231,13 @@ export const cliOptionsConfig: VitestCLIOptions = {
         subcommands: {
           perFile: {
             description:
-              'Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches` and `--coverage.thresholds.statements` for the actual thresholds (default: `false`). Object form is available in config files only.',
+              'Check thresholds per file. See `--coverage.thresholds.lines`, `--coverage.thresholds.functions`, `--coverage.thresholds.branches`, `--coverage.thresholds.statements` and `--coverage.thresholds.mcdc` for the actual thresholds (default: `false`). Object form is available in config files only.',
             subcommands: null,
             argument: '<boolean>',
           },
           autoUpdate: {
             description:
-              'Update threshold values: "lines", "functions", "branches" and "statements" to configuration file when current coverage is above the configured thresholds (default: `false`)',
+              'Update threshold values: "lines", "functions", "branches", "statements" and "mcdc" to configuration file when current coverage is above the configured thresholds (default: `false`)',
             argument: '<boolean|function>',
             subcommands: null,
             transform(value) {
@@ -256,6 +270,11 @@ export const cliOptionsConfig: VitestCLIOptions = {
               'Threshold for statements. Visit [istanbuljs](https://github.com/istanbuljs/nyc#coverage-thresholds) for more information. This option is not available for custom providers',
             argument: '<number>',
           },
+          mcdc: {
+            description:
+              'Threshold for MC/DC conditions. Checked only when the coverage has MC/DC data, see `--coverage.mcdc`. This option is not available for custom providers',
+            argument: '<number>',
+          },
           100: {
             description: 'Shortcut to set all coverage thresholds to 100 (default: `false`)',
           },
@@ -266,6 +285,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
           'Array of class method names to ignore for coverage. Visit [istanbuljs](https://github.com/istanbuljs/nyc#ignoring-methods) for more information. This option is only available for the istanbul providers (default: `[]`)',
         argument: '<name>',
         array: true,
+      },
+      mcdc: {
+        description:
+          'Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. This option is only available for the istanbul provider (default: `false`)',
       },
       processingConcurrency: {
         description:
@@ -299,6 +322,11 @@ export const cliOptionsConfig: VitestCLIOptions = {
           },
           functions: {
             description: 'High and low watermarks for functions in the format of `<high>,<low>`',
+            argument: '<watermarks>',
+            transform: watermarkTransform,
+          },
+          mcdc: {
+            description: 'Low and high watermarks for MC/DC in the format of `<low>,<high>`',
             argument: '<watermarks>',
             transform: watermarkTransform,
           },
@@ -579,9 +607,23 @@ export const cliOptionsConfig: VitestCLIOptions = {
   },
   replaySeed: {
     description:
-      'Runs the selected tests 1 time with this seed of `context.random`. Vitest prints the seed of a failed test',
+      'Runs the selected tests once with this seed of `context.random`. Vitest prints the seed of a failed test. With a tape (`<seed>:<tape>`), the test runs the shrunk input of a failed test',
     argument: '<seed>',
     string: true,
+  },
+  shrink: {
+    description:
+      'Shrinks the random values of a failed test to a simpler input that fails in the same way. The value is the time limit of shrinking for each failed test, in milliseconds, or `10000` without a value. Use `--no-shrink` to turn shrinking off also for tests that turn it on (default: `false`)',
+    argument: '[time]',
+    transform(value) {
+      if (value === 'true' || value === 'yes' || value === true) {
+        return true
+      }
+      if (value === 'false' || value === 'no' || value === false) {
+        return false
+      }
+      return value
+    },
   },
   inspect: {
     description: 'Enable Node.js inspector (default: `127.0.0.1:9229`)',
@@ -862,6 +904,68 @@ export const cliOptionsConfig: VitestCLIOptions = {
       'The directory where attachments from `context.annotate` are stored in (default: `.vitest/attachments`)',
     argument: '<dir>',
   },
+  openTelemetry: {
+    description: 'Collect OpenTelemetry traces (default: `false`)',
+    argument: '', // allow boolean
+    transform: transformNestedBoolean,
+    subcommands: {
+      enabled: {
+        description: 'Collect OpenTelemetry traces (default: `false`)',
+      },
+      sdkPath: {
+        description: 'Path to a module that exports a started OpenTelemetry SDK for Node.js',
+        argument: '<path>',
+      },
+      browserSdkPath: {
+        description: 'Path to a module that exports a started OpenTelemetry SDK for the browser',
+        argument: '<path>',
+      },
+    },
+  },
+  importDurations: {
+    description:
+      'Configure import duration collection and CLI display. Note that UI\'s "Module Graph" tab can always show import breakdown regardless of the `print` setting.',
+    argument: '',
+    transform: transformImportDurations,
+    subcommands: {
+      print: {
+        description:
+          'When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).',
+        argument: '<boolean|on-warn>',
+        transform(value) {
+          if (value === 'on-warn') {
+            return 'on-warn'
+          }
+          return value
+        },
+      },
+      limit: {
+        description:
+          'Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).',
+        argument: '<number>',
+      },
+      failOnDanger: {
+        description:
+          'Fail the test run if any import exceeds the danger threshold (default: false).',
+      },
+      thresholds: {
+        description: 'Duration thresholds in milliseconds for coloring and warnings.',
+        argument: '',
+        subcommands: {
+          warn: {
+            description:
+              'Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).',
+            argument: '<number>',
+          },
+          danger: {
+            description:
+              'Danger threshold - imports exceeding this are shown in red (default: 500).',
+            argument: '<number>',
+          },
+        },
+      },
+    },
+  },
 
   // CLI only options
   run: {
@@ -924,53 +1028,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
     subcommands: {
       openTelemetry: null,
       importDurations: {
-        description:
-          'Configure import duration collection and CLI display. Note that UI\'s "Module Graph" tab can always show import breakdown regardless of the `print` setting.',
+        description: 'Deprecated. Use `--importDurations` instead.',
         argument: '',
-        transform(value) {
-          if (typeof value === 'boolean') {
-            return { print: value }
-          }
-          return value
-        },
-        subcommands: {
-          print: {
-            description:
-              'When to print import breakdown to CLI terminal. Use `true` to always print, `false` to never print, or `on-warn` to print only when imports exceed the warn threshold (default: false).',
-            argument: '<boolean|on-warn>',
-            transform(value) {
-              if (value === 'on-warn') {
-                return 'on-warn'
-              }
-              return value
-            },
-          },
-          limit: {
-            description:
-              'Maximum number of imports to collect and display (default: 0, or 10 if print or UI is enabled).',
-            argument: '<number>',
-          },
-          failOnDanger: {
-            description:
-              'Fail the test run if any import exceeds the danger threshold (default: false).',
-          },
-          thresholds: {
-            description: 'Duration thresholds in milliseconds for coloring and warnings.',
-            argument: '',
-            subcommands: {
-              warn: {
-                description:
-                  'Warning threshold - imports exceeding this are shown in yellow/orange (default: 100).',
-                argument: '<number>',
-              },
-              danger: {
-                description:
-                  'Danger threshold - imports exceeding this are shown in red (default: 500).',
-                argument: '<number>',
-              },
-            },
-          },
-        },
+        transform: transformImportDurations,
+        subcommands: null,
       },
       lazyImports: null,
       viteModuleRunner: {
@@ -995,10 +1056,7 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)',
       },
-      preParse: {
-        description:
-          'Parse test specifications before running them. This will apply `.only` flag and test name pattern across all files without running them. (default: `false`)',
-      },
+      preParse: null,
       diagnostics: {
         description:
           'Print performance hints after the run when a configuration change would make it significantly faster. Hints never suggest changing options that were set explicitly. (default: `true`)',
@@ -1019,6 +1077,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
           transform: {
             description:
               'Print a hint when transforming modules dominates the run and `fsModuleCache` would persist the results across runs. (default: `true`)',
+          },
+          preParse: {
+            description:
+              'Print a hint when `.only`, `--testNamePattern` or `--tagsFilter` is used and `--preParse` would avoid running test files without matching tests. (default: `true`)',
           },
         },
       },
@@ -1069,8 +1131,9 @@ export const cliOptionsConfig: VitestCLIOptions = {
 export const collectCliOptionsConfig: VitestCLIOptions = {
   ...cliOptionsConfig,
   json: {
-    description: 'Print collected tests as JSON or write to a file (Default: false)',
-    argument: '[true/path]',
+    description: 'Print collected tests as JSON or write them to a `.json` file (default: `false`)',
+    argument: '[path]',
+    transform: (value) => (value === 'true' ? true : value),
   },
   filesOnly: {
     description: 'Print only test files with out the test cases',
