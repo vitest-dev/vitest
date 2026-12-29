@@ -1118,6 +1118,8 @@ export const cliOptionsConfig: VitestCLIOptions = {
   json: null,
   why: null,
   code: null,
+  measure: null,
+  test: null,
   provide: null,
   filesOnly: null,
   staticParse: null,
@@ -1173,5 +1175,14 @@ export const explainCliOptionsConfig: VitestCLIOptions = {
   },
   code: {
     description: 'Print the transformed code of the file (default: `false`)',
+  },
+  measure: {
+    description:
+      'Import a test file that loads the file, without running its tests, to measure how long modules take to load (default: `false`)',
+  },
+  test: {
+    description: 'Path to the test file to measure with. Enables `--measure`',
+    argument: '<path>',
+    array: true,
   },
 }

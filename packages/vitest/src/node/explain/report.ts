@@ -3,16 +3,22 @@ import type { Vitest } from '../core'
 import type { TestProject } from '../project'
 import type { ExternalizeReason } from '../resolver'
 import type { Finding, FindingsContext } from './findings'
+import type { Measurement } from './measure'
 import { existsSync } from 'node:fs'
 import { resolve } from 'pathe'
 import { getProjectViteEnvironment, getSpecificationViteEnvironment } from '../affected-modules'
 import { collectFindings, collectSetupFindings } from './findings'
 import { ModuleGraph } from './graph'
-import { getMockKey, getPackage } from './utils'
+import { ImportMeasurer } from './measure'
+import { getMockKey, getPackage, sumTime } from './utils'
 
 export interface ExplainOptions {
   why?: string
   code?: boolean
+  /** Import a test file to measure how long the modules take to load. */
+  measure?: boolean
+  /** Test files to measure with. */
+  testFiles?: string[]
 }
 
 export interface ExplainReport {
@@ -56,13 +62,26 @@ export interface ProjectReport {
   modules: { total: number; inlined: number; external: number }
   /** Modules loaded by the setup files, including the setup files. */
   setupModules: number
+  /** Loading time in milliseconds, without transforms. */
+  time?: TimeReport
+  timeError?: string
   findings: Finding[]
   imports: ImportReport[]
   why?: WhyReport
   code?: string
 }
 
-export interface ImportReport {
+interface TimeReport {
+  /** The imported test file. */
+  testFile: string
+  /** The file with all its imports. */
+  total: number
+  /** The file without its imports. */
+  own: number
+  setup?: number
+}
+
+interface ImportReport {
   id: string
   specifier?: string
   line?: number
@@ -75,6 +94,10 @@ export interface ImportReport {
   loads: number
   /** Modules that are not loaded if the import is removed. */
   onlyHere: number
+  /** The time to load the modules counted by `loads`. */
+  time?: number
+  /** The time to load the modules counted by `onlyHere`. */
+  onlyHereTime?: number
 }
 
 export interface WhyReport {
@@ -87,7 +110,8 @@ export interface WhyReport {
 interface ExplainTarget {
   project: TestProject
   environment: DevEnvironment
-  testFiles?: number
+  /** Recorded test files that load the module. */
+  recordedFiles?: string[]
 }
 
 export async function createExplainReport(
@@ -95,7 +119,10 @@ export async function createExplainReport(
   files: string[],
   options: ExplainOptions = {},
 ): Promise<ExplainReport> {
-  await vitest.globTestSpecifications()
+  const specs = (await vitest.globTestSpecifications()).filter((spec) => spec.pool !== 'typescript')
+  const measurer = options.measure
+    ? new ImportMeasurer(vitest, files, specs, options.testFiles)
+    : undefined
   await vitest.cache._dependencies.read()
 
   const graphs = new Map<DevEnvironment, Map<TestProject, ModuleGraph>>()
@@ -145,6 +172,7 @@ export async function createExplainReport(
         target,
         getGraph(target),
         options,
+        measurer,
       )
       projects.push(report)
       addSetupFindings(target.project.name, setup)
@@ -199,7 +227,7 @@ async function getRecordedTargets(vitest: Vitest, file: string): Promise<Explain
     if (!dependencies || index === undefined) {
       continue
     }
-    const testFiles = new Map<DevEnvironment, number>()
+    const testFiles = new Map<DevEnvironment, string[]>()
     for (const [testFile, { deps }] of dependencies.files) {
       if (!deps.includes(index)) {
         continue
@@ -212,10 +240,10 @@ async function getRecordedTargets(vitest: Vitest, file: string): Promise<Explain
         continue
       }
       const environment = await getSpecificationViteEnvironment(spec)
-      testFiles.set(environment, (testFiles.get(environment) ?? 0) + 1)
+      testFiles.set(environment, [...(testFiles.get(environment) ?? []), spec.moduleId])
     }
-    testFiles.forEach((count, environment) => {
-      targets.push({ project, environment, testFiles: count })
+    testFiles.forEach((recordedFiles, environment) => {
+      targets.push({ project, environment, recordedFiles })
     })
   }
   return targets
@@ -224,16 +252,18 @@ async function getRecordedTargets(vitest: Vitest, file: string): Promise<Explain
 async function explainInProject(
   file: string,
   type: FileReport['type'],
-  { project, environment, testFiles }: ExplainTarget,
+  target: ExplainTarget,
   graph: ModuleGraph,
   options: ExplainOptions,
+  measurer: ImportMeasurer | undefined,
 ): Promise<{ report: ProjectReport; setup: Finding[] }> {
+  const { project, environment, recordedFiles } = target
   const report: ProjectReport = {
     project: project.name,
     viteEnvironment: environment.name,
     browser: project.config.browser.enabled,
     external: false,
-    testFiles,
+    testFiles: recordedFiles?.length,
     modules: { total: 0, inlined: 0, external: 0 },
     setupModules: 0,
     findings: [],
@@ -282,6 +312,20 @@ async function explainInProject(
   report.modules = { total, inlined: total - external, external }
   report.setupModules = loadedBySetup.size
 
+  const measurement = await measurer?.measure(file, target, graph)
+  let getTime: Measurement['getTime'] | undefined
+  if (measurement && 'error' in measurement) {
+    report.timeError = measurement.error
+  } else if (measurement) {
+    getTime = measurement.getTime
+    report.time = {
+      testFile: measurement.testFile,
+      total: sumTime(loadedByFile, getTime) ?? 0,
+      own: getTime(file) ?? 0,
+      setup: sumTime(loadedBySetup, getTime),
+    }
+  }
+
   const locations = graph.getLocations(file)
   report.imports = module.imports
     .filter((imported) => !imported.implicit)
@@ -290,6 +334,10 @@ async function explainInProject(
       const mocked = replaced.has(getMockKey(id))
       const loads = graph.reach([id], replaced)
       loads.delete(file)
+      const loadedWithout = getLoaded((importer, current) =>
+        importer === module && current === imported ? [] : [current.id],
+      )
+      const onlyHere = mocked ? [] : Array.from(loaded).filter((id) => !loadedWithout.has(id))
       return {
         id,
         ...locations.get(id),
@@ -299,18 +347,20 @@ async function explainInProject(
         mocked,
         loadedBySetup: loadedBySetup.has(id),
         loads: mocked ? 0 : loads.size,
-        onlyHere: mocked
-          ? 0
-          : loaded.size -
-            getLoaded((importer, current) =>
-              importer === module && current === imported ? [] : [current.id],
-            ).size,
+        onlyHere: onlyHere.length,
+        time: mocked ? undefined : sumTime(loads, getTime),
+        onlyHereTime: sumTime(onlyHere, getTime),
       }
     })
-    .sort((a, b) => b.loads - a.loads || (a.line ?? 0) - (b.line ?? 0))
+    .sort(
+      (a, b) => (b.time ?? 0) - (a.time ?? 0) || b.loads - a.loads || (a.line ?? 0) - (b.line ?? 0),
+    )
 
+  const slowThreshold = project.config.importDurations.thresholds.warn
   const setup = await collectSetupFindings({
     graph,
+    getTime,
+    slowThreshold,
     root,
     replaced: new Set(),
     loaded: loadedBySetup,
@@ -319,6 +369,8 @@ async function explainInProject(
   })
   const findings = await collectFindings({
     graph,
+    getTime,
+    slowThreshold,
     module,
     isTest: type === 'test',
     root,

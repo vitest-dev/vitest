@@ -601,6 +601,126 @@ test('reports a file that cannot be transformed', async () => {
   `)
 })
 
+const busy = (time: number) =>
+  `const start = performance.now()\nwhile (performance.now() - start < ${time});\n`
+
+const measuredStructure: TestFsStructure = {
+  './slow.ts': `${busy(150)}export const slow = 1`,
+  './nested.ts': `${busy(40)}export const nested = 1`,
+  './fast.ts': `import './nested'\nexport const fast = 1`,
+  './source.ts': `
+import { fast } from './fast'
+import { slow } from './slow'
+export const source = [fast, slow]
+export const lazy = () => import('./lazy')`,
+  './lazy.ts': `export {}`,
+  './orphan.ts': `export {}`,
+  './source.test.ts': `
+import { test } from 'vitest'
+import { source } from './source'
+test('does not run', () => { throw new Error('the test is running: ' + source) })`,
+}
+
+// the time is different in every run, and so is the width of its column
+function normalizeTime(stdout: string) {
+  return stdout.replace(/\b\d+(?:\.\d+)?m?s\b/g, '<time>').replace(/(?<=\S) {2,}/g, '  ')
+}
+
+test('--measure reports the loading time without running tests', async () => {
+  const { stdout, stderr, exitCode } = await explain(measuredStructure, 'source.ts', '--measure')
+  expect(stderr).toBe('')
+  expect(exitCode).toBe(0)
+  expect(normalizeTime(stdout)).toMatchInlineSnapshot(`
+    "source.ts
+    source file
+
+    inlined · vite environment "ssr"
+    loads 4 modules: 4 inlined, 0 external
+    takes <time> · own code <time> · measured with source.test.ts
+
+    Findings
+    1. [slow-module] slow.ts takes <time> to load
+       The time does not include its imports, only the code at the top level.
+       Imported by source.ts:3.
+       Try: move the work into a function that runs when it is needed
+
+    Imports  loads  only here  resolved to
+    source.ts:3  ./slow  1 (<time>)  1 (<time>)  slow.ts
+    source.ts:2  ./fast  2 (<time>)  2 (<time>)  fast.ts
+    source.ts:5  ./lazy  1  1  lazy.ts (dynamic)
+    "only here": what you save by removing the import. Measured once, without transforms"
+  `)
+})
+
+test('--measure does not count the time of imports as own time', async () => {
+  const { stdout } = await explain(measuredStructure, 'source.ts', '--measure', '--json')
+  const { time, imports } = JSON.parse(stdout).files[0].projects[0]
+  const getImport = (specifier: string) =>
+    imports.find((imported: any) => imported.specifier === specifier)
+  expect(time.total).toBeGreaterThanOrEqual(190)
+  expect(time.own).toBeLessThan(150)
+  expect(getImport('./slow').time).toBeGreaterThanOrEqual(150)
+  expect(getImport('./fast').time).toBeGreaterThanOrEqual(40)
+  expect(getImport('./lazy').time).toBeUndefined()
+})
+
+test('--measure explains why a file is not measured', async () => {
+  const orphan = await explain(measuredStructure, 'orphan.ts', '--measure')
+  expect(orphan.exitCode).toBe(1)
+  expect(orphan.stdout).toMatchInlineSnapshot(`
+    "orphan.ts
+    source file
+
+    inlined · vite environment "ssr"
+    loads 0 modules: 0 inlined, 0 external
+    not measured: no test file loads it
+
+    No findings"
+  `)
+
+  const broken = await explain(
+    {
+      './source.ts': `export const value = 1`,
+      './source.test.ts': `import './source'\nthrow new Error('broken test')`,
+    },
+    'source.ts',
+    '--measure',
+  )
+  expect(broken.exitCode).toBe(1)
+  expect(broken.stdout).toMatchInlineSnapshot(`
+    "source.ts
+    source file
+
+    inlined · vite environment "ssr"
+    loads 0 modules: 0 inlined, 0 external
+    not measured: source.test.ts failed to load: broken test
+
+    No findings"
+  `)
+})
+
+test('--test selects the test file to measure with', async () => {
+  const structure: TestFsStructure = {
+    ...measuredStructure,
+    './other.test.ts': `
+import { test } from 'vitest'
+import './source'
+test('other', () => {})`,
+  }
+  const { stdout } = await explain(structure, 'source.ts', '--test=other.test.ts', '--json')
+  expect(JSON.parse(stdout).files[0].projects[0].time.testFile).toBe('<root>/other.test.ts')
+
+  const invalid = await explain(structure, 'source.ts', '--test=source.ts')
+  expect(invalid.exitCode).toBe(1)
+  expect(
+    replaceRoot(invalid.stderr, invalid.root)
+      .split('\n')
+      .find((line) => line.includes('Expected')),
+  ).toMatchInlineSnapshot(
+    `"Error: Expected "--test" to receive a path to a test file, received "<root>/source.ts"."`,
+  )
+})
+
 test('requires a file', async () => {
   const empty = await explain({})
   expect(empty.exitCode).toBe(1)

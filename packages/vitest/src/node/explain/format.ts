@@ -1,7 +1,8 @@
 import type { ExternalizeReason } from '../resolver'
 import type { Finding } from './findings'
-import type { ExplainReport, FileReport, ImportReport, ProjectReport, WhyReport } from './report'
+import type { ExplainReport, FileReport, ProjectReport, WhyReport } from './report'
 import c from 'tinyrainbow'
+import { formatTime } from '../reporters/renderers/utils'
 import { MIN_AVOIDABLE_MODULES } from './findings'
 import { getDisplayPath, plural } from './utils'
 
@@ -116,7 +117,7 @@ function formatProject(
   if (report.error) {
     return formatError(report.error)
   }
-  const parts = [formatStatus(report, hasTitle)]
+  const parts = [formatStatus(report, root, hasTitle)]
   if (report.external) {
     return parts.join('\n\n')
   }
@@ -131,12 +132,12 @@ function formatProject(
   }
   parts.push(formatFindings(report))
   if (showImports && report.imports.length) {
-    parts.push(formatImports(report.imports, path, root))
+    parts.push(formatImports(report, path, root))
   }
   return parts.join('\n\n')
 }
 
-function formatStatus(report: ProjectReport, hasTitle: boolean): string {
+function formatStatus(report: ProjectReport, root: string, hasTitle: boolean): string {
   const { modules, reason, external, testFiles } = report
   const status = [external ? c.magenta('external') : c.green('inlined')]
   // files outside of `node_modules` are inlined unless the config says otherwise
@@ -167,6 +168,18 @@ function formatStatus(report: ProjectReport, hasTitle: boolean): string {
     loads.push(`${c.dim('setup files load')} ${plural(report.setupModules, 'module')}`)
   }
   lines.push(loads.join(c.dim(separator)))
+  const { time, timeError } = report
+  if (time) {
+    const times = [`${c.dim('takes')} ${c.bold(formatTime(time.total))}`]
+    times.push(`${c.dim('own code')} ${formatTime(time.own)}`)
+    if (time.setup != null) {
+      times.push(`${c.dim('setup files')} ${formatTime(time.setup)}`)
+    }
+    times.push(`${c.dim('measured with')} ${c.cyan(getDisplayPath(root, time.testFile))}`)
+    lines.push(times.join(c.dim(separator)))
+  } else if (timeError) {
+    lines.push(`${c.yellow('not measured:')} ${highlightPaths(timeError)}`)
+  }
   if (report.browser) {
     lines.push(
       c.dim('Browser mode: imports are resolved on the server, the browser can load other files.'),
@@ -201,7 +214,7 @@ function formatFindingsList(findings: Finding[]): string {
   return blocks.join('\n\n')
 }
 
-function formatImports(imports: ImportReport[], path: string, root: string): string {
+function formatImports({ imports, time }: ProjectReport, path: string, root: string): string {
   const rows = imports.slice(0, MAX_IMPORTS).map((imported) => {
     const { external, dynamic, mocked, loadedBySetup, line } = imported
     const notes = [
@@ -215,8 +228,8 @@ function formatImports(imports: ImportReport[], path: string, root: string): str
       cells: [
         `${path}${line ? `:${line}` : ''}`,
         imported.specifier ?? (dynamic ? 'import(...)' : '(added by a plugin)'),
-        mocked ? '-' : String(imported.loads),
-        mocked ? '-' : String(imported.onlyHere),
+        mocked ? '-' : formatCount(imported.loads, imported.time),
+        mocked ? '-' : formatCount(imported.onlyHere, imported.onlyHereTime),
       ],
       onlyHere: imported.onlyHere,
       target: external ? c.magenta(target) : c.cyan(target),
@@ -238,15 +251,13 @@ function formatImports(imports: ImportReport[], path: string, root: string): str
     [c.bold(title), empty, ...titles.map((title) => c.dim(title)), c.dim('resolved to')].join('  '),
     ...rows.map(({ cells, onlyHere, target, notes }) => {
       const [location, specifier, loads, avoidable] = pad(cells)
+      const colorAvoidable =
+        onlyHere >= MIN_AVOIDABLE_MODULES ? c.yellow : onlyHere ? String : c.dim
       return [
         c.dim(location),
         specifier,
         loads,
-        onlyHere >= MIN_AVOIDABLE_MODULES
-          ? c.yellow(avoidable)
-          : onlyHere
-            ? avoidable
-            : c.dim(avoidable),
+        colorAvoidable(avoidable),
         `${target}${notes}`,
       ].join('  ')
     }),
@@ -254,7 +265,13 @@ function formatImports(imports: ImportReport[], path: string, root: string): str
   if (imports.length > MAX_IMPORTS) {
     lines.push(c.dim(`${imports.length - MAX_IMPORTS} more, use --json to see all`))
   }
-  lines.push(c.dim('"only here": modules that are not loaded if you remove the import'))
+  lines.push(
+    c.dim(
+      time
+        ? '"only here": what you save by removing the import. Measured once, without transforms'
+        : '"only here": modules that are not loaded if you remove the import',
+    ),
+  )
   return lines.join('\n')
 }
 
@@ -288,4 +305,8 @@ function formatCode(code: Finding['code']): string {
 
 function highlightPaths(text: string): string {
   return text.replace(PATH_RE, (path) => c.cyan(path))
+}
+
+function formatCount(count: number, time: number | undefined): string {
+  return time == null ? String(count) : `${count} (${formatTime(time)})`
 }

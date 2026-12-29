@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'pathe'
 import { isBuiltin } from '../../utils/modules'
 import { getRootRelativePath } from '../cache/results'
-import { getDisplayPath, getMockKey, getPackage, plural } from './utils'
+import { formatTime } from '../reporters/renderers/utils'
+import { getDisplayPath, getMockKey, getPackage, plural, sumTime } from './utils'
 
 /** Fewer modules than this are not worth a change in the code. */
 export const MIN_AVOIDABLE_MODULES = 10
@@ -23,6 +24,7 @@ export interface Finding {
     | 'inlined-package'
     | 'duplicate-package'
     | 'circular-import'
+    | 'slow-module'
   /** The file or the package to change, the same in every file it affects. */
   cause: string
   message: string
@@ -30,6 +32,8 @@ export interface Finding {
   suggestion?: string
   /** How many modules would not be loaded without the problem. */
   avoidableModules?: number
+  /** How long it took to load these modules, in milliseconds. */
+  avoidableTime?: number
 }
 
 interface SetupContext {
@@ -42,6 +46,9 @@ interface SetupContext {
   setupFiles: string[]
   /** Same as `loaded`, but with a different result for some imports. */
   getLoaded: (resolveImport: ResolveImport) => Set<string>
+  /** Only defined if the modules were measured. */
+  getTime?: (id: string) => number | undefined
+  slowThreshold: number
 }
 
 export interface FindingsContext extends SetupContext {
@@ -59,6 +66,7 @@ export async function collectFindings(context: FindingsContext): Promise<Finding
     ...sortByCost([
       ...mocks.filter((finding) => finding.avoidableModules != null),
       ...findBarrels(context, context.module.id),
+      ...findSlowModules(context),
       ...(await findInlinedPackages(context)),
     ]),
   ]
@@ -71,13 +79,32 @@ export async function collectSetupFindings(context: SetupContext): Promise<Findi
     ...sortByCost([
       ...findSetupImports(context),
       ...findBarrels(context),
+      ...findSlowModules(context),
       ...(await findInlinedPackages(context)),
     ]),
   ]
 }
 
 function sortByCost(findings: Finding[]): Finding[] {
-  return findings.sort((a, b) => (b.avoidableModules ?? 0) - (a.avoidableModules ?? 0))
+  return findings.sort(
+    (a, b) =>
+      (b.avoidableTime ?? 0) - (a.avoidableTime ?? 0) ||
+      (b.avoidableModules ?? 0) - (a.avoidableModules ?? 0),
+  )
+}
+
+function getAvoidable({ loaded, getTime }: SetupContext, loadedWithout: Set<string>) {
+  const avoidable = Array.from(loaded).filter((id) => !loadedWithout.has(id))
+  const time = sumTime(avoidable, getTime)
+  return {
+    avoidableModules: avoidable.length,
+    avoidableTime: time,
+    label: `${plural(avoidable.length, 'module')}${formatTimeNote(time)}`,
+  }
+}
+
+function formatTimeNote(time: number | undefined): string {
+  return time == null ? '' : ` (${formatTime(time)})`
 }
 
 function findFailedTransforms({ graph, loaded, root, setupFiles }: SetupContext): Finding[] {
@@ -151,19 +178,22 @@ async function findMockProblems(context: FindingsContext): Promise<Finding[]> {
     if (!mock.automock || context.replaced.has(target)) {
       continue
     }
-    const avoidableModules =
-      loaded.size - getLoaded((_, imported) => (isTarget(imported.id) ? [] : [imported.id])).size
-    if (avoidableModules >= MIN_AVOIDABLE_MODULES) {
+    const { label, avoidableModules, avoidableTime } = getAvoidable(
+      context,
+      getLoaded((_, imported) => (isTarget(imported.id) ? [] : [imported.id])),
+    )
+    if (isWorthAvoiding(context, avoidableModules, avoidableTime)) {
       findings.push({
         code: 'mock-loads-original',
         cause: `${module.id}:${specifier}`,
         message: `${call} still loads the original module`,
         details: [
           `Without a factory, Vitest imports ${getDisplayPath(root, target)} to find its exports.`,
-          `${plural(avoidableModules, 'module')} would not be loaded with a factory.`,
+          `${label} would not be loaded with a factory.`,
         ],
         suggestion: `vi.mock('${specifier}', () => ({ /* used exports */ }))`,
         avoidableModules,
+        avoidableTime,
       })
     }
   }
@@ -207,10 +237,8 @@ function findMockLine(source: string, specifier: string): number | undefined {
   return index === -1 ? undefined : source.slice(0, index).split('\n').length
 }
 
-function findBarrels(
-  { graph, root, replaced, loaded, setupFiles, getLoaded }: SetupContext,
-  file?: string,
-): Finding[] {
+function findBarrels(context: SetupContext, file?: string): Finding[] {
+  const { graph, root, replaced, loaded, setupFiles, getLoaded } = context
   // importing from another file would bypass the mock
   const mocked = new Set(
     [...(file ? [file] : []), ...setupFiles].flatMap((id) =>
@@ -230,7 +258,7 @@ function findBarrels(
       )
     })
     .map((id) => ({ id, loads: graph.reach([id], replaced).size }))
-    .filter(({ loads }) => loads > MIN_AVOIDABLE_MODULES)
+    .filter(({ loads }) => context.getTime || loads > MIN_AVOIDABLE_MODULES)
     .sort((a, b) => b.loads - a.loads)
     .slice(0, MAX_BARRELS)
 
@@ -250,8 +278,8 @@ function findBarrels(
       resolved.forEach(([name, origin]) => origins.set(name, origin!))
       return resolved.map(([, origin]) => origin!)
     })
-    const avoidableModules = loaded.size - loadedDirectly.size
-    if (avoidableModules < MIN_AVOIDABLE_MODULES) {
+    const { label, avoidableModules, avoidableTime } = getAvoidable(context, loadedDirectly)
+    if (!isWorthAvoiding(context, avoidableModules, avoidableTime)) {
       continue
     }
     const names = Array.from(origins.keys())
@@ -259,7 +287,7 @@ function findBarrels(
     findings.push({
       code: 'barrel-import',
       cause: id,
-      message: `${getDisplayPath(root, id)} loads ${plural(avoidableModules, 'module')} that nothing else needs`,
+      message: `${getDisplayPath(root, id)} loads ${label} that nothing else needs`,
       details: [
         `${plural(names.length, 'export')} used by ${listed}: ${limitList(names)}.`,
         'Check that the skipped modules have no side effects you rely on.',
@@ -268,12 +296,14 @@ function findBarrels(
         names.map((name) => `${name} from ${getDisplayPath(root, origins.get(name)!)}`),
       )}`,
       avoidableModules,
+      avoidableTime,
     })
   }
   return findings
 }
 
-function findSetupImports({ graph, root, loaded, setupFiles }: SetupContext): Finding[] {
+function findSetupImports({ graph, root, loaded, setupFiles, getTime }: SetupContext): Finding[] {
+  const time = sumTime(loaded, getTime)
   if (loaded.size < MIN_SETUP_MODULES) {
     return []
   }
@@ -287,15 +317,16 @@ function findSetupImports({ graph, root, loaded, setupFiles }: SetupContext): Fi
     {
       code: 'setup-imports',
       cause: setupFiles.join(),
-      message: `setup files load ${plural(loaded.size, 'module')} before every test file`,
+      message: `setup files load ${plural(loaded.size, 'module')}${formatTimeNote(time)} before every test file`,
       details: [`Largest imports: ${imports.join(', ')}.`],
       suggestion: 'move imports that only some tests need out of the setup files',
       avoidableModules: loaded.size - setupFiles.length,
+      avoidableTime: time,
     },
   ]
 }
 
-async function findInlinedPackages({ graph, loaded }: SetupContext): Promise<Finding[]> {
+async function findInlinedPackages({ graph, loaded, getTime }: SetupContext): Promise<Finding[]> {
   const packages = new Map<string, string[]>()
   for (const id of loaded) {
     const name = !graph.get(id)?.external && getPackage(id)?.name
@@ -309,11 +340,12 @@ async function findInlinedPackages({ graph, loaded }: SetupContext): Promise<Fin
       continue
     }
     const reason = await graph.getExternalizeReason(ids[0])
+    const time = sumTime(ids, getTime)
     const inlinedByConfig = reason === 'server.deps.inline'
     findings.push({
       code: 'inlined-package',
       cause: name,
-      message: `${name} is inlined and loads ${plural(ids.length, 'module')} one by one`,
+      message: `${name} is inlined and loads ${plural(ids.length, 'module')}${formatTimeNote(time)} one by one`,
       details: [
         inlinedByConfig
           ? 'It matches `server.deps.inline`.'
@@ -323,9 +355,47 @@ async function findInlinedPackages({ graph, loaded }: SetupContext): Promise<Fin
         ? 'remove it from `server.deps.inline`, or bundle it with `deps.optimizer`'
         : 'bundle it with `deps.optimizer`',
       avoidableModules: ids.length - 1,
+      avoidableTime: time,
     })
   }
   return findings
+}
+
+function isWorthAvoiding(
+  { slowThreshold }: SetupContext,
+  modules: number,
+  time: number | undefined,
+): boolean {
+  return modules >= MIN_AVOIDABLE_MODULES || (time != null && time >= slowThreshold)
+}
+
+function findSlowModules({ graph, root, loaded, getTime, slowThreshold }: SetupContext): Finding[] {
+  return Array.from(loaded).flatMap((id): Finding[] => {
+    const time = getTime?.(id)
+    if (time == null || time < slowThreshold) {
+      return []
+    }
+    const { external } = graph.get(id) ?? {}
+    const importers = listImporters(graph, root, loaded, id)
+    return [
+      {
+        code: 'slow-module',
+        cause: id,
+        message: `${getDisplayPath(root, id)} takes ${formatTime(time)} to load`,
+        details: [
+          external
+            ? 'The time includes the dependencies that it imports.'
+            : 'The time does not include its imports, only the code at the top level.',
+          ...(importers ? [`Imported by ${importers}.`] : []),
+        ],
+        suggestion: external
+          ? 'import a smaller entry point, import it only when it is needed, or mock it with a factory'
+          : 'move the work into a function that runs when it is needed',
+        avoidableModules: 1,
+        avoidableTime: time,
+      },
+    ]
+  })
 }
 
 function findDuplicatePackages({ loaded, root }: SetupContext): Finding[] {

@@ -18,6 +18,21 @@ export function getDisplayPath(root: string, id: string): string {
   return index === -1 ? getRootRelativePath(root, id) : id.slice(index + 1)
 }
 
+/** Sums the time of the modules, `undefined` if none of them was measured. */
+export function sumTime(
+  ids: Iterable<string>,
+  getTime: ((id: string) => number | undefined) | undefined,
+): number | undefined {
+  let total: number | undefined
+  for (const id of ids) {
+    const time = getTime?.(id)
+    if (time != null) {
+      total = (total ?? 0) + time
+    }
+  }
+  return total
+}
+
 export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }

@@ -52,6 +52,14 @@ export interface CliOptions extends UserConfig {
    */
   code?: boolean
   /**
+   * Import a test file to measure how long modules take to load in `vitest explain`
+   */
+  measure?: boolean
+  /**
+   * Test files that `vitest explain` measures with
+   */
+  test?: string | string[]
+  /**
    * Output collected test files only
    */
   filesOnly?: boolean
