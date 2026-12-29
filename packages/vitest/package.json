@@ -107,6 +107,7 @@
     "*.d.cts",
     "*.d.ts",
     "*.mjs",
+    "agents-guide.md",
     "bin",
     "browser",
     "dist"

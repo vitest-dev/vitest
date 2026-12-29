@@ -86,11 +86,18 @@ Run only [benchmark](/guide/features#benchmarking) tests, which compare performa
 
 ### `vitest init`
 
-`vitest init <name>` can be used to setup project configuration. At the moment, it only supports [`browser`](/guide/browser/) value:
+`vitest init <name>` sets up a part of the project:
 
 ```bash
-vitest init browser
+vitest init browser # set up browser mode
+vitest init agents # add instructions for coding agents
 ```
+
+`vitest init browser` installs the packages and creates a config for [browser mode](/guide/browser/).
+
+`vitest init agents` <Version>5.2.0</Version> adds a short block about Vitest to `AGENTS.md` in the current directory. The block lists the most useful commands and points to `agents-guide.md`, a guide in the `vitest` package that always matches the installed version. If there is a `CLAUDE.md` that doesn't mention `AGENTS.md`, the command imports it there.
+
+Only the text between `<!-- BEGIN:vitest -->` and `<!-- END:vitest -->` is managed by Vitest. Run the command again to update it. Vitest never changes these files on its own.
 
 ### `vitest list`
 
