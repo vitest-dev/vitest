@@ -6,6 +6,7 @@ import type { ModuleExecutionInfo } from './moduleDebug'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
 import type { VitestTransportOptions } from './moduleTransport'
 import type { TestModuleRunner } from './testModuleRunner'
+import { dirname, join } from 'pathe'
 import * as viteModuleRunner from 'vite/module-runner'
 import { Traces } from '../../utils/traces'
 import { VitestMocker } from './moduleMocker'
@@ -141,8 +142,23 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
   }
 
   public async fetchModule(url: string, importer?: string): Promise<EvaluatedModuleNode> {
-    const module = await (this as any).cachedModule(url, importer)
-    return module
+    return this.cachedModule(url, importer)
+  }
+
+  /**
+   * Chunks import each other by a relative path, but Vite only finds loaded
+   * modules by their full url, so it would request the chunk for every import.
+   * @internal
+   */
+  public async cachedModule(url: string, importer?: string): Promise<EvaluatedModuleNode> {
+    if (this.vitestOptions.rolldownRuntime && importer && url[0] === '.') {
+      const chunk = this.evaluatedModules.getModuleById(join(dirname(importer), url))
+      if (chunk?.meta) {
+        return chunk
+      }
+    }
+    // @ts-expect-error "cachedModule" is private
+    return super.cachedModule(url, importer)
   }
 
   private _cachedRequest(
