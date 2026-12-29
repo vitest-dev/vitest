@@ -111,3 +111,19 @@ test("error with toJSON doesn't override nessage, stack and name if it's there a
   expect(serialisedError.stack).toBe('custom stack')
   expect(serialisedError.message).toBe('custom message')
 })
+
+test('error with toJSON keeps the diff', () => {
+  class SerializableError extends Error {
+    actual = 'actual value'
+    expected = 'expected value'
+
+    toJSON() {
+      return {}
+    }
+  }
+
+  const serialisedError = processError(new SerializableError('My error'))
+
+  expect(serialisedError.diff).toBeTypeOf('string')
+  expect(serialisedError.diff).toContain('value')
+})

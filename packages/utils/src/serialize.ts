@@ -51,6 +51,9 @@ export function serializeValue(val: any, seen: WeakMap<WeakKey, any> = new WeakM
       if (val.cause != null) {
         safe(() => (jsonValue.cause ??= serializeValue(val.cause, seen)))
       }
+      if (typeof val.diff === 'string') {
+        safe(() => (jsonValue.diff ??= val.diff))
+      }
     }
     return serializeValue(jsonValue, seen)
   }
