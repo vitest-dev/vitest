@@ -32,8 +32,12 @@ test('creates AGENTS.md', async () => {
     ## Vitest
 
     - \`npx vitest run <test file>\` runs tests once
+    - \`npx vitest run --since-last-run\` runs only the tests that changed or failed since the last run, use it after every edit
+    - \`npx vitest run --preParse -t "<name>"\` runs tests with a matching name
     - \`npx vitest related <source file> --run\` runs the tests that import a file
     - \`npx vitest explain <file>\` shows what a file loads, why it is slow and why an import or a mock doesn't work
+
+    The report is already short: it shows only failed tests and the summary, so don't cut it with \`tail\` or \`grep\`.
 
     Read \`node_modules/vitest/agents-guide.md\` before you write or debug tests. It matches the installed version of Vitest.
 

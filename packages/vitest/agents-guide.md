@@ -6,9 +6,10 @@ This guide matches the installed version of Vitest. Run the commands with the pa
 
 ```bash
 vitest run                              # run every test once
+vitest run --since-last-run             # run only what changed or failed since the last run
 vitest run src/cart.test.ts             # run test files that have this text in their path
 vitest run src/cart.test.ts:12          # run the test on this line
-vitest run -t "adds an item"            # run tests with a matching name
+vitest run --preParse -t "adds an item" # run tests with a matching name
 vitest related src/cart.ts --run        # run the tests that import this source file
 vitest run --changed                    # run tests affected by uncommitted changes
 vitest run --lastFailed                 # run the tests that failed in the last run
@@ -16,8 +17,22 @@ vitest list src/cart.test.ts            # print tests without running them
 ```
 
 - Always use `run` or `--run`. Other commands can start watch mode and never exit.
-- After you change a source file, `vitest related` is faster than running every test.
+- While you work on a task, use `vitest run --since-last-run` after every edit. The first run is a full run that records what every test file loads. The next ones run only the test files whose dependencies changed, and the ones that failed. It works without Git and after a commit. If it prints "No changed files found", there is nothing to run again.
+- Files that tests read with `fs` are not recorded. Run every test once before you finish the task.
+- Use `--preParse` together with `-t`, `--tags-filter` or `.only`. It finds the matching tests without running the files that don't have them. Names that are not string literals, for example variables, don't match.
 - `vitest run --project <name>` runs a single project if the config defines several.
+
+## Read the report
+
+Vitest detects coding agents and uses the `minimal` reporter, unless the config sets `reporters`. It is made for agents, so you don't need to shorten it with `tail` or `grep`:
+
+- It prints only failed tests, their errors and the summary. If there are no errors, every test passed.
+- Console logs of passed tests are hidden. Add `--silent=false` to see them.
+- Colors are disabled.
+- To see the name of every test, add `--reporter=verbose`.
+- The exit code is `1` if a test failed or an error was not handled.
+
+Set the `VITEST_NO_AGENT=1` environment variable to get the same output as in a normal terminal.
 
 ## Find out what is wrong
 

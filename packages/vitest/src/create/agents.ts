@@ -39,8 +39,12 @@ async function createBlock(root: string): Promise<string> {
 ## Vitest
 
 - \`${vitest} run <test file>\` runs tests once
+- \`${vitest} run --since-last-run\` runs only the tests that changed or failed since the last run, use it after every edit
+- \`${vitest} run --preParse -t "<name>"\` runs tests with a matching name
 - \`${vitest} related <source file> --run\` runs the tests that import a file
 - \`${vitest} explain <file>\` shows what a file loads, why it is slow and why an import or a mock doesn't work
+
+The report is already short: it shows only failed tests and the summary, so don't cut it with \`tail\` or \`grep\`.
 
 Read ${guide} before you write or debug tests. It matches the installed version of Vitest.
 
