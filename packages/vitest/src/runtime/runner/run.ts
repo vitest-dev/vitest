@@ -533,41 +533,55 @@ export function getCurrentAttempt(
   return currentAttempts.get(test)
 }
 
-export async function finishSendTasksUpdate(runner: VitestRunner): Promise<void> {
-  sendTasksUpdate(runner)
-  await Promise.all(pendingTasksUpdates)
-}
-
-function throttle<T extends (...args: any[]) => void>(fn: T, ms: number): T {
+function throttle<Args extends unknown[]>(
+  fn: (...args: Args) => void,
+  ms: number,
+): ((...args: Args) => void) & { cancel: () => void } {
   let last = 0
   let pendingCall: ReturnType<typeof setTimeout> | undefined
+  let pendingArgs: Args | undefined
 
-  return function call(this: any, ...args: any[]) {
+  const cancel = () => {
+    clearTimeout(pendingCall)
+    pendingCall = undefined
+    pendingArgs = undefined
+  }
+
+  const call = (...args: Args): void => {
     const now = unixNow()
     if (now - last > ms) {
       last = now
-
-      clearTimeout(pendingCall)
-      pendingCall = undefined
-
-      return fn.apply(this, args)
+      cancel()
+      return fn(...args)
     }
 
+    pendingArgs = args
     // Make sure fn is still called even if there are no further calls.
     // Run this internal timer outside the current test, so it doesn't keep
     // a finished test and its context in memory until it fires
     // ("releases matchers that setup files of previous files added" in test/e2e/test/expect-retention.test.ts)
     pendingCall ??= runInCurrentContext({ task: undefined }, () =>
       setTimeout(() => {
-        pendingCall = undefined
-        call.apply(this, args)
+        const args = pendingArgs
+        cancel()
+        if (args) {
+          call(...args)
+        }
       }, ms),
     )
-  } as any
+  }
+
+  return Object.assign(call, { cancel })
 }
 
 // throttle based on summary reporter's DURATION_UPDATE_INTERVAL_MS
 const sendTasksUpdateThrottled = throttle(sendTasksUpdate, 100)
+
+export async function finishSendTasksUpdate(runner: VitestRunner): Promise<void> {
+  sendTasksUpdateThrottled.cancel()
+  sendTasksUpdate(runner)
+  await Promise.all(pendingTasksUpdates)
+}
 
 export function updateTask(
   event: TaskUpdateEvent,
