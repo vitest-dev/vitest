@@ -709,3 +709,29 @@ expect(MODE).toBe('production')
 ```
 
 :::
+
+### Mocking Helpers in WebKit
+
+Vitest resolves a relative path in [`vi.importActual`](/api/vi#vi-importactual), [`vi.importMock`](/api/vi#vi-importmock), [`vi.doMock`](/api/vi#vi-domock) and [`vi.doUnmock`](/api/vi#vi-dounmock) from the file that calls the method. To find this file, Vitest reads the stack trace.
+
+If a function that is not `async` directly returns the result of another call, WebKit and Safari remove that function from the stack trace. If you do this in a helper, the path is resolved from the file that calls the helper:
+
+```js [src/helper.js]
+import { vi } from 'vitest'
+
+// ❌ "./dep.js" is resolved from the test file
+export const loadDep = () => vi.importActual('./dep.js')
+export const mockDep = () => vi.doMock('./dep.js', () => ({ value: 'mocked' }))
+```
+
+To bypass this limitation, await the result or don't return it:
+
+```js [src/helper.js]
+import { vi } from 'vitest'
+
+// ✅ "./dep.js" is resolved from "src/helper.js"
+export const loadDep = async () => await vi.importActual('./dep.js')
+export const mockDep = () => {
+  vi.doMock('./dep.js', () => ({ value: 'mocked' }))
+}
+```

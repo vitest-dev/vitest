@@ -78,7 +78,7 @@ export class ModuleMocker implements TestModuleMocker {
     const ext = extname(resolved.id)
     const url = new URL(resolved.url, this.getBaseUrl())
     const query = `_vitest_original&ext${ext}`
-    const actualUrl = `${url.pathname}${
+    const actualUrl = `${encodeLastLetter(url.pathname)}${
       url.search ? `${url.search}&${query}` : `?${query}`
     }${url.hash}`
     return this.wrapDynamicImport(() => import(/* @vite-ignore */ actualUrl)).then((mod) => {
@@ -321,6 +321,16 @@ export class ModuleMocker implements TestModuleMocker {
 
     return path
   }
+}
+
+// Firefox ignores an import map rule if an already imported URL starts with its specifier,
+// so the original module is imported by an equivalent URL that doesn't match the mocked one
+// https://github.com/whatwg/html/issues/11875
+function encodeLastLetter(pathname: string): string {
+  return pathname.replace(
+    /^(.*)(?<!%.?)([a-z])/i,
+    (_, start: string, letter: string) => `${start}%${letter.charCodeAt(0).toString(16)}`,
+  )
 }
 
 const versionRegexp = /(\?|&)v=\w{8}/

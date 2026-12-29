@@ -702,7 +702,7 @@ function createVitest(): VitestUtils {
         throw new TypeError(`vi.mock() expects a string path, but received a ${typeof path}`)
       }
       assertMockingSupported('vi.mock()')
-      const importer = getImporter('mock')
+      const importer = getImporter()
       _mocker().queueMock(
         path,
         importer,
@@ -719,7 +719,7 @@ function createVitest(): VitestUtils {
       if (typeof path !== 'string') {
         throw new TypeError(`vi.unmock() expects a string path, but received a ${typeof path}`)
       }
-      _mocker().queueUnmock(path, getImporter('unmock'))
+      _mocker().queueUnmock(path, getImporter())
     },
 
     doMock(path: string | Promise<unknown>, factory?: MockOptions | MockFactoryWithHelper) {
@@ -727,7 +727,7 @@ function createVitest(): VitestUtils {
         throw new TypeError(`vi.doMock() expects a string path, but received a ${typeof path}`)
       }
       assertMockingSupported('vi.doMock()')
-      const importer = getImporter('doMock')
+      const importer = getImporter()
       _mocker().queueMock(
         path,
         importer,
@@ -752,19 +752,19 @@ function createVitest(): VitestUtils {
       if (typeof path !== 'string') {
         throw new TypeError(`vi.doUnmock() expects a string path, but received a ${typeof path}`)
       }
-      const importer = getImporter('doUnmock')
+      const importer = getImporter()
       _mocker().queueUnmock(path, importer)
     },
 
     async importActual<T = unknown>(path: string): Promise<T> {
       assertMockingSupported('vi.importActual()')
-      const importer = getImporter('importActual')
+      const importer = getImporter()
       return _mocker().importActual<T>(path, importer, _mocker().getMockContext().callstack)
     },
 
     async importMock<T>(path: string): Promise<MaybeMockedDeep<T>> {
       assertMockingSupported('vi.importMock()')
-      const importer = getImporter('importMock')
+      const importer = getImporter()
       return _mocker().importMock(path, importer)
     },
 
@@ -1023,19 +1023,20 @@ function _mocker(): VitestMocker {
       })
 }
 
-function getImporter(name: string) {
+function getImporter() {
   const stackTrace = createSimpleStackTrace({ stackTraceLimit: 5 })
   const stackArray = stackTrace.split('\n')
-  // if there is no message in a stack trace, use the item - 1
-  const importerStackIndex = stackArray.findLastIndex((stack) => {
-    return (
-      stack.includes(` at Object.${name}`) ||
-      stack.includes(`${name}@`) ||
-      stack.includes(` at ${name} (`)
-    )
-  })
-  const stack = parseSingleStack(stackArray[importerStackIndex + 1])
-  return stack?.file || ''
+  const currentIndex = stackArray.findIndex((stack) => stack.includes('getImporter'))
+  const [currentStack, ...callerStacks] = stackArray.slice(currentIndex)
+  const currentFile = parseSingleStack(currentStack)?.file
+  // Safari 26.0 repeats the frame of an async method, so there can be several frames from this file
+  for (const stack of callerStacks) {
+    const file = parseSingleStack(stack)?.file
+    if (file !== currentFile) {
+      return file || ''
+    }
+  }
+  return ''
 }
 
 function waitNextTick() {
