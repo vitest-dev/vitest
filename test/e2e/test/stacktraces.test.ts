@@ -24,7 +24,7 @@ describe('stacktraces should respect sourcemaps', async () => {
 
       expect(stderr).toBeTruthy()
       const lines = String(stderr).split(/\n/g)
-      const index = lines.findIndex((val) => val.includes(`${file}:`))
+      const index = lines.findIndex((val) => val.includes(`${file}:`) && !val.startsWith('Hint:'))
       const msg = lines.slice(index, index + 8).join('\n')
       expect(removeLines(msg)).toMatchSnapshot()
     })

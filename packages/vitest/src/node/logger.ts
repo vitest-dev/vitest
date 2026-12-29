@@ -5,7 +5,7 @@ import type { CapturePrintErrorResult } from './printError'
 import type { TestProject } from './project'
 import type { UnmatchedNamePattern } from './test-run'
 import { Console } from 'node:console'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { toArray } from '@vitest/utils/helpers'
 import { relative } from 'pathe'
 import c from 'tinyrainbow'
@@ -27,6 +27,7 @@ export interface ErrorOptions {
   project?: TestProject
   verbose?: boolean
   screenshotPaths?: string[]
+  hints?: string[]
   showCodeFrame?: boolean
 }
 
@@ -210,6 +211,7 @@ export class Logger {
     const comma = c.dim(', ')
     if (filters?.length) {
       this.console.error(c.dim('filter: ') + c.yellow(filters.join(comma)))
+      this.printRelatedHint(filters)
     }
     const projectsFilter = toArray(config.project)
     if (projectsFilter.length) {
@@ -237,6 +239,17 @@ export class Logger {
       }
     })
     this.console.error()
+  }
+
+  // a filter only matches test files, so a path to a source file never finds anything
+  private printRelatedHint(filters: string[]): void {
+    const files = filters.filter((filter) => statSync(filter, { throwIfNoEntry: false })?.isFile())
+    if (files.length && files.length === filters.length) {
+      this.console.error(
+        `${c.bold(c.cyan('Hint:'))} ${files.join(', ')} ${files.length === 1 ? 'is not a test file' : 'are not test files'}. ` +
+          `To run the tests that import ${files.length === 1 ? 'it' : 'them'}, use \`vitest related ${files.join(' ')} --run\`.`,
+      )
+    }
   }
 
   private printUnaffectedSources(): void {

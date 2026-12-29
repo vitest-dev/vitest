@@ -18,6 +18,7 @@ import {
   parseErrorStacktrace,
   positionToOffset,
 } from '../utils/source-map'
+import { getErrorHint } from './error-hints'
 import { F_POINTER } from './reporters/renderers/figures'
 import { divider, errorBanner, truncateString } from './reporters/renderers/utils'
 
@@ -29,6 +30,7 @@ interface PrintErrorOptions {
   showCodeFrame?: boolean
   printProperties?: boolean
   screenshotPaths?: string[]
+  hints?: string[]
   parseErrorStacktrace: (error: TestError) => ParsedStack[]
 }
 
@@ -78,6 +80,7 @@ export function printError(
     type: options.type,
     showCodeFrame: options.showCodeFrame,
     screenshotPaths: options.screenshotPaths,
+    hints: options.hints,
     printProperties: options.verbose,
     parseErrorStacktrace(error) {
       const stacks = parseStacks(error, project, options.fullStack)
@@ -171,6 +174,11 @@ function printErrorInner(
     printErrorType(type, project.vitest)
   }
   printErrorMessage(e, logger)
+  for (const hint of [getErrorHint(e, project), ...(options.hints ?? [])]) {
+    if (hint) {
+      logger.error(`${c.bold(c.cyan('Hint:'))} ${hint}`)
+    }
+  }
   if (options.screenshotPaths?.length) {
     const uniqueScreenshots = Array.from(new Set(options.screenshotPaths))
     const length = uniqueScreenshots.length

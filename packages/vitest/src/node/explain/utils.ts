@@ -36,3 +36,19 @@ export function sumTime(
 export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
+
+export function findMockCall(
+  source: string,
+  specifier: string,
+): { call: string; line?: number; isImport: boolean } {
+  const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = source.match(
+    new RegExp(`\\bmock(?:<[^\\n]*>)?\\(\\s*(import\\(\\s*)?(['"\`])${escaped}\\2`),
+  )
+  const isImport = !!match?.[1]
+  return {
+    call: isImport ? `vi.mock(import('${specifier}'))` : `vi.mock('${specifier}')`,
+    line: match ? source.slice(0, match.index).split('\n').length : undefined,
+    isImport,
+  }
+}

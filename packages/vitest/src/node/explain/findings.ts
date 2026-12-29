@@ -4,7 +4,7 @@ import { dirname, resolve } from 'pathe'
 import { isBuiltin } from '../../utils/modules'
 import { getRootRelativePath } from '../cache/results'
 import { formatTime } from '../reporters/renderers/utils'
-import { getDisplayPath, getMockKey, getPackage, plural, sumTime } from './utils'
+import { findMockCall, getDisplayPath, getMockKey, getPackage, plural, sumTime } from './utils'
 
 /** Fewer modules than this are not worth a change in the code. */
 export const MIN_AVOIDABLE_MODULES = 10
@@ -145,9 +145,9 @@ async function findMockProblems(context: FindingsContext): Promise<Finding[]> {
       continue
     }
     const { specifier } = mock
-    const { line, isImport } = findMock(source, specifier)
+    const { call: mockCall, line, isImport } = findMockCall(source, specifier)
     const location = `${getDisplayPath(root, module.id)}${line ? `:${line}` : ''}`
-    const call = `vi.mock(${isImport ? `import('${specifier}')` : `'${specifier}'`}) at ${location}`
+    const call = `${mockCall} at ${location}`
     const id = await graph.resolve(specifier, module.id)
     const target = getMockKey(id ?? specifier)
     const isTarget = (moduleId: string) => getMockKey(moduleId) === target
@@ -230,17 +230,6 @@ function describeUnusedMock(
     }
   }
   return details
-}
-
-function findMock(source: string, specifier: string): { line?: number; isImport: boolean } {
-  const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = source.match(
-    new RegExp(`\\bmock(?:<[^\\n]*>)?\\(\\s*(import\\(\\s*)?(['"\`])${escaped}\\2`),
-  )
-  return {
-    line: match ? source.slice(0, match.index).split('\n').length : undefined,
-    isImport: !!match?.[1],
-  }
 }
 
 function findBarrels(context: SetupContext, file?: string): Finding[] {
