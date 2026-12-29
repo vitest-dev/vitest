@@ -7,16 +7,39 @@ import { withLabel } from './reporters/renderers/utils'
 
 const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 
+// `local-pkg` resolves `paths` as file URLs, so a directory without a
+// trailing slash is treated as a file and the lookup starts in its parent,
+// reading the parent's `package.json` instead of the directory's own.
+function withTrailingSlash(path: string): string {
+  if (path.startsWith('file:')) {
+    try {
+      const fileUrl = new URL(path)
+      if (!fileUrl.pathname.endsWith('/')) {
+        fileUrl.pathname += '/'
+      }
+      return fileUrl.href
+    } catch {
+      return path
+    }
+  }
+  return path.endsWith('/') || path.endsWith('\\') ? path : `${path}/`
+}
+
 export class VitestPackageInstaller {
   isPackageExists(name: string, options?: { paths?: string[] } | string): boolean {
     if (typeof options !== 'string') {
-      return isPackageExists(name, options)
+      return isPackageExists(
+        name,
+        options?.paths ? { ...options, paths: options.paths.map(withTrailingSlash) } : options,
+      )
     }
+    const root = withTrailingSlash(options)
     if (!module.findPackageJSON) {
-      return isPackageExists(name, { paths: [options] })
+      return isPackageExists(name, { paths: [root] })
     }
     try {
-      return !!module.findPackageJSON(name, url.pathToFileURL(`${options}/`))
+      const base = root.startsWith('file:') ? new URL(root) : url.pathToFileURL(root)
+      return !!module.findPackageJSON(name, base)
     } catch {
       return false
     }
@@ -35,7 +58,11 @@ export class VitestPackageInstaller {
       } catch {}
     }
 
-    if (/* @__PURE__ */ isPackageExists(dependency, { paths: [root, __dirname] })) {
+    if (
+      /* @__PURE__ */ isPackageExists(dependency, {
+        paths: [withTrailingSlash(root), withTrailingSlash(__dirname)],
+      })
+    ) {
       return true
     }
 
