@@ -539,7 +539,7 @@ Repository: git://github.com/litejs/natural-compare-lite.git
 ## package-manager-detector
 License: MIT
 By: Anthony Fu
-Repository: git+https://github.com/antfu-collective/package-manager-detector.git
+Repository: git+https://github.com/made-in-common/package-manager-detector.git
 
 > MIT License
 >
