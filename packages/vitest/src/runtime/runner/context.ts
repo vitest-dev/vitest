@@ -272,6 +272,12 @@ export function createTestContext(test: Test, runner: VitestRunner): TestContext
   return runner.extendTaskContext?.(context) || context
 }
 
+// fake timers store the clock on the functions that they replace
+function countPendingFakeTimers(): number {
+  const { clock } = globalThis.setTimeout as { clock?: { countTimers?: () => number } }
+  return clock?.countTimers?.() ?? 0
+}
+
 function makeTimeoutError(
   isHook: boolean,
   timeout: number,
@@ -294,6 +300,10 @@ function makeTimeoutError(
     isHook ? 'hookTimeout' : 'testTimeout'
   }".`
   const error = isHook ? new HookTimeoutError(message) : new TestTimeoutError(message)
+  const pendingFakeTimers = countPendingFakeTimers()
+  if (pendingFakeTimers) {
+    Object.assign(error, { VITEST_PENDING_FAKE_TIMERS: pendingFakeTimers })
+  }
   if (stackTraceError?.stack) {
     error.stack = stackTraceError.stack.replace(
       `${stackTraceError.name}: ${stackTraceError.message}`,

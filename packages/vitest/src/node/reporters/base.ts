@@ -38,6 +38,7 @@ import {
   hasFailed,
   hasFailedSnapshot,
 } from '../../utils/tasks'
+import { getMissingMockHints } from '../error-hints'
 import { generateCodeFrame, printStack } from '../printError'
 import {
   estimateModuleEvaluationSaving,
@@ -1041,7 +1042,7 @@ export abstract class BaseReporter implements Reporter {
       for (const file of projectFiles) {
         // the transform wait is subtracted because `isolate: false` only avoids
         // re-evaluating modules, the server transforms each of them once either way
-        importTime += Math.max((file.collectDuration || 0) - (file.collectFetchDuration || 0), 0)
+        importTime += getImportTime(file)
         trackedTime += trackedFileTime(file)
       }
       const durations = this.ctx.state.metadata[project.name]?.duration
@@ -1083,6 +1084,17 @@ export abstract class BaseReporter implements Reporter {
         c.dim(`~${formatTime(diagnostic.estimatedSaving)} faster with `) +
           c.yellow('isolate: false') +
           c.dim(' — shared modules are evaluated once per worker instead of once per file'),
+      )
+      const slowest = files
+        .filter((file) => (file.projectName || '') === diagnostic.name)
+        .reduce((a, b) => (getImportTime(b) > getImportTime(a) ? b : a))
+      const projectOption = diagnostic.name ? ` --project "${diagnostic.name}"` : ''
+      this.log(
+        padSummaryTitle(''),
+        c.dim('find slow imports with ') +
+          c.yellow(
+            `vitest explain ${relative(process.cwd(), slowest.filepath)}${projectOption} --measure`,
+          ),
       )
       this.log(
         padSummaryTitle(''),
@@ -1619,6 +1631,7 @@ export abstract class BaseReporter implements Reporter {
   }
 
   private printTaskErrors(groups: ErrorGroup[], errorDivider: () => void) {
+    const filesWithHints = new Set<File>()
     for (const group of groups) {
       const { sources } = group
       const tasks = sources.map(({ task }) => task)
@@ -1683,10 +1696,19 @@ export abstract class BaseReporter implements Reporter {
         )
       }
 
+      const project = this.ctx.getProjectByName(tasks[0].file.projectName || '')
+      // the hint is about the file, so the first error is enough
+      const hints = [...new Set(tasks.map((task) => task.file))]
+        .filter((file) => !filesWithHints.has(file))
+        .flatMap((file) => {
+          filesWithHints.add(file)
+          return getMissingMockHints(project, file.filepath)
+        })
       this.ctx.logger.printError(error, {
-        project: this.ctx.getProjectByName(tasks[0].file.projectName || ''),
+        project,
         verbose: this.verbose,
         screenshotPaths,
+        hints,
       })
 
       for (const [task, attempts] of shownAttemptsByTask) {
@@ -1763,4 +1785,8 @@ function getIndentation(suite: Task, level = 1): number {
   }
 
   return level
+}
+
+function getImportTime(file: File): number {
+  return Math.max((file.collectDuration || 0) - (file.collectFetchDuration || 0), 0)
 }
