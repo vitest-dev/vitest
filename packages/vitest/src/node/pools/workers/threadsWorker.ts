@@ -14,7 +14,6 @@ export class ThreadsPoolWorker implements PoolWorker {
   protected execArgv: string[]
   protected env: Partial<NodeJS.ProcessEnv>
   private _project: TestProject
-  private _releaseCompileCache?: () => void
 
   private _thread?: Worker
   private stdout: NodeJS.WriteStream | Writable
@@ -46,26 +45,14 @@ export class ThreadsPoolWorker implements PoolWorker {
   async start(): Promise<void> {
     // This can be called multiple times if the runtime is shared.
     if (!this._thread) {
-      const prevEnv = this.env
-      const { env, release } = acquireCompileCache(this.name, prevEnv, this._project)
-      try {
-        this._thread = new Worker(this.entrypoint, {
-          env,
-          execArgv: this.execArgv,
-          stdout: true,
-          stderr: true,
-        })
-      } catch (error) {
-        release()
-        throw error
-      }
+      const { env, release } = acquireCompileCache(this.name, this.env, this._project)
       this.env = env
-      this._releaseCompileCache = () => {
-        release()
-        if (this.env === env) {
-          this.env = prevEnv
-        }
-      }
+      this._thread = new Worker(this.entrypoint, {
+        env,
+        execArgv: this.execArgv,
+        stdout: true,
+        stderr: true,
+      })
       this._thread.once('exit', release)
     }
 
@@ -94,7 +81,6 @@ export class ThreadsPoolWorker implements PoolWorker {
     this.stderr.setMaxListeners(this.stderr.getMaxListeners() - 1)
 
     this._thread = undefined
-    this._releaseCompileCache?.()
   }
 
   deserialize(data: unknown): unknown {

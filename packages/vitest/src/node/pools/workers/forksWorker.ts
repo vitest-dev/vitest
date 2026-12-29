@@ -24,7 +24,6 @@ export class ForksPoolWorker implements PoolWorker {
   protected env: Partial<NodeJS.ProcessEnv>
   private distPath: string
   private _project: TestProject
-  private _releaseCompileCache?: () => void
 
   private _fork?: ChildProcess
   private stdout: NodeJS.WriteStream | Writable
@@ -67,31 +66,15 @@ export class ForksPoolWorker implements PoolWorker {
 
   async start(): Promise<void> {
     if (!this._fork) {
-      const prevEnv = this.env
-      const { env, release } = acquireCompileCache(this.name, prevEnv, this._project)
-      try {
-        this._fork = fork(this.entrypoint, [], {
-          env,
-          execArgv: this.execArgv,
-          stdio: 'pipe',
-          serialization: 'advanced',
-        })
-      } catch (error) {
-        release()
-        throw error
-      }
+      const { env, release } = acquireCompileCache(this.name, this.env, this._project)
       this.env = env
-      this._releaseCompileCache = () => {
-        release()
-        if (this.env === env) {
-          this.env = prevEnv
-        }
-      }
-      if (this._fork.pid == null) {
-        this._releaseCompileCache()
-      } else {
-        this._fork.once('exit', release)
-      }
+      this._fork = fork(this.entrypoint, [], {
+        env,
+        execArgv: this.execArgv,
+        stdio: 'pipe',
+        serialization: 'advanced',
+      })
+      this._fork.once('exit', release)
     }
 
     this._fork.on('error', this.emitError)
@@ -146,7 +129,6 @@ export class ForksPoolWorker implements PoolWorker {
     }
 
     this._fork = undefined
-    this._releaseCompileCache?.()
   }
 
   deserialize(data: unknown): unknown {

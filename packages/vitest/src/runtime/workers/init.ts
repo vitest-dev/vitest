@@ -47,7 +47,6 @@ interface Options extends VitestWorker {
 
 const __vitest_worker_response__ = true
 const memoryUsage = process.memoryUsage.bind(process)
-const processChannel = process.channel
 const processListenerCount = process.listenerCount.bind(process)
 let reportMemory = false
 let memoryLimit: number | null = null
@@ -128,6 +127,7 @@ function flushCompileCache() {
 export function init(worker: Options): void {
   // the pool sets these only for Node to enable the compile cache on startup
   const compileCacheMode = process.env.VITEST_INTERNAL_COMPILE_CACHE
+  const processChannel = compileCacheMode === 'read' ? process.channel : undefined
   if (compileCacheMode) {
     delete process.env.NODE_COMPILE_CACHE
     delete process.env.NODE_COMPILE_CACHE_READONLY
@@ -195,11 +195,11 @@ export function init(worker: Options): void {
             worker.setup?.(setupContext),
           )
 
+          send({ type: 'started', __vitest_worker_response__ })
+
           if (compileCacheMode === 'write') {
             flushCompileCache()
           }
-
-          send({ type: 'started', __vitest_worker_response__ })
         } catch (error) {
           send({ type: 'started', __vitest_worker_response__, error: serializeError(error) })
         }
@@ -342,6 +342,7 @@ export function init(worker: Options): void {
         const persistCompileCache = () => {
           if (compileCacheMode === 'read') {
             // Node writes the cache on a natural exit, so stay alive until killed
+            // by Vitest pool in the main thread
             try {
               if (!processListenerCount('SIGTERM')) {
                 processChannel?.ref()
