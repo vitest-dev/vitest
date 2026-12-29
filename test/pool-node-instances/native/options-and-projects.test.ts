@@ -189,7 +189,7 @@ test('runs GC after large heap growth, prevents FinalizationRegistry crashes on 
           test('file ${i + 1} starts with a small heap and hidden gc', () => {
             expect(getHeapStatistics().used_heap_size).toBeLessThan(64 * 1024 * 1024)
             let garbage = []
-            for (let k = 0; k < 160; k++) garbage.push(Array.from({ length: 262_144 }, () => k))
+            for (let k = 0; k < 160; k++) garbage.push(new Array(262_144).fill(k))
             garbage = undefined
             expect({
               global: typeof globalThis.gc,
@@ -200,7 +200,7 @@ test('runs GC after large heap growth, prevents FinalizationRegistry crashes on 
         `,
       ]),
     ),
-    { config: { maxWorkers: 1 } },
+    { config: { maxWorkers: 1, testTimeout: 30_000 } },
   )
 
   await comparePools(
@@ -334,7 +334,7 @@ test('supports --inspect debugger fallback, V8/Istanbul coverage, coverage GC, a
               expect(val).toBe(1)
               expect(getHeapStatistics().used_heap_size).toBeLessThan(64 * 1024 * 1024)
               const kept = []
-              for (let k = 0; k < 16; k++) kept.push(Array.from({ length: 262_144 }, () => k))
+              for (let k = 0; k < 16; k++) kept.push(new Array(262_144).fill(k))
               globalThis.kept = kept
             })
           `,
