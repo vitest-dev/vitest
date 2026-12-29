@@ -523,7 +523,8 @@ async function runCli(command: 'vitest', _options?: CliOptions | string, ...args
     return output()
   }
 
-  if (args[0] === 'init') {
+  // `init browser` waits for the input
+  if (args[0] === 'init' && args[1] === 'browser') {
     return output()
   }
 

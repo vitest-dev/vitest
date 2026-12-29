@@ -28,6 +28,8 @@ If the code under test has dependencies that need mocking, share those files too
 
 ::: tip
 If your project has an `AGENTS.md` or similar file with coding conventions, include that as well. Many AI tools pick up on these automatically and will follow the rules defined there.
+
+Run [`vitest init agents`](/guide/cli#vitest-init) to add the Vitest commands and a guide for the installed version to `AGENTS.md`.
 :::
 
 ## Writing Good Prompts

@@ -761,7 +761,7 @@ test('--help describes every command', () => {
       watch [...filters]    Run tests and rerun them when files change
       dev [...filters]      Alias of watch
       bench [...filters]    Run only benchmarks
-      init <project>        Set up a project, only "browser" is supported
+      init <project>        Set up "browser" mode, or instructions for coding "agents"
       doctor [...filters]   Find a faster config by running the tests with different options
       list [...filters]     Print the matching tests without running them
       explain [...files]    Show what files load, how imports are resolved and what makes them slow

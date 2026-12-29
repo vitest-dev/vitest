@@ -3,7 +3,7 @@ import type { CliOptions } from './cli-api'
 import type { CLIOption, CLIOptions as CLIOptionsConfig } from './cli-config'
 import { toArray } from '@vitest/utils/helpers'
 import cac from 'cac'
-import { normalize } from 'pathe'
+import { normalize, resolve } from 'pathe'
 import { disableDefaultColors } from 'tinyrainbow'
 import { version } from '../../../package.json' with { type: 'json' }
 import { isAgent, isForceColor } from '../../utils/env'
@@ -224,7 +224,11 @@ export function createCLI(options: CliParseOptions = {}): CAC {
   cli.command('bench [...filters]', 'Run only benchmarks', options).action(benchmark)
 
   cli
-    .command('init <project>', 'Set up a project, only "browser" is supported', options)
+    .command(
+      'init <project>',
+      'Set up "browser" mode, or instructions for coding "agents"',
+      options,
+    )
     .action(init)
 
   cli
@@ -426,18 +430,23 @@ async function explainCommand(files: string[], options: CliOptions): Promise<voi
   }
 }
 
-async function init(project: string) {
-  if (project !== 'browser') {
-    console.error(
-      new Error(
-        'Only the "browser" project is supported. Use "vitest init browser" to create a new project.',
-      ),
-    )
-    process.exit(1)
+async function init(project: string, options: CliOptions) {
+  if (project === 'browser') {
+    const { create } = await import('../../create/browser/creator')
+    await create()
+    return
   }
-
-  const { create } = await import('../../create/browser/creator')
-  await create()
+  if (project === 'agents') {
+    const { create } = await import('../../create/agents')
+    await create(resolve(options.root || process.cwd()))
+    return
+  }
+  console.error(
+    new Error(
+      'Only "browser" and "agents" are supported. Use "vitest init browser" to set up browser mode, or "vitest init agents" to add instructions for coding agents to AGENTS.md.',
+    ),
+  )
+  process.exit(1)
 }
 
 async function collect(cliFilters: string[], options: CliOptions): Promise<void> {
