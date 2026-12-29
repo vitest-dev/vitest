@@ -1,3 +1,9 @@
+import {
+  FORCED_DOM_KEYS,
+  installDomProbe,
+  instrumentDomWindow,
+  recordDomAccess,
+} from '../../runtime/dom-probe'
 import { KEYS } from './jsdom-keys'
 
 const skipKeys = ['window', 'self', 'top', 'parent']
@@ -32,6 +38,8 @@ interface PopulateOptions {
   bindFunctions?: boolean
 
   additionalKeys?: string[]
+
+  trackDomUsage?: boolean
 }
 
 export function populateGlobal(
@@ -43,7 +51,7 @@ export function populateGlobal(
   skipKeys: string[]
   originals: Map<string | symbol, PropertyDescriptor>
 } {
-  const { bindFunctions = false } = options
+  const { bindFunctions = false, trackDomUsage = false } = options
   const keys = getWindowKeys(global, win, options.additionalKeys)
 
   const originals = new Map<string | symbol, PropertyDescriptor>()
@@ -55,7 +63,10 @@ export function populateGlobal(
     const boundFunction =
       bindFunctions && typeof win[key] === 'function' && !isClassLikeName(key) && win[key].bind(win)
 
-    if (overriddenKeys.has(key) && key in global) {
+    const existsInGlobal = key in global
+    const trackKey = trackDomUsage && (!existsInGlobal || FORCED_DOM_KEYS.has(key))
+
+    if (overriddenKeys.has(key) && existsInGlobal) {
       // capture the descriptor instead of the value to avoid invoking native
       // lazy getters such as Node's `localStorage`, which warns when accessed
       // without `--localstorage-file`
@@ -70,6 +81,9 @@ export function populateGlobal(
 
     Object.defineProperty(global, key, {
       get() {
+        if (trackKey) {
+          recordDomAccess()
+        }
         if (overrideObject.has(key)) {
           return overrideObject.get(key)
         }
@@ -79,6 +93,9 @@ export function populateGlobal(
         return win[key]
       },
       set(v) {
+        if (trackKey) {
+          recordDomAccess()
+        }
         overrideObject.set(key, v)
         // propagate changes to underlying window implementation,
         // which can affect other window API behavior internally, e.g.
@@ -89,10 +106,28 @@ export function populateGlobal(
     })
   }
 
-  global.window = global
-  global.self = global
-  global.top = global
-  global.parent = global
+  if (trackDomUsage) {
+    for (const k of skipKeys) {
+      let current = global
+      Object.defineProperty(global, k, {
+        get() {
+          recordDomAccess()
+          return current
+        },
+        set(v) {
+          recordDomAccess()
+          current = v
+        },
+        configurable: true,
+        enumerable: true,
+      })
+    }
+  } else {
+    global.window = global
+    global.self = global
+    global.top = global
+    global.parent = global
+  }
 
   if (global.global) {
     global.global = global
@@ -101,10 +136,20 @@ export function populateGlobal(
   // rewrite defaultView to reference the same global context
   if (global.document && global.document.defaultView) {
     Object.defineProperty(global.document, 'defaultView', {
-      get: () => global,
+      get: trackDomUsage
+        ? () => {
+            recordDomAccess()
+            return global
+          }
+        : () => global,
       enumerable: true,
       configurable: true,
     })
+  }
+
+  if (trackDomUsage) {
+    instrumentDomWindow(win)
+    installDomProbe()
   }
 
   skipKeys.forEach((k) => keys.add(k))

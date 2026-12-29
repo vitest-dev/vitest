@@ -406,6 +406,10 @@ export interface TaskResult {
    * @internal
    */
   pending?: boolean
+  /** @internal */
+  domUsed?: boolean
+  /** @internal */
+  domUsedInSetup?: boolean
 }
 
 /** The time spent importing & executing a non-externalized file. */
@@ -553,6 +557,10 @@ export interface File extends Suite {
 
   prepareDuration?: number
   environmentLoad?: number
+  /** @internal */
+  _domUsed?: boolean
+  /** @internal */
+  _domUsedInSetup?: boolean
 
   concurrencyId: number
   workerId: number

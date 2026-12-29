@@ -200,4 +200,16 @@ describe('error serialize', () => {
       },
     })
   })
+
+  it('does not throw when a Proxy has trap throws', () => {
+    const proxy = new Proxy(
+      { ok: 1 },
+      {
+        has() {
+          throw new TypeError('has trap boom')
+        },
+      },
+    )
+    expect(serializeValue(proxy)).toMatchObject({ ok: 1 })
+  })
 })
