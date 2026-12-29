@@ -44,6 +44,12 @@ function createRedirect({ github, context, core }) {
     return writeAccess.get(username)
   }
 
+  async function wasReopenedByMaintainer() {
+    return (
+      context.payload.action === 'reopened' && (await hasWriteAccess(context.payload.sender.login))
+    )
+  }
+
   const mergedPullRequests = new Map()
   async function hasMergedPullRequest(login) {
     if (!mergedPullRequests.has(login)) {
@@ -190,7 +196,7 @@ function createRedirect({ github, context, core }) {
 
   return {
     readApprovedContributors,
-    hasWriteAccess,
+    wasReopenedByMaintainer,
     findReasonToSkip,
     checkLinkedIssues,
     findRedirectMarkers,
@@ -216,7 +222,7 @@ export default async function redirectPullRequest({ github, context, core }) {
   const reopened = context.payload.action === 'reopened'
   const approved = await redirect.readApprovedContributors()
   let reason = await redirect.findReasonToSkip(pr, approved)
-  if (!reason && reopened && (await redirect.hasWriteAccess(context.payload.sender.login))) {
+  if (!reason && (await redirect.wasReopenedByMaintainer())) {
     reason = 'a maintainer reopened it'
   }
   const result = reason ? { reason } : await redirect.checkLinkedIssues(pr, { reopened })
@@ -227,6 +233,21 @@ export default async function redirectPullRequest({ github, context, core }) {
   // a PR reopened by its author gets the same comment only once
   const markers = await redirect.findRedirectMarkers(pr)
   await redirect.close(pr, markers.has(result.marker) ? null : result)
+}
+
+/**
+ * Returns why the AgentScan check should not close a pull request, or `null`.
+ */
+export async function findReasonToSkipAgentScan({ github, context, core }) {
+  const redirect = createRedirect({ github, context, core })
+  if (await redirect.wasReopenedByMaintainer()) {
+    return 'a maintainer reopened it'
+  }
+  const approved = await redirect.readApprovedContributors()
+  if (approved.has(context.payload.pull_request.user.id)) {
+    return 'the author is an approved contributor'
+  }
+  return null
 }
 
 /**
