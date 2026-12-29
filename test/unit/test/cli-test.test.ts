@@ -747,6 +747,29 @@ test.each(['', 'run', 'list'])('help uses camelCase for sinceLastRun (%s)', (com
   expect(new Set(helpText.match(/--since\S+/g))).toEqual(new Set(['--sinceLastRun']))
 })
 
+test('--help describes every command', () => {
+  const cli = createCLI()
+  let commands = ''
+  cli.help((sections) => {
+    commands = sections.find((section) => section.title === 'Commands')!.body
+  })
+  cli.parse(['node', '/index.js', '--help'], { run: false })
+
+  expect(commands).toMatchInlineSnapshot(`
+    "  run [...filters]      Run tests once, without watch mode
+      related [...filters]  Run only the tests that import the source files
+      watch [...filters]    Run tests and rerun them when files change
+      dev [...filters]      Alias of watch
+      bench [...filters]    Run only benchmarks
+      init <project>        Set up a project, only "browser" is supported
+      doctor [...filters]   Find a faster config by running the tests with different options
+      list [...filters]     Print the matching tests without running them
+      explain [...files]    Show what files load, how imports are resolved and what makes them slow
+      [...filters]          Run tests, in watch mode if the terminal is interactive
+      complete [shell]      "
+  `)
+})
+
 test('should include builtin reporters list', () => {
   let helpText = ''
   vitestCli.help((sections) => {
