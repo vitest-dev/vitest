@@ -1736,7 +1736,7 @@ export interface VisualRegressionArtifact extends TestArtifactBase {
 }
 
 /**
- * @experimental
+ * Artifact type for browser traces.
  */
 export interface BrowserTraceArtifact extends TestArtifactBase {
   type: 'internal:browserTrace'
