@@ -159,6 +159,29 @@ On Linux, if you do not set `NODE_COMPILE_CACHE`, Vitest turns on a temporary co
 
 Note that Vitest automatically disables the compile cache in workers when the `v8` coverage provider is enabled — V8 serializes cached scripts without the source positions that precise coverage relies on.
 
+## Full Bundle Mode <Version type="experimental">5.2.0</Version> <Experimental /> {#full-bundle-mode}
+
+By default, Vite transforms and serves every module separately. With Vite 8.4.4 or newer, Vitest can run tests from a bundle instead:
+
+```ts [vitest.config.ts]
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  // browser mode, `jsdom` and `happy-dom`
+  experimental: { bundledDev: true },
+  // `node` and `edge-runtime`
+  environments: {
+    ssr: { isBundled: true },
+  },
+})
+```
+
+This mode has several limitations:
+
+- Files that are added while Vitest is running in watch mode are not supported. Restart Vitest to run new test files.
+- [Module mocking](/guide/mocking/modules) is not supported. This includes `vi.mock`, `vi.importActual`, `vi.resetModules` and `vi.spyOn` on a module namespace.
+- A syntax error in one file fails the whole bundle, so no tests run until it is fixed.
+
 ## Pool
 
 By default Vitest runs tests in `pool: 'forks'`. While `'forks'` pool is better for compatibility issues ([hanging process](/guide/common-errors#failed-to-terminate-worker) and [segfaults](/guide/common-errors#segfaults-and-native-code-errors)), it may be slightly slower than `pool: 'threads'` in larger projects.

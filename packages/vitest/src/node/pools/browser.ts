@@ -460,6 +460,8 @@ class BrowserWorker {
 
   async runTests(method: 'run' | 'collect', files: FileSpecification[]): Promise<void> {
     const promise = (this._promise ??= createDefer<void>())
+    // a page can fail while the other pages are still opening, before the promise is awaited
+    promise.catch(() => {})
 
     if (!files.length) {
       debug?.('no tests found, finishing test run immediately')
@@ -692,12 +694,15 @@ class BrowserWorker {
 
     // warm the transform cache while the iframe is booting so the test
     // file import doesn't wait for the transform; mirrors the URL the
-    // tester will request (see `importFile` in the browser runner)
-    const fileUrl = `/${/^\w:/.test(file.filepath) ? '@fs/' : ''}${file.filepath}`.replace(
-      /\/+/g,
-      '/',
-    )
-    void this.project.vite.transformRequest(fileUrl).catch(() => {})
+    // tester will request (see `importFile` in the browser runner);
+    // the bundle serves test files from their chunks instead
+    if (!this.project.vite.environments.client.bundledDev) {
+      const fileUrl = `/${/^\w:/.test(file.filepath) ? '@fs/' : ''}${file.filepath}`.replace(
+        /\/+/g,
+        '/',
+      )
+      void this.project.vite.transformRequest(fileUrl).catch(() => {})
+    }
 
     this.setBreakpoint(sessionId, file.filepath)
       .then(() => {

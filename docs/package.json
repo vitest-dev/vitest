@@ -19,12 +19,12 @@
     "vue": "catalog:"
   },
   "devDependencies": {
-    "@antfu/ni": "^30.6.0",
+    "@antfu/ni": "^30.7.0",
     "@iconify-json/carbon": "catalog:",
     "@iconify-json/logos": "catalog:",
     "@iconify/vue": "catalog:",
-    "@shikijs/transformers": "^4.6.1",
-    "@shikijs/vitepress-twoslash": "^4.6.1",
+    "@shikijs/transformers": "^4.8.1",
+    "@shikijs/vitepress-twoslash": "^4.8.1",
     "@unocss/reset": "catalog:",
     "@unplugin-pwa/core": "^0.0.13",
     "@unplugin-pwa/vite": "^0.0.13",

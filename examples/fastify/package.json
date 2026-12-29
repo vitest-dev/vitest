@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@vitest/ui": "latest",
-    "fastify": "^5.12.9",
+    "fastify": "^5.12.10",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",
     "vite": "latest",

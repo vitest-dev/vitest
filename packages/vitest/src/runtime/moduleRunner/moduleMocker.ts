@@ -276,7 +276,9 @@ export class VitestMocker extends BareModuleMocker {
       },
     })
 
-    node.exports = moduleExports
+    if (this.getDependencyMock(mock.id) === mock) {
+      node.exports = moduleExports
+    }
 
     return moduleExports
   }

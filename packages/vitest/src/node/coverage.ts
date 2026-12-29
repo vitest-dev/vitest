@@ -10,6 +10,7 @@ import type {
 } from '../node/types/coverage'
 import type { SerializedCoverageConfig } from '../runtime/config'
 import type { AfterSuiteRunMeta } from '../types/general'
+import type { BundledScript } from './environments/bundledEnvironments'
 import type { TestProject } from './project'
 import type { TestSpecification } from './test-specification'
 import { createHash } from 'node:crypto'
@@ -27,6 +28,7 @@ import { coverageConfigDefaults } from '../defaults'
 import { resolveCoverageReporters } from '../node/config/resolveConfig'
 import { createModulesResolver } from '../node/modules-resolver'
 import { getCoverageFilesDirectory, resolveCoverageProviderModule } from '../utils/coverage'
+import { getBundledScript, getTransformEnvironment } from './environments/bundledEnvironments'
 
 type Threshold = 'lines' | 'functions' | 'statements' | 'branches' | 'mcdc'
 
@@ -801,7 +803,18 @@ export class BaseCoverageProvider {
       }
     }
 
-    return project.vite.environments[viteEnvironment].transformRequest(url)
+    return getTransformEnvironment(
+      project.vite,
+      project.vite.environments[viteEnvironment],
+    ).transformRequest(url)
+  }
+
+  getBundledScript(
+    id: string,
+    project: TestProject,
+    viteEnvironment: string,
+  ): BundledScript | undefined {
+    return getBundledScript(project.vite.environments[viteEnvironment], id)
   }
 
   createUncoveredFileTransformer(ctx: Vitest) {
