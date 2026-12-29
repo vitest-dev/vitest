@@ -223,7 +223,7 @@ export async function runVitest(
         env: {
           NO_COLOR: 'true',
           FORCE_COLOR: undefined,
-          AI_AGENT: '',
+          VITEST_NO_AGENT: '1',
           ...rest.env,
           ...cliOptions?.env,
         },
@@ -482,7 +482,7 @@ async function runCli(command: 'vitest', _options?: CliOptions | string, ...args
     ...(options as Options),
     nodeOptions: {
       ...(options as Options)?.nodeOptions,
-      env: { ...process.env, AI_AGENT: '', ...(options as Options)?.nodeOptions?.env },
+      env: { ...process.env, VITEST_NO_AGENT: '1', ...(options as Options)?.nodeOptions?.env },
     },
   }).process!
   const cli = new Cli({
