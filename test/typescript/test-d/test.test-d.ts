@@ -51,6 +51,7 @@ describe('test', () => {
 
   test('spyOn private and protected methods compiles', () => {
     class TestClass {
+      // oxlint-disable-next-line no-unused-private-class-members
       private privateMethod(): number {
         return 42
       }

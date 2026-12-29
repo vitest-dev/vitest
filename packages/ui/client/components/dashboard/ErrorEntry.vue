@@ -32,21 +32,19 @@ defineProps<{
   <p v-if="error.VITEST_CONTEXT_TASK_TYPE === 'test'" class="text-sm mb-2">
     This error was thrown by the test "<span class="font-bold">{{
       error.VITEST_CONTEXT_TASK_NAME
-    }}</span
-    >", either while it was running or by work it started that kept running after it completed.
+    }}</span>", either while it was running or by work it started that kept running after it
+    completed.
   </p>
   <p v-else-if="error.VITEST_CONTEXT_TASK_TYPE === 'suite'" class="text-sm mb-2">
     This error was thrown by the suite "<span class="font-bold">{{
       error.VITEST_CONTEXT_TASK_NAME
-    }}</span
-    >", either while its hooks were running or by work they started that kept running after the
-    suite completed.
+    }}</span>", either while its hooks were running or by work they started that kept running after
+    the suite completed.
   </p>
   <div v-else-if="error.VITEST_TEST_NAME" class="text-sm mb-2">
     The last test to run before this error was "<span class="font-bold">{{
       error.VITEST_TEST_NAME
-    }}</span
-    >. This means either:<br />
+    }}</span>. This means either:<br />
     <ul>
       <li>The error was thrown while Vitest was running this test</li>
       <li>
