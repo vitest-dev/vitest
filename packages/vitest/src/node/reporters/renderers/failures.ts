@@ -52,7 +52,11 @@ export function groupTaskErrors(tasks: Task[]): ErrorGroup[] {
 
       if (error.stack) {
         previous = groups.find((item) => {
-          if (item.error.stack !== error.stack || item.error.diff !== error.diff) {
+          if (
+            item.error.stack !== error.stack ||
+            item.error.diff !== error.diff ||
+            !isSameCause(item.error.cause, error.cause)
+          ) {
             // other seeds of a test often fail at the same place with other values
             return isSameFailureWithOtherSeed(item, { task, attempt, error })
           }
@@ -82,6 +86,17 @@ export function groupTaskErrors(tasks: Task[]): ErrorGroup[] {
   }
 
   return groups
+}
+
+function isSameCause(a: unknown, b: unknown): boolean {
+  if (!isErrorLike(a) || !isErrorLike(b)) {
+    return deepEqual(a, b)
+  }
+  return a.message === b.message && a.stack === b.stack && isSameCause(a.cause, b.cause)
+}
+
+function isErrorLike(value: unknown): value is Partial<TestError> {
+  return typeof value === 'object' && value !== null && 'message' in value
 }
 
 interface ErrorSource {
