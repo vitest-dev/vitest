@@ -1,18 +1,23 @@
-[1m[36msrc/cart.test.ts[39m[22m
-[2mtest file[22m
+[1m[36msrc/cart.ts[39m[22m
+[2msource file[22m
 
 [32minlined[39m[2m · [22m[2mvite environment[22m "ssr"
-[2mloads [22m[1m19 modules[22m[2m: 18 inlined, 1 external[22m[2m · [22m[2msetup files load[22m 2 modules
+[2mloads [22m[1m16 modules[22m[2m: 16 inlined, 0 external[22m
+[2mtakes[22m [1m322ms[22m[2m · [22m[2mown code[22m 1ms[2m · [22m[2mmeasured with[22m [36msrc/cart.test.ts[39m
 
 [1mFindings[22m
-[2m1.[22m [31m[mock-unused][39m [1mvi.mock('./api') at [36msrc/cart.test.ts:4[39m has no effect[22m
-   It resolves to [36msrc/api/index.ts[39m, which no loaded module imports with a static path.
-   [36msrc/api/client.ts[39m from the same directory is loaded by [36msrc/cart.ts:3[39m.
+[2m1.[22m [33m[slow-module][39m [1m[36msrc/rates.ts[39m takes 210ms to load[22m
+   The time does not include its imports, only the code at the top level.
+   Imported by [36msrc/cart.ts:1[39m.
+   [32mTry: move the work into a function that runs when it is needed[39m
 
-[2m2.[22m [33m[barrel-import][39m [1m[36msrc/ui/index.ts[39m loads 13 modules that nothing else needs[22m
-   1 export used by [36msrc/cart.ts:6[39m: formatPrice.
+[2m2.[22m [33m[barrel-import][39m [1m[36msrc/ui/index.ts[39m loads 13 modules (111ms) that nothing else needs[22m
+   1 export used by [36msrc/cart.ts:3[39m: formatPrice.
    Check that the skipped modules have no side effects you rely on.
    [32mTry: import formatPrice from src/ui/format.ts[39m
 
-[1mImports           [22m          [2mloads[22m  [2mremoving saves[22m  [2mresolved to[22m
-[2msrc/cart.test.ts:2[22m  ./cart     19  [33m            18[39m  [36msrc/cart.ts[39m
+[1mImports      [22m           [2m     loads[22m  [2mremoving saves[22m  [2mresolved to[22m
+[2msrc/cart.ts:1[22m  ./rates   1 (210ms)       1 (210ms)  [36msrc/rates.ts[39m
+[2msrc/cart.ts:3[22m  ./ui     14 (111ms)  [33m    14 (111ms)[39m  [36msrc/ui/index.ts[39m
+[2msrc/cart.ts:2[22m  ./total     1 (0ms)         1 (0ms)  [36msrc/total.ts[39m
+[2mMeasured once, without transforms[22m

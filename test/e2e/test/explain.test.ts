@@ -39,9 +39,9 @@ export { existsSync }`,
 import { expect, test, vi } from 'vitest'
 import { cart } from './cart'
 
-vi.mock('./api')
+vi.mock(import('./api'))
 vi.mock('./missing')
-vi.mock('./total', () => ({ total: () => 1 }))
+vi.mock(import('./total'), () => ({ total: () => 1 }))
 
 test('cart', () => {
   expect(cart({})).toBe('2')
@@ -75,12 +75,13 @@ test('explains a test file', async () => {
     loads 18 modules: 17 inlined, 1 external · setup files load 2 modules
 
     Findings
-    1. [mock-unused] vi.mock('./api') at src/cart.test.ts:5 has no effect
+    1. [mock-unused] vi.mock(import('./api')) at src/cart.test.ts:5 has no effect
        It resolves to src/api/index.ts, which no loaded module imports with a static path.
        src/api/client.ts from the same directory is loaded by src/cart.ts:4.
 
     2. [mock-unresolved] vi.mock('./missing') at src/cart.test.ts:6 does not resolve to a file
        The path is relative to the file that calls \`vi.mock\`.
+       Try: vi.mock(import('./path')), so TypeScript reports paths that do not exist
 
     3. [barrel-import] src/ui/index.ts loads 13 modules that nothing else needs
        1 export used by src/cart.ts:7: formatPrice.
@@ -388,7 +389,7 @@ test('reports an automocked module that loads many modules', async () => {
       './ui.test.ts': `
 import { expect, test, vi } from 'vitest'
 import * as ui from './src/ui'
-vi.mock('./src/ui')
+vi.mock(import('./src/ui'))
 test('ui', () => expect(ui.formatPrice(1)).toBe(undefined))`,
     },
     'ui.test.ts',
@@ -401,10 +402,10 @@ test('ui', () => expect(ui.formatPrice(1)).toBe(undefined))`,
     loads 14 modules: 14 inlined, 0 external
 
     Findings
-    1. [mock-loads-original] vi.mock('./src/ui') at ui.test.ts:4 still loads the original module
+    1. [mock-loads-original] vi.mock(import('./src/ui')) at ui.test.ts:4 still loads the original module
        Without a factory, Vitest imports src/ui/index.ts to find its exports.
        14 modules would not be loaded with a factory.
-       Try: vi.mock('./src/ui', () => ({ /* used exports */ }))
+       Try: vi.mock(import('./src/ui'), () => ({ /* used exports */ }))
 
     Imports                 loads  removing saves  resolved to
     ui.test.ts:3  ./src/ui     14              14  src/ui/index.ts"

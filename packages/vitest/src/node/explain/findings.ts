@@ -145,9 +145,9 @@ async function findMockProblems(context: FindingsContext): Promise<Finding[]> {
       continue
     }
     const { specifier } = mock
-    const line = findMockLine(source, specifier)
-    const location = line ? `:${line}` : ''
-    const call = `vi.mock('${specifier}') at ${getDisplayPath(root, module.id)}${location}`
+    const { line, isImport } = findMock(source, specifier)
+    const location = `${getDisplayPath(root, module.id)}${line ? `:${line}` : ''}`
+    const call = `vi.mock(${isImport ? `import('${specifier}')` : `'${specifier}'`}) at ${location}`
     const id = await graph.resolve(specifier, module.id)
     const target = getMockKey(id ?? specifier)
     const isTarget = (moduleId: string) => getMockKey(moduleId) === target
@@ -161,6 +161,9 @@ async function findMockProblems(context: FindingsContext): Promise<Finding[]> {
           cause: `${module.id}:${specifier}`,
           message: `${call} does not resolve to a file`,
           details: ['The path is relative to the file that calls `vi.mock`.'],
+          suggestion: isImport
+            ? undefined
+            : "vi.mock(import('./path')), so TypeScript reports paths that do not exist",
         })
       }
       continue
@@ -191,7 +194,7 @@ async function findMockProblems(context: FindingsContext): Promise<Finding[]> {
           `Without a factory, Vitest imports ${getDisplayPath(root, target)} to find its exports.`,
           `${label} would not be loaded with a factory.`,
         ],
-        suggestion: `vi.mock('${specifier}', () => ({ /* used exports */ }))`,
+        suggestion: `vi.mock(import('${specifier}'), () => ({ /* used exports */ }))`,
         avoidableModules,
         avoidableTime,
       })
@@ -229,12 +232,15 @@ function describeUnusedMock(
   return details
 }
 
-function findMockLine(source: string, specifier: string): number | undefined {
+function findMock(source: string, specifier: string): { line?: number; isImport: boolean } {
   const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const index = source.search(
-    new RegExp(`\\bmock(?:<[^\\n]*>)?\\(\\s*(?:import\\(\\s*)?(['"\`])${escaped}\\1`),
+  const match = source.match(
+    new RegExp(`\\bmock(?:<[^\\n]*>)?\\(\\s*(import\\(\\s*)?(['"\`])${escaped}\\2`),
   )
-  return index === -1 ? undefined : source.slice(0, index).split('\n').length
+  return {
+    line: match ? source.slice(0, match.index).split('\n').length : undefined,
+    isImport: !!match?.[1],
+  }
 }
 
 function findBarrels(context: SetupContext, file?: string): Finding[] {

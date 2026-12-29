@@ -179,10 +179,10 @@ Doctor measures and reports the baseline even when there are no candidates to co
 
 ### `vitest explain` <Version>5.2.0</Version> {#vitest-explain}
 
-`vitest explain` shows how Vitest processes a test file or a source file: what it loads, how imports are resolved, and what makes it slow or stops a mock from working. It transforms the files, but doesn't run any tests.
+`vitest explain` shows how Vitest processes a test file or a source file: what it loads, how imports are resolved, and what makes it slow. It transforms the files, but doesn't run any tests.
 
 ```bash
-vitest explain src/cart.test.ts
+vitest explain src/cart.ts --measure
 ```
 
 <<< ./snippets/explain.ansi [Output]
@@ -204,15 +204,15 @@ The files are exact paths, not filters. The command exits with code `1` if any f
 | Finding               | Description                                                                                                           |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `transform-failed`    | A module that is always imported could not be transformed                                                             |
-| `mock-unresolved`     | The path in `vi.mock` doesn't exist                                                                                   |
-| `mock-unused`         | No loaded module imports the mocked module                                                                            |
-| `mock-loads-original` | `vi.mock` without a factory loads many modules to automock the original                                               |
 | `barrel-import`       | A file with re-exports loads many modules that are not used                                                           |
 | `setup-imports`       | Setup files load many modules before every test file                                                                  |
 | `inlined-package`     | A dependency with many files is transformed instead of being loaded by Node.js                                        |
 | `duplicate-package`   | A dependency is loaded from several directories                                                                       |
 | `circular-import`     | The file imports itself through other modules                                                                         |
 | `slow-module`         | A module takes longer to load than [`importDurations.thresholds.warn`](/config/importdurations). Requires `--measure` |
+| `mock-unresolved`     | The path in `vi.mock` doesn't exist. TypeScript reports it if you use [`vi.mock(import('./path'))`](/api/vi#vi-mock)  |
+| `mock-unused`         | No loaded module imports the mocked module                                                                            |
+| `mock-loads-original` | `vi.mock` without a factory loads many modules to automock the original                                               |
 
 With `--measure`, Vitest imports a test file that loads the explained file and reports how long every import takes. The code at the top level of the test file, setup files and [global setup](/config/globalsetup) run, but the tests don't. A test file is measured by importing itself. For a source file, Vitest looks for a test file in every project, which transforms all test files and their imports. Pass `--test` to skip the search:
 
