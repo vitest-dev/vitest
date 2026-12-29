@@ -3,7 +3,7 @@ outline: deep
 title: Test Artifacts
 ---
 
-# Test Artifacts <Advanced /> <Version type="experimental">4.0.11</Version> <Experimental />
+# Test Artifacts <Advanced /> <Version>4.0.11</Version>
 
 ::: warning
 This is an advanced API. As a user, you most likely want to use [test annotations](/guide/test-annotations) to add notes or context to your tests instead. This is primarily used internally and by library authors.
@@ -25,13 +25,7 @@ Vitest automatically manages attachment serialization (files are copied to [`att
 
 ## API
 
-### `recordArtifact` <Experimental /> {#recordartifact}
-
-::: warning
-`recordArtifact` is an experimental API. Breaking changes might not follow SemVer, please pin Vitest's version when using it.
-
-The API surface may change based on feedback. We encourage you to try it out and share your experience with the team.
-:::
+### `recordArtifact` {#recordartifact}
 
 ```ts
 function recordArtifact<Artifact extends TestArtifact>(task: Test, artifact: Artifact): Promise<Artifact>
@@ -51,7 +45,7 @@ Note: annotations, [even though they're built on top of this feature](#relations
 
 The `TestArtifact` type is a union containing all artifacts Vitest can produce, including custom ones. All artifacts extend from [`TestArtifactBase`](#testartifactbase)
 
-### `TestArtifactBase` <Experimental /> {#testartifactbase}
+### `TestArtifactBase` {#testartifactbase}
 
 ```ts
 export interface TestArtifactBase {
@@ -83,7 +77,6 @@ export interface TestAttachment {
   /** Inline attachment content as a string or raw binary data */
   body?: string | Uint8Array
   /**
-   * @experimental
    * How the string `body` is encoded.
    * - `'base64'` (default): body is already base64-encoded
    * - `'utf-8'`: body is a utf8 string

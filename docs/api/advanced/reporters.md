@@ -16,7 +16,7 @@ Vitest has its own test run lifecycle. These are represented by reporter's metho
       - [`onHookEnd(beforeAll)`](#onhookend)
         - [`onTestCaseReady`](#ontestcaseready)
           - [`onTestCaseAnnotate`](#ontestcaseannotate) <Version>3.2.0</Version>
-          - [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) <Version type="experimental">4.0.11</Version>
+          - [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) <Version>4.0.11</Version>
           - [`onHookStart(beforeEach)`](#onhookstart)
           - [`onHookEnd(beforeEach)`](#onhookend)
           - [`onHookStart(afterEach)`](#onhookstart)
@@ -333,7 +333,7 @@ The `onTestCaseAnnotate` hook is associated with the [`context.annotate`](/guide
 
 If the path is specified, Vitest stores it in a separate directory (configured by [`attachmentsDir`](/config/attachmentsdir)) and modifies the `path` property to reference it.
 
-## onTestCaseArtifactRecord <Version type="experimental">4.0.11</Version> {#ontestcaseartifactrecord}
+## onTestCaseArtifactRecord <Version>4.0.11</Version> {#ontestcaseartifactrecord}
 
 ```ts
 function onTestCaseArtifactRecord(
