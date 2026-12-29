@@ -43,7 +43,7 @@ test('agent', async () => {
   const { stdout } = await runVitestCli(
     {
       preserveAnsi: true,
-      nodeOptions: { env: { AI_AGENT: 'copilot' } },
+      nodeOptions: { env: { AI_AGENT: 'copilot', VITEST_NO_AGENT: '' } },
     },
     '--root',
     'fixtures/console-color',
@@ -63,7 +63,7 @@ test('agent with FORCE_COLOR=1', async () => {
   const { stdout } = await runVitestCli(
     {
       preserveAnsi: true,
-      nodeOptions: { env: { AI_AGENT: 'copilot', FORCE_COLOR: '1' } },
+      nodeOptions: { env: { AI_AGENT: 'copilot', FORCE_COLOR: '1', VITEST_NO_AGENT: '' } },
     },
     '--root',
     'fixtures/console-color',
@@ -73,6 +73,19 @@ test('agent with FORCE_COLOR=1', async () => {
 
   expect.soft(stdout).toContain('\x1B[33mtrue\x1B[39m\n')
   expect.soft(stdout).toContain('\x1B[46m RUN')
+})
+
+test('agent with VITEST_NO_AGENT=1', async () => {
+  // the agent reporter hides logs of passing tests, the default reporter prints them
+  const { stdout } = await runVitestCli(
+    {
+      nodeOptions: { env: { AI_AGENT: 'copilot', VITEST_NO_AGENT: '1' } },
+    },
+    '--root',
+    'fixtures/console-color',
+  )
+
+  expect(stdout).toContain('stdout | basic.test.ts > console color\ntrue\n')
 })
 
 test.skipIf(process.platform === 'win32')(
