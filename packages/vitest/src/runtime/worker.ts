@@ -14,10 +14,11 @@ const resolvingModules = new Set<string>()
 
 async function execute(
   method: 'run' | 'collect',
-  ctx: ContextRPC,
+  context: ContextRPC,
   worker: VitestWorker,
   traces: Traces,
 ) {
+  const ctx = withFileIsolation(context)
   const prepareStart = performance.now()
 
   const cleanups: (() => void | Promise<void>)[] = [setupInspect(ctx)]
@@ -82,6 +83,13 @@ async function execute(
     await rpcDone().catch(() => {})
     await Promise.all(cleanups.map((fn) => fn())).catch(() => {})
   }
+}
+
+function withFileIsolation(ctx: ContextRPC): ContextRPC {
+  if (ctx.isolate == null || ctx.isolate === ctx.config.isolate) {
+    return ctx
+  }
+  return { ...ctx, config: { ...ctx.config, isolate: ctx.isolate } }
 }
 
 export function run(ctx: ContextRPC, worker: VitestWorker, traces: Traces): Promise<void> {
