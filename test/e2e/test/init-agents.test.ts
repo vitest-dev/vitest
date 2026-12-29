@@ -130,6 +130,11 @@ test('every page in the guide exists', () => {
   const pages = Array.from(guide.matchAll(/https:\/\/vitest\.dev\/(\S+\.md)/g), ([, page]) => page)
   expect(pages.length).toBeGreaterThan(5)
   for (const page of pages) {
-    expect(existsSync(new URL(`../../../docs/${page}`, import.meta.url)), page).toBe(true)
+    // `guide/index.md` is served as `guide.md`
+    const files = [page, page.replace(/\.md$/, '/index.md')]
+    const exists = files.some((file) =>
+      existsSync(new URL(`../../../docs/${file}`, import.meta.url)),
+    )
+    expect(exists && !page.endsWith('index.md'), page).toBe(true)
   }
 })
