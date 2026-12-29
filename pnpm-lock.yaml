@@ -88,8 +88,8 @@ catalogs:
       specifier: ^6.3.0
       version: 6.3.0
     fast-check:
-      specifier: ^4.11.1
-      version: 4.11.1
+      specifier: ^5.0.1
+      version: 5.0.1
     knip:
       specifier: ^6.57.0
       version: 6.57.0
@@ -1166,7 +1166,7 @@ importers:
         version: link:cjs-lib
       fast-check:
         specifier: 'catalog:'
-        version: 4.11.1
+        version: 5.0.1
       pathe:
         specifier: 'catalog:'
         version: 2.0.3
@@ -1349,7 +1349,7 @@ importers:
         version: 0.4.0
       fast-check:
         specifier: 'catalog:'
-        version: 4.11.1
+        version: 5.0.1
       inline-dep:
         specifier: file:./deps/vite-ssr-resolve/inline-dep
         version: file:test/e2e/deps/vite-ssr-resolve/inline-dep
@@ -6179,9 +6179,9 @@ packages:
     engines: {node: '>= 10.17.0'}
     hasBin: true
 
-  fast-check@4.11.1:
-    resolution: {integrity: sha512-Kj5b8mS4aSm19XLX0jMewF+uixh57G8Uw2kE5vhjXETUuJzAQ6r3j3c3intUplKjbw4q8nq9UkBHeSHw4gw5tA==}
-    engines: {node: '>=12.17.0'}
+  fast-check@5.0.1:
+    resolution: {integrity: sha512-QhqzI5HwDBlYie0+RelgFvb/M8vadSaq23nAGsVU8KDYrVAog+2xMJ7OOLLhQEsCR4hjQ+UMSNMXaBBnKjZ7fA==}
+    engines: {node: '>=22.12.0'}
 
   fast-decode-uri-component@1.0.1:
     resolution: {integrity: sha512-WKgKWg5eUxvRZGwW8FvfbaH7AXSh2cL+3j5fMGzUMCxWBJ3dV3a7Wz8y2f/uQ0e3B6WmodD3oS54jTQ9HVTIIg==}
@@ -13118,7 +13118,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fast-check@4.11.1:
+  fast-check@5.0.1:
     dependencies:
       pure-rand: 8.4.2
 
