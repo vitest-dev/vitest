@@ -44,6 +44,14 @@ export interface CliOptions extends UserConfig {
    */
   json?: string | boolean
   /**
+   * Print the shortest import chain to this module in `vitest explain`
+   */
+  why?: string
+  /**
+   * Print the transformed code in `vitest explain`
+   */
+  code?: boolean
+  /**
    * Output collected test files only
    */
   filesOnly?: boolean
@@ -311,18 +319,18 @@ export function outputFileList(files: TestSpecification[], options: CliOptions):
   formatFilesAsString(files, options).map((file) => console.log(file))
 }
 
-export function validateJsonOption(json: CliOptions['json']): void {
+export function validateJsonOption(json: CliOptions['json'], command = 'list'): void {
   if (typeof json !== 'string' || json.endsWith('.json')) {
     return
   }
   throw new Error(
     `Expected "--json" to receive a path to a ".json" file, received "${json}". ` +
-      `To filter tests by file, put the filter before the flag: "vitest list ${json} --json". ` +
+      `${command === 'list' ? 'To filter tests by file, put the filter' : 'Put the file'} before the flag: "vitest ${command} ${json} --json". ` +
       `To write the output to a file, use the ".json" extension: "--json=./tests.json".`,
   )
 }
 
-function writeJsonFile(path: string, content: unknown, options: CliOptions) {
+export function writeJsonFile(path: string, content: unknown, options: CliOptions): void {
   const jsonPath = resolve(options.root || process.cwd(), path)
   mkdirSync(dirname(jsonPath), { recursive: true })
   writeFileSync(jsonPath, JSON.stringify(content, null, 2))

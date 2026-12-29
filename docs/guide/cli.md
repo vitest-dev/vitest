@@ -177,6 +177,42 @@ Short suites are measured multiple times and the best time is reported, so the c
 
 Doctor measures and reports the baseline even when there are no candidates to compare. Configurations on a `vm` pool are additionally compared against `pool: 'threads'` with `isolate: false`, which also reuses workers but shares module state between files; a configuration already on one vm pool is still measured under the other.
 
+### `vitest explain` <Version>5.2.0</Version> {#vitest-explain}
+
+`vitest explain` shows how Vitest processes a test file or a source file: what it loads, how imports are resolved, and what makes it slow or stops a mock from working. It transforms the files, but doesn't run any tests.
+
+```bash
+vitest explain src/cart.test.ts
+```
+
+<<< ./snippets/explain.ansi [Output]
+
+In the table, `loads` is the number of modules behind the import. `only here` is the number of modules that are not loaded if you remove the import, because nothing else needs them.
+
+You can pass several files. Every file has its own report, and findings with the same cause are listed at the top. Findings in [setup files](/config/setupfiles) are listed once per project at the end, because they affect every test file. If the file belongs to several [projects](/guide/projects), every project is reported separately. Use `--project` to select one. For a source file, Vitest reports every project unless [`experimental.recordDependencies`](/config/experimental#experimental-recorddependencies) is enabled, then only the projects with recorded tests that load the file are reported.
+
+The files are exact paths, not filters. The command exits with code `1` if any file could not be explained. Findings don't change the exit code.
+
+| Option           | Description                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| `--why <module>` | Print the shortest import chain from the file to this module or package              |
+| `--code`         | Print the transformed code of the file                                               |
+| `--json [path]`  | Print the report as JSON, or write it to a `.json` file. The report is not shortened |
+
+| Finding               | Description                                                                    |
+| --------------------- | ------------------------------------------------------------------------------ |
+| `transform-failed`    | A module that is always imported could not be transformed                      |
+| `mock-unresolved`     | The path in `vi.mock` doesn't exist                                            |
+| `mock-unused`         | No loaded module imports the mocked module                                     |
+| `mock-loads-original` | `vi.mock` without a factory loads many modules to automock the original        |
+| `barrel-import`       | A file with re-exports loads many modules that are not used                    |
+| `setup-imports`       | Setup files load many modules before every test file                           |
+| `inlined-package`     | A dependency with many files is transformed instead of being loaded by Node.js |
+| `duplicate-package`   | A dependency is loaded from several directories                                |
+| `circular-import`     | The file imports itself through other modules                                  |
+
+Imports with a computed path and imports inside external dependencies are not visible to Vitest, so they are not part of the report. In [browser mode](/guide/browser/), imports are resolved on the server, and the browser can load different files.
+
 ## Shell Autocompletions
 
 Vitest provides shell autocompletions for commands, options, and option values powered by [`@bomb.sh/tab`](https://github.com/bombshell-dev/tab).

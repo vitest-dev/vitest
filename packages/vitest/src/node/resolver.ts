@@ -69,6 +69,11 @@ export class VitestResolver {
         this.externalizeConcurrentCache.delete(normalizedFile)
       })
   }
+
+  public async getExternalizeReason(file: string): Promise<ExternalizeReason> {
+    const { reason } = await resolveExternalize(normalizeId(file), this.options)
+    return reason
+  }
 }
 
 function normalizeId(id: string) {
@@ -76,6 +81,23 @@ function normalizeId(id: string) {
     id = id.slice(isWindows ? 5 : 4)
   }
   return id
+}
+
+export type ExternalizeReason =
+  | 'builtin'
+  | 'url'
+  | 'server.deps.inline'
+  | 'setup-file'
+  | 'server.deps.external'
+  | 'optimized-dependency'
+  | 'always-inlined'
+  | 'node-module'
+  | 'not-node-compatible'
+  | 'source'
+
+interface ExternalizeResult {
+  externalize: string | false | undefined
+  reason: ExternalizeReason
 }
 
 interface ExternalizeOptions extends ServerDepsOptions {
@@ -238,42 +260,45 @@ async function shouldExternalize(
   cache: Map<string, Promise<string | false | undefined>>,
 ): Promise<string | false | undefined> {
   if (!cache.has(id)) {
-    cache.set(id, _shouldExternalize(id, options))
+    cache.set(
+      id,
+      resolveExternalize(id, options).then((result) => result.externalize),
+    )
   }
   return cache.get(id)!
 }
 
-async function _shouldExternalize(
+async function resolveExternalize(
   id: string,
   options?: ExternalizeOptions,
-): Promise<string | false | undefined> {
+): Promise<ExternalizeResult> {
   if (isBuiltin(id)) {
-    return id
+    return { externalize: id, reason: 'builtin' }
   }
 
   // data: should be processed by native import,
   // since it is a feature of ESM.
   // also externalize network imports since nodejs allows it when --experimental-network-imports
   if (id.startsWith('data:') || /^(?:https?:)?\/\//.test(id)) {
-    return id
+    return { externalize: id, reason: 'url' }
   }
 
   const moduleDirectories = options?.moduleDirectories || ['/node_modules/']
 
   if (matchPattern(id, moduleDirectories, options?.inline)) {
-    return false
+    return { externalize: false, reason: 'server.deps.inline' }
   }
   if (options?.inlineFiles && options?.inlineFiles.includes(id)) {
-    return false
+    return { externalize: false, reason: 'setup-file' }
   }
   if (matchPattern(id, moduleDirectories, options?.external)) {
-    return id
+    return { externalize: id, reason: 'server.deps.external' }
   }
 
   // Unless the user explicitly opted to inline them, externalize Vite deps.
   // They are too big to inline by default.
   if (options?.cacheDir && id.includes(options.cacheDir)) {
-    return id
+    return { externalize: id, reason: 'optimized-dependency' }
   }
 
   const isLibraryModule = moduleDirectories.some((dir) => id.includes(dir))
@@ -281,15 +306,16 @@ async function _shouldExternalize(
   id = guessCJS ? guessCJSversion(id) || id : id
 
   if (matchPattern(id, moduleDirectories, defaultInline)) {
-    return false
+    return { externalize: false, reason: 'always-inlined' }
   }
   if (matchPattern(id, moduleDirectories, depsExternal)) {
-    return id
+    return { externalize: id, reason: 'node-module' }
   }
 
   if (isLibraryModule && (await isValidNodeImport(id))) {
-    return id
+    return { externalize: id, reason: 'node-module' }
   }
+  return { externalize: undefined, reason: isLibraryModule ? 'not-node-compatible' : 'source' }
 }
 
 function matchPattern(

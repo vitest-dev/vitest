@@ -1,0 +1,402 @@
+import type { GraphModule, ModuleGraph, ResolveImport } from './graph'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'pathe'
+import { isBuiltin } from '../../utils/modules'
+import { getRootRelativePath } from '../cache/results'
+import { getDisplayPath, getMockKey, getPackage, plural } from './utils'
+
+/** Fewer modules than this are not worth a change in the code. */
+export const MIN_AVOIDABLE_MODULES = 10
+const MIN_SETUP_MODULES = 50
+const MIN_INLINED_PACKAGE_MODULES = 50
+const MAX_BARRELS = 20
+const MAX_LISTED = 3
+
+export interface Finding {
+  code:
+    | 'transform-failed'
+    | 'mock-unresolved'
+    | 'mock-unused'
+    | 'mock-loads-original'
+    | 'barrel-import'
+    | 'setup-imports'
+    | 'inlined-package'
+    | 'duplicate-package'
+    | 'circular-import'
+  /** The file or the package to change, the same in every file it affects. */
+  cause: string
+  message: string
+  details: string[]
+  suggestion?: string
+  /** How many modules would not be loaded without the problem. */
+  avoidableModules?: number
+}
+
+interface SetupContext {
+  graph: ModuleGraph
+  root: string
+  /** Modules that are never loaded because of a mock. */
+  replaced: Set<string>
+  /** All modules loaded by the entry points. */
+  loaded: Set<string>
+  setupFiles: string[]
+  /** Same as `loaded`, but with a different result for some imports. */
+  getLoaded: (resolveImport: ResolveImport) => Set<string>
+}
+
+export interface FindingsContext extends SetupContext {
+  module: GraphModule
+  isTest: boolean
+}
+
+export async function collectFindings(context: FindingsContext): Promise<Finding[]> {
+  const mocks = await findMockProblems(context)
+  return [
+    ...findFailedTransforms(context),
+    ...mocks.filter((finding) => finding.avoidableModules == null),
+    ...findCircularImport(context),
+    ...findDuplicatePackages(context),
+    ...sortByCost([
+      ...mocks.filter((finding) => finding.avoidableModules != null),
+      ...findBarrels(context, context.module.id),
+      ...(await findInlinedPackages(context)),
+    ]),
+  ]
+}
+
+export async function collectSetupFindings(context: SetupContext): Promise<Finding[]> {
+  return [
+    ...findFailedTransforms(context),
+    ...findDuplicatePackages(context),
+    ...sortByCost([
+      ...findSetupImports(context),
+      ...findBarrels(context),
+      ...(await findInlinedPackages(context)),
+    ]),
+  ]
+}
+
+function sortByCost(findings: Finding[]): Finding[] {
+  return findings.sort((a, b) => (b.avoidableModules ?? 0) - (a.avoidableModules ?? 0))
+}
+
+function findFailedTransforms({ graph, loaded, root, setupFiles }: SetupContext): Finding[] {
+  return Array.from(loaded).flatMap((id): Finding[] => {
+    const error = graph.get(id)?.error
+    if (!error) {
+      return []
+    }
+    // a missing optional dependency is usually loaded in a try/catch block
+    const isStatic =
+      setupFiles.includes(id) ||
+      Array.from(loaded).some((importer) =>
+        graph.get(importer)?.imports.some((imported) => imported.id === id && !imported.dynamic),
+      )
+    if (!isStatic) {
+      return []
+    }
+    return [
+      {
+        code: 'transform-failed',
+        cause: id,
+        message: `${getDisplayPath(root, id)} could not be transformed`,
+        details: [error],
+      },
+    ]
+  })
+}
+
+async function findMockProblems(context: FindingsContext): Promise<Finding[]> {
+  const { graph, module, isTest, root, loaded, getLoaded } = context
+  if (!isTest) {
+    return []
+  }
+  const findings: Finding[] = []
+  const source = readFileSync(module.id, 'utf-8')
+  for (const mock of module.mocks) {
+    if (mock.method !== 'mock') {
+      continue
+    }
+    const { specifier } = mock
+    const line = findMockLine(source, specifier)
+    const location = line ? `:${line}` : ''
+    const call = `vi.mock('${specifier}') at ${getDisplayPath(root, module.id)}${location}`
+    const id = await graph.resolve(specifier, module.id)
+    const target = getMockKey(id ?? specifier)
+    const isTarget = (moduleId: string) => getMockKey(moduleId) === target
+    const isImported = Array.from(loaded).some((importer) =>
+      graph.get(importer)?.imports.some((imported) => !imported.implicit && isTarget(imported.id)),
+    )
+    if (!id) {
+      if (!isImported && (specifier[0] === '.' || specifier[0] === '/')) {
+        findings.push({
+          code: 'mock-unresolved',
+          cause: `${module.id}:${specifier}`,
+          message: `${call} does not resolve to a file`,
+          details: ['The path is relative to the file that calls `vi.mock`.'],
+        })
+      }
+      continue
+    }
+    if (!isImported) {
+      findings.push({
+        code: 'mock-unused',
+        cause: `${module.id}:${specifier}`,
+        message: `${call} has no effect`,
+        details: describeUnusedMock(context, target),
+      })
+      continue
+    }
+
+    if (!mock.automock || context.replaced.has(target)) {
+      continue
+    }
+    const avoidableModules =
+      loaded.size - getLoaded((_, imported) => (isTarget(imported.id) ? [] : [imported.id])).size
+    if (avoidableModules >= MIN_AVOIDABLE_MODULES) {
+      findings.push({
+        code: 'mock-loads-original',
+        cause: `${module.id}:${specifier}`,
+        message: `${call} still loads the original module`,
+        details: [
+          `Without a factory, Vitest imports ${getDisplayPath(root, target)} to find its exports.`,
+          `${plural(avoidableModules, 'module')} would not be loaded with a factory.`,
+        ],
+        suggestion: `vi.mock('${specifier}', () => ({ /* used exports */ }))`,
+        avoidableModules,
+      })
+    }
+  }
+  return findings
+}
+
+function describeUnusedMock(
+  { graph, module, root, loaded }: FindingsContext,
+  target: string,
+): string[] {
+  const details = [
+    `It resolves to ${getDisplayPath(root, target)}, which no loaded module imports with a static path.`,
+  ]
+  if (getPackage(target) || isBuiltin(target)) {
+    details.push(
+      'If an external dependency imports it, the mock does not apply: Node.js loads external modules without Vitest.',
+    )
+    return details
+  }
+  // usually the mocked file is an index file, and the source imports its neighbour
+  const directory = dirname(target)
+  const siblings = Array.from(loaded).filter(
+    (id) => dirname(id) === directory && id !== module.id && id !== target,
+  )
+  if (siblings.length <= MAX_LISTED) {
+    for (const sibling of siblings) {
+      const importers = listImporters(graph, root, loaded, sibling)
+      details.push(
+        `${getDisplayPath(root, sibling)} from the same directory is loaded by ${importers}.`,
+      )
+    }
+  }
+  return details
+}
+
+function findMockLine(source: string, specifier: string): number | undefined {
+  const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const index = source.search(
+    new RegExp(`\\bmock(?:<[^\\n]*>)?\\(\\s*(?:import\\(\\s*)?(['"\`])${escaped}\\1`),
+  )
+  return index === -1 ? undefined : source.slice(0, index).split('\n').length
+}
+
+function findBarrels(
+  { graph, root, replaced, loaded, setupFiles, getLoaded }: SetupContext,
+  file?: string,
+): Finding[] {
+  // importing from another file would bypass the mock
+  const mocked = new Set(
+    [...(file ? [file] : []), ...setupFiles].flatMap((id) =>
+      Array.from(graph.get(id)?.mocked ?? []),
+    ),
+  )
+  const barrels = Array.from(loaded)
+    .filter((id) => {
+      const barrel = graph.get(id)
+      return (
+        barrel &&
+        id !== file &&
+        !mocked.has(getMockKey(id)) &&
+        !barrel.external &&
+        !getPackage(id) &&
+        (barrel.exportAll.length || Array.from(barrel.exports.values()).some((e) => !e.local))
+      )
+    })
+    .map((id) => ({ id, loads: graph.reach([id], replaced).size }))
+    .filter(({ loads }) => loads > MIN_AVOIDABLE_MODULES)
+    .sort((a, b) => b.loads - a.loads)
+    .slice(0, MAX_BARRELS)
+
+  const findings: Finding[] = []
+  for (const { id } of barrels) {
+    const origins = new Map<string, string>()
+    const importers = new Set<string>()
+    const loadedDirectly = getLoaded((importer, imported) => {
+      if (imported.id !== id || imported.dynamic || !imported.names) {
+        return [imported.id]
+      }
+      const resolved = imported.names.map((name) => [name, graph.resolveExport(id, name)] as const)
+      if (resolved.some(([, origin]) => !origin || origin === id)) {
+        return [id]
+      }
+      importers.add(importer.id)
+      resolved.forEach(([name, origin]) => origins.set(name, origin!))
+      return resolved.map(([, origin]) => origin!)
+    })
+    const avoidableModules = loaded.size - loadedDirectly.size
+    if (avoidableModules < MIN_AVOIDABLE_MODULES) {
+      continue
+    }
+    const names = Array.from(origins.keys())
+    const listed = listImporters(graph, root, importers, id)
+    findings.push({
+      code: 'barrel-import',
+      cause: id,
+      message: `${getDisplayPath(root, id)} loads ${plural(avoidableModules, 'module')} that nothing else needs`,
+      details: [
+        `${plural(names.length, 'export')} used by ${listed}: ${limitList(names)}.`,
+        'Check that the skipped modules have no side effects you rely on.',
+      ],
+      suggestion: `import ${limitList(
+        names.map((name) => `${name} from ${getDisplayPath(root, origins.get(name)!)}`),
+      )}`,
+      avoidableModules,
+    })
+  }
+  return findings
+}
+
+function findSetupImports({ graph, root, loaded, setupFiles }: SetupContext): Finding[] {
+  if (loaded.size < MIN_SETUP_MODULES) {
+    return []
+  }
+  const imports = setupFiles
+    .flatMap((setupFile) => graph.get(setupFile)?.imports ?? [])
+    .map(({ id }) => ({ id, loads: graph.reach([id], new Set()).size }))
+    .sort((a, b) => b.loads - a.loads)
+    .slice(0, MAX_LISTED)
+    .map(({ id, loads }) => `${getDisplayPath(root, id)} (${plural(loads, 'module')})`)
+  return [
+    {
+      code: 'setup-imports',
+      cause: setupFiles.join(),
+      message: `setup files load ${plural(loaded.size, 'module')} before every test file`,
+      details: [`Largest imports: ${imports.join(', ')}.`],
+      suggestion: 'move imports that only some tests need out of the setup files',
+      avoidableModules: loaded.size - setupFiles.length,
+    },
+  ]
+}
+
+async function findInlinedPackages({ graph, loaded }: SetupContext): Promise<Finding[]> {
+  const packages = new Map<string, string[]>()
+  for (const id of loaded) {
+    const name = !graph.get(id)?.external && getPackage(id)?.name
+    if (name) {
+      packages.set(name, [...(packages.get(name) ?? []), id])
+    }
+  }
+  const findings: Finding[] = []
+  for (const [name, ids] of packages) {
+    if (ids.length < MIN_INLINED_PACKAGE_MODULES) {
+      continue
+    }
+    const reason = await graph.getExternalizeReason(ids[0])
+    const inlinedByConfig = reason === 'server.deps.inline'
+    findings.push({
+      code: 'inlined-package',
+      cause: name,
+      message: `${name} is inlined and loads ${plural(ids.length, 'module')} one by one`,
+      details: [
+        inlinedByConfig
+          ? 'It matches `server.deps.inline`.'
+          : 'Node.js cannot import its files directly, so Vitest transforms them.',
+      ],
+      suggestion: inlinedByConfig
+        ? 'remove it from `server.deps.inline`, or bundle it with `deps.optimizer`'
+        : 'bundle it with `deps.optimizer`',
+      avoidableModules: ids.length - 1,
+    })
+  }
+  return findings
+}
+
+function findDuplicatePackages({ loaded, root }: SetupContext): Finding[] {
+  const packages = new Map<string, Set<string>>()
+  for (const id of loaded) {
+    const { name, directory } = getPackage(id) ?? {}
+    if (name && directory) {
+      packages.set(name, (packages.get(name) ?? new Set()).add(directory))
+    }
+  }
+  return Array.from(packages)
+    .filter(([, directories]) => directories.size > 1)
+    .map(([name, directories]) => ({
+      code: 'duplicate-package',
+      cause: name,
+      message: `${name} is loaded from ${directories.size} directories`,
+      details: [
+        ...Array.from(
+          directories,
+          (directory) => `${getRootRelativePath(root, directory)}${getVersion(directory)}`,
+        ),
+        'Every copy has its own state, and `instanceof` fails between them.',
+      ],
+      suggestion: `dedupe the installed versions, or add '${name}' to \`resolve.dedupe\``,
+    }))
+}
+
+function getVersion(directory: string): string {
+  try {
+    const { version } = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf-8'))
+    return version ? ` (${version})` : ''
+  } catch {
+    return ''
+  }
+}
+
+function findCircularImport({ graph, module, root, replaced }: FindingsContext): Finding[] {
+  const chain = graph.findChain(module.id, replaced, (id) => id === module.id, false)
+  if (!chain || chain.length < 3) {
+    return []
+  }
+  return [
+    {
+      code: 'circular-import',
+      cause: [...new Set(chain)].sort().join(),
+      message: `${getDisplayPath(root, module.id)} imports itself through other modules`,
+      details: [
+        chain.map((id) => getDisplayPath(root, id)).join(' → '),
+        'Exports can be undefined while the modules are evaluated.',
+      ],
+    },
+  ]
+}
+
+function listImporters(
+  graph: ModuleGraph,
+  root: string,
+  modules: Iterable<string>,
+  id: string,
+): string {
+  const importers = Array.from(modules).filter((importer) =>
+    graph.get(importer)?.imports.some((imported) => imported.id === id),
+  )
+  const listed = importers.slice(0, MAX_LISTED).map((importer) => {
+    const line = graph.getLocations(importer).get(id)?.line
+    return `${getDisplayPath(root, importer)}${line ? `:${line}` : ''}`
+  })
+  return limitList(listed, importers.length)
+}
+
+function limitList(items: string[], total = items.length): string {
+  const listed = items.slice(0, MAX_LISTED)
+  return `${listed.join(', ')}${total > listed.length ? ` and ${total - listed.length} more` : ''}`
+}

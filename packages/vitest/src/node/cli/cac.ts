@@ -7,7 +7,7 @@ import { normalize } from 'pathe'
 import { disableDefaultColors } from 'tinyrainbow'
 import { version } from '../../../package.json' with { type: 'json' }
 import { isAgent, isForceColor } from '../../utils/env'
-import { cliOptionsConfig, collectCliOptionsConfig } from './cli-config'
+import { cliOptionsConfig, collectCliOptionsConfig, explainCliOptionsConfig } from './cli-config'
 import { setupTabCompletions } from './completions'
 
 // removed from the config types, but still reported as deprecated when the config is resolved
@@ -230,6 +230,11 @@ export function createCLI(options: CliParseOptions = {}): CAC {
     collectCliOptionsConfig,
   )
 
+  addCliOptions(
+    cli.command('explain [...files]', undefined, options).action(explainCommand),
+    explainCliOptionsConfig,
+  )
+
   cli
     .command('[...filters]', undefined, options)
     .action((filters, options) => start(filters, options))
@@ -380,6 +385,21 @@ async function doctorCommand(cliFilters: string[], options: CliOptions): Promise
   } catch (e) {
     const { errorBanner } = await import('../reporters/renderers/utils')
     console.error(`\n${errorBanner('Doctor Error')}`)
+    console.error(e)
+    console.error('\n\n')
+
+    process.exitCode ??= 1
+    process.exit()
+  }
+}
+
+async function explainCommand(files: string[], options: CliOptions): Promise<void> {
+  try {
+    const { explain } = await import('./explain')
+    await explain(files.map(normalize), normalizeCliOptions([], options))
+  } catch (e) {
+    const { errorBanner } = await import('../reporters/renderers/utils')
+    console.error(`\n${errorBanner('Explain Error')}`)
     console.error(e)
     console.error('\n\n')
 
