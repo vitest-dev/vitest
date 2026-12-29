@@ -338,6 +338,7 @@ const skipErrorProperties = new Set([
   'VITEST_CONTEXT_TASK_NAME',
   'VITEST_TEST_PATH',
   'VITEST_HIDDEN_RUN',
+  'VITEST_PENDING_FAKE_TIMERS',
   'VITEST_HIDDEN_RUN_ID',
   'VITEST_HIDDEN_RUN_COUNT',
   '__vitest_rollup_error__',

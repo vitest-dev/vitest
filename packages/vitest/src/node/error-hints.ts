@@ -2,13 +2,49 @@ import type { TestError } from '@vitest/utils'
 import type { TestProject } from './project'
 import { readdirSync, readFileSync } from 'node:fs'
 import { cleanUrl } from '@vitest/utils/helpers'
-import { basename, dirname, extname, relative, resolve } from 'pathe'
+import { basename, dirname, extname, join, normalize, relative, resolve } from 'pathe'
+import { version as viteVersion } from 'vite'
 import { getStaticMocks } from './environments/staticMocks'
-import { findMockCall } from './explain/utils'
+import { findMockCall, getPackage } from './explain/utils'
 
 // WebKit has its own message
 const UNDEFINED_VARIABLE_RE = /^(?:Can't find variable: (\w+)|(\w+) is not defined)$/
-const MISSING_ALIAS_RE = /^Cannot find package '([@~]\/[^']*)'/
+// Node.js and Vite have different messages for the same problem
+const UNRESOLVED_IMPORT_RE =
+  /^(?:Cannot find package '([^']+)' imported from|Failed to resolve import "([^"]+)" from)/
+const UNKNOWN_EXTENSION_RE = /^Unknown file extension "[^"]*" for (.+)/
+const INVALID_NODE_IMPORT_RE =
+  /^(?:Cannot find module|Directory import) '([^']+)' (?:is not supported resolving ES modules )?imported from (.+)/
+const INVALID_MATCHER_RE = /^Invalid Chai property: (\w+)/
+
+const jestDomMatchers = new Set([
+  'toBeChecked',
+  'toBeDisabled',
+  'toBeEmptyDOMElement',
+  'toBeEnabled',
+  'toBeInTheDocument',
+  'toBeInvalid',
+  'toBePartiallyChecked',
+  'toBeRequired',
+  'toBeValid',
+  'toBeVisible',
+  'toContainElement',
+  'toContainHTML',
+  'toHaveAccessibleDescription',
+  'toHaveAccessibleErrorMessage',
+  'toHaveAccessibleName',
+  'toHaveAttribute',
+  'toHaveClass',
+  'toHaveDisplayValue',
+  'toHaveErrorMessage',
+  'toHaveFocus',
+  'toHaveFormValues',
+  'toHaveRole',
+  'toHaveSelection',
+  'toHaveStyle',
+  'toHaveTextContent',
+  'toHaveValue',
+])
 
 const testApi = new Set([
   'describe',
@@ -34,15 +70,26 @@ const domGlobals = new Set([
 ])
 const environmentsWithoutDom = new Set(['node', 'edge-runtime'])
 
-export function getErrorHint(error: TestError, { config }: TestProject): string | undefined {
+export function getErrorHint(error: TestError, project: TestProject): string | undefined {
+  const { config } = project
   // an unhandled error can be thrown after the environment is removed
   if (typeof error.message !== 'string' || 'VITEST_TEST_PATH' in error) {
     return
   }
 
-  const alias = error.message.match(MISSING_ALIAS_RE)?.[1]
-  if (alias) {
-    return `"${alias.slice(0, 2)}" is usually an alias, not a package. Define it in \`resolve.alias\`: https://vitest.dev/config/alias`
+  const pendingTimers = error.VITEST_PENDING_FAKE_TIMERS
+  if (typeof pendingTimers === 'number') {
+    return `${pendingTimers === 1 ? '1 fake timer is' : `${pendingTimers} fake timers are`} waiting to run. Use \`await vi.runAllTimersAsync()\` or \`await vi.advanceTimersByTimeAsync(ms)\`, or real timers.`
+  }
+
+  const importHint = getImportHint(error.message, project)
+  if (importHint) {
+    return importHint
+  }
+
+  const matcher = error.message.match(INVALID_MATCHER_RE)?.[1]
+  if (matcher && jestDomMatchers.has(matcher) && !config.browser.enabled) {
+    return `\`${matcher}\` is defined by "@testing-library/jest-dom". Import "@testing-library/jest-dom/vitest" in a file from \`setupFiles\`.`
   }
 
   if (error.name !== 'ReferenceError') {
@@ -66,6 +113,56 @@ export function getErrorHint(error: TestError, { config }: TestProject): string 
   ) {
     return `The "${config.environment}" environment has no DOM. Set \`environment\` to "jsdom" or "happy-dom" in the config, or add \`// @vitest-environment jsdom\` at the top of the test file.`
   }
+}
+
+function getImportHint(message: string, project: TestProject): string | undefined {
+  const unresolved = message.match(UNRESOLVED_IMPORT_RE)
+  const specifier = unresolved?.[1] ?? unresolved?.[2]
+  if (specifier) {
+    return getUnresolvedImportHint(specifier, project)
+  }
+
+  const file = message.match(UNKNOWN_EXTENSION_RE)?.[1]
+  const [, imported, importer] = message.match(INVALID_NODE_IMPORT_RE) ?? []
+  // Vite adds a missing extension, but it can't load a file that does not exist
+  const packagePath =
+    file ?? (imported && hasMatchingFile(normalize(imported)) ? importer : undefined)
+  const name = packagePath && getPackage(normalize(packagePath))?.name
+  if (name) {
+    return `Node.js can't load "${name}" without Vite. Set \`server.deps.inline: ['${name}']\`, and add the packages that import it if the error doesn't go away: https://vitest.dev/guide/common-errors#package-fails-to-load-in-vitest-but-works-in-your-app`
+  }
+}
+
+function getUnresolvedImportHint(specifier: string, project: TestProject): string | undefined {
+  const { root } = project.config
+  const resolveOptions: { tsconfigPaths?: boolean } = project.vite.config.resolve
+  const tsconfigFix = resolveOptions.tsconfigPaths
+    ? undefined
+    : Number(viteVersion.split('.')[0]) >= 8
+      ? 'set `resolve.tsconfigPaths: true`'
+      : 'add the "vite-tsconfig-paths" plugin'
+
+  if (/^[@~]\//.test(specifier)) {
+    const define = 'define it in `resolve.alias`: https://vitest.dev/config/alias'
+    const fix = tsconfigFix
+      ? `If it is defined in tsconfig.json, ${tsconfigFix}. Otherwise, ${define}`
+      : `D${define.slice(1)}`
+    return `"${specifier.slice(0, 2)}" is usually an alias, not a package. ${fix}`
+  }
+
+  // `baseUrl` is usually the root or the source directory
+  const baseDirectory = ['.', 'src'].find((directory) => {
+    const path = resolve(root, directory, cleanUrl(specifier))
+    return specifier.includes('/') && isInside(root, path) && hasMatchingFile(path)
+  })
+  if (tsconfigFix && baseDirectory) {
+    const path = join(baseDirectory, specifier)
+    return `"${specifier}" is resolved as a package, but ${path} exists in the project. If tsconfig.json defines \`baseUrl\`, ${tsconfigFix}. Otherwise, use a relative path.`
+  }
+}
+
+function isInside(root: string, path: string): boolean {
+  return !relative(root, path).startsWith('..')
 }
 
 /**

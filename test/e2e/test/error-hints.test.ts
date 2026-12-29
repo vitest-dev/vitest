@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { rolldownVersion } from 'vitest/node'
 import { runInlineTests, runVitestCli, useFS } from '#test-utils'
 
 function getHints(stderr: string) {
@@ -75,18 +76,151 @@ test('leaks a promise', async () => {
   expect(getHints(stderr)).toEqual([])
 })
 
-test('suggests to define an alias', async () => {
-  const { stderr } = await runInlineTests({
-    'alias.test.js': `import '@/utils'`,
-    'package.test.js': `import '@scope/package'`,
-  })
-  expect(stderr).toContain(`Cannot find package '@scope/package'`)
+test.each(['node', 'happy-dom'])('suggests to define an alias in %s', async (environment) => {
+  const structure = {
+    'src/utils.js': `export const value = 1`,
+    'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+    'alias.test.ts': `
+import { expect, test } from 'vitest'
+import { value } from '@/utils'
+test('alias', () => expect(value).toBe(1))`,
+  }
+  const { stderr } = await runInlineTests(structure, { environment })
+  expect(getHints(stderr)).toEqual([
+    rolldownVersion
+      ? 'Hint: "@/" is usually an alias, not a package. If it is defined in tsconfig.json, set `resolve.tsconfigPaths: true`. Otherwise, define it in `resolve.alias`: https://vitest.dev/config/alias'
+      : 'Hint: "@/" is usually an alias, not a package. If it is defined in tsconfig.json, add the "vite-tsconfig-paths" plugin. Otherwise, define it in `resolve.alias`: https://vitest.dev/config/alias',
+  ])
+
+  if (rolldownVersion) {
+    const fixed = await runInlineTests({
+      ...structure,
+      'vitest.config.js': { resolve: { tsconfigPaths: true }, test: { environment } },
+    })
+    expect(fixed.stderr).toBe('')
+  }
+})
+
+test.runIf(rolldownVersion)('suggests to support baseUrl', async () => {
+  const structure = {
+    'src/common/utils.js': `export const value = 1`,
+    'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: './src' } }),
+    'base.test.ts': `
+import { expect, test } from 'vitest'
+import { value } from 'common/utils'
+test('baseUrl', () => expect(value).toBe(1))`,
+  }
+  const { stderr } = await runInlineTests(structure)
   expect(getHints(stderr)).toMatchInlineSnapshot(`
     [
-      "Hint: "@/" is usually an alias, not a package. Define it in \`resolve.alias\`: https://vitest.dev/config/alias",
+      "Hint: "common/utils" is resolved as a package, but src/common/utils exists in the project. If tsconfig.json defines \`baseUrl\`, set \`resolve.tsconfigPaths: true\`. Otherwise, use a relative path.",
+    ]
+  `)
+
+  const fixed = await runInlineTests({
+    ...structure,
+    'vitest.config.js': { resolve: { tsconfigPaths: true } },
+  })
+  expect(fixed.stderr).toBe('')
+})
+
+test('does not show an import hint for a missing package', async () => {
+  const { stderr } = await runInlineTests({
+    'scope.test.js': `import '@scope/package'`,
+    'package.test.js': `import 'not-installed/utils'`,
+  })
+  expect(stderr).toContain(`Cannot find package '@scope/package'`)
+  expect(stderr).toContain(`Cannot find package 'not-installed/utils'`)
+  expect(getHints(stderr)).toEqual([])
+})
+
+test.each([
+  ['unknown extension', `import './style.css'`, { 'style.css': 'a {}' }],
+  ['missing extension', `import './lib/file'`, { 'lib/file.js': 'export {}' }],
+  ['directory import', `import './lib'`, { 'lib/index.js': 'export {}' }],
+])('suggests to inline a package with %s', async (_, code, files: Record<string, string>) => {
+  const structure = {
+    'node_modules/dep/package.json': JSON.stringify({
+      name: 'dep',
+      type: 'module',
+      main: 'index.js',
+    }),
+    'node_modules/dep/index.js': code,
+    ...Object.fromEntries(
+      Object.entries(files).map(([file, content]) => [`node_modules/dep/${file}`, content]),
+    ),
+    'dep.test.js': `
+import { test } from 'vitest'
+import 'dep'
+test('dep', () => {})`,
+  }
+  const { stderr } = await runInlineTests(structure)
+  expect(getHints(stderr)).toEqual([
+    `Hint: Node.js can't load "dep" without Vite. Set \`server.deps.inline: ['dep']\`, and add the packages that import it if the error doesn't go away: https://vitest.dev/guide/common-errors#package-fails-to-load-in-vitest-but-works-in-your-app`,
+  ])
+
+  const fixed = await runInlineTests(structure, { server: { deps: { inline: ['dep'] } } })
+  expect(fixed.stderr).toBe('')
+})
+
+test('does not suggest to inline a package if its file does not exist', async () => {
+  const { stderr } = await runInlineTests({
+    'node_modules/dep/package.json': JSON.stringify({
+      name: 'dep',
+      type: 'module',
+      main: 'index.js',
+    }),
+    'node_modules/dep/index.js': `import './unknown'`,
+    'dep.test.js': `import 'dep'`,
+  })
+  expect(stderr).toContain('Cannot find module')
+  expect(getHints(stderr)).toEqual([])
+})
+
+test('suggests the setup file for jest-dom matchers', async () => {
+  const { stderr } = await runInlineTests({
+    'matcher.test.js': `
+import { expect, test } from 'vitest'
+test('jest-dom', () => expect({}).toBeInTheDocument())
+test('unknown', () => expect({}).toBeUnknown())`,
+  })
+  expect(stderr).toContain('Invalid Chai property: toBeUnknown')
+  expect(getHints(stderr)).toMatchInlineSnapshot(`
+    [
+      "Hint: \`toBeInTheDocument\` is defined by "@testing-library/jest-dom". Import "@testing-library/jest-dom/vitest" in a file from \`setupFiles\`.",
     ]
   `)
 })
+
+test.each(['forks', 'threads', 'vmThreads'] as const)(
+  'mentions pending fake timers if the test times out in %s',
+  async (pool) => {
+    const { stderr } = await runInlineTests(
+      {
+        'timers.test.js': `
+import { afterEach, test, vi } from 'vitest'
+afterEach(() => { vi.useRealTimers() })
+test('pending', async () => {
+  vi.useFakeTimers()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+})
+test('no pending timers', async () => {
+  vi.useFakeTimers()
+  await new Promise(() => {})
+})
+test('real timers', async () => {
+  await new Promise((resolve) => setTimeout(resolve, 10_000))
+})`,
+      },
+      { pool, testTimeout: 100 },
+    )
+    expect(stderr.match(/Test timed out in 100ms/g)).toHaveLength(3)
+    expect(stderr).not.toContain('VITEST_PENDING_FAKE_TIMERS')
+    expect(getHints(stderr)).toEqual([
+      'Hint: 1 fake timer is waiting to run. Use `await vi.runAllTimersAsync()` or `await vi.advanceTimersByTimeAsync(ms)`, or real timers.',
+    ])
+  },
+)
 
 const mockStructure = (mock: string) => ({
   'src/api.js': `export const load = () => 'real'`,
