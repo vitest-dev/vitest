@@ -685,7 +685,7 @@ export class ModuleLoader implements InstanceHost {
   }
 
   // a module with hoisted mocks reads Vitest before it can wait for an import
-  private importVitest(instance: ModuleInstance): Promise<unknown> | undefined {
+  private preloadVitest(instance: ModuleInstance): Promise<unknown> | undefined {
     const pending: Promise<unknown>[] = []
     for (const target of instance.record.targets) {
       if (isExternal(target) && this.options.getVitestExternal?.(target.externalize)) {
@@ -709,7 +709,7 @@ export class ModuleLoader implements InstanceHost {
     let evaluation: Promise<unknown>
     try {
       const pending = instance.record.hoistedMocks
-        ? this.importVitest(instance)
+        ? this.preloadVitest(instance)
         : this.mocks?.ordersImports(instance.record)
           ? this.requestInOrder(instance, undefined, 'walk')
           : this.requestAll(instance, undefined, 'walk')
