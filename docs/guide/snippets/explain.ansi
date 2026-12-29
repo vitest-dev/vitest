@@ -14,6 +14,5 @@
    Check that the skipped modules have no side effects you rely on.
    [32mTry: import formatPrice from src/ui/format.ts[39m
 
-[1mImports           [22m          [2mloads[22m  [2monly here[22m  [2mresolved to[22m
-[2msrc/cart.test.ts:2[22m  ./cart     19  [33m       18[39m  [36msrc/cart.ts[39m
-[2m"only here": modules that are not loaded if you remove the import[22m
+[1mImports           [22m          [2mloads[22m  [2mremoving saves[22m  [2mresolved to[22m
+[2msrc/cart.test.ts:2[22m  ./cart     19  [33m            18[39m  [36msrc/cart.ts[39m

@@ -87,9 +87,8 @@ test('explains a test file', async () => {
        Check that the skipped modules have no side effects you rely on.
        Try: import formatPrice from src/ui/format.ts
 
-    Imports                     loads  only here  resolved to
-    src/cart.test.ts:3  ./cart     18         17  src/cart.ts
-    "only here": modules that are not loaded if you remove the import"
+    Imports                     loads  removing saves  resolved to
+    src/cart.test.ts:3  ./cart     18              17  src/cart.ts"
   `)
 })
 
@@ -113,14 +112,13 @@ test('explains a source file', async () => {
        Check that the skipped modules have no side effects you rely on.
        Try: import formatPrice from src/ui/format.ts
 
-    Imports                      loads  only here  resolved to
-    src/cart.ts:6  ./total          18          1  src/total.ts
-    src/cart.ts:7  ./ui             14         13  src/ui/index.ts
-    src/cart.ts:3  node:fs           1          1  node:fs (external)
-    src/cart.ts:4  ./api/client      1          1  src/api/client.ts
-    src/cart.ts:5  ./theme           1          0  src/theme.ts (already loaded by setup files)
-    src/cart.ts:9  ./ui/format       1          0  src/ui/format.ts (dynamic)
-    "only here": modules that are not loaded if you remove the import"
+    Imports                      loads  removing saves  resolved to
+    src/cart.ts:6  ./total          18               1  src/total.ts
+    src/cart.ts:7  ./ui             14              13  src/ui/index.ts
+    src/cart.ts:3  node:fs           1               1  node:fs (external)
+    src/cart.ts:4  ./api/client      1               1  src/api/client.ts
+    src/cart.ts:5  ./theme           1               0  src/theme.ts (already loaded by setup files)
+    src/cart.ts:9  ./ui/format       1               0  src/ui/format.ts (dynamic)"
   `)
 })
 
@@ -156,9 +154,8 @@ test('explains several files and reports a missing one', async () => {
        Check that the skipped modules have no side effects you rely on.
        Try: import formatPrice from src/ui/format.ts
 
-    Imports            loads  only here  resolved to
-    a.ts:1   ./src/ui     14         14  src/ui/index.ts
-    "only here": modules that are not loaded if you remove the import
+    Imports            loads  removing saves  resolved to
+    a.ts:1   ./src/ui     14              14  src/ui/index.ts
 
     ══ b.ts ══
     source file
@@ -172,9 +169,8 @@ test('explains several files and reports a missing one', async () => {
        Check that the skipped modules have no side effects you rely on.
        Try: import formatPrice from src/ui/format.ts
 
-    Imports            loads  only here  resolved to
-    b.ts:1   ./src/ui     14         14  src/ui/index.ts
-    "only here": modules that are not loaded if you remove the import
+    Imports            loads  removing saves  resolved to
+    b.ts:1   ./src/ui     14              14  src/ui/index.ts
 
     ══ missing.ts ══
     Error: The file does not exist."
@@ -212,9 +208,8 @@ export default {
 
     No findings
 
-    Imports              loads  only here  resolved to
-    index.ts:1  virtual      1          1  server.ts
-    "only here": modules that are not loaded if you remove the import
+    Imports              loads  removing saves  resolved to
+    index.ts:1  virtual      1               1  server.ts
 
     ── dom (client) ──
     inlined
@@ -222,9 +217,8 @@ export default {
 
     No findings
 
-    Imports              loads  only here  resolved to
-    index.ts:1  virtual      2          2  client.ts
-    "only here": modules that are not loaded if you remove the import"
+    Imports              loads  removing saves  resolved to
+    index.ts:1  virtual      2               2  client.ts"
   `)
 })
 
@@ -358,7 +352,7 @@ test('--json prints the full report or writes it to a file', async () => {
                   "names": [
                     "value",
                   ],
-                  "onlyHere": 1,
+                  "removingSaves": 1,
                   "specifier": "./value",
                 },
               ],
@@ -412,9 +406,8 @@ test('ui', () => expect(ui.formatPrice(1)).toBe(undefined))`,
        14 modules would not be loaded with a factory.
        Try: vi.mock('./src/ui', () => ({ /* used exports */ }))
 
-    Imports                 loads  only here  resolved to
-    ui.test.ts:3  ./src/ui     14         14  src/ui/index.ts
-    "only here": modules that are not loaded if you remove the import"
+    Imports                 loads  removing saves  resolved to
+    ui.test.ts:3  ./src/ui     14              14  src/ui/index.ts"
   `)
 })
 
@@ -446,9 +439,8 @@ test('mocks', () => { source })`,
 
     No findings
 
-    Imports                    loads  only here  resolved to
-    mocks.test.ts:3  ./source      2          2  source.ts
-    "only here": modules that are not loaded if you remove the import"
+    Imports                    loads  removing saves  resolved to
+    mocks.test.ts:3  ./source      2               2  source.ts"
   `)
 })
 
@@ -501,9 +493,8 @@ test('reports setup files once per project', async () => {
 
     No findings
 
-    Imports         loads  only here  resolved to
-    b.ts:1   icons     51          0  node_modules/icons/index.js (already loaded by setup files)
-    "only here": modules that are not loaded if you remove the import
+    Imports         loads  removing saves  resolved to
+    b.ts:1   icons     51               0  node_modules/icons/index.js (already loaded by setup files)
 
     Setup files in project "unit"
     1. [setup-imports] setup files load 52 modules before every test file
@@ -568,10 +559,9 @@ test('reports a package loaded from several directories', async () => {
        Every copy has its own state, and \`instanceof\` fails between them.
        Try: dedupe the installed versions, or add 'state' to \`resolve.dedupe\`
 
-    Imports            loads  only here  resolved to
-    index.ts:2  dep        2          2  node_modules/dep/index.js
-    index.ts:1  state      1          1  node_modules/state/index.js (external)
-    "only here": modules that are not loaded if you remove the import"
+    Imports            loads  removing saves  resolved to
+    index.ts:2  dep        2               2  node_modules/dep/index.js
+    index.ts:1  state      1               1  node_modules/state/index.js (external)"
   `)
 })
 
@@ -644,11 +634,11 @@ test('--measure reports the loading time without running tests', async () => {
        Imported by source.ts:3.
        Try: move the work into a function that runs when it is needed
 
-    Imports  loads  only here  resolved to
+    Imports  loads  removing saves  resolved to
     source.ts:3  ./slow  1 (<time>)  1 (<time>)  slow.ts
     source.ts:2  ./fast  2 (<time>)  2 (<time>)  fast.ts
     source.ts:5  ./lazy  1  1  lazy.ts (dynamic)
-    "only here": what you save by removing the import. Measured once, without transforms"
+    Measured once, without transforms"
   `)
 })
 

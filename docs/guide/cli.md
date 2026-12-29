@@ -187,7 +187,7 @@ vitest explain src/cart.test.ts
 
 <<< ./snippets/explain.ansi [Output]
 
-In the table, `loads` is the number of modules behind the import. `only here` is the number of modules that are not loaded if you remove the import, because nothing else needs them.
+In the table, `loads` is the number of modules behind the import. `removing saves` is the number of modules that are not loaded if you remove the import. It is lower when other files need the same modules.
 
 You can pass several files. Every file has its own report, and findings with the same cause are listed at the top. Findings in [setup files](/config/setupfiles) are listed once per project at the end, because they affect every test file. If the file belongs to several [projects](/guide/projects), every project is reported separately. Use `--project` to select one. For a source file, Vitest reports every project unless [`experimental.recordDependencies`](/config/experimental#experimental-recorddependencies) is enabled, then only the projects with recorded tests that load the file are reported.
 

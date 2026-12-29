@@ -93,11 +93,11 @@ interface ImportReport {
   /** Modules loaded by the import, including the imported module. */
   loads: number
   /** Modules that are not loaded if the import is removed. */
-  onlyHere: number
+  removingSaves: number
   /** The time to load the modules counted by `loads`. */
   time?: number
-  /** The time to load the modules counted by `onlyHere`. */
-  onlyHereTime?: number
+  /** The time to load the modules counted by `removingSaves`. */
+  removingSavesTime?: number
 }
 
 export interface WhyReport {
@@ -337,7 +337,7 @@ async function explainInProject(
       const loadedWithout = getLoaded((importer, current) =>
         importer === module && current === imported ? [] : [current.id],
       )
-      const onlyHere = mocked ? [] : Array.from(loaded).filter((id) => !loadedWithout.has(id))
+      const removingSaves = mocked ? [] : Array.from(loaded).filter((id) => !loadedWithout.has(id))
       return {
         id,
         ...locations.get(id),
@@ -347,9 +347,9 @@ async function explainInProject(
         mocked,
         loadedBySetup: loadedBySetup.has(id),
         loads: mocked ? 0 : loads.size,
-        onlyHere: onlyHere.length,
+        removingSaves: removingSaves.length,
         time: mocked ? undefined : sumTime(loads, getTime),
-        onlyHereTime: sumTime(onlyHere, getTime),
+        removingSavesTime: sumTime(removingSaves, getTime),
       }
     })
     .sort(

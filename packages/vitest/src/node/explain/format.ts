@@ -229,14 +229,14 @@ function formatImports({ imports, time }: ProjectReport, path: string, root: str
         `${path}${line ? `:${line}` : ''}`,
         imported.specifier ?? (dynamic ? 'import(...)' : '(added by a plugin)'),
         mocked ? '-' : formatCount(imported.loads, imported.time),
-        mocked ? '-' : formatCount(imported.onlyHere, imported.onlyHereTime),
+        mocked ? '-' : formatCount(imported.removingSaves, imported.removingSavesTime),
       ],
-      onlyHere: imported.onlyHere,
+      removingSaves: imported.removingSaves,
       target: external ? c.magenta(target) : c.cyan(target),
       notes: notes.length ? c.dim(` (${notes.join(', ')})`) : '',
     }
   })
-  const header = ['Imports', '', 'loads', 'only here']
+  const header = ['Imports', '', 'loads', 'removing saves']
   const widths = header.map((title, column) =>
     Math.max(title.length, ...rows.map(({ cells }) => cells[column].length)),
   )
@@ -249,10 +249,10 @@ function formatImports({ imports, time }: ProjectReport, path: string, root: str
   const [title, empty, ...titles] = pad(header)
   const lines = [
     [c.bold(title), empty, ...titles.map((title) => c.dim(title)), c.dim('resolved to')].join('  '),
-    ...rows.map(({ cells, onlyHere, target, notes }) => {
+    ...rows.map(({ cells, removingSaves, target, notes }) => {
       const [location, specifier, loads, avoidable] = pad(cells)
       const colorAvoidable =
-        onlyHere >= MIN_AVOIDABLE_MODULES ? c.yellow : onlyHere ? String : c.dim
+        removingSaves >= MIN_AVOIDABLE_MODULES ? c.yellow : removingSaves ? String : c.dim
       return [
         c.dim(location),
         specifier,
@@ -265,13 +265,9 @@ function formatImports({ imports, time }: ProjectReport, path: string, root: str
   if (imports.length > MAX_IMPORTS) {
     lines.push(c.dim(`${imports.length - MAX_IMPORTS} more, use --json to see all`))
   }
-  lines.push(
-    c.dim(
-      time
-        ? '"only here": what you save by removing the import. Measured once, without transforms'
-        : '"only here": modules that are not loaded if you remove the import',
-    ),
-  )
+  if (time) {
+    lines.push(c.dim('Measured once, without transforms'))
+  }
   return lines.join('\n')
 }
 
