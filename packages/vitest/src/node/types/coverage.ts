@@ -138,6 +138,7 @@ export type FieldsWithDefaultValues =
   | 'excludeAfterRemap'
   | 'ignoreClassMethods'
   | 'mcdc'
+  | 'trackOptionalChaining'
   | 'skipFull'
   | 'watermarks'
   | 'autoAttachSubprocess'
@@ -319,6 +320,14 @@ export interface CoverageOptions {
   mcdc?: boolean
 
   /**
+   * Track optional chaining, e.g. `user?.name`, as branches.
+   * Each `?.` has two branches: the chain continues, or it is short-circuited.
+   *
+   * @default false
+   */
+  trackOptionalChaining?: boolean
+
+  /**
    * Filter to ignore code from coverage based on its AST node.
    * Called only for nodes that Vitest's built-in filters don't already ignore.
    * Return `'ignore-this-and-nested-nodes'` to also ignore all nodes inside the given node.
@@ -438,6 +447,8 @@ export interface InstrumenterOptions {
   ignoreClassMethods: string[]
   /** Whether to collect modified condition/decision coverage (MC/DC), see `coverage.mcdc`. */
   mcdc: boolean
+  /** Whether to report optional chaining as branches, see `coverage.trackOptionalChaining`. */
+  trackOptionalChaining: boolean
 }
 
 /**

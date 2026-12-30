@@ -260,6 +260,13 @@ Array of class method names to ignore for coverage. Visit [istanbuljs](https://g
 
 Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. This option is only available for the istanbul provider (default: `false`)
 
+### coverage.trackOptionalChaining
+
+- **CLI:** `--coverage.trackOptionalChaining`
+- **Config:** [coverage.trackOptionalChaining](/config/coverage#coverage-trackoptionalchaining)
+
+Track optional chaining, e.g. `user?.name`, as branches. This option is not available for custom providers (default: `false`)
+
 ### coverage.processingConcurrency
 
 - **CLI:** `--coverage.processingConcurrency <number>`

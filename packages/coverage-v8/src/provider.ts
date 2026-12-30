@@ -267,6 +267,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
       ast,
       coverage: { functions, url: filename },
       ignoreClassMethods: this.options.ignoreClassMethods,
+      reportOptionalChain: this.options.trackOptionalChaining,
       wrapperLength,
       ignoreNode: (node, type) => {
         // SSR transformed imports

@@ -64,10 +64,10 @@ catalogs:
       specifier: ^6.1.2
       version: 6.1.2
     '@vitest/istanbul-lib-coverage':
-      specifier: ^2.2.0
+      specifier: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       version: 2.2.0
     '@vitest/istanbul-lib-report':
-      specifier: ^2.2.0
+      specifier: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934
       version: 2.2.0
     '@vueuse/core':
       specifier: ^14.4.0
@@ -648,16 +648,16 @@ importers:
     dependencies:
       '@vitest/istanbul-lib-coverage':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       '@vitest/istanbul-lib-instrument':
-        specifier: ^2.2.0
-        version: 2.2.0
+        specifier: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-instrument@72eb934
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-instrument@72eb934
       '@vitest/istanbul-lib-report':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934
       '@vitest/istanbul-lib-source-maps':
-        specifier: ^2.2.0
-        version: 2.2.0
+        specifier: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-source-maps@72eb934
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-source-maps@72eb934
       magicast:
         specifier: 'catalog:'
         version: 0.6.0
@@ -682,13 +682,13 @@ importers:
         version: 1.0.2
       '@vitest/istanbul-lib-coverage':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       '@vitest/istanbul-lib-report':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934
       ast-v8-to-istanbul:
-        specifier: ^1.1.1
-        version: 1.1.1
+        specifier: https://pkg.pr.new/ast-v8-to-istanbul@fdacbbf
+        version: https://pkg.pr.new/ast-v8-to-istanbul@fdacbbf
       magicast:
         specifier: 'catalog:'
         version: 0.6.0
@@ -1054,10 +1054,10 @@ importers:
         version: link:../expect
       '@vitest/istanbul-lib-coverage':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       '@vitest/istanbul-lib-report':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934
       '@vitest/pretty-format':
         specifier: workspace:*
         version: link:../pretty-format
@@ -1232,10 +1232,10 @@ importers:
         version: link:../../packages/coverage-v8
       '@vitest/istanbul-lib-coverage':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       '@vitest/istanbul-lib-report':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934
       '@vitest/utils':
         specifier: workspace:*
         version: link:../../packages/utils
@@ -1683,7 +1683,7 @@ importers:
         version: 2.3.5
       '@vitest/istanbul-lib-coverage':
         specifier: 'catalog:'
-        version: 2.2.0
+        version: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       jsdom:
         specifier: ^31.3.0
         version: 31.3.0(@noble/hashes@1.8.0)
@@ -4914,20 +4914,24 @@ packages:
   '@vitest/cjs-lib@file:test/browser/cjs-lib':
     resolution: {directory: test/browser/cjs-lib, type: directory}
 
-  '@vitest/istanbul-lib-coverage@2.2.0':
-    resolution: {integrity: sha512-EE9K4fKe9DNzEqtQfjZQrWssv8PbZvOPY4lPjmG9aBPiUfcqBzUTqvy1/hqX65x/cCa5o39tAHRw7BDfiWZz4w==}
+  '@vitest/istanbul-lib-coverage@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934':
+    resolution: {integrity: sha512-48ILDAkp0FkflylECN6uL3NdCU8TqIQ4zVnJiiR8EJro+9KMheiN27aEIRf+0Dmth6ORTEwaU9snh36Dd9upPg==, tarball: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934}
+    version: 2.2.0
     engines: {node: '>=22'}
 
-  '@vitest/istanbul-lib-instrument@2.2.0':
-    resolution: {integrity: sha512-k9M0eENZn8jJ3zzIiDCSR9qJiHo9AKRzpKy/czQ+62KYF3OWGtwabnniERI9uKLo3sOno00IzVpybmio3CAMzg==}
+  '@vitest/istanbul-lib-instrument@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-instrument@72eb934':
+    resolution: {integrity: sha512-sIJDdIhl19YMye/Yz1WQq0xSGqgSvFPpvzl+9CfkNs2+uH0q78QuRzgSvsGiLFm00DQBM8LsQ+NcME+gGXw90A==, tarball: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-instrument@72eb934}
+    version: 2.2.0
     engines: {node: '>=22'}
 
-  '@vitest/istanbul-lib-report@2.2.0':
-    resolution: {integrity: sha512-NwsIDdBMdORDIaX8BXuc+k5aiPg54QKth1Wahsify29rggY1okDdHgAATw64LuzEFcDIBf74uQx1yB1xDeVbTQ==}
+  '@vitest/istanbul-lib-report@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934':
+    resolution: {integrity: sha512-A+J1oEgQzpfFjYW1GhkO8G/JoiEmCE9rgdL6UegC2Swx2JhQq7/+8IAwxJ4bmewfngAfluvkBM90JDNxTkIIcw==, tarball: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934}
+    version: 2.2.0
     engines: {node: '>=22'}
 
-  '@vitest/istanbul-lib-source-maps@2.2.0':
-    resolution: {integrity: sha512-ZY4QSptrWXmEahlK8QHDUA6zkorJe7smRNZsF7zkCFVfP1K70D9xTXivnUv/mXLS+wzgwlFHWjU8jSAHPlIFvw==}
+  '@vitest/istanbul-lib-source-maps@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-source-maps@72eb934':
+    resolution: {integrity: sha512-b8wtsIxvS6f2z2KpPeAes58OY3on9vRdeD2fobi0Aee9tBmDAHHcZmtLJAkc7HAtDq9g8pcrMjYDgMQfRLylpA==, tarball: https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-source-maps@72eb934}
+    version: 2.2.0
     engines: {node: '>=22'}
 
   '@vitest/test-dep-cjs@file:test/unit/deps/dep-cjs':
@@ -5336,8 +5340,9 @@ packages:
     resolution: {integrity: sha512-x1FCFnFifvYDDzTaLII71vG5uvDwgtmDTEVWAxrgeiR8VjMONcCXJx7E+USjDtHlwFmt9MysbqgF9b9Vjr6w+w==}
     engines: {node: '>=4'}
 
-  ast-v8-to-istanbul@1.1.1:
-    resolution: {integrity: sha512-QmzOa8xpnVjk2botMMjRTxzL7EpsIvZ7sViopWNNJRDrBD5M+ayjPn7zkqwlY5YF7Wrn1nBHZIhZh2AaeEPeXg==}
+  ast-v8-to-istanbul@https://pkg.pr.new/ast-v8-to-istanbul@fdacbbf:
+    resolution: {integrity: sha512-mYciTF48HNtuKorsbCk2nNdITcj0JogTIpufxQGwwsYsEM/ItucE3fOvda4sFl/8BsbYgbsEaLBe67Elyk/yFA==, tarball: https://pkg.pr.new/ast-v8-to-istanbul@fdacbbf}
+    version: 1.1.1
 
   ast-walker-scope@0.10.0:
     resolution: {integrity: sha512-KzvoxDfXNz2Gm8KYLh47K3qcY3Zza3WKOuh2xoqa7LBu6MDKWAZLovJtU9DuAd/Er+rhQHCRn619lHS5U+qmhw==}
@@ -11745,25 +11750,25 @@ snapshots:
 
   '@vitest/cjs-lib@file:test/browser/cjs-lib': {}
 
-  '@vitest/istanbul-lib-coverage@2.2.0': {}
+  '@vitest/istanbul-lib-coverage@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934': {}
 
-  '@vitest/istanbul-lib-instrument@2.2.0':
+  '@vitest/istanbul-lib-instrument@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-instrument@72eb934':
     dependencies:
       '@istanbuljs/schema': 0.1.6
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/trace-mapping': 0.3.31
-      '@vitest/istanbul-lib-coverage': 2.2.0
+      '@vitest/istanbul-lib-coverage': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       magic-string: 1.5.2
       rolldown: 1.5.0
 
-  '@vitest/istanbul-lib-report@2.2.0':
+  '@vitest/istanbul-lib-report@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934':
     dependencies:
-      '@vitest/istanbul-lib-coverage': 2.2.0
+      '@vitest/istanbul-lib-coverage': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
 
-  '@vitest/istanbul-lib-source-maps@2.2.0':
+  '@vitest/istanbul-lib-source-maps@https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-source-maps@72eb934':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      '@vitest/istanbul-lib-coverage': 2.2.0
+      '@vitest/istanbul-lib-coverage': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
       obug: 3.0.0
 
   '@vitest/test-dep-cjs@file:test/unit/deps/dep-cjs': {}
@@ -12217,7 +12222,7 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  ast-v8-to-istanbul@1.1.1:
+  ast-v8-to-istanbul@https://pkg.pr.new/ast-v8-to-istanbul@fdacbbf:
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       estree-walker: 3.0.3

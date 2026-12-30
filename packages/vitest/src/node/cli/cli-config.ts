@@ -290,6 +290,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
         description:
           'Collect modified condition/decision coverage (MC/DC) of `&&` and `||` expressions. This option is only available for the istanbul provider (default: `false`)',
       },
+      trackOptionalChaining: {
+        description:
+          'Track optional chaining, e.g. `user?.name`, as branches. This option is not available for custom providers (default: `false`)',
+      },
       processingConcurrency: {
         description:
           'Concurrency limit used when processing the coverage results. (default min between 20 and the number of CPUs)',

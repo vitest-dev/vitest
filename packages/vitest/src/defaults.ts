@@ -35,6 +35,7 @@ export const coverageConfigDefaults: Required<Pick<CoverageOptions, FieldsWithDe
   processingConcurrency: Math.min(20, os.availableParallelism()),
   ignoreClassMethods: [],
   mcdc: false,
+  trackOptionalChaining: false,
   skipFull: false,
   watermarks: {
     statements: [50, 80],
