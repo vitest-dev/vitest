@@ -2,7 +2,6 @@ export const lineSplitRE: RegExp = /\r?\n/
 
 export function positionToOffset(source: string, lineNumber: number, columnNumber: number): number {
   const lines = source.split(lineSplitRE)
-  const nl = /\r\n/.test(source) ? 2 : 1
   let start = 0
 
   if (lineNumber > lines.length) {
@@ -10,7 +9,8 @@ export function positionToOffset(source: string, lineNumber: number, columnNumbe
   }
 
   for (let i = 0; i < lineNumber - 1; i++) {
-    start += lines[i].length + nl
+    start += lines[i].length
+    start += source[start] === '\r' ? 2 : 1
   }
 
   return start + columnNumber
@@ -23,15 +23,14 @@ export function offsetToLineNumber(source: string, offset: number): number {
     )
   }
   const lines = source.split(lineSplitRE)
-  const nl = /\r\n/.test(source) ? 2 : 1
   let counted = 0
   let line = 0
   for (; line < lines.length; line++) {
-    const lineLength = lines[line].length + nl
+    const delimiterLength = source[counted + lines[line].length] === '\r' ? 2 : 1
+    const lineLength = lines[line].length + delimiterLength
     if (counted + lineLength >= offset) {
       break
     }
-
     counted += lineLength
   }
   return line + 1
