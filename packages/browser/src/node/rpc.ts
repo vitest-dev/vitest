@@ -39,6 +39,7 @@ const BROWSER_API_PATH = '/__vitest_browser_api__'
 
 const DEFAULT_HEARTBEAT_INTERVAL = 15_000
 const HEARTBEAT_MAX_MISSED = 2
+const CRASH_GRACE_TIMEOUT = 50
 let warnedInvalidHeartbeatInterval = false
 
 function resolveHeartbeatInterval(vitest: Vitest): number {
@@ -193,15 +194,44 @@ export function setupBrowserRpc(
         offCancel()
         clients.delete(rpcId)
         globalServer.removeCDPHandler(rpcId)
+        const genericError = new BrowserConnectionError(
+          `[vitest] Browser connection was closed while running tests. Was the page closed unexpectedly?`,
+        )
         if (type === 'orchestrator') {
+          const session = sessions.getSession(sessionId)
+          if (session && !vitest.isCancelling) {
+            let settled = false
+            let crashGraceTimer: ReturnType<typeof setTimeout>
+            const originalFail = session.fail
+            const finalize = (closeError: Error) => {
+              if (settled) {
+                return
+              }
+              settled = true
+              clearTimeout(crashGraceTimer)
+              session.fail = originalFail
+              if (sessions.getSession(sessionId) === session) {
+                sessions.destroySession(sessionId)
+              }
+              // this will reject any hanging methods if there are any
+              rpc.$close(closeError)
+            }
+            session.fail = (err: Error) => {
+              finalize(err)
+              originalFail(err)
+            }
+            // Wait briefly so a concurrent renderer crash event (e.g. Playwright's
+            // page.on('crash')) can still attribute the disconnect instead of failing
+            // with the generic connection-closed error.
+            crashGraceTimer = setTimeout(() => {
+              finalize(genericError)
+            }, CRASH_GRACE_TIMEOUT).unref()
+            return
+          }
           sessions.destroySession(sessionId)
         }
         // this will reject any hanging methods if there are any
-        rpc.$close(
-          new BrowserConnectionError(
-            `[vitest] Browser connection was closed while running tests. Was the page closed unexpectedly?`,
-          ),
-        )
+        rpc.$close(genericError)
       })
     })
   })
