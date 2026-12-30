@@ -63,6 +63,7 @@ test('nested coverage options have correct types', async () => {
     --coverage.ignoreClassMethods method1
     --coverage.ignoreClassMethods method2
     --coverage.mcdc
+    --coverage.trackOptionalChaining
 
     --coverage.processingConcurrency 2
     --coverage.thresholds.statements 80
@@ -91,6 +92,7 @@ test('nested coverage options have correct types', async () => {
     skipFull: true,
     ignoreClassMethods: ['method1', 'method2'],
     mcdc: true,
+    trackOptionalChaining: true,
     processingConcurrency: 2,
     thresholds: {
       statements: 80,

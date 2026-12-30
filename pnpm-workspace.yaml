@@ -1,4 +1,5 @@
-blockExoticSubdeps: true
+# TODO: set back to `true` when the `pkg.pr.new` preview builds are replaced with releases
+blockExoticSubdeps: false
 catalogMode: prefer
 
 catalogPrune: true
@@ -64,8 +65,8 @@ catalog:
   '@typescript/typescript6': ^6.0.2
   '@unocss/reset': ^66.14.0
   '@vitejs/plugin-vue': ^6.1.2
-  '@vitest/istanbul-lib-coverage': ^2.2.0
-  '@vitest/istanbul-lib-report': ^2.2.0
+  '@vitest/istanbul-lib-coverage': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-coverage@72eb934
+  '@vitest/istanbul-lib-report': https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-report@72eb934
   '@vueuse/core': ^14.4.0
   acorn-walk: ^8.3.5
   ansivision: ^0.4.0
@@ -120,10 +121,6 @@ allowBuilds:
   vue-demi: true
   workerd: true
 minimumReleaseAgeExclude:
-  - '@vitest/istanbul-lib-coverage@2.2.0'
-  - '@vitest/istanbul-lib-instrument@2.2.0'
-  - '@vitest/istanbul-lib-report@2.2.0'
-  - '@vitest/istanbul-lib-source-maps@2.2.0'
   - react-dom@19.3.1
   - react-is@19.3.1
   - react@19.3.1

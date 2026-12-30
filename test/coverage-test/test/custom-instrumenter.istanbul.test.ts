@@ -34,5 +34,6 @@ test('custom instrumenter receives correct options', async () => {
     coverageGlobalScopeFunc: false,
     ignoreClassMethods: ['test-method'],
     mcdc: false,
+    trackOptionalChaining: false,
   })
 })

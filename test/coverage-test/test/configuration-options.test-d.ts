@@ -59,6 +59,7 @@ test('provider options, generic', () => {
     enabled: true,
     include: ['string'],
     mcdc: true,
+    trackOptionalChaining: true,
     watermarks: {
       statements: [80, 95],
       mcdc: [80, 95],
@@ -186,6 +187,7 @@ test('provider module', () => {
             excludeAfterRemap: false,
             ignoreClassMethods: [],
             mcdc: false,
+            trackOptionalChaining: false,
             skipFull: true,
             watermarks: {
               statements: [80, 95],
@@ -327,6 +329,7 @@ test('custom instrumenter', () => {
     coverageGlobalScopeFunc: false,
     ignoreClassMethods: ['test-method'],
     mcdc: false,
+    trackOptionalChaining: false,
   })
 
   assertType<Coverage>({

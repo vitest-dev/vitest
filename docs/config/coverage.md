@@ -495,6 +495,33 @@ export function subscribe(onChange?: () => void) {
 The same happens with types, like `user.settings || defaults` when `settings` is always an object. Remove the operands that aren't needed, or add an [ignore hint](/guide/coverage#ignoring-code) to them.
 :::
 
+## coverage.trackOptionalChaining <Version>5.2.0</Version> {#coverage-trackoptionalchaining}
+
+- **Type:** `boolean`
+- **Default:** `false`
+- **Available for providers:** `'v8' | 'istanbul'`
+- **CLI:** `--coverage.trackOptionalChaining`, `--coverage.trackOptionalChaining=false`
+
+Track optional chaining as branches. Each `?.` has two branches: the chain continues, or it is short-circuited because the value is `null` or `undefined`.
+
+By default optional chaining is not included in branch coverage, so a missing test case for `undefined` is not visible in the report:
+
+```ts
+function getName(user?: User) {
+  return user?.name
+}
+
+test('name', () => {
+  expect(getName({ name: 'John' })).toBe('John')
+})
+```
+
+With `trackOptionalChaining` enabled, the branch coverage of `getName` is 50% until there is also a test like `getName(undefined)`.
+
+When a chain has multiple `?.`, a short-circuit also counts for the ones after it. In `user?.address?.city`, both are short-circuited when `user` is `undefined`.
+
+Enabling this option can lower the branch coverage of existing projects, so you may need to adjust [`coverage.thresholds.branches`](#coverage-thresholds-branches).
+
 ## coverage.ignoreNode <Version>5.1.0</Version> {#coverage-ignorenode}
 
 - **Type:** `(node: Node, type: 'function' | 'statement' | 'branch') => boolean | 'ignore-this-and-nested-nodes' | void`
@@ -579,6 +606,8 @@ interface InstrumenterOptions {
   coverageGlobalScope: string
   coverageGlobalScopeFunc: boolean
   ignoreClassMethods: string[]
+  mcdc: boolean
+  trackOptionalChaining: boolean
 }
 
 interface CoverageInstrumenter {

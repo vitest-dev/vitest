@@ -49,9 +49,9 @@
   },
   "dependencies": {
     "@vitest/istanbul-lib-coverage": "catalog:",
-    "@vitest/istanbul-lib-instrument": "^2.2.0",
+    "@vitest/istanbul-lib-instrument": "https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-instrument@72eb934",
     "@vitest/istanbul-lib-report": "catalog:",
-    "@vitest/istanbul-lib-source-maps": "^2.2.0",
+    "@vitest/istanbul-lib-source-maps": "https://pkg.pr.new/vitest-dev/istanbuljs/@vitest/istanbul-lib-source-maps@72eb934",
     "magicast": "catalog:",
     "obug": "catalog:",
     "tinyrainbow": "catalog:"
