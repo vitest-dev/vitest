@@ -413,6 +413,30 @@ function groupSpecs(
     return getSerializedOptions(aEnv) === getSerializedOptions(bEnv)
   }
 
+  // A non-isolated worker is reused only if the next file has the same project and environment
+  function groupByEnvironment(specs: SpecsForRunner[]) {
+    const environmentGroups: SpecsForRunner[][] = []
+
+    for (const runnerSpecs of specs) {
+      const { project, pool } = runnerSpecs[0]
+      const canShareWorker =
+        !project.config.isolate && pool !== 'browser' && pool !== 'vmThreads' && pool !== 'vmForks'
+      const environmentGroup =
+        canShareWorker &&
+        environmentGroups.find(
+          ([[spec]]) => spec.project === project && isEqualEnvironments(spec, runnerSpecs[0]),
+        )
+
+      if (environmentGroup) {
+        environmentGroup.push(runnerSpecs)
+      } else {
+        environmentGroups.push([runnerSpecs])
+      }
+    }
+
+    return environmentGroups.flat()
+  }
+
   specs.forEach((spec) => {
     if (spec.pool === 'typescript') {
       typechecks[spec.project.name] ||= []
@@ -463,6 +487,10 @@ function groupSpecs(
     }
 
     groups[order].specs.push([spec])
+  })
+
+  groups.forEach((group) => {
+    group.specs = groupByEnvironment(group.specs)
   })
 
   let order = Math.max(0, ...groups.keys()) + 1
