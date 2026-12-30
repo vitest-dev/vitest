@@ -715,21 +715,50 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
       context: this.contexts.get(sessionId)!,
       frame(): Promise<Frame> {
         return new Promise<Frame>((resolve, reject) => {
-          const frame = page.frame('vitest-iframe')
+          const findVitestFrame = (): Frame | undefined => {
+            const frames = page.frames()
+            for (let i = frames.length - 1; i >= 0; i--) {
+              const candidate = frames[i]
+              if (candidate.name() === 'vitest-iframe' && !candidate.isDetached()) {
+                return candidate
+              }
+            }
+            const namedFrame = page.frame('vitest-iframe')
+            if (namedFrame && !namedFrame.isDetached()) {
+              return namedFrame
+            }
+          }
+
+          const frame = findVitestFrame()
           if (frame) {
             return resolve(frame)
           }
 
-          const timeout = setTimeout(() => {
+          let timeout: ReturnType<typeof setTimeout>
+          function onFrameChange(candidate: Frame) {
+            if (candidate.isDetached()) {
+              return
+            }
+            if (candidate.name() !== 'vitest-iframe') {
+              return
+            }
+            clearTimeout(timeout)
+            page.off('frameattached', onFrameChange)
+            page.off('framenavigated', onFrameChange)
+            resolve(candidate)
+          }
+
+          timeout = setTimeout(() => {
+            page.off('frameattached', onFrameChange)
+            page.off('framenavigated', onFrameChange)
             const err = new Error(
               `Cannot find "vitest-iframe" on the page. This is a bug in Vitest, please report it.`,
             )
             reject(err)
           }, 1000).unref()
-          page.on('frameattached', (frame) => {
-            clearTimeout(timeout)
-            resolve(frame)
-          })
+
+          page.on('frameattached', onFrameChange)
+          page.on('framenavigated', onFrameChange)
         })
       },
       get iframe(): FrameLocator {
