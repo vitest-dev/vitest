@@ -184,7 +184,14 @@ export interface SerializedConfig {
   experimental: {
     viteModuleRunner: boolean
     nodeLoader: boolean
-    recordDependencies: boolean
+    recordDependencies:
+      | false
+      | {
+          fs: boolean
+          childProcess: boolean
+          workerThreads: boolean
+          roots: string[]
+        }
     traceTimeline: boolean
   }
   mergeReportsLabel: string | undefined

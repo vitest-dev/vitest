@@ -51,8 +51,9 @@ export class RecordedModulesResolver implements ModulesResolver {
         const record = dependencies?.files.get(getRootRelativePath(root, spec.moduleId))
         if (record && dependencies) {
           add(dependencies, record)
-        } else if (!recordedAt.has(spec.moduleId)) {
-          // a test file without a record has no known time, so it always runs
+        }
+        // without a known time the test file always runs
+        if (!record || record.anyFile) {
           recordedAt.set(spec.moduleId, undefined)
         }
       }
@@ -109,7 +110,11 @@ export class RecordedModulesResolver implements ModulesResolver {
     const root = this.vitest.config.root
     return specs.filter((spec) => {
       const record = dependencies.files.get(getRootRelativePath(root, spec.moduleId))
-      return !record || record.deps.some((index) => changed.has(index))
+      return (
+        !record ||
+        (record.anyFile && related.length > 0) ||
+        record.deps.some((index) => changed.has(index))
+      )
     })
   }
 }

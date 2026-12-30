@@ -1,6 +1,7 @@
 import type { TestModuleMocker } from '@vitest/mocker'
 import type { Environment } from '../../types/environment'
 import type { WorkerGlobalState, WorkerSetupContext } from '../../types/worker'
+import type { DependencyRecorder } from '../dependencies/recorder'
 import type { ContextModuleRunnerOptions } from '../moduleRunner/startVitestModuleRunner'
 import type { TestModuleRunner } from '../moduleRunner/testModuleRunner'
 import { runInThisContext } from 'node:vm'
@@ -9,6 +10,7 @@ import { setupChaiConfig } from '../../integrations/chai/config'
 import { loadEnvironment } from '../../integrations/env/loader'
 import { nativeImports } from '../../utils/module-dependencies'
 import { Traces } from '../../utils/traces'
+import { setupDependencyRecorder } from '../dependencies/setup'
 import { emitModuleRunner } from '../listeners'
 import { listenForErrors } from '../moduleRunner/errorCatcher'
 import { VitestEvaluatedModules } from '../moduleRunner/evaluatedModules'
@@ -76,6 +78,8 @@ let _environmentTime: number
 // the files reported by the resolve hook are added here when the module runner is disabled
 let _nativeDependencies: Set<string> | undefined
 let _canRecordDependencies = true
+let _dependencyRecorder: DependencyRecorder | undefined
+let _environmentFiles: Iterable<string> = []
 
 function recordNativeImport(url: string, parentURL: string): void {
   const file = nativeImports.record(url, parentURL)
@@ -97,6 +101,10 @@ export async function setupBaseEnvironment(
     )
     // until the tests start, the imports belong to the environment
     _nativeDependencies = recordDependencies ? new Set() : undefined
+  }
+
+  if (context.config.experimental.recordDependencies) {
+    _dependencyRecorder = await setupDependencyRecorder(context.config)
   }
 
   const startTime = performance.now()
@@ -133,6 +141,7 @@ export async function setupBaseEnvironment(
   )
 
   _environmentTime = performance.now() - startTime
+  _environmentFiles = _dependencyRecorder?.files ?? []
 
   if (config.chaiConfig) {
     setupChaiConfig(config.chaiConfig)
@@ -160,8 +169,14 @@ export async function runBaseTests(
     // a test file without a record always runs
     state.dependencies = undefined
   }
-  for (const id of _environmentModules) {
-    state.dependencies?.add(id)
+  if (state.dependencies) {
+    for (const id of [..._environmentModules, ..._environmentFiles]) {
+      state.dependencies.add(id)
+    }
+    if (_dependencyRecorder) {
+      _dependencyRecorder.files = state.dependencies
+      state.dependencyRecorder = _dependencyRecorder
+    }
   }
   if (_nativeDependencies) {
     _nativeDependencies = state.dependencies

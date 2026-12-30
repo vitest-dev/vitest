@@ -1471,6 +1471,10 @@ export default ({ mode }: { mode: string }) => {
                     text: 'TestArtifact',
                     link: '/api/advanced/artifacts',
                   },
+                  {
+                    text: 'Test Dependencies',
+                    link: '/api/advanced/dependencies',
+                  },
                 ],
               },
               // {

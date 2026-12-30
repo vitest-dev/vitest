@@ -1053,7 +1053,22 @@ export const cliOptionsConfig: VitestCLIOptions = {
       },
       recordDependencies: {
         description:
-          'Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)',
+          'Record the files loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)',
+        argument: '',
+        subcommands: {
+          fs: {
+            description:
+              'Record the files and directories of the workspace that the tests read with `node:fs`. (default: `true`)',
+          },
+          childProcess: {
+            description:
+              'Treat every file as a dependency of the tests that launch a program with `node:child_process`. (default: `true`)',
+          },
+          workerThreads: {
+            description:
+              'Treat every file as a dependency of the tests that start a `Worker` from `node:worker_threads`. (default: `true`)',
+          },
+        },
       },
       preParse: null,
       diagnostics: {

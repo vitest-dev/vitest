@@ -182,7 +182,7 @@ Provider for detecting changed files. Used with the [`--changed`](/guide/cli#cha
 
 Vitest has two built-in providers:
 
-- `'git'` returns the files that differ from the `--changed` reference, plus staged and untracked files.
+- `'git'` returns the files that differ from the `--changed` reference, plus staged and untracked files, and the directories that contain an added or deleted file.
 - `'mtime'` <Version type="experimental">5.1.0</Version> returns the recorded dependencies whose modification time is newer than the run that recorded them, and deleted dependencies. It needs [`experimental.recordDependencies`](#experimental-recorddependencies): a dependency without a record is always reported as changed, so every test runs until the records exist. It does not need Git and ignores the `--changed` reference. A `--changed` run updates the records of the tests it ran, so the next `--changed` run selects only the tests whose dependencies changed since, and the test files that failed in their last run.
 
 ```ts [vitest.config.ts]
@@ -222,6 +222,8 @@ export default defineConfig({
 })
 ```
 
+The list can include directories. If a file was added or removed, also return its directory to select the tests that list it.
+
 You can also pass a string path to a module with a default export that implements the `VCSProvider` interface:
 
 ```js [vitest.config.js]
@@ -247,8 +249,9 @@ export default {
 
 ## experimental.recordDependencies <Version type="experimental">5.1.0</Version> {#experimental-recorddependencies}
 
-- **Type:** `boolean`
+- **Type:** `boolean | { fs?: boolean, childProcess?: boolean, workerThreads?: boolean }`
 - **Default:** `false`
+- **CLI:** `--experimental.recordDependencies`
 
 Records every file that a test file loads while it runs and uses these records to select tests for [`--changed`](/guide/cli#changed) and [`vitest related`](/guide/cli#vitest-related). Without this option, Vitest transforms the module graph of every test file before the run to find the affected tests. With it, Vitest reads the records from the previous run instead, so the selection does not transform anything.
 
@@ -273,6 +276,10 @@ A record contains:
 - mock files from the `__mocks__` folder and modules imported by a mock factory
 - files that plugins watch with `this.addWatchFile`
 - the snapshot file and every file used by [`toMatchFileSnapshot`](/api/expect#tomatchfilesnapshot)
+- files and directories that the tests [read with `node:fs`](#experimental-recorddependencies-fs)
+- files and directories passed to [`recordDependency`](/api/advanced/dependencies#recorddependency)
+
+A test file that [launches a program](#experimental-recorddependencies-childprocess) or [starts a worker thread](#experimental-recorddependencies-workerthreads) depends on every file.
 
 A change in a [global setup](/config/globalsetup) file or its imports, in the config file and its imports, or in an `.env` file runs every test of the project.
 
@@ -281,12 +288,47 @@ Because the records come from a real run, they are exact where the static module
 ::: warning
 The records describe the files that a test loaded during its last run. If a change that adds an import is committed before the test runs again, a later change in the newly imported file does not select the test, because the commit is no longer part of the `--changed` diff. Run the tests once after you change imports to update the records.
 
-Vitest records only the files it loads itself. Files read with `fs` (for example, fixtures) and the imports of [externalized](/config/server#server-deps-external) modules are not recorded.
+The imports of [externalized](/config/server#server-deps-external) modules are not recorded.
 
 If [`isolate`](/config/isolate) is disabled, test files that run in the same worker share the module graph. A record can then contain modules that a previous test file loaded dynamically, so `--changed` can select more tests than necessary, but never fewer.
 
 If [`experimental.viteModuleRunner`](#experimental-vitemodulerunner) is disabled, Vitest records the imports with a resolve hook of [`module.registerHooks`](https://nodejs.org/api/module.html#moduleregisterhooksoptions). Node.js versions without it do not write records, so every test runs.
 :::
+
+### experimental.recordDependencies.fs <Version type="experimental">5.2.0</Version> {#experimental-recorddependencies-fs}
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+Records the files and directories that the tests read with `node:fs`. Vitest wraps the methods of `node:fs` in the test process. It records files inside of the workspace root, the Git repository and the root of the project, except for `node_modules` and the files that the tests created. A directory is recorded only when a test lists it.
+
+These reads are not recorded:
+
+- a file that a test looked for and did not find, so a test does not run when you create it
+- reads that do not go through `node:fs`, for example by native addons, [`node:sqlite`](https://nodejs.org/api/sqlite.html) or [`process.loadEnvFile`](https://nodejs.org/api/process.html#processloadenvfilepath). Pass these files to [`recordDependency`](/api/advanced/dependencies#recorddependency)
+- reads by the config file and by [global setup](/config/globalsetup) files
+
+If [`isolate`](/config/isolate) is disabled, a file that a shared module reads while it loads is recorded for every test file that imports the module. Other reads are also recorded for the test files that run later in the same worker, because they can use a cached result. `--changed` can then select more tests than necessary, but never fewer.
+
+A record made without this option does not count when you enable it, so every test runs once.
+
+### experimental.recordDependencies.childProcess <Version type="experimental">5.2.0</Version> {#experimental-recorddependencies-childprocess}
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+Vitest cannot know which files a program reads, so a test file that launches a program with `node:child_process` depends on every file: it runs when `--changed` finds any change, and it always runs with the `mtime` provider and `--since-last-run`.
+
+A program is ignored if it runs outside of the workspace root, the Git repository and the root of the project, and neither its arguments nor the environment variables that the test sets include a path to them.
+
+If you know what the programs read, disable this option and call [`recordDependency`](/api/advanced/dependencies#tests-that-launch-programs) instead.
+
+### experimental.recordDependencies.workerThreads <Version type="experimental">5.2.0</Version> {#experimental-recorddependencies-workerthreads}
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+A worker thread has its own copy of `node:fs`, so Vitest cannot know which files it reads. A test file that starts a `Worker` from `node:worker_threads` depends on every file, the same as with [`childProcess`](#experimental-recorddependencies-childprocess). Workers created by [`@vitest/web-worker`](https://github.com/vitest-dev/vitest/tree/main/packages/web-worker) are not affected, because they run in the same thread.
 
 ## experimental.traceTimeline <Version type="experimental">5.1.0</Version> {#experimental-tracetimeline}
 

@@ -10,6 +10,7 @@ import { loadEnvironment } from '../../integrations/env/loader'
 import { distDir } from '../../paths'
 import { getEnvironmentPackageName } from '../../utils/environments'
 import { createCustomConsole } from '../console'
+import { setupDependencyRecorder } from '../dependencies/setup'
 import { ExternalModulesExecutor } from '../external-executor'
 import { emitModuleRunner } from '../listeners'
 import { listenForErrors } from '../moduleRunner/errorCatcher'
@@ -33,6 +34,8 @@ const packageCache = new Map<string, string>()
 const codeCache = new CodeCache()
 const resolveCache = new Map<string, string>()
 const moduleInfoCache = new Map<string, ModuleInformation>()
+// an environment is loaded once per worker
+const environmentFiles = new Set<string>()
 
 export async function runVmTests(
   method: 'run' | 'collect',
@@ -40,6 +43,13 @@ export async function runVmTests(
   traces: Traces,
 ): Promise<void> {
   const { ctx, rpc } = state
+
+  if (state.dependencies) {
+    state.dependencyRecorder = await setupDependencyRecorder(ctx.config)
+    if (state.dependencyRecorder) {
+      state.dependencyRecorder.files = environmentFiles
+    }
+  }
 
   const beforeEnvironmentTime = performance.now()
   const { environment, loader } = await loadEnvironment(
@@ -85,6 +95,13 @@ export async function runVmTests(
   )
 
   state.durations.environment = performance.now() - beforeEnvironmentTime
+
+  if (state.dependencies && state.dependencyRecorder) {
+    for (const file of environmentFiles) {
+      state.dependencies.add(file)
+    }
+    state.dependencyRecorder.files = state.dependencies
+  }
 
   process.env.VITEST_VM_POOL = '1'
 

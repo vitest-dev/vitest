@@ -112,6 +112,7 @@ export async function run(
       for (const file of files) {
         workerState.filepath = file.filepath
         dependencies?.clear()
+        workerState.dependencyRecorder?.startTestFile()
 
         if (method === 'run') {
           const collectAsyncLeaks = config.detectAsyncLeaks

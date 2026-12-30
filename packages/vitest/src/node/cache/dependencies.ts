@@ -1,10 +1,12 @@
 import type { Vitest } from '../core'
 import type { TestProject } from '../project'
 import type { TestSpecification } from '../test-specification'
-import { existsSync } from 'node:fs'
+import type { RecordDependenciesOptions } from '../types/config'
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { cleanUrl } from '@vitest/utils/helpers'
-import { dirname, isAbsolute, resolve } from 'pathe'
+import { dirname, isAbsolute, relative, resolve } from 'pathe'
+import { ANY_FILE } from '../../runtime/dependencies/recorder'
 import { createDebugger } from '../../utils/debugger'
 import { getEnvFiles } from '../affected-modules'
 import { tagCacheDir } from './cachedirTag'
@@ -13,13 +15,20 @@ import { getFileStamp, getRootRelativePath, isPartialRun } from './results'
 
 const debug = createDebugger('vitest:cache:dependencies')
 
-const DEPENDENCIES_VERSION = 3
+const DEPENDENCIES_VERSION = 4
 
 export interface DependencyRecord {
   /** Start time of the run that recorded the dependencies. */
   at: number
   /** Indices into `modules`. */
   deps: number[]
+  /** Any changed file can affect the test file. */
+  anyFile?: boolean
+}
+
+interface RecordedFiles {
+  files: string[]
+  anyFile: boolean
 }
 
 export interface ProjectDependencies {
@@ -35,6 +44,7 @@ export interface ProjectDependencies {
 
 interface SerializedDependencies {
   version: number
+  options: Required<RecordDependenciesOptions>
   projects: Record<
     string,
     {
@@ -52,16 +62,16 @@ interface SerializedDependencies {
 export class DependenciesCache {
   private projects = new Map<string, ProjectDependencies>()
   // recorded during the current run, merged into `projects` by `update`
-  private recordedFiles = new Map<string, Map<string, string[]>>()
+  private recordedFiles = new Map<string, Map<string, RecordedFiles>>()
   private recordedGlobalSetup = new Map<string, string[]>()
+  private targets = new Map<string, string[]>()
   private path: string | null
+  private options: false | Required<RecordDependenciesOptions>
   private fileStamp: string | undefined
 
   constructor(private vitest: Vitest) {
-    this.path =
-      vitest.config.cache && vitest.config.experimental.recordDependencies
-        ? resolve(vitest.viteConfig.cacheDir, 'dependencies.json')
-        : null
+    this.options = vitest.config.cache !== false && vitest.config.experimental.recordDependencies
+    this.path = this.options ? resolve(vitest.viteConfig.cacheDir, 'dependencies.json') : null
   }
 
   get(project: TestProject): ProjectDependencies | undefined {
@@ -76,7 +86,10 @@ export class DependenciesCache {
     if (!files) {
       this.recordedFiles.set(project.name, (files = new Map()))
     }
-    files.set(filepath, this.resolveFiles(project, dependencies))
+    files.set(filepath, {
+      files: this.resolveFiles(project, dependencies),
+      anyFile: dependencies.includes(ANY_FILE),
+    })
   }
 
   recordGlobalSetup(project: TestProject, dependencies: string[]): void {
@@ -93,11 +106,15 @@ export class DependenciesCache {
     }
     this.fileStamp = stamp
     try {
-      const { version, projects }: SerializedDependencies = JSON.parse(
+      const { version, options, projects }: SerializedDependencies = JSON.parse(
         await readFile(path, 'utf-8'),
       )
       if (version !== DEPENDENCIES_VERSION) {
         debug?.(`ignored ${path}, the version ${version} is not supported`)
+        return
+      }
+      if (this.options && isMissingOption(options, this.options)) {
+        debug?.(`ignored ${path}, it was recorded without an option that is enabled now`)
         return
       }
       const root = this.vitest.config.root
@@ -141,9 +158,11 @@ export class DependenciesCache {
     }
 
     for (const specification of specifications) {
-      const files = this.recordedFiles.get(specification.project.name)?.get(specification.moduleId)
+      const recorded = this.recordedFiles
+        .get(specification.project.name)
+        ?.get(specification.moduleId)
       const task = specification.testModule?.task
-      if (!files || !task) {
+      if (!recorded || !task) {
         continue
       }
       const project = this.getProjectDependencies(specification.project.name)
@@ -152,17 +171,23 @@ export class DependenciesCache {
       // a partial run skips tests, so it can miss their dynamic imports,
       // without a previous record the file keeps having none and always runs
       if (!isPartialRun(this.vitest, specification, task)) {
-        project.files.set(file, { at: startTime, deps: this.intern(project, files) })
+        project.files.set(file, {
+          at: startTime,
+          deps: this.intern(project, recorded.files),
+          anyFile: recorded.anyFile || undefined,
+        })
       } else if (previous) {
         project.files.set(file, {
           at: previous.at,
-          deps: Array.from(new Set([...previous.deps, ...this.intern(project, files)])),
+          deps: Array.from(new Set([...previous.deps, ...this.intern(project, recorded.files)])),
+          anyFile: recorded.anyFile || previous.anyFile,
         })
       }
     }
 
     this.recordedFiles.clear()
     this.recordedGlobalSetup.clear()
+    this.targets.clear()
     await this.write()
   }
 
@@ -183,10 +208,16 @@ export class DependenciesCache {
         files.add(file)
       }
     }
+    const addWithTargets = (file: string) => {
+      add(file)
+      this.getTargets(file).forEach(add)
+    }
     // without the module runner, plugins do not transform the modules and cannot watch files
     const watchedByPlugins = project.config.experimental.viteModuleRunner !== false
     for (const id of dependencies) {
-      add(cleanUrl(id))
+      const file = cleanUrl(id)
+      // the path of a recorded file can include `#` or `?`
+      addWithTargets(file !== id && existsSync(id) ? id : file)
       if (!watchedByPlugins) {
         continue
       }
@@ -206,6 +237,21 @@ export class DependenciesCache {
       }
     }
     return Array.from(files)
+  }
+
+  // Git reports the real name of a changed file and the changed symlinks, not the path through them
+  private getTargets(file: string): string[] {
+    let targets = this.targets.get(file)
+    if (!targets) {
+      try {
+        const target = resolve(realpathSync.native(file))
+        targets = target === file ? [] : [target, ...findSymlinks(file, this.vitest.config.root)]
+      } catch {
+        targets = []
+      }
+      this.targets.set(file, targets)
+    }
+    return targets
   }
 
   private intern(project: ProjectDependencies, files: string[]): number[] {
@@ -234,7 +280,7 @@ export class DependenciesCache {
   }
 
   private async write(): Promise<void> {
-    if (!this.path) {
+    if (!this.path || !this.options) {
       return
     }
     const root = this.vitest.config.root
@@ -247,7 +293,11 @@ export class DependenciesCache {
         files: Object.fromEntries(files),
       }
     }
-    const dependencies: SerializedDependencies = { version: DEPENDENCIES_VERSION, projects }
+    const dependencies: SerializedDependencies = {
+      version: DEPENDENCIES_VERSION,
+      options: this.options,
+      projects,
+    }
     try {
       const cacheDir = dirname(this.path)
       await mkdir(cacheDir, { recursive: true })
@@ -258,6 +308,33 @@ export class DependenciesCache {
       debug?.(`failed to write ${this.path}: ${error}`)
     }
   }
+}
+
+function findSymlinks(file: string, root: string, links = new Set<string>()): Set<string> {
+  // the root is always read through the same directories
+  for (let path = file; !`${root}/`.startsWith(`${path}/`); path = dirname(path)) {
+    if (path === dirname(path)) {
+      break
+    }
+    if (!links.has(path) && lstatSync(path).isSymbolicLink()) {
+      links.add(path)
+      const target = resolve(dirname(path), readlinkSync(path))
+      findSymlinks(resolve(target, relative(path, file)), root, links)
+    }
+  }
+  return links
+}
+
+// the records can miss files if they were made without an option
+function isMissingOption(
+  recorded: Required<RecordDependenciesOptions>,
+  current: Required<RecordDependenciesOptions>,
+): boolean {
+  return (
+    (current.fs && !recorded.fs) ||
+    (current.childProcess && !recorded.childProcess) ||
+    (current.workerThreads && !recorded.workerThreads)
+  )
 }
 
 // the files that run every test when they change, only the ones that exist

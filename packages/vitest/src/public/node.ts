@@ -157,6 +157,7 @@ export type {
   InlineConfig,
   Pool,
   ProjectConfig,
+  RecordDependenciesOptions,
   ResolvedConfig,
   ResolvedProjectConfig,
   ResolveSnapshotPathHandler,

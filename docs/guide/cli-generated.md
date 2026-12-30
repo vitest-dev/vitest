@@ -1101,12 +1101,26 @@ Record `expect.poll`, `vi.waitFor`, and `vi.waitUntil` steps of each test and pr
 
 Provider for detecting changed files: `git`, `mtime` (requires `experimental.recordDependencies`) or a path to a custom provider. (default: `git`)
 
-### experimental.recordDependencies
+### experimental.recordDependencies.fs
 
-- **CLI:** `--experimental.recordDependencies`
-- **Config:** [experimental.recordDependencies](/config/experimental#experimental-recorddependencies)
+- **CLI:** `--experimental.recordDependencies.fs`
+- **Config:** [experimental.recordDependencies.fs](/config/experimental#experimental-recorddependencies-fs)
 
-Record the modules loaded by every test file in the cache and use the records with `--changed` and `--related` instead of the static module graph. A test file without a record always runs. (default: `false`)
+Record the files and directories of the workspace that the tests read with `node:fs`. (default: `true`)
+
+### experimental.recordDependencies.childProcess
+
+- **CLI:** `--experimental.recordDependencies.childProcess`
+- **Config:** [experimental.recordDependencies.childProcess](/config/experimental#experimental-recorddependencies-childprocess)
+
+Treat every file as a dependency of the tests that launch a program with `node:child_process`. (default: `true`)
+
+### experimental.recordDependencies.workerThreads
+
+- **CLI:** `--experimental.recordDependencies.workerThreads`
+- **Config:** [experimental.recordDependencies.workerThreads](/config/experimental#experimental-recorddependencies-workerthreads)
+
+Treat every file as a dependency of the tests that start a `Worker` from `node:worker_threads`. (default: `true`)
 
 ### experimental.diagnostics.isolate
 

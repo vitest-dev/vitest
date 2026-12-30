@@ -656,6 +656,17 @@ test('public parseCLI validates options and required arguments like the CLI', ()
   expect(parseCLI('vitest --version --pool').options).toMatchObject({ version: true })
 })
 
+test('experimental.recordDependencies accepts a flag and its options', () => {
+  expect(getCLIOptions('--experimental.recordDependencies')).toEqual({
+    experimental: { recordDependencies: true },
+  })
+  expect(
+    getCLIOptions(
+      '--experimental.recordDependencies.fs --experimental.recordDependencies.childProcess',
+    ),
+  ).toEqual({ experimental: { recordDependencies: { fs: true, childProcess: true } } })
+})
+
 test.each(['', 'run', 'list'])('sinceLastRun accepts both spellings (%s)', (command) => {
   for (const flag of ['--sinceLastRun', '--since-last-run']) {
     expect(getCLIOptions(`${command} ${flag}`)).toEqual({ sinceLastRun: true })

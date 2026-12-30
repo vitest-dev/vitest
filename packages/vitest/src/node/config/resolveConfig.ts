@@ -9,6 +9,7 @@ import type { Logger } from '../logger'
 import type {
   ApiConfig,
   ConfigResolutionCaptures,
+  RecordDependenciesOptions,
   ResolvedConfig,
   UserConfig,
 } from '../types/config'
@@ -554,7 +555,7 @@ export function resolveTestConfig(
     }
     resolved.changed ||= true
     resolved.experimental ??= {} as any
-    resolved.experimental.recordDependencies = true
+    resolved.experimental.recordDependencies ||= {} as any
     resolved.experimental.vcsProvider = 'mtime'
   }
   if (resolved.coverage.changed === undefined && resolved.changed !== undefined) {
@@ -1143,6 +1144,17 @@ export function resolveTestConfig(
           transform: diagnostics.transform ?? true,
           preParse: diagnostics.preParse ?? true,
         }
+
+  const recordDependencies = resolved.experimental.recordDependencies as
+    | boolean
+    | RecordDependenciesOptions
+    | undefined
+  const recordOptions = typeof recordDependencies === 'object' ? recordDependencies : {}
+  resolved.experimental.recordDependencies = !!recordDependencies && {
+    fs: recordOptions.fs ?? true,
+    childProcess: recordOptions.childProcess ?? true,
+    workerThreads: recordOptions.workerThreads ?? true,
+  }
 
   if (
     typeof resolved.experimental.vcsProvider === 'string' &&

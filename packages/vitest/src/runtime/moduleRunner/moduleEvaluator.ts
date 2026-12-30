@@ -6,6 +6,7 @@ import type {
   ModuleRunnerImportMeta,
 } from 'vite/module-runner'
 import type { VitestFetchResult } from '../../types/general'
+import type { DependencyRecorder } from '../dependencies/recorder'
 import type { GetterTracker } from '../getter-tracker'
 import type { VitestEvaluatedModules } from './evaluatedModules'
 import type { ModuleExecutionInfo } from './moduleDebug'
@@ -65,6 +66,10 @@ export interface VitestModuleEvaluatorOptions {
   compiledFunctionArgumentsNames?: string[]
   compiledFunctionArgumentsValues?: unknown[]
   getterTracker?: GetterTracker
+  /**
+   * @internal
+   */
+  dependencyRecorder?: DependencyRecorder
   /**
    * @internal
    */
@@ -160,7 +165,11 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         {
           attributes: { 'code.file.path': file },
         },
-        () => (this.vm ? this.vm.externalModulesExecutor.import(file) : import(file)),
+        () => {
+          const load = () => (this.vm ? this.vm.externalModulesExecutor.import(file) : import(file))
+          const recorder = this.options.dependencyRecorder
+          return recorder ? recorder.evaluateExternalModule(load) : load()
+        },
       )
       .finally(() => {
         this.options.moduleExecutionInfo?.set(filename, finishModuleExecutionInfo())
@@ -445,7 +454,9 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
         : vm.runInThisContext(wrappedCode, options)
 
       // top-level `this` is the global object, as in a script
-      await initModule.call(this.globalObject, ...argumentsValues)
+      const evaluate = () => initModule.call(this.globalObject, ...argumentsValues)
+      const recorder = this.options.dependencyRecorder
+      await (recorder ? recorder.evaluateModule(module.id, evaluate) : evaluate())
     } catch (error: unknown) {
       if (!injectCjsGlobals) {
         throw enhanceMissingCjsGlobalsError(error)
