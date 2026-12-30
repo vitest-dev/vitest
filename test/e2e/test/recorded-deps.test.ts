@@ -490,6 +490,186 @@ test('a file imported with a query and a file added by a plugin are recorded', a
   expect(Object.keys(changed.testTree()).sort()).toEqual(['raw.test.js', 'template.test.js'])
 })
 
+// `src/slow.js` takes longer to load than the tests that import it
+const slowModuleConfig = `
+  import { setTimeout } from 'node:timers/promises'
+  export default {
+    plugins: [{
+      name: 'slow',
+      async load(id) {
+        if (id.endsWith('/src/slow.js')) {
+          await setTimeout(500)
+        }
+      },
+    }],
+    test: {
+      sequence: {
+        sequencer: class {
+          shard(files) { return files }
+          sort(files) { return files.sort((a, b) => a.moduleId.localeCompare(b.moduleId)) }
+        },
+      },
+    },
+  }
+`
+
+test.for([
+  { pool: 'forks', isolate: true, maxWorkers: 1 },
+  { pool: 'forks', isolate: false, maxWorkers: 1 },
+  { pool: 'forks', isolate: false, maxWorkers: 2 },
+  { pool: 'threads', isolate: false, maxWorkers: 1 },
+  { pool: 'vmForks', isolate: true, maxWorkers: 1 },
+])(
+  'a test file that leaves an import loading fails the run ($pool, isolate: $isolate, maxWorkers: $maxWorkers)',
+  async (options) => {
+    // a transformed module read from the disk cache would skip the slow load hook
+    const testConfig = { ...config, ...options, fsModuleCache: false }
+    const { ctx, fs, stderr, exitCode } = await runInlineTests(
+      {
+        'vitest.config.js': slowModuleConfig,
+        // like an access check that runs every rule at once and rejects on the first denial
+        'src/check.js': `
+        export const check = () => Promise.all([Promise.reject(new Error('denied')), import('./rules.js')])
+      `,
+        'src/rules.js': `import './slow.js'`,
+        'src/slow.js': 'export const slow = 1',
+        // with two workers, keeps the first one busy so that the second one runs both other files
+        'a.test.js': `
+        import { existsSync } from 'node:fs'
+        import { expect, test } from 'vitest'
+        test('a', async () => {
+          if (${options.maxWorkers === 2}) {
+            await expect.poll(() => existsSync(new URL('./started', import.meta.url)), { timeout: 10_000 }).toBe(true)
+          }
+        }, 10_000)
+      `,
+        'b.test.js': `
+        import { expect, test } from 'vitest'
+        import { check } from './src/check.js'
+        test('b', async () => {
+          await expect(check()).rejects.toThrow('denied')
+        })
+      `,
+        // the import finishes here when the worker is reused
+        'c.test.js': `
+        import { writeFileSync } from 'node:fs'
+        import { test } from 'vitest'
+        test('c', async () => {
+          writeFileSync(new URL('./started', import.meta.url), '')
+          await new Promise((resolve) => setTimeout(resolve, 700))
+        })
+      `,
+      },
+      testConfig,
+    )
+    expect(exitCode).toBe(1)
+    expect(stderr).toContain(
+      'Cannot record the dependencies of "/b.test.js" because its tests finished while these modules were still loading:',
+    )
+    expect(stderr).toContain('- /src/rules.js\n')
+    expect(ctx!.state.getUnhandledErrors()).toHaveLength(1)
+
+    const { '': files } = readDependencies(ctx)
+    expect(files['a.test.js']).toEqual(['a.test.js'])
+    expect(files).not.toHaveProperty(['b.test.js'])
+    // a reused worker cannot tell which file the rest of the import belongs to
+    expect(files['c.test.js']).toEqual(options.isolate ? ['c.test.js'] : undefined)
+
+    // a file without a record always runs
+    const related = await runVitest({ root: fs.root, ...testConfig, related: ['src/slow.js'] })
+    expect(Object.keys(related.testTree())).toContain('b.test.js')
+  },
+)
+
+test('a test file that leaves an import loading loses its previous record', async () => {
+  const testConfig = { ...config, fsModuleCache: false }
+  const { ctx, fs } = await runInlineTests(
+    {
+      'vitest.config.js': slowModuleConfig,
+      'src/slow.js': 'export const slow = 1',
+      'a.test.js': testFile('a'),
+    },
+    testConfig,
+  )
+  expect(readDependencies(ctx)[''][`a.test.js`]).toEqual(['a.test.js'])
+
+  fs.editFile('a.test.js', (code) => code.replace('() => {}', `() => { import('./src/slow.js') }`))
+  const leaked = await runVitest({ root: fs.root, ...testConfig })
+  expect(leaked.exitCode).toBe(1)
+  expect(readDependencies(leaked.ctx)['']).not.toHaveProperty(['a.test.js'])
+})
+
+test('a test that times out while it awaits an import only reports the timeout', async () => {
+  const { ctx, stderr } = await runInlineTests(
+    {
+      'vitest.config.js': slowModuleConfig,
+      'src/slow.js': 'export const slow = 1',
+      'a.test.js': `
+        import { test } from 'vitest'
+        test('a', async () => { await import('./src/slow.js') })
+      `,
+    },
+    { ...config, fsModuleCache: false, testTimeout: 100 },
+  )
+  expect(stderr).toContain('Test timed out in 100ms')
+  expect(ctx!.state.getUnhandledErrors()).toEqual([])
+  expect(readDependencies(ctx)['']).not.toHaveProperty(['a.test.js'])
+})
+
+test('a test file cancelled while it awaits an import keeps its previous record', async () => {
+  const testConfig = { ...config, fsModuleCache: false, maxWorkers: 2, bail: 1 }
+  const { ctx, fs } = await runInlineTests(
+    {
+      'vitest.config.js': slowModuleConfig,
+      'src/slow.js': 'export const slow = 1',
+      'wait.js': `
+        import { existsSync, writeFileSync } from 'node:fs'
+        import { expect } from 'vitest'
+        const url = (name) => new URL(name, import.meta.url)
+        export const start = (name) => writeFileSync(url(name), '')
+        export const started = (name) => expect.poll(() => existsSync(url(name)), { timeout: 10_000 }).toBe(true)
+      `,
+      'a.test.js': testFile('a'),
+      'b.test.js': testFile('b'),
+    },
+    testConfig,
+  )
+  expect(readDependencies(ctx)['']['a.test.js']).toEqual(['a.test.js'])
+
+  fs.editFile(
+    'a.test.js',
+    () => `
+      import { test } from 'vitest'
+      import { start, started } from './wait.js'
+      test('a', async () => {
+        await started('./b')
+        const slow = import('./src/slow.js')
+        start('./a')
+        await slow
+      }, 10_000)
+    `,
+  )
+  fs.editFile(
+    'b.test.js',
+    () => `
+      import { test } from 'vitest'
+      import { start, started } from './wait.js'
+      test('b', async () => {
+        start('./b')
+        await started('./a')
+        throw new Error('cancels the run')
+      }, 10_000)
+    `,
+  )
+  const cancelled = await runVitest({ root: fs.root, ...testConfig })
+  expect(cancelled.testTree()).toEqual({
+    'a.test.js': { a: 'skipped' },
+    'b.test.js': { b: 'failed' },
+  })
+  expect(cancelled.ctx!.state.getUnhandledErrors()).toEqual([])
+  expect(readDependencies(cancelled.ctx)['']['a.test.js']).toEqual(['a.test.js'])
+})
+
 test.for([{ pool: 'forks' }, { pool: 'vmForks' }])(
   'a file loaded by a custom environment runs every test ($pool)',
   async ({ pool }) => {

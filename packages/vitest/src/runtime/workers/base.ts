@@ -200,4 +200,8 @@ export async function runBaseTests(
   emitModuleRunner(moduleRunner as any)
 
   await run(method, ctx.files, ctx.config, moduleRunner, _currentEnvironment, traces)
+  if (ctx.config.experimental.recordDependencies && !state.dependencies) {
+    // a file left imports loading, they can still finish while this worker runs other files
+    _canRecordDependencies = false
+  }
 }

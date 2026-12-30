@@ -1,4 +1,5 @@
 import type { EvaluatedModules } from 'vite/module-runner'
+import type { WorkerGlobalState } from '../types/worker'
 import module from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { slash } from '@vitest/utils/helpers'
@@ -38,6 +39,36 @@ export function collectDependencies(
     }
   }
   return Array.from(visited)
+}
+
+/**
+ * Urls and ids of the modules that are still fetched or evaluated.
+ */
+export function getPendingImports(state: WorkerGlobalState, dependencies: Set<string>): string[] {
+  const pending = Array.from(state.resolvingModules)
+  for (const id of dependencies) {
+    const module = state.evaluatedModules.getModuleById(id)
+    if (module?.promise && !module.evaluated) {
+      pending.push(id)
+    }
+  }
+  return pending
+}
+
+/**
+ * Tests that end before their imports are loaded have incomplete dependencies.
+ */
+export function createPendingImportsError(
+  root: string,
+  filepath: string,
+  pending: string[],
+): Error {
+  const format = (id: string) => (id.startsWith(`${root}/`) ? id.slice(root.length) : id)
+  return new Error(
+    `Cannot record the dependencies of "${format(filepath)}" because its tests finished while these modules were still loading:\n` +
+      `${Array.from(new Set(pending.map(format)), (id) => `- ${id}`).join('\n')}\n` +
+      `Await every import before the test ends, for example with \`await vi.dynamicImportSettled()\`, or disable \`experimental.recordDependencies\`.`,
+  )
 }
 
 export function getEvaluatedImports(evaluatedModules: EvaluatedModules): ImportsLookup {

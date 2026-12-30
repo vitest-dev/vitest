@@ -9,7 +9,9 @@ import { resolveSnapshotEnvironment } from '../integrations/snapshot/environment
 import { vi } from '../integrations/vi'
 import {
   collectDependencies,
+  createPendingImportsError,
   getEvaluatedImports,
+  getPendingImports,
   nativeImports,
 } from '../utils/module-dependencies'
 import { detectAsyncLeaks } from './detect-async-leaks'
@@ -56,7 +58,7 @@ export async function run(
 
   workerState.durations.prepare = performance.now() - workerState.durations.prepare
   // modules loaded before the first file are shared by every file in this worker
-  const dependencies = workerState.dependencies
+  let dependencies = workerState.dependencies
   const preparedModules = new Set(dependencies)
   const getImports =
     config.experimental.viteModuleRunner === false
@@ -77,17 +79,34 @@ export async function run(
             ? detectAsyncLeaks(file.filepath, workerState.ctx.projectName)
             : undefined
 
-          await traces.$(
+          const state = await traces.$(
             `vitest.test.runner.${method}.module`,
             { attributes: { 'code.file.path': file.filepath } },
-            () => startTests([file], testRunner),
+            // return only the state, a finished file must not stay in memory
+            async () => (await startTests([file], testRunner))[0].result?.state,
           )
 
-          if (dependencies) {
-            workerState.rpc.onTestModuleDependencies(
-              file.filepath,
-              collectDependencies(getImports, preparedModules, dependencies),
-            )
+          if (config.experimental.recordDependencies) {
+            const pending = dependencies && getPendingImports(workerState, dependencies)
+            if (pending?.length) {
+              // the rest of these imports would be recorded for the next file
+              dependencies = workerState.dependencies = undefined
+              // a test that timed out or was cancelled can stop while it awaits an import
+              if (!isCancelled && state !== 'fail') {
+                reportUnhandledError(
+                  workerState,
+                  createPendingImportsError(config.root, file.filepath, pending),
+                  'Unhandled Error',
+                )
+              }
+            }
+            // a file interrupted while it loads keeps its previous record
+            if (dependencies || !isCancelled) {
+              workerState.rpc.onTestModuleDependencies(
+                file.filepath,
+                dependencies && collectDependencies(getImports, preparedModules, dependencies),
+              )
+            }
           }
 
           const leaks = await collectAsyncLeaks?.()

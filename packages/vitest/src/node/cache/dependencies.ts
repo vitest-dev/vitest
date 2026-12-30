@@ -52,7 +52,7 @@ interface SerializedDependencies {
 export class DependenciesCache {
   private projects = new Map<string, ProjectDependencies>()
   // recorded during the current run, merged into `projects` by `update`
-  private recordedFiles = new Map<string, Map<string, string[]>>()
+  private recordedFiles = new Map<string, Map<string, string[] | undefined>>()
   private recordedGlobalSetup = new Map<string, string[]>()
   private path: string | null
   private fileStamp: string | undefined
@@ -68,7 +68,7 @@ export class DependenciesCache {
     return this.projects.get(project.name)
   }
 
-  record(project: TestProject, filepath: string, dependencies: string[]): void {
+  record(project: TestProject, filepath: string, dependencies: string[] | undefined): void {
     if (!this.path) {
       return
     }
@@ -76,7 +76,7 @@ export class DependenciesCache {
     if (!files) {
       this.recordedFiles.set(project.name, (files = new Map()))
     }
-    files.set(filepath, this.resolveFiles(project, dependencies))
+    files.set(filepath, dependencies && this.resolveFiles(project, dependencies))
   }
 
   recordGlobalSetup(project: TestProject, dependencies: string[]): void {
@@ -141,14 +141,19 @@ export class DependenciesCache {
     }
 
     for (const specification of specifications) {
-      const files = this.recordedFiles.get(specification.project.name)?.get(specification.moduleId)
+      const recorded = this.recordedFiles.get(specification.project.name)
       const task = specification.testModule?.task
-      if (!files || !task) {
+      if (!recorded?.has(specification.moduleId) || !task) {
         continue
       }
+      const files = recorded.get(specification.moduleId)
       const project = this.getProjectDependencies(specification.project.name)
       const file = getRootRelativePath(this.vitest.config.root, specification.moduleId)
       const previous = project.files.get(file)
+      if (!files) {
+        project.files.delete(file)
+        continue
+      }
       // a partial run skips tests, so it can miss their dynamic imports,
       // without a previous record the file keeps having none and always runs
       if (!isPartialRun(this.vitest, specification, task)) {
