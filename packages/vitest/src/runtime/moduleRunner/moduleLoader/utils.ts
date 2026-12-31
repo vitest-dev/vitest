@@ -1,8 +1,11 @@
 import type { VitestFetchResult } from '../../../types/general'
 import type { LoaderExternal, LoaderProvider } from '../../../types/moduleLoader'
 import type { ModuleRecord, ModuleSource } from './record'
+import { isPrimitive } from '@vitest/utils/helpers'
 import { extname } from 'pathe'
 
+// the encoded JSON object in the url and in the id
+const IMPORT_ATTRIBUTES_RE = /([?&])attributes=(?:eyJ|%7B)[\w%.~!*'()-]*(&?)/
 const WASM_RE = /\.wasm(?:$|\?)/
 
 // the result of the mocker for an import that no mock replaces
@@ -51,6 +54,13 @@ export function hasAsyncExternal(
     : isAsyncExternal(external, canRequire)
 }
 
+// Vite 8.5 adds the import attributes to the url and to the id of the module
+export function removeImportAttributes(path: string): string {
+  return path.includes('attributes=')
+    ? path.replace(IMPORT_ATTRIBUTES_RE, (_, separator, next) => (next ? separator : ''))
+    : path
+}
+
 export function removeExtension(path: string): string {
   const extension = extname(path)
   return extension ? path.slice(0, -extension.length) : path
@@ -86,5 +96,30 @@ export function withoutRestart<T>(request: () => T): T {
     return request()
   } catch (error) {
     throw error instanceof AsyncExternalError ? new SyncRequestError(error.message) : error
+  }
+}
+
+/**
+ * Like EvaluateImportCall of ECMA-262. The attributes have no effect here: with
+ * `experimental.importAttributes`, Vite adds the ones that it can analyze to the url.
+ */
+export function checkImportOptions(options: unknown, TypeError: TypeErrorConstructor): void {
+  if (options === undefined) {
+    return
+  }
+  if (isPrimitive(options)) {
+    throw new TypeError('The second argument of import() must be an object')
+  }
+  const attributes: unknown = Reflect.get(new Object(options), 'with')
+  if (attributes === undefined) {
+    return
+  }
+  if (isPrimitive(attributes)) {
+    throw new TypeError("The 'with' option of import() must be an object")
+  }
+  for (const [name, value] of Object.entries(new Object(attributes))) {
+    if (typeof value !== 'string') {
+      throw new TypeError(`The import attribute '${name}' must be a string`)
+    }
   }
 }

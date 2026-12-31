@@ -25,12 +25,8 @@ export function ModuleSideEffectsPlugin(): Plugin {
         if (!enabled) {
           return
         }
-        const resolved = await this.resolve(source, importer, {
-          kind: options.kind,
-          custom: options.custom,
-          isEntry: options.isEntry,
-          skipSelf: true,
-        })
+        // also the import attributes of Vite 8.5
+        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
         if (resolved?.moduleSideEffects != null) {
           let modules = resolvedSideEffects.get(this.environment)
           if (!modules) {

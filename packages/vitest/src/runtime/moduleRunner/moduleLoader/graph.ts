@@ -13,7 +13,7 @@ import { normalizeModuleId } from '../bareModuleMocker'
 import { toModuleNotFoundError } from '../utils'
 import { hasKnownNames } from './exports'
 import { isDeferred, isExternal, isReplaced, ModuleRecord } from './record'
-import { hasAsyncExternal } from './utils'
+import { hasAsyncExternal, removeImportAttributes } from './utils'
 
 export type FetchModuleGraph = (
   url: string,
@@ -47,6 +47,8 @@ export class ModuleGraph {
   private targets = new Map<string, ImportTarget>()
   // the importers of the modules that are not records, by the id and the url that a mock can have
   private otherImporters = new Map<string, ModuleRecord[]>()
+  // the modules that are imported with attributes, by their id and url without the attributes
+  private attributeVariants = new Map<string, Set<ModuleRecord>>()
   private hasReplaced = false
   private pendingFetches = new Map<string, Promise<ImportTarget>>()
   // the externals with top-level `await` in their graph, `require` finds them
@@ -219,6 +221,7 @@ export class ModuleGraph {
       this.ordinals[module.n] = record
       this.records.set(record.id, record)
       this.targets.set(record.url, record)
+      this.addAttributeVariant(record)
       if (record.file !== null && record.file !== record.id) {
         this.files.set(record.file, record)
       }
@@ -311,6 +314,21 @@ export class ModuleGraph {
     return importers
   }
 
+  private addAttributeVariant(record: ModuleRecord): void {
+    const id = removeImportAttributes(record.id)
+    if (id === record.id) {
+      return
+    }
+    for (const key of [id, removeImportAttributes(record.url)]) {
+      const variants = this.attributeVariants.get(key)
+      if (variants) {
+        variants.add(record)
+      } else {
+        this.attributeVariants.set(key, new Set([record]))
+      }
+    }
+  }
+
   private addOtherImporter(record: ModuleRecord, target: ImportTarget, specifier: string): void {
     this.hasReplaced ||= isReplaced(target)
     const [id, url] = this.getMockKeys(target, specifier)
@@ -332,6 +350,14 @@ export class ModuleGraph {
     const target = this.records.get(key) ?? this.targets.get(key)
     const importers = target instanceof ModuleRecord ? target.importers : undefined
     const others = this.otherImporters.get(key)
+    const variants = this.attributeVariants.get(key)
+    if (variants) {
+      return [
+        ...(importers ?? []),
+        ...(others ?? []),
+        ...Array.from(variants).flatMap((record) => record.importers ?? []),
+      ]
+    }
     if (importers && others) {
       return [...importers, ...others]
     }
@@ -343,16 +369,17 @@ export class ModuleGraph {
     return this.hasReplaced ? this.otherImporters.get(record.id) : undefined
   }
 
-  // the id and the url of the target in the mock registry
+  // the id and the url of the target in the mock registry, a mock replaces
+  // the module for every import attribute
   getMockKeys(target: ImportTarget, specifier: string): [id: string, url: string] {
     if (target instanceof ModuleRecord) {
-      return [target.id, target.url]
+      return [removeImportAttributes(target.id), removeImportAttributes(target.url)]
     }
     if (isReplaced(target)) {
       return [target.mocked, target.url]
     }
     if (isDeferred(target)) {
-      return [target.deferred, target.url]
+      return [removeImportAttributes(target.deferred), removeImportAttributes(target.url)]
     }
     const id = isExternal(target) ? target.externalize : specifier
     return [normalizeModuleId(id), isBuiltin(id) ? toBuiltin(id) : id]

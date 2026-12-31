@@ -33,8 +33,10 @@ import { findImport, isDeferred, isError, isExternal, isReplaced, ModuleRecord }
 import { ModuleSelection } from './selection'
 import {
   AsyncExternalError,
+  checkImportOptions,
   createTopLevelAwaitMessage,
   NOT_MOCKED,
+  removeImportAttributes,
   SyncRequestError,
   toFetchResult,
   withoutRestart,
@@ -459,7 +461,7 @@ export class ModuleLoader implements InstanceHost {
         // the error without a code frame
       }
     }
-    return createLinkError(specifier, name, problem, location)
+    return createLinkError(removeImportAttributes(specifier), name, problem, location)
   }
 
   private getInstance(
@@ -1212,8 +1214,11 @@ export class ModuleLoader implements InstanceHost {
     return {
       import: (index, wait) => this.importStatic(instance, index, wait),
       dynamicImport: Object.assign(
-        (specifier: unknown) => this.importDynamic(instance, specifier),
-        { defer: (specifier: unknown) => this.importDynamic(instance, specifier, true) },
+        (specifier: unknown, options?: unknown) => this.importDynamic(instance, specifier, options),
+        {
+          defer: (specifier: unknown, options?: unknown) =>
+            this.importDynamic(instance, specifier, options, true),
+        },
       ),
       exports: instance.exports,
       exportAll: (index, wait) => this.exportAllFrom(instance, index, wait),
@@ -1297,10 +1302,12 @@ export class ModuleLoader implements InstanceHost {
   private async importDynamic(
     instance: ModuleInstance,
     rawSpecifier: unknown,
+    options: unknown,
     defer = false,
   ): Promise<any> {
-    await this.mocks?.resolvePending()
     const specifier = String(rawSpecifier)
+    checkImportOptions(options, instance.evaluator.TypeError)
+    await this.mocks?.resolvePending()
     const record = instance.record
     // a static import of the module has the same specifier
     const index = findImport(record, specifier)

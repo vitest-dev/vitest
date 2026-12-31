@@ -54,8 +54,8 @@ export interface LoaderContext {
   // the index of the declaration, see `LoaderModule.declarations`
   import: (index: number, wait?: boolean) => unknown
   // `import.defer()` is the method `defer`
-  dynamicImport: ((specifier: unknown) => Promise<unknown>) & {
-    defer: (specifier: unknown) => Promise<unknown>
+  dynamicImport: ((specifier: unknown, options?: unknown) => Promise<unknown>) & {
+    defer: (specifier: unknown, options?: unknown) => Promise<unknown>
   }
   // pairs of a name and its getter
   defineExports: (...definitions: (string | (() => unknown))[]) => void

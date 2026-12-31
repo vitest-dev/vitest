@@ -3,6 +3,7 @@ import { join } from 'pathe'
 import { expect, test } from 'vitest'
 import { rolldownVersion } from 'vitest/node'
 import { runInlineTests } from '#test-utils'
+import { importAttributes, supportsImportAttributes } from '../fixtures/import-attributes'
 
 // The module tests of ECMAScript, `node scripts/update-test262.js` updates them.
 const fixtures = join(import.meta.dirname, '../fixtures/test262')
@@ -36,38 +37,38 @@ const expectedFailures = {
     'module-code/namespace/internals/object-keys-binding-uninit.js',
     'module-code/namespace/internals/object-propertyIsEnumerable-binding-uninit.js',
   ],
-  bug: ['import/import-attributes/json-invalid.js'],
-  // text and bytes imports, the options of `import()`,
-  // and JSON modules without named exports
+  // the bytes of Vite are not in an immutable `ArrayBuffer`
   'not supported yet': [
-    'expressions/dynamic-import/import-attributes/2nd-param-evaluation-abrupt-return.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-evaluation-abrupt-throw.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-get-with-error.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-non-object.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-with-enumeration-abrupt.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-with-enumeration-enumerable.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-with-non-object.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-with-type-text.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-with-value-abrupt.js',
-    'expressions/dynamic-import/import-attributes/2nd-param-with-value-non-string.js',
-    'import/import-attributes/json-named-bindings.js',
-    'import/import-attributes/text-empty.js',
-    'import/import-attributes/text-javascript.js',
-    'import/import-attributes/text-self.js',
-    'import/import-attributes/text-string.js',
-    'import/import-attributes/text-via-namespace.js',
     'import/import-bytes/bytes-from-empty.js',
     'import/import-bytes/bytes-from-js.js',
     'import/import-bytes/bytes-from-json.js',
     'import/import-bytes/bytes-from-png.js',
     'import/import-bytes/bytes-from-txt.js',
   ],
+  bug: ['import/import-attributes/json-invalid.js'],
 }
 
 // Node.js creates these promises outside of the VM context
 const expectedVmFailures = [
   'expressions/dynamic-import/always-create-new-promise.js',
   'expressions/dynamic-import/indirect-resolution.js',
+]
+
+// text imports, and JSON modules without named exports
+const expectedFailuresWithoutImportAttributes = [
+  'expressions/dynamic-import/import-attributes/2nd-param-with-type-text.js',
+  'import/import-attributes/json-named-bindings.js',
+  'import/import-attributes/text-empty.js',
+  'import/import-attributes/text-javascript.js',
+  'import/import-attributes/text-self.js',
+  'import/import-attributes/text-string.js',
+  'import/import-attributes/text-via-namespace.js',
+]
+
+// `import('')` is an error in Vite 8
+const expectedVite8Failures = [
+  'expressions/dynamic-import/import-attributes/2nd-param-evaluation-abrupt-return.js',
+  'expressions/dynamic-import/import-attributes/2nd-param-evaluation-abrupt-throw.js',
 ]
 
 // the parser of Rollup reads the first `await` before a regular expression as a variable
@@ -78,7 +79,8 @@ test.for(['forks', 'vmThreads'] as const)('modules pass test262 (%s)', async (po
   const expected = [
     ...Object.values(expectedFailures).flat(),
     ...(pool === 'vmThreads' ? expectedVmFailures : []),
-    ...(rolldownVersion ? [] : expectedVite7Failures),
+    ...(rolldownVersion ? expectedVite8Failures : expectedVite7Failures),
+    ...(supportsImportAttributes ? [] : expectedFailuresWithoutImportAttributes),
   ]
   const fixed = expected.filter((file) => !(file in failures))
   for (const file of expected) {
@@ -104,6 +106,7 @@ async function runTest262(pool: 'forks' | 'vmThreads') {
     pool,
     maxWorkers: 4,
     experimental: { lazyImports: true },
+    $viteConfig: { experimental: importAttributes },
     // the tests reject promises on purpose
     dangerouslyIgnoreUnhandledErrors: true,
   })
