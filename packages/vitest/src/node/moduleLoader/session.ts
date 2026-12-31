@@ -16,6 +16,7 @@ import type {
 import type { ReplacedModules } from '../environments/staticMocks'
 import type { ModuleSideEffectsResolver } from './sideEffects'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { lookupPackageScopeType } from '@vitest/utils/resolver'
 import { dirname, extname, normalize } from 'pathe'
@@ -72,11 +73,15 @@ export class SharedModules {
   private ordinals = new Map<string, number>()
   readonly ids: string[] = []
   hasDeferred = false
+  codeFile: string | undefined
   private size = 0
   private chunks: Buffer[] = []
+  private files = 0
 
-  // without a file, the modules have their code
-  constructor(readonly codeFile?: string) {}
+  // without a path, the modules have their code
+  constructor(private codePath?: string) {
+    this.codeFile = codePath
+  }
 
   getOrdinal(id: string): number {
     let ordinal = this.ordinals.get(id)
@@ -95,6 +100,26 @@ export class SharedModules {
     this.chunks.push(codeBuffer, mapBuffer)
     this.size += codeBuffer.length + mapBuffer.length
     return [start, codeBuffer.length, mapBuffer.length]
+  }
+
+  /**
+   * Starts a new file if most of the code in the file is from the previous versions of modules.
+   * No worker can use the file when this runs.
+   */
+  async removeOldCode(): Promise<void> {
+    let used = 0
+    for (const { module } of this.prepared.values()) {
+      used += module.position ? module.position[1] + module.position[2] : 0
+    }
+    if (!this.codeFile || this.size <= used * 2) {
+      return
+    }
+    const file = this.codeFile
+    this.codeFile = `${this.codePath}-${++this.files}`
+    this.size = 0
+    this.chunks = []
+    this.prepared.clear()
+    await rm(file, { force: true }).catch(() => {})
   }
 
   // before a worker gets the positions

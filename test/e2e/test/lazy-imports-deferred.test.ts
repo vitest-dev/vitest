@@ -1,5 +1,6 @@
 import type { Vitest } from 'vitest/node'
-import { basename } from 'node:path'
+import { readdirSync, statSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { expect, test } from 'vitest'
 import { runInlineTests } from '#test-utils'
 
@@ -352,4 +353,32 @@ test.for([
   await vitest.waitForStdout('Waiting for file changes')
   expect(getLogs()).toEqual(['first: a d edited', 'second: a d edited'])
   expect(vitest.stderr).toBe('')
+})
+
+test('the file with the code does not keep the old code in watch mode', async () => {
+  const { ctx, fs, vitest } = await runInlineTests(
+    {
+      'src/value.ts': `export const value = '0'\n// ${'a'.repeat(10_000)}`,
+      'basic.test.ts': /* ts */ `
+        import { test } from 'vitest'
+        import { value } from './src/value'
+        test('logs', () => console.log('value:', value))
+      `,
+    },
+    { watch: true, reporters: ['default'], experimental: { lazyImports: true } },
+  )
+  await vitest.waitForStdout('Waiting for file changes')
+  const { tmpDir } = ctx!.projects[0]
+  const getFiles = () => readdirSync(tmpDir).filter((file) => file.startsWith('modules-'))
+  const size = statSync(join(tmpDir, getFiles()[0])).size
+
+  for (let run = 1; run <= 8; run++) {
+    vitest.resetOutput()
+    fs.editFile('src/value.ts', (code) => code.replace(/'\d'/, `'${run}'`))
+    await vitest.waitForStdout('Waiting for file changes')
+    expect(vitest.stdout).toContain(`value: ${run}`)
+  }
+  expect(vitest.stderr).toBe('')
+  expect(getFiles()).toHaveLength(1)
+  expect(statSync(join(tmpDir, getFiles()[0])).size).toBeLessThan(size * 4)
 })

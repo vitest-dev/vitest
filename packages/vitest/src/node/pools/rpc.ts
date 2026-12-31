@@ -357,6 +357,18 @@ function getSharedModules(project: TestProject, environment: DevEnvironment): Sh
   return shared
 }
 
+/**
+ * Removes the code of old module versions, before a run starts its workers.
+ */
+export async function removeOldCode(project: TestProject): Promise<void> {
+  const environments = sharedModules.get(project)
+  await Promise.all(
+    Object.values(project.vite.environments).map((environment) =>
+      environments?.get(environment)?.removeOldCode(),
+    ),
+  )
+}
+
 function createModuleGraphSession(
   project: TestProject,
   environment: DevEnvironment,
