@@ -372,7 +372,7 @@ function resolveOrigin(
     return `${key}\0${name ?? '*'}`
   }
   if (name === null) {
-    return `${target.id}\0*`
+    return record.defer?.has(index) ? `${target.id}\0*defer` : `${target.id}\0*`
   }
   return resolveExport(target, name, visiting) ?? getBindingKey(target, name)
 }

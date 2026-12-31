@@ -13,12 +13,22 @@ import { isBrowserExternal, isBuiltin, toBuiltin } from '../../../utils/modules'
 import { withInlineSourceMap } from '../../../utils/moduleSourceMap'
 import { toModuleNotFoundError } from '../utils'
 import { toCommonJsNamespace } from './evaluator'
-import { findCircularReexport, findConflict, findExportProblem, hasKnownNames } from './exports'
+import {
+  findCircularReexport,
+  findConflict,
+  findExportProblem,
+  getNames,
+  hasKnownNames,
+} from './exports'
 import { ExternalModules } from './externals'
 import { createImportMeta } from './importMeta'
 import { isAncestor, ModuleInstance } from './instance'
 import { createLinkError, findImportLocation } from './linkError'
-import { isNativeModuleNamespace, patchModuleNamespaceCheck } from './namespace'
+import {
+  createDeferredNamespace,
+  isNativeModuleNamespace,
+  patchModuleNamespaceCheck,
+} from './namespace'
 import { findImport, isDeferred, isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
@@ -47,6 +57,7 @@ export class ModuleLoader implements InstanceHost {
   private instances = new Map<ModuleRecord, ModuleInstance>()
   private resets = 0
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
+  private deferredExternals = new Map<string, Record<string, any>>()
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
   private selection: ModuleSelection
@@ -184,11 +195,13 @@ export class ModuleLoader implements InstanceHost {
         continue
       }
       const missing = this.selection.takeMissing()
+      const deferred = this.selection.takeDeferred().filter((record) => !this.complete.has(record))
       const automocked = this.getIncompleteAutomocks()
-      if (!missing.length && !automocked.length) {
+      if (!missing.length && !deferred.length && !automocked.length) {
         return
       }
       this.loadingMissing = this.loadImports(this.selection, missing)
+        .then(() => this.completeModules(deferred))
         .then(() => this.completeAutomocks(automocked))
         .finally(() => (this.loadingMissing = undefined))
     }
@@ -224,6 +237,12 @@ export class ModuleLoader implements InstanceHost {
     }
   }
 
+  private async completeModules(records: ModuleRecord[]): Promise<void> {
+    for (const record of records) {
+      await this.completeModule(record)
+    }
+  }
+
   // loads the modules of every export, but does not select them to run
   private async completeModule(record: ModuleRecord): Promise<void> {
     if (this.complete.has(record)) {
@@ -231,14 +250,25 @@ export class ModuleLoader implements InstanceHost {
     }
     const selection = new ModuleSelection(this.graph, (record) => this.isEntered(record))
     selection.root(record)
+    const completed = new Set([record])
     for (;;) {
       const missing = selection.takeMissing()
-      if (!missing.length) {
+      if (missing.length) {
+        await this.loadImports(selection, missing)
+        continue
+      }
+      const deferred = selection.takeDeferred().filter((record) => !completed.has(record))
+      if (!deferred.length) {
         break
       }
-      await this.loadImports(selection, missing)
+      for (const record of deferred) {
+        completed.add(record)
+        selection.root(record)
+      }
     }
-    this.complete.add(record)
+    for (const record of completed) {
+      this.complete.add(record)
+    }
   }
 
   private async loadImports(
@@ -564,7 +594,10 @@ export class ModuleLoader implements InstanceHost {
         return this.evaluateAsync(instance, importer)
       }
       // a lazy module runs synchronously after the async modules of its walk
-      if (!record.lazy || !instance.walked || instance.walkPromise) {
+      if (
+        (!record.lazy || !instance.walked || instance.walkPromise) &&
+        !this.isReady(record, instance.scope)
+      ) {
         throw new SyncRequestError(createTopLevelAwaitMessage(record.id))
       }
       return this.evaluate(instance, importer)
@@ -612,7 +645,161 @@ export class ModuleLoader implements InstanceHost {
     if (this.isMissing(target) && !this.mocks?.isMocked(target, specifier)) {
       return this.createMissingNamespace(instance, index)
     }
-    return this.requestDependency(instance, specifier, target, mode)
+    return record.defer?.has(index)
+      ? this.requestDeferred(instance, specifier, target, mode)
+      : this.requestDependency(instance, specifier, target, mode)
+  }
+
+  /**
+   * The namespace of `import defer`. The module runs when the code reads an export, but a read
+   * cannot wait, so the modules with top-level `await` in its graph run with the import.
+   * A module with a mock is not deferred.
+   */
+  private requestDeferred(
+    importer: ModuleInstance,
+    specifier: string,
+    target: ImportTarget,
+    mode: RequestMode,
+  ): any {
+    if (this.mocks?.isMocked(target, specifier)) {
+      return this.requestDependency(importer, specifier, target, mode)
+    }
+    if (isExternal(target)) {
+      const namespace = this.getDeferredExternal(target, importer)
+      const pending = mode === 'static' ? undefined : this.externals.importAsync(target, importer)
+      return pending ? pending.then(() => namespace) : namespace
+    }
+    if (!(target instanceof ModuleRecord)) {
+      return this.requestDependency(importer, specifier, target, mode)
+    }
+    const instance = this.getInstance(target, importer.evaluator, this.getScope(importer, mode))
+    instance.node.importers.add(importer.node.id)
+    importer.node.imports.add(instance.node.id)
+    this.options.tracking?.dependencies()?.add(instance.node.id)
+    const namespace = this.getDeferredNamespace(instance, importer)
+    if (mode === 'static' || !target.async) {
+      return namespace
+    }
+    const pending = this.requestInTurn(this.getAsyncRequests(instance, importer))
+    return pending ? pending.then(() => namespace) : namespace
+  }
+
+  getDeferredImport(importer: ModuleInstance, index: number): unknown {
+    return this.requestImport(importer, index, 'static')
+  }
+
+  private getDeferredNamespace(
+    instance: ModuleInstance,
+    importer: ModuleInstance,
+  ): Record<string, any> {
+    const record = instance.record
+    const nodeMode = record.commonjs && importer.record.nodeMode
+    const namespaces = (instance.deferredNamespaces ??= new Map())
+    let namespace = namespaces.get(nodeMode)
+    if (!namespace) {
+      namespace = createDeferredNamespace(
+        hasKnownNames(record) ? getNames(record) : undefined,
+        () => {
+          this.evaluateDeferred(instance)
+          return this.interopCommonJs(record, importer, instance.exports)
+        },
+      )
+      namespaces.set(nodeMode, namespace)
+    }
+    return namespace
+  }
+
+  private getDeferredExternal(
+    target: LoaderExternal,
+    importer: ModuleInstance,
+  ): Record<string, any> {
+    const key = `${target.externalize}\0${importer.record.nodeMode}`
+    let namespace = this.deferredExternals.get(key)
+    if (!namespace) {
+      namespace = createDeferredNamespace(undefined, () =>
+        withoutRestart(() => this.externals.load(target, importer)),
+      )
+      this.deferredExternals.set(key, namespace)
+    }
+    return namespace
+  }
+
+  private evaluateDeferred(instance: ModuleInstance): void {
+    if (instance.status === 'evaluated') {
+      return
+    }
+    if (instance.status === 'failed') {
+      throw instance.error
+    }
+    if (!this.isReady(instance.record, instance.scope)) {
+      throw new instance.evaluator.TypeError(
+        `Cannot read the deferred namespace of "${instance.record.path}", ` +
+          `because the module or one of its imports is still running.`,
+      )
+    }
+    this.evaluateAtRead(instance)
+  }
+
+  // like ReadyForSyncExecution of ECMA-262: no module of the graph runs or has to wait
+  private isReady(root: ModuleRecord, scope: Map<ModuleRecord, ModuleInstance>): boolean {
+    const visited = new Set([root])
+    for (const record of visited) {
+      const instance = scope.get(record)
+      if (instance?.status === 'evaluated' || instance?.status === 'failed') {
+        if (instance.cycleRoot?.status === 'evaluating') {
+          return false
+        }
+        continue
+      }
+      if (instance?.status === 'evaluating' || record.topLevelAwait) {
+        return false
+      }
+      this.getImportedRecords(record).forEach((imported) => visited.add(imported))
+    }
+    return true
+  }
+
+  // like GatherAsynchronousTransitiveDependencies of ECMA-262, also for the externals
+  // that `require` cannot load
+  private getAsyncRequests(root: ModuleInstance, importer: ModuleInstance): (() => any)[] {
+    const requests: (() => any)[] = []
+    const visited = new Set<ModuleRecord>()
+    const visit = (record: ModuleRecord) => {
+      if (!record.async || visited.has(record)) {
+        return
+      }
+      visited.add(record)
+      const instance = root.scope.get(record)
+      if (instance?.status === 'failed') {
+        return
+      }
+      if (record.topLevelAwait || (instance && instance.status !== 'linked')) {
+        requests.push(() => this.request(record, importer, 'walk', true, undefined))
+        return
+      }
+      const owner = this.getImportInstance(record, root)
+      record.targets.forEach((target, index) => {
+        if (this.mocks?.isMocked(target, record.imports[index][0])) {
+          return
+        }
+        if (isExternal(target)) {
+          requests.push(() => this.externals.importAsync(target, owner))
+        } else if (target instanceof ModuleRecord && this.isEntered(target)) {
+          visit(target)
+        }
+      })
+    }
+    visit(root.record)
+    return requests
+  }
+
+  private getImportedRecords(record: ModuleRecord): ModuleRecord[] {
+    return record.targets.filter(
+      (target, index): target is ModuleRecord =>
+        target instanceof ModuleRecord &&
+        this.isEntered(target) &&
+        !this.mocks?.isMocked(target, record.imports[index][0]),
+    )
   }
 
   // the module is not in the graph of this loader, because no code of the graph reads it
@@ -632,6 +819,9 @@ export class ModuleLoader implements InstanceHost {
           `[vitest] "${instance.record.imports[index][0]}" was not loaded, because no code reads it from ` +
             `"${instance.record.path}". This is a bug in Vitest. Please, open a new issue with reproduction.`,
         )
+      }
+      if (instance.record.defer?.has(index)) {
+        return this.getDeferredImport(instance, index)
       }
       if (target instanceof ModuleRecord) {
         const exports = this.getImportInstance(target, instance).exports
@@ -731,6 +921,25 @@ export class ModuleLoader implements InstanceHost {
         return waiting.then(() => this.requestAll(instance, indexes, mode, position, pending))
       }
       const value = this.requestImport(instance, indexes ? indexes[position] : position, mode)
+      if (value instanceof Promise) {
+        pending.push(value)
+      }
+    }
+    return pending.length ? Promise.all(pending) : undefined
+  }
+
+  // the same order as `requestAll`
+  private requestInTurn(
+    requests: (() => any)[],
+    start = 0,
+    pending: Promise<unknown>[] = [],
+  ): Promise<unknown> | undefined {
+    for (let index = start; index < requests.length; index++) {
+      const waiting = this.externals.wait()
+      if (waiting) {
+        return waiting.then(() => this.requestInTurn(requests, index, pending))
+      }
+      const value = requests[index]()
       if (value instanceof Promise) {
         pending.push(value)
       }
@@ -942,7 +1151,9 @@ export class ModuleLoader implements InstanceHost {
     }
     const promise = evaluation.then(
       () => {
-        this.finish(instance)
+        if (instance.status !== 'evaluated') {
+          this.finish(instance)
+        }
         return instance.exports
       },
       (error) => {
@@ -967,6 +1178,8 @@ export class ModuleLoader implements InstanceHost {
       this.getCode(instance),
       instance.node,
       instance.record.topLevelAwait,
+      // other code can read the module before the promise of its evaluation resolves
+      () => this.finish(instance),
     )
   }
 
@@ -998,7 +1211,10 @@ export class ModuleLoader implements InstanceHost {
   private createContext(instance: ModuleInstance): LoaderContext {
     return {
       import: (index, wait) => this.importStatic(instance, index, wait),
-      dynamicImport: (specifier) => this.importDynamic(instance, specifier),
+      dynamicImport: Object.assign(
+        (specifier: unknown) => this.importDynamic(instance, specifier),
+        { defer: (specifier: unknown) => this.importDynamic(instance, specifier, true) },
+      ),
       exports: instance.exports,
       exportAll: (index, wait) => this.exportAllFrom(instance, index, wait),
       defineExports: (...definitions) => instance.defineExports(definitions),
@@ -1078,7 +1294,11 @@ export class ModuleLoader implements InstanceHost {
     })
   }
 
-  private async importDynamic(instance: ModuleInstance, rawSpecifier: unknown): Promise<any> {
+  private async importDynamic(
+    instance: ModuleInstance,
+    rawSpecifier: unknown,
+    defer = false,
+  ): Promise<any> {
     await this.mocks?.resolvePending()
     const specifier = String(rawSpecifier)
     const record = instance.record
@@ -1097,7 +1317,11 @@ export class ModuleLoader implements InstanceHost {
     await this.mocks?.prepare()
     const loaded = target
     return this.afterPendingFactories(
-      this.externals.after(() => this.requestDependency(instance, specifier, loaded, 'dynamic')),
+      this.externals.after(() =>
+        defer
+          ? this.requestDeferred(instance, specifier, loaded, 'dynamic')
+          : this.requestDependency(instance, specifier, loaded, 'dynamic'),
+      ),
       instance,
     )
   }

@@ -31,6 +31,8 @@ export class ModuleSelection {
   private steps: Step[] = []
 
   private missing: MissingImport[] = []
+  // the modules of `import defer`, a read runs them, so they need every module of their graph
+  private deferred: ModuleRecord[] = []
 
   constructor(
     private graph: ModuleGraph,
@@ -39,6 +41,10 @@ export class ModuleSelection {
 
   takeMissing(): MissingImport[] {
     return this.missing.splice(0)
+  }
+
+  takeDeferred(): ModuleRecord[] {
+    return this.deferred.splice(0)
   }
 
   // the modules of the imports are in the graph now
@@ -126,6 +132,10 @@ export class ModuleSelection {
     const target = record.targets[index]
     if (isDeferred(target) || (target instanceof ModuleRecord && !this.isEntered(target))) {
       this.missing.push([record, index, name])
+    } else if (record.defer?.has(index)) {
+      if (target instanceof ModuleRecord) {
+        this.deferred.push(target)
+      }
     } else if (target instanceof ModuleRecord) {
       this.steps.push([target, name === null ? NAMESPACE : EXPORT, name ?? ''])
     } else {

@@ -23,6 +23,15 @@ export function ModuleRunnerTransform(): VitePlugin {
 
         config.environments ??= {}
 
+        // Vite 8.5 replaces `import defer` with `import`, because browsers do not support it.
+        // The flag also removes the interop of optimized dependencies
+        const usesOptimizer = Object.values(testConfig.deps?.optimizer ?? {}).some(
+          (optimizer) => optimizer?.enabled,
+        )
+        if (testConfig.experimental?.lazyImports && !browserEnabled && !usesOptimizer) {
+          config.experimental = Object.assign({ preserveImportDefer: true }, config.experimental)
+        }
+
         const names = new Set(Object.keys(config.environments))
         names.add('client')
         names.add('ssr')

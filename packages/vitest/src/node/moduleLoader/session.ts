@@ -321,6 +321,12 @@ export class ModuleGraphSession {
     if (result.file !== id) {
       module.file = result.file
     }
+    const defer = analysis.imports.flatMap((declaration, index) =>
+      declaration.defer ? [index] : [],
+    )
+    if (defer.length) {
+      module.defer = defer
+    }
     const { code, sourceMap } = readSource(transformResult, result)
     if (shared.codeFile) {
       module.position = shared.addCode(code, sourceMap)

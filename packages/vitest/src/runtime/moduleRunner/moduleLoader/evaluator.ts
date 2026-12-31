@@ -53,7 +53,10 @@ export interface LoaderEvaluatorOptions {
 export interface LoaderContext {
   // the index of the declaration, see `LoaderModule.declarations`
   import: (index: number, wait?: boolean) => unknown
-  dynamicImport: (specifier: unknown) => Promise<unknown>
+  // `import.defer()` is the method `defer`
+  dynamicImport: ((specifier: unknown) => Promise<unknown>) & {
+    defer: (specifier: unknown) => Promise<unknown>
+  }
   // pairs of a name and its getter
   defineExports: (...definitions: (string | (() => unknown))[]) => void
   // the index of the `export *` declaration
@@ -77,6 +80,8 @@ interface ModuleScope {
  */
 export class LoaderEvaluator implements ModuleEvaluator {
   readonly env: ModuleRunnerImportMeta['env']
+  // of the context that runs the modules
+  readonly TypeError: TypeErrorConstructor
   private stubs: Record<string, any>
   private debug = new ModuleDebug()
   private scopeNames: string[]
@@ -91,6 +96,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
     this.stubs = getDefaultRequestStubs(vmOptions?.context)
     this.scopeNames = Object.keys(options.scope ?? {})
     this.scopeValues = Object.values(options.scope ?? {})
+    this.TypeError = vmOptions ? vm.runInContext('TypeError', vmOptions.context) : TypeError
     this.primitives = vmOptions
       ? vm.runInContext('({ Proxy, Reflect })', vmOptions.context)
       : { Proxy, Reflect }
@@ -104,6 +110,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
     code: string,
     module: Readonly<EvaluatedModuleNode>,
     topLevelAwait = false,
+    onFinished: () => void = noop,
   ): void | Promise<void> {
     const scope = this.createScope(context, module)
     const execution = this.compile(
@@ -124,16 +131,20 @@ export class LoaderEvaluator implements ModuleEvaluator {
       scope.done()
       return
     }
-    return Promise.resolve(result).then(
+    // `Promise.resolve` waits longer for a promise of another context
+    const finished = Promise.prototype.then.call(
+      result,
       () => {
         execution.finish()
         scope.done()
+        onFinished()
       },
       (error: unknown) => {
         execution.finish()
         throw enhanceError(error, scope)
       },
     )
+    return Promise.resolve(finished).then(noop)
   }
 
   /**

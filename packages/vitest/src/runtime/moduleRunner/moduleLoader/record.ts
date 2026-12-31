@@ -61,6 +61,8 @@ export class ModuleRecord {
   readonly imports: LoaderImport[]
   // what each import loads, `__module_runner_import__(index)` imports `targets[index]`
   readonly targets: ImportTarget[]
+  // the indexes of the `import defer` imports
+  readonly defer: Set<number> | undefined
   readonly exports: LoaderExports | null
   readonly uses: LoaderUses | undefined
   readonly sideEffects: boolean
@@ -100,6 +102,7 @@ export class ModuleRecord {
     this.file = module.file === undefined ? module.id : module.file
     this.imports = module.imports
     this.targets = Array.from({ length: module.imports.length })
+    this.defer = module.defer && new Set(module.defer)
     this.exports = module.exports
     this.uses = module.uses
     this.sideEffects = module.sideEffects === true
@@ -189,10 +192,14 @@ export function isError(target: ImportTarget | undefined): target is LoaderError
 // the index of the static import with the specifier
 export function findImport(record: ModuleRecord, specifier: string): number | undefined {
   const imports = record.imports
+  let deferred: number | undefined
   for (let index = 0; index < imports.length; index++) {
     if (imports[index][0] === specifier) {
-      return index
+      if (!record.defer?.has(index)) {
+        return index
+      }
+      deferred = index
     }
   }
-  return undefined
+  return deferred
 }

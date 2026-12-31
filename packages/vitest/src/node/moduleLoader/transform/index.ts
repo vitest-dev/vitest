@@ -42,6 +42,8 @@ interface ImportAnalysis {
   // the module also needs the import as a whole: a namespace import, `export *`
   // or an import without names
   namespace?: true
+  // `import defer`, the same specifier can also have an import that is not deferred
+  defer?: true
 }
 
 export interface ModuleAnalysis {
@@ -88,6 +90,7 @@ type Identifier = Reference<Node>['id']
 const HASHBANG_RE = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])?/
 // as long as `yield;`
 const YIELD_SLOT = '      '
+const DEFER_SUFFIX = '\0defer'
 
 // the same value in every module
 const MODULE_VARIABLES = ['__filename', '__dirname']
@@ -143,12 +146,13 @@ export function moduleLoaderTransform(
   let uid = 0
   // `__module_runner_import__(index)` imports `imports[index]`
   const specifierIndexes = new Map<string, number>()
+  // `import defer` has its own index
   const addSpecifier = (specifier: string): number => {
     let index = specifierIndexes.get(specifier)
     if (index === undefined) {
       index = specifierIndexes.size
       specifierIndexes.set(specifier, index)
-      deps.add(specifier)
+      deps.add(removeDeferSuffix(specifier))
     }
     return index
   }
@@ -368,6 +372,8 @@ export function moduleLoaderTransform(
       reExportImportIds.set(node, defineImport(node, node.source.value, node.exported ? [] : null))
       return
     }
+    const source =
+      node.phase === 'defer' ? `${node.source.value}${DEFER_SUFFIX}` : node.source.value
     const importedNames: string[] = []
     for (const spec of node.specifiers) {
       if (spec.type === 'ImportSpecifier') {
@@ -377,15 +383,15 @@ export function moduleLoaderTransform(
       }
     }
     recordNames(
-      node.source.value,
+      source,
       node.specifiers.some((spec) => spec.type === 'ImportNamespaceSpecifier')
         ? null
         : importedNames,
     )
-    const importId = defineImport(node, node.source.value, importedNames, atStart)
+    const importId = defineImport(node, source, importedNames, atStart)
     for (const spec of node.specifiers) {
       importOrigins.set(spec.local.name, [
-        node.source.value,
+        source,
         spec.type === 'ImportSpecifier'
           ? getName(spec.imported)
           : spec.type === 'ImportDefaultSpecifier'
@@ -417,6 +423,11 @@ export function moduleLoaderTransform(
       const origin = importOrigins.get(id.name)
       const index = origin && specifierIndexes.get(origin[0])
       if (!origin || index === undefined) {
+        return
+      }
+      if (origin[0].endsWith(DEFER_SUFFIX)) {
+        // the read runs the module
+        sideEffects ||= isTopLevelEvaluation(parents)
         return
       }
       if (origin[1] !== null) {
@@ -679,9 +690,20 @@ export function moduleLoaderTransform(
     ? transformed.indexOf(exportDefinitions, fileStartIndex) + exportDefinitions.length
     : undefined
 
+  const uses = getModuleUses(statementUses, exportLocals)
+  for (const [specifier, index] of specifierIndexes) {
+    // the module loader needs every export, but the import does not run the module
+    if (specifier.endsWith(DEFER_SUFFIX)) {
+      uses.always.push(`${index}*`)
+    }
+  }
+
   const analysis: ModuleAnalysis = {
     imports: Array.from(specifierIndexes.keys(), (specifier) => {
-      const analysis: ImportAnalysis = { specifier }
+      const analysis: ImportAnalysis = { specifier: removeDeferSuffix(specifier) }
+      if (specifier.endsWith(DEFER_SUFFIX)) {
+        analysis.defer = true
+      }
       if (requiredNames[specifier]) {
         analysis.names = requiredNames[specifier]
       }
@@ -691,7 +713,7 @@ export function moduleLoaderTransform(
       return analysis
     }),
     exports: moduleExports,
-    uses: getModuleUses(statementUses, exportLocals),
+    uses,
     sideEffects,
   }
   if (topLevelAwait) {
@@ -736,6 +758,10 @@ function isAnonymousFunctionDefinition(node: Node): boolean {
       node.type === 'ClassDeclaration') &&
       !node.id)
   )
+}
+
+function removeDeferSuffix(specifier: string): string {
+  return specifier.endsWith(DEFER_SUFFIX) ? specifier.slice(0, -DEFER_SUFFIX.length) : specifier
 }
 
 function getName(node: ESTree.ModuleExportName): string {

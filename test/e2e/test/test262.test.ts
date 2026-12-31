@@ -13,8 +13,10 @@ const files = globSync('**/*.js', { cwd: join(fixtures, 'language') })
 
 const expectedFailures = {
   // `vi.spyOn` needs configurable exports, so a namespace is an object with getters,
-  // and `import()` in the code of `eval` is not transformed
+  // `import()` in the code of `eval` is not transformed,
+  // and the module loader waits for its own promises
   'by design': [
+    'expressions/dynamic-import/import-defer/import-defer-transitive-async-module/promise-prototype-then-not-called.js',
     'expressions/dynamic-import/namespace/await-ns-define-own-property.js',
     'expressions/dynamic-import/namespace/await-ns-delete-exported-init-strict.js',
     'expressions/dynamic-import/namespace/await-ns-get-nested-namespace-dflt-direct.js',
@@ -22,6 +24,7 @@ const expectedFailures = {
     'expressions/dynamic-import/namespace/await-ns-get-own-property-str-found-init.js',
     'expressions/dynamic-import/namespace/await-ns-prop-descs.js',
     'expressions/dynamic-import/usage-from-eval.js',
+    'import/import-defer/deferred-namespace-object/exotic-object-behavior.js',
     'module-code/export-expname-binding-index.js',
     'module-code/namespace/internals/define-own-property.js',
     'module-code/namespace/internals/delete-exported-init.js',
@@ -34,7 +37,7 @@ const expectedFailures = {
     'module-code/namespace/internals/object-propertyIsEnumerable-binding-uninit.js',
   ],
   bug: ['import/import-attributes/json-invalid.js'],
-  // `import defer`, text and bytes imports, the options of `import()`,
+  // text and bytes imports, the options of `import()`,
   // and JSON modules without named exports
   'not supported yet': [
     'expressions/dynamic-import/import-attributes/2nd-param-evaluation-abrupt-return.js',
@@ -47,11 +50,6 @@ const expectedFailures = {
     'expressions/dynamic-import/import-attributes/2nd-param-with-type-text.js',
     'expressions/dynamic-import/import-attributes/2nd-param-with-value-abrupt.js',
     'expressions/dynamic-import/import-attributes/2nd-param-with-value-non-string.js',
-    'expressions/dynamic-import/import-defer/import-defer-async-module/main.js',
-    'expressions/dynamic-import/import-defer/import-defer-transitive-async-module/main.js',
-    'expressions/dynamic-import/import-defer/import-defer-transitive-async-module/promise-prototype-then-not-called.js',
-    'expressions/dynamic-import/import-defer/sync-dependency-of-deferred-async-module/main.js',
-    'expressions/dynamic-import/import-defer/sync/main.js',
     'import/import-attributes/json-named-bindings.js',
     'import/import-attributes/text-empty.js',
     'import/import-attributes/text-javascript.js',
@@ -63,27 +61,6 @@ const expectedFailures = {
     'import/import-bytes/bytes-from-json.js',
     'import/import-bytes/bytes-from-png.js',
     'import/import-bytes/bytes-from-txt.js',
-    'import/import-defer/deferred-namespace-object/exotic-object-behavior.js',
-    'import/import-defer/deferred-namespace-object/identity.js',
-    'import/import-defer/deferred-namespace-object/json-module.js',
-    'import/import-defer/deferred-namespace-object/reexport-deferred-ns-evaluation.js',
-    'import/import-defer/deferred-namespace-object/to-string-tag.js',
-    'import/import-defer/errors/get-other-while-dep-evaluating-async/main.js',
-    'import/import-defer/errors/get-other-while-dep-evaluating/main.js',
-    'import/import-defer/errors/get-other-while-evaluating-async/main.js',
-    'import/import-defer/errors/get-other-while-evaluating/main.js',
-    'import/import-defer/errors/get-self-while-defer-evaluating/main.js',
-    'import/import-defer/errors/get-self-while-evaluating-async/main.js',
-    'import/import-defer/errors/get-self-while-evaluating.js',
-    'import/import-defer/errors/module-throws/defer-import-after-evaluation.js',
-    'import/import-defer/errors/module-throws/third-party-evaluation-after-defer-import.js',
-    'import/import-defer/errors/module-throws/trigger-evaluation.js',
-    'import/import-defer/evaluation-sync/import-defer-does-not-evaluate.js',
-    'import/import-defer/evaluation-sync/module-imported-defer-and-eager.js',
-    'import/import-defer/evaluation-top-level-await/async-cycle-dependency-of-deferred-module/main.js',
-    'import/import-defer/evaluation-top-level-await/flattening-order/main.js',
-    'import/import-defer/evaluation-top-level-await/import-defer-transitive-async-module/main.js',
-    'import/import-defer/evaluation-top-level-await/sync-dependency-of-deferred-async-module/main.js',
   ],
 }
 

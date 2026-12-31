@@ -101,6 +101,8 @@ export interface LoaderModule {
   position?: [start: number, code: number, sourceMap: number]
   // static imports in source order, `__module_runner_import__(index)` imports one
   imports: LoaderImport[]
+  // the indexes of the `import defer` imports
+  defer?: number[]
   // null if the export names cannot be known without evaluating the module
   exports: LoaderExports | null
   // the module has side effects or reads global variables

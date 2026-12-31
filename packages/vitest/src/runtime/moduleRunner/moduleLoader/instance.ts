@@ -27,6 +27,8 @@ export interface InstanceHost {
   evaluateAtRead: (instance: ModuleInstance) => void
   // the instance of an import of the module, the import does not run
   getImportInstance: (record: ModuleRecord, importer: ModuleInstance) => ModuleInstance
+  // the namespace of an `import defer`, the import does not run
+  getDeferredImport: (importer: ModuleInstance, index: number) => unknown
   // the namespace of an external, if it is loaded
   getExternalNamespace: (
     external: LoaderExternal,
@@ -57,6 +59,8 @@ export class ModuleInstance {
   parent: ModuleInstance | undefined = undefined
   // the first module that ran in the cycle of this module, if the cycle has top-level `await`
   cycleRoot: ModuleInstance | undefined = undefined
+  // the namespace for `import defer`, a CommonJS module has another one for importers in node mode
+  deferredNamespaces: Map<boolean, Record<string, any>> | undefined = undefined
   // a module with hoisted mocks checks its graph after the mocks register
   linkChecked = false
   // the getters of the exports, if a read during the walk created the scope of the module
@@ -181,6 +185,9 @@ export class ModuleInstance {
   // like the link of ES modules, a re-export reads the binding in the module that declares it,
   // also before the line of the import runs. `null` reads the namespace
   private readImportBinding(index: number, name: string | null): unknown {
+    if (this.record.defer?.has(index)) {
+      return this.host.getDeferredImport(this, index)
+    }
     const target = this.record.targets[index]
     if (target instanceof ModuleRecord) {
       const source = this.host.getImportInstance(target, this)
