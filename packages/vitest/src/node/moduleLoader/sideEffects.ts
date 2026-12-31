@@ -112,6 +112,10 @@ export function listsSideEffects(file: string): boolean {
   return !!findPackage(dirname(file))?.hasList
 }
 
+export function isSamePackage(file: string, other: string): boolean {
+  return findPackage(dirname(file)) === findPackage(dirname(other))
+}
+
 export function isEsmFile(file: string): boolean {
   if (file.endsWith('.mjs')) {
     return true

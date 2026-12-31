@@ -1419,6 +1419,25 @@ test.for([
     loaded: ['setup', 'a', 'b', 'index'],
   },
   {
+    name: 'a file that the entry imports by the name of the package',
+    sideEffects: ['./setup.js'],
+    index: `import 'lib/setup.js'`,
+    loaded: ['setup', 'a', 'b', 'index'],
+  },
+  {
+    // like in bundlers, a file that no code reads is not needed, and its imports are not needed too
+    name: 'a file that only an unused file imports',
+    sideEffects: ['./setup.js'],
+    index: `export { c } from './c.js'`,
+    loaded: ['a'],
+  },
+  {
+    name: 'a file, and the entry imports another package',
+    sideEffects: ['./setup.js'],
+    index: `import 'polyfill'`,
+    loaded: ['a'],
+  },
+  {
     name: 'the entry',
     sideEffects: ['./index.js'],
     index: '',
@@ -1438,8 +1457,16 @@ test.for([
       name: 'lib',
       type: 'module',
       sideEffects,
+      exports: { '.': './index.js', './setup.js': './setup.js' },
+    }),
+    'node_modules/polyfill/package.json': JSON.stringify({
+      name: 'polyfill',
+      type: 'module',
+      sideEffects: true,
       exports: './index.js',
     }),
+    'node_modules/polyfill/index.js': log('polyfill'),
+    'node_modules/lib/c.js': `import './setup.js'\n${log('c')}export const c = 'c'`,
     'node_modules/lib/index.js': `${index}\nexport { a } from './a.js'\nexport { b } from './b.js'\n${log('index')}`,
     'node_modules/lib/setup.js': log('setup'),
     'node_modules/lib/a.js': `${log('a')}export const a = 'a'`,

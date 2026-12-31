@@ -6,7 +6,7 @@ import { lookupPackageScopeType } from '@vitest/utils/resolver'
 import * as esModuleLexer from 'es-module-lexer'
 import { dirname, extname, isAbsolute } from 'pathe'
 import { isBuiltin } from '../../utils/modules'
-import { getPackageSideEffects, isEsmFile, listsSideEffects } from './sideEffects'
+import { getPackageSideEffects, isEsmFile, isSamePackage, listsSideEffects } from './sideEffects'
 
 type Resolve = (id: string, importer: string) => Promise<string | undefined>
 
@@ -87,7 +87,7 @@ interface FileExports {
   local: Set<string>
   reexports: Map<string, { specifier: string; name: string }>
   star: string[]
-  // the files of the package that it imports
+  // the specifiers of the static imports
   imports: string[]
 }
 
@@ -177,7 +177,8 @@ async function findProvider(
 }
 
 // the code of the file does not run, so it cannot import a file with side effects
-// that `package.json` lists
+// that `package.json` lists. Like in bundlers, the imports of the other files do not matter,
+// because a file without side effects is not needed if no code reads its exports
 async function importsSideEffects(
   file: string,
   exports: FileExports,
@@ -189,7 +190,9 @@ async function importsSideEffects(
   const targets = await Promise.all(
     exports.imports.map((specifier) => resolveFile(specifier, file, resolve)),
   )
-  return targets.some((target) => target && getPackageSideEffects(target))
+  return targets.some(
+    (target) => target && isSamePackage(target, file) && getPackageSideEffects(target),
+  )
 }
 
 async function resolveFile(
@@ -220,7 +223,7 @@ function parseExports(code: string): FileExports {
   const [imports, exported] = esModuleLexer.parse(code)
   const exports: FileExports = { local: new Set(), reexports: new Map(), star: [], imports: [] }
   for (const { type, specifier } of imports) {
-    if (type !== 'dynamic' && specifier?.[0] === '.') {
+    if (type !== 'dynamic' && specifier) {
       exports.imports.push(specifier)
     }
   }
