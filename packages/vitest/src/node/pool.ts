@@ -16,6 +16,7 @@ import { rootDir } from '../paths'
 import { isWindows } from '../utils/env'
 import { getWorkerMemoryLimit, stringToBytes } from '../utils/memory-limit'
 import { getSpecificationsOptions } from '../utils/test-helpers'
+import { prebundleJsdom } from './environments/prebundle'
 import { createBrowserPool } from './pools/browser'
 import { Pool } from './pools/pool'
 import { removeOldCode } from './pools/rpc'
@@ -97,6 +98,18 @@ export function createPool(ctx: Vitest): ProcessPool {
     const { environments, tags } = await getSpecificationsOptions(specs)
     const groups = groupSpecs(specs, environments)
 
+    const jsdomBundles = new Map<TestProject, string | undefined>()
+    await Promise.all(
+      Array.from(new Set(specs.map((spec) => spec.project)), async (project) => {
+        const usesJsdom = specs.some(
+          (spec) => spec.project === project && environments.get(spec)?.name === 'jsdom',
+        )
+        if (usesJsdom && project.config.experimental.prebundleEnvironment) {
+          jsdomBundles.set(project, await prebundleJsdom(project.vite.config.cacheDir))
+        }
+      }),
+    )
+
     const projectEnvs = new WeakMap<TestProject, Partial<NodeJS.ProcessEnv>>()
     const projectExecArgvs = new WeakMap<TestProject, string[]>()
     const forksFiles = countForksFiles(specs)
@@ -133,6 +146,11 @@ export function createPool(ctx: Vitest): ProcessPool {
             ...options.env,
             ...ctx.config.env,
             ...project.config.env,
+          }
+
+          const jsdomBundle = jsdomBundles.get(project)
+          if (jsdomBundle) {
+            env.VITEST_INTERNAL_JSDOM_BUNDLE = jsdomBundle
           }
 
           // V8 serializes compile-cached scripts without the source positions

@@ -2,8 +2,27 @@ import type { ConstructorOptions, DOMWindow, VirtualConsole as IVirtualConsole }
 import type { Environment } from '../../types/environment'
 import type { JSDOMOptions } from '../../types/jsdom-options'
 import { createRequire } from 'node:module'
-import { URL as NodeURL } from 'node:url'
+import { URL as NodeURL, pathToFileURL } from 'node:url'
 import { populateGlobal } from './utils'
+
+const bundle = process.env.VITEST_INTERNAL_JSDOM_BUNDLE
+delete process.env.VITEST_INTERNAL_JSDOM_BUNDLE
+
+// the internal functions of the jsdom in the bundle
+let bundledInternals: { implForWrapper?: (wrapper: object) => any } | undefined
+
+async function importJsdom(): Promise<typeof import('jsdom')> {
+  if (bundle) {
+    try {
+      const { default: jsdom, internals } = await import(pathToFileURL(bundle).href)
+      bundledInternals = internals
+      return jsdom
+    } catch {
+      // the package works without the bundle
+    }
+  }
+  return import('jsdom')
+}
 
 function catchWindowErrors(window: DOMWindow) {
   let userErrorListenerCount = 0
@@ -74,7 +93,7 @@ export default <Environment>{
     NodeBlob_ = globalThis.Blob
     NodeRequest_ = globalThis.Request
 
-    const jsdomModule = await import('jsdom')
+    const jsdomModule = await importJsdom()
     const { CookieJar, JSDOM, VirtualConsole } = jsdomModule
     const {
       html = '<!DOCTYPE html>',
@@ -180,7 +199,7 @@ export default <Environment>{
     NodeBlob_ = globalThis.Blob
     NodeRequest_ = globalThis.Request
 
-    const jsdomModule = await import('jsdom')
+    const jsdomModule = await importJsdom()
     const { CookieJar, JSDOM, VirtualConsole } = jsdomModule
     const {
       html = '<!DOCTYPE html>',
@@ -305,6 +324,9 @@ interface CompatUtils {
 // jsdom keeps Blob bytes on an internal "impl" object and exposes no synchronous
 // public way to read them, so this reaches into its generated bindings
 function createBlobImplGetter(window: DOMWindow): (blob: Blob) => any {
+  if (bundledInternals?.implForWrapper) {
+    return bundledInternals.implForWrapper
+  }
   const _require = createRequire(import.meta.url)
   // jsdom 31.3 moved implForWrapper to webidl2js-api.js and 28.1 moved generated bindings;
   // jsdom has no "exports" map, so these subpaths resolve

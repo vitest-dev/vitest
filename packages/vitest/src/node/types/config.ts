@@ -1093,6 +1093,13 @@ export interface InlineConfig {
      */
     lazyImports?: boolean | LazyImportsOptions
     /**
+     * Bundle `jsdom` into one file before the workers start. Without it, every worker
+     * loads hundreds of files from `node_modules`. If the bundle does not work, Vitest uses the package.
+     *
+     * @default false
+     */
+    prebundleEnvironment?: boolean
+    /**
      * If module runner is disabled, Vitest uses a module loader to transform files to support
      * `import.meta.vitest` and `vi.mock`.
      *
