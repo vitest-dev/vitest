@@ -6,7 +6,6 @@ import { isShrinkSearchRun } from './test-state'
 import { findTestFileStackTrace } from './utils/collect'
 
 /**
- * @experimental
  * @advanced
  *
  * Records a custom test artifact during test execution.

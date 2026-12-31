@@ -574,8 +574,6 @@ export interface Test<ExtraContext = object> extends TaskPopulated {
   annotations: TestAnnotation[]
   /**
    * An array of artifacts produced by the test.
-   *
-   * @experimental
    */
   artifacts: TestArtifact[]
   /**
@@ -1648,7 +1646,6 @@ export interface TestAttachment {
   body?: string | Uint8Array | undefined
   // TODO: change default to utf-8 on next major
   /**
-   * @experimental
    * How the string `body` is encoded.
    * - `'base64'` (default): body is already base64-encoded
    * - `'utf-8'`: body is a utf8 string
@@ -1683,8 +1680,6 @@ interface FileLocation extends Location {
 export interface TestArtifactLocation extends FileLocation {}
 
 /**
- * @experimental
- *
  * Base interface for all test artifacts.
  *
  * Extend this interface when creating custom test artifacts. Vitest automatically manages the `attachments` array and injects the `location` property to indicate where the artifact was created in your test code.
@@ -1717,8 +1712,6 @@ export interface TestAnnotation {
 }
 
 /**
- * @experimental
- *
  * Artifact type for test annotations.
  */
 export interface TestAnnotationArtifact extends TestArtifactBase {
@@ -1733,8 +1726,6 @@ interface VisualRegressionArtifactAttachment extends TestAttachment {
 }
 
 /**
- * @experimental
- *
  * Artifact type for visual regressions.
  */
 export interface VisualRegressionArtifact extends TestArtifactBase {
@@ -1745,7 +1736,7 @@ export interface VisualRegressionArtifact extends TestArtifactBase {
 }
 
 /**
- * @experimental
+ * Artifact type for browser traces.
  */
 export interface BrowserTraceArtifact extends TestArtifactBase {
   type: 'internal:browserTrace'
@@ -1761,8 +1752,6 @@ interface FailureScreenshotArtifactAttachment extends TestAttachment {
 }
 
 /**
- * @experimental
- *
  * Artifact type for failure screenshots.
  */
 export interface FailureScreenshotArtifact extends TestArtifactBase {
@@ -1775,7 +1764,6 @@ export interface FailureScreenshotArtifact extends TestArtifactBase {
 }
 
 /**
- * @experimental
  * @advanced
  *
  * Registry for custom test artifact types.
@@ -1849,8 +1837,6 @@ export interface FailureScreenshotArtifact extends TestArtifactBase {
 export interface TestArtifactRegistry {}
 
 /**
- * @experimental
- *
  * Union type of all test artifacts, including built-in and custom registered artifacts.
  *
  * This type automatically includes all artifacts registered via {@link TestArtifactRegistry}.
@@ -1974,8 +1960,6 @@ export interface VitestRunner {
   onTestAnnotate?: (test: Test, annotation: TestAnnotation) => Promise<TestAnnotation>
 
   /**
-   * @experimental
-   *
    * Called when artifacts are recorded on tests via the `recordArtifact` utility.
    */
   onTestArtifactRecord?: <Artifact extends TestArtifact>(
