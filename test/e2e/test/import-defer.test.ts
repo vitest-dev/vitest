@@ -119,9 +119,13 @@ test.for(pools)('packages and built-in modules can be deferred (%s)', async (poo
         import defer * as esm from 'esm-package'
         import defer * as cjs from 'cjs-package'
         import defer * as path from 'node:path'
+        import vm from 'node:vm'
+
+        // the vm pools load ES modules only with \`import()\` in older versions of Node.js
+        const canRequireEsm = ${pool !== 'vmThreads'} || !!vm.SourceTextModule?.prototype.hasAsyncGraph
 
         test('esm', () => {
-          expect(globalThis.esmPackage).toBe(undefined)
+          expect(globalThis.esmPackage).toBe(canRequireEsm ? undefined : true)
           expect(esm.a).toBe(1)
           expect(globalThis.esmPackage).toBe(true)
         })
