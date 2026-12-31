@@ -6,7 +6,7 @@ import { lookupPackageScopeType } from '@vitest/utils/resolver'
 import * as esModuleLexer from 'es-module-lexer'
 import { dirname, extname, isAbsolute } from 'pathe'
 import { isBuiltin } from '../../utils/modules'
-import { declaresNoSideEffects, isEsmFile } from './sideEffects'
+import { getPackageSideEffects, isEsmFile, listsSideEffects } from './sideEffects'
 
 type Resolve = (id: string, importer: string) => Promise<string | undefined>
 
@@ -87,13 +87,15 @@ interface FileExports {
   local: Set<string>
   reexports: Map<string, { specifier: string; name: string }>
   star: string[]
+  // the files of the package that it imports
+  imports: string[]
 }
 
 const fileExports = new Map<string, Promise<FileExports | undefined>>()
 
 /**
  * Finds the files that declare the imported names of an external module
- * whose package declares `"sideEffects": false`, so the worker loads only those.
+ * that `package.json` declares without side effects, so the worker loads only those.
  * Returns undefined if a name cannot be found without running the code.
  */
 export async function findExternalProviders(
@@ -120,7 +122,7 @@ export async function findExternalProviders(
 
 // the code of such a file does not have to run if no export of it is read
 function canSkip(file: string): boolean {
-  return isEsmFile(file) && declaresNoSideEffects(file)
+  return isEsmFile(file) && getPackageSideEffects(file) === false
 }
 
 async function findProvider(
@@ -142,6 +144,9 @@ async function findProvider(
   }
   if (exports.local.has(name)) {
     return { file, name }
+  }
+  if (await importsSideEffects(file, exports, resolve)) {
+    return 'unknown'
   }
   const reexport = exports.reexports.get(name)
   if (reexport) {
@@ -171,6 +176,22 @@ async function findProvider(
   return 'missing'
 }
 
+// the code of the file does not run, so it cannot import a file with side effects
+// that `package.json` lists
+async function importsSideEffects(
+  file: string,
+  exports: FileExports,
+  resolve: Resolve,
+): Promise<boolean> {
+  if (!listsSideEffects(file)) {
+    return false
+  }
+  const targets = await Promise.all(
+    exports.imports.map((specifier) => resolveFile(specifier, file, resolve)),
+  )
+  return targets.some((target) => target && getPackageSideEffects(target))
+}
+
 async function resolveFile(
   specifier: string,
   importer: string,
@@ -197,7 +218,12 @@ function readExports(file: string): Promise<FileExports | undefined> {
 // `import { a } from './a'; export { a }` is a re-export of the binding of './a'
 function parseExports(code: string): FileExports {
   const [imports, exported] = esModuleLexer.parse(code)
-  const exports: FileExports = { local: new Set(), reexports: new Map(), star: [] }
+  const exports: FileExports = { local: new Set(), reexports: new Map(), star: [], imports: [] }
+  for (const { type, specifier } of imports) {
+    if (type !== 'dynamic' && specifier?.[0] === '.') {
+      exports.imports.push(specifier)
+    }
+  }
   for (const entry of exported) {
     if (entry.type === 'reexport-all') {
       exports.star.push(entry.from)

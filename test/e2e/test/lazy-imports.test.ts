@@ -1393,6 +1393,71 @@ test('imports from a package without side effects load only the files of the nam
   `)
 })
 
+test.for([
+  {
+    name: 'styles that the entry does not import',
+    sideEffects: ['*.css'],
+    index: '',
+    loaded: ['a'],
+  },
+  {
+    name: 'a file that the entry does not import',
+    sideEffects: ['./setup.js'],
+    index: '',
+    loaded: ['a'],
+  },
+  {
+    name: 'a file that the entry imports',
+    sideEffects: ['./setup.js'],
+    index: `import './setup.js'`,
+    loaded: ['setup', 'a', 'b', 'index'],
+  },
+  {
+    name: 'a file that the entry exports',
+    sideEffects: ['./setup.js'],
+    index: `export * from './setup.js'`,
+    loaded: ['setup', 'a', 'b', 'index'],
+  },
+  {
+    name: 'the entry',
+    sideEffects: ['./index.js'],
+    index: '',
+    loaded: ['a', 'b', 'index'],
+  },
+  {
+    name: 'a file with an exported name',
+    sideEffects: ['./b.js'],
+    index: '',
+    loaded: ['a', 'b', 'index'],
+  },
+])('"sideEffects" of a package lists $name', async ({ sideEffects, index, loaded }) => {
+  const log = (name: string) => `(globalThis.loaded ??= []).push('${name}')\n`
+  const { stderr, testTree } = await runInlineTests({
+    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'node_modules/lib/package.json': JSON.stringify({
+      name: 'lib',
+      type: 'module',
+      sideEffects,
+      exports: './index.js',
+    }),
+    'node_modules/lib/index.js': `${index}\nexport { a } from './a.js'\nexport { b } from './b.js'\n${log('index')}`,
+    'node_modules/lib/setup.js': log('setup'),
+    'node_modules/lib/a.js': `${log('a')}export const a = 'a'`,
+    'node_modules/lib/b.js': `${log('b')}export const b = 'b'`,
+    'basic.test.ts': /* ts */ `
+      import { expect, test } from 'vitest'
+      import { a } from 'lib'
+
+      test('loads', () => {
+        expect(a).toBe('a')
+        expect(globalThis.loaded).toEqual(${JSON.stringify(loaded)})
+      })
+    `,
+  })
+  expect(stderr).toBe('')
+  expect(testTree()).toEqual({ 'basic.test.ts': { loads: 'passed' } })
+})
+
 test('a package without side effects exports the names that it imports', async () => {
   const { stderr, testTree } = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },

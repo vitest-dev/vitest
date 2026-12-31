@@ -101,14 +101,15 @@ function createConfigSideEffects(
 
 interface PackageSideEffects {
   type: 'module' | 'commonjs'
-  noSideEffects: boolean
+  hasList: boolean
   test: (file: string) => ModuleSideEffects | undefined
 }
 
 const packages = new Map<string, PackageSideEffects | null>()
 
-export function declaresNoSideEffects(file: string): boolean {
-  return !!findPackage(dirname(file))?.noSideEffects
+// `package.json` lists the files with side effects
+export function listsSideEffects(file: string): boolean {
+  return !!findPackage(dirname(file))?.hasList
 }
 
 export function isEsmFile(file: string): boolean {
@@ -118,7 +119,7 @@ export function isEsmFile(file: string): boolean {
   return /\.[jt]s$/.test(file) && findPackage(dirname(file))?.type === 'module'
 }
 
-function getPackageSideEffects(file: string): ModuleSideEffects | undefined {
+export function getPackageSideEffects(file: string): ModuleSideEffects | undefined {
   if (file[0] === '\0' || file.startsWith('virtual:')) {
     return undefined
   }
@@ -152,9 +153,8 @@ function createPackageSideEffects(directory: string, content: string): PackageSi
   } catch {}
   const type = json.type === 'module' ? 'module' : 'commonjs'
   const sideEffects = json.sideEffects
-  const noSideEffects = sideEffects === false
   if (typeof sideEffects === 'boolean') {
-    return { type, noSideEffects, test: () => sideEffects }
+    return { type, hasList: false, test: () => sideEffects }
   }
   if (Array.isArray(sideEffects)) {
     // like bundlers, a pattern without a slash matches a file name in any directory
@@ -162,7 +162,7 @@ function createPackageSideEffects(directory: string, content: string): PackageSi
       .filter((pattern) => typeof pattern === 'string')
       .map((pattern) => (pattern.includes('/') ? pattern.replace(/^\.\//, '') : `**/${pattern}`))
     const isMatch = picomatch(patterns, { dot: true })
-    return { type, noSideEffects, test: (file) => isMatch(relative(directory, file)) }
+    return { type, hasList: true, test: (file) => isMatch(relative(directory, file)) }
   }
-  return { type, noSideEffects, test: () => undefined }
+  return { type, hasList: false, test: () => undefined }
 }
