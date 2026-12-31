@@ -290,6 +290,8 @@ export async function run() {
         const call = Object.keys(module).find((name) => /^f\\d+$/.test(name))
         result.push(...lines.splice(0), 'read ' + read(() => module[call]()))
       } catch (error) {
+        // the modules that wait for another top-level \`await\` still run
+        await new Promise((resolve) => setTimeout(resolve))
         result.push(...lines.splice(0), error.name + ': ' + error.message)
         // in Node, the other modules of a cycle with an error have the same error
         break
