@@ -412,8 +412,13 @@ export class FileSystemModuleCache {
           mode: config.mode,
           consumer: config.consumer,
           resolve: config.resolve,
-          // `importAttributes` and `preserveImportDefer` change the code of the imports
-          experimental: config.experimental,
+          // the experimental options of Vite that change the transformed code,
+          // the types of older versions do not have all of them
+          experimental: [
+            'importAttributes',
+            'preserveImportDefer',
+            'importGlobRestoreExtension',
+          ].map((name) => Reflect.get(config.experimental, name)),
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
           // Vitest transforms these modules itself for the module loader
           lazyImports: moduleLoader && [
