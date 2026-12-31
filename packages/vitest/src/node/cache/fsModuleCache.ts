@@ -652,13 +652,38 @@ async function readManifestContent(path: string): Promise<ManifestContent> {
  *
  * Added in https://github.com/vitest-dev/vitest/pull/7531
  */
+const WINDOWS_RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY', 'UNKNOWN'])
+
+export async function renameRetryingOnWindows(
+  from: string,
+  to: string,
+  maxDurationMs = 60_000,
+): Promise<void> {
+  const start = Date.now()
+  for (let wait = 10; ; wait = Math.min(wait * 2, 500)) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error: any) {
+      if (
+        process.platform !== 'win32'
+        || !WINDOWS_RETRYABLE_RENAME_ERRORS.has(error?.code)
+        || Date.now() - start > maxDurationMs
+      ) {
+        throw error
+      }
+      await new Promise(resolve => setTimeout(resolve, wait))
+    }
+  }
+}
+
 export async function atomicWriteFile(realFilePath: string, data: string): Promise<void> {
   const dir = dirname(realFilePath)
   const tmpFilePath = join(dir, `.tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
   try {
     await writeFile(tmpFilePath, data, 'utf-8')
-    await rename(tmpFilePath, realFilePath)
+    await renameRetryingOnWindows(tmpFilePath, realFilePath)
   } finally {
     try {
       if (await stat(tmpFilePath)) {
