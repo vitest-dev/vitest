@@ -122,5 +122,5 @@ export async function finishTraceAttempt(test: Test): Promise<void> {
     stack: source?.stack,
   }))
   const data: BrowserTraceData = { retry: attempt.retry, repeats: attempt.repeats, entries }
-  await recordArtifact(test, { type: 'internal:browserTrace', data })
+  await recordArtifact(test, { type: 'vitest:browserTrace', data })
 }

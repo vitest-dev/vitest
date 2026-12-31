@@ -119,7 +119,7 @@ Each custom artifact should extend [`TestArtifactBase`](#testartifactbase) and i
 Here are a few guidelines or best practices to follow:
 
 - Try using a `Symbol` as the **registry key** to guarantee uniqueness
-- The `type` property should follow the pattern `'package-name:artifact-name'`, **`'internal:'` is a reserved prefix**
+- The `type` property should follow the pattern `'package-name:artifact-name'`, **`'vitest:'` is a reserved prefix**
 - Use `attachments` to include files or data; extend [`TestAttachment`](#testattachment) for custom metadata
 - If you narrow the `attachments` type (e.g. to a tuple), include `| []` in the union since Vitest may empty the array at runtime (see [`TestArtifactBase`](#testartifactbase))
 - `location` property is automatically injected
@@ -181,7 +181,7 @@ async function toBeAccessible(
 
 ## Relationship with Annotations
 
-Test annotations are built on top of the artifact system. When using annotations in tests, they create `internal:annotation` artifacts under the hood. However, annotations are:
+Test annotations are built on top of the artifact system. When using annotations in tests, they create `vitest:annotation` artifacts under the hood. However, annotations are:
 
 - Simpler to use
 - Designed for end-users, not developers

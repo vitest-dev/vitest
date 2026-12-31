@@ -225,7 +225,7 @@ export function createTestContext(test: Test, runner: VitestRunner): TestContext
 
     return recordAsyncOperation(
       test,
-      recordArtifact(test, { type: 'internal:annotation', annotation }).then(
+      recordArtifact(test, { type: 'vitest:annotation', annotation }).then(
         async ({ annotation }) => {
           if (!runner.onTestAnnotate) {
             throw new Error(`Test runner doesn't support test annotations.`)

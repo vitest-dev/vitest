@@ -40,7 +40,7 @@ export function getTraceAttemptMap(
 ): Map<string, NormalizedBrowserTraceData> {
   return groupTraceAttempts(
     artifacts.flatMap((artifact) =>
-      artifact.type === 'internal:browserTrace' ? [artifact.data as BrowserTraceData] : [],
+      artifact.type === 'vitest:browserTrace' ? [artifact.data as BrowserTraceData] : [],
     ),
   )
 }
@@ -196,7 +196,7 @@ watchEffect(() => {
 // A test shows the trace view once it has recorded a trace. 'on' mode also
 // streams steps while the test runs, so it opens before any trace is recorded.
 function hasTraceView(test: RunnerTestCase): boolean {
-  if (test.artifacts.some((artifact) => artifact.type === 'internal:browserTrace')) {
+  if (test.artifacts.some((artifact) => artifact.type === 'vitest:browserTrace')) {
     return true
   }
   const project = getProjectConfigByName(config.value, test.file.projectName)
