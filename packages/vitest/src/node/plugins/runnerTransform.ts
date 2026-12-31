@@ -1,6 +1,10 @@
 import type { UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
-import { isModuleLoaderEnvironment, isSyncModuleRunnerEnabled } from '../moduleLoader/environment'
+import {
+  isModuleLoaderEnvironment,
+  isSyncModuleRunnerEnabled,
+  resolveSyncModuleRunner,
+} from '../moduleLoader/environment'
 import { resolveOptimizerConfig } from './utils'
 
 export function ModuleRunnerTransform(): VitePlugin {
@@ -33,6 +37,12 @@ export function ModuleRunnerTransform(): VitePlugin {
         )
         if (syncModuleRunner && !browserEnabled && !usesOptimizer) {
           config.experimental = Object.assign({ preserveImportDefer: true }, config.experimental)
+        }
+        const runner = resolveSyncModuleRunner(testConfig.experimental?.syncModuleRunner)
+        if (runner && runner.strict && !browserEnabled) {
+          // Vite 8.5 has the option
+          config.experimental = Object.assign({ importAttributes: true }, config.experimental)
+          config.json = { namedExports: false, ...config.json }
         }
 
         const names = new Set(Object.keys(config.environments))

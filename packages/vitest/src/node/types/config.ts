@@ -1749,10 +1749,17 @@ export interface SyncModuleRunnerOptions {
    * @default false
    */
   lazyImports?: boolean | LazyImportsOptions
+  /**
+   * Follow ECMAScript also where Vitest is less strict to support its own features. For example,
+   * `vi.spyOn` cannot replace an export of a module, and JSON modules have only a default export.
+   * @default false
+   */
+  strict?: boolean
 }
 
 export interface ResolvedSyncModuleRunnerOptions {
   enabled: true
+  strict: boolean
   lazyImports: ResolvedLazyImportsOptions | false
 }
 

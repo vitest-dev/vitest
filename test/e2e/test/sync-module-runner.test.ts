@@ -128,3 +128,79 @@ test.for([
   const { exitCode } = await runVitestCli('run', '--root', root, '--config', config, ...flags)
   expect(exitCode).toBe(enabled ? 0 : 1)
 })
+
+test.for(['forks', 'vmThreads'] as const)('strict (%s)', async (pool) => {
+  const { stderr, errorTree } = await runInlineTests(
+    {
+      'package.json': JSON.stringify({ type: 'module' }),
+      'dep.js': `export let count = 0\nexport function increment() { return ++count }`,
+      'mocked.js': `export function fn() { return 'original' }\nexport const value = 1`,
+      'data.json': JSON.stringify({ value: 1 }),
+      'namespace.test.js': /* js */ `
+        import { inspect } from 'node:util'
+        import { expect, test, vi } from 'vitest'
+        import { count, increment } from './dep.js'
+        import * as ns from './dep.js'
+
+        test('live bindings', () => {
+          increment()
+          expect([count, ns.count]).toEqual([1, 1])
+          expect(inspect(ns)).toContain('increment: [Function: increment]')
+          expect({ ...ns }).toEqual({ count: 1, increment })
+        })
+        test('one namespace', async () => {
+          expect(await import('./dep.js')).toBe(ns)
+          expect(await vi.importActual('./dep.js')).toBe(ns)
+          expect(vi.requireActual('./dep.js')).toBe(ns)
+          expect(import('./dep.js')).toBeInstanceOf(Promise)
+        })
+        test('no changes', () => {
+          expect(() => { ns.count = 2 }).toThrow(TypeError)
+          expect(() => { delete ns.count }).toThrow(TypeError)
+          expect(() => vi.spyOn(ns, 'increment')).toThrow('Module namespace is not configurable in ESM')
+        })
+      `,
+      'mock.test.js': /* js */ `
+        import { expect, test, vi } from 'vitest'
+        import { fn, value } from './mocked.js'
+        import * as ns from './mocked.js'
+        import * as dep from './dep.js'
+        vi.mock('./mocked.js', async (importOriginal) => ({ ...(await importOriginal()), fn: vi.fn(() => 'mocked') }))
+        vi.mock('./dep.js', { spy: true })
+        test('vi.mock', () => {
+          expect([fn(), ns.fn(), value]).toEqual(['mocked', 'mocked', 1])
+          expect(dep.increment()).toBe(1)
+          expect(dep.increment).toHaveBeenCalledOnce()
+        })
+      `,
+      'json.test.js': `import { value } from './data.json'\nconsole.log(value)`,
+      'json-default.test.js': /* js */ `
+        import { expect, test } from 'vitest'
+        import data from './data.json'
+        test('default export', () => expect(data).toEqual({ value: 1 }))
+      `,
+    },
+    { pool, experimental: { syncModuleRunner: { strict: true } } },
+  )
+  expect(stderr).toContain('SyntaxError')
+  expect(errorTree()).toMatchInlineSnapshot(`
+    {
+      "json-default.test.js": {
+        "default export": "passed",
+      },
+      "json.test.js": {
+        "__module_errors__": [
+          "The requested module '/data.json' does not provide an export named 'value'",
+        ],
+      },
+      "mock.test.js": {
+        "vi.mock": "passed",
+      },
+      "namespace.test.js": {
+        "live bindings": "passed",
+        "no changes": "passed",
+        "one namespace": "passed",
+      },
+    }
+  `)
+})

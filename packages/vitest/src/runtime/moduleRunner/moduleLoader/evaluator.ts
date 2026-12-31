@@ -45,6 +45,8 @@ export interface LoaderEvaluatorOptions {
   getEnvironmentName?: () => string
   // the variables of a web worker in the scope of each module
   scope?: Record<string, unknown>
+  // `import()` returns a promise of the vm context
+  contextPromises?: boolean
 }
 
 /**
@@ -82,6 +84,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
   readonly env: ModuleRunnerImportMeta['env']
   // of the context that runs the modules
   readonly TypeError: TypeErrorConstructor
+  private Promise: PromiseConstructor
   private stubs: Record<string, any>
   private debug = new ModuleDebug()
   private scopeNames: string[]
@@ -96,6 +99,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
     this.stubs = getDefaultRequestStubs(vmOptions?.context)
     this.scopeNames = Object.keys(options.scope ?? {})
     this.scopeValues = Object.values(options.scope ?? {})
+    this.Promise = vmOptions ? vm.runInContext('Promise', vmOptions.context) : Promise
     this.TypeError = vmOptions ? vm.runInContext('TypeError', vmOptions.context) : TypeError
     this.primitives = vmOptions
       ? vm.runInContext('({ Proxy, Reflect })', vmOptions.context)
@@ -202,6 +206,13 @@ export class LoaderEvaluator implements ModuleEvaluator {
         finish()
       }
     }
+  }
+
+  // the promise that `import()` returns
+  toImportPromise<T>(promise: Promise<T>): Promise<T> {
+    return this.vmOptions && this.options.contextPromises
+      ? new this.Promise((resolve, reject) => promise.then(resolve, reject))
+      : promise
   }
 
   // the module loader runs every module itself, the code is not in the form of Vite

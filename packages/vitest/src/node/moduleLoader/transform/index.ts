@@ -43,6 +43,8 @@ interface ImportAnalysis {
   // the module also needs the import as a whole: a namespace import, `export *`
   // or an import without names
   namespace?: true
+  // `import * as`
+  namespaceImport?: true
   // `import defer`, the same specifier can also have an import that is not deferred
   defer?: true
 }
@@ -144,6 +146,7 @@ export function moduleLoaderTransform(
   const exportLocals = new Map<string, string>()
   const namesBySpecifier: Record<string, string[] | null> = Object.create(null)
   const requiredNames: Record<string, string[]> = Object.create(null)
+  const namespaceImports = new Set<string>()
   let uid = 0
   // `__module_runner_import__(index)` imports `imports[index]`
   const specifierIndexes = new Map<string, number>()
@@ -410,6 +413,7 @@ export function moduleLoaderTransform(
       } else if (spec.type === 'ImportDefaultSpecifier') {
         idToImportMap.set(spec.local.name, `${importId}.default`)
       } else {
+        namespaceImports.add(source)
         idToImportMap.set(spec.local.name, importId)
       }
     }
@@ -705,6 +709,8 @@ export function moduleLoaderTransform(
       const analysis: ImportAnalysis = { specifier: removeDeferSuffix(specifier) }
       if (specifier.endsWith(DEFER_SUFFIX)) {
         analysis.defer = true
+      } else if (namespaceImports.has(specifier)) {
+        analysis.namespaceImport = true
       }
       if (requiredNames[specifier]) {
         analysis.names = requiredNames[specifier]

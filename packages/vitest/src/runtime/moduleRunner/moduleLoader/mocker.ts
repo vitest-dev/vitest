@@ -711,9 +711,10 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
 
   public override async importActual<T>(rawId: string, importer: string): Promise<T> {
     const target = await this.loadMocked(rawId, importer)
-    return this.afterPendingFactories(
+    const actual = await this.afterPendingFactories(
       this.loader.externals.after(() => this.loader.requestOriginal(undefined, target, 'dynamic')),
     )
+    return this.loader.toNamespace(actual)
   }
 
   public override async importMock(rawId: string, importer: string): Promise<any> {
@@ -727,7 +728,9 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
     const target =
       this.enterRequired(importer, rawId, 'requireActual') ??
       this.resolveInGraph(rawId, importer, 'vi.requireActual', 'vi.importActual')
-    return withoutRestart(() => this.loader.requestOriginal(undefined, target, 'static'))
+    return this.loader.toNamespace(
+      withoutRestart(() => this.loader.requestOriginal(undefined, target, 'static')),
+    )
   }
 
   public requireMock(rawId: string, importer: string): any {

@@ -116,7 +116,7 @@ export async function setupBaseEnvironment(
     rpc,
     otel,
     context.config.experimental.viteModuleRunner,
-    context.config.experimental.syncModuleRunner,
+    !!context.config.experimental.syncModuleRunner,
   )
   _currentEnvironment = environment
   _environmentModules = loader

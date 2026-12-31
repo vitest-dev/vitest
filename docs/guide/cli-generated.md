@@ -1087,6 +1087,13 @@ Enable the synchronous module runner. Can be overridden using the `--experimenta
 
 Do not run a module that has no side effects if the test file does not use its exports. (default: `false`)
 
+### experimental.syncModuleRunner.strict
+
+- **CLI:** `--experimental.syncModuleRunner.strict`
+- **Config:** [experimental.syncModuleRunner.strict](/config/experimental#experimental-syncmodulerunner-strict)
+
+Follow ECMAScript also where it breaks features of Vitest, like `vi.spyOn` for an export of a module. (default: `false`)
+
 ### experimental.viteModuleRunner
 
 - **CLI:** `--experimental.viteModuleRunner`

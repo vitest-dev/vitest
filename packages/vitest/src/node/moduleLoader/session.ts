@@ -324,11 +324,15 @@ export class ModuleGraphSession {
     if (result.file !== id) {
       module.file = result.file
     }
-    const defer = analysis.imports.flatMap((declaration, index) =>
-      declaration.defer ? [index] : [],
-    )
+    const getIndexes = (key: 'defer' | 'namespaceImport') =>
+      analysis.imports.flatMap((declaration, index) => (declaration[key] ? [index] : []))
+    const defer = getIndexes('defer')
     if (defer.length) {
       module.defer = defer
+    }
+    const namespaces = getIndexes('namespaceImport')
+    if (namespaces.length) {
+      module.namespaces = namespaces
     }
     const { code, sourceMap } = readSource(transformResult, result)
     if (shared.codeFile) {

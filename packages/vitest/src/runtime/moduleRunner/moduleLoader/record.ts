@@ -61,6 +61,8 @@ export class ModuleRecord {
   readonly imports: LoaderImport[]
   // what each import loads, `__module_runner_import__(index)` imports `targets[index]`
   readonly targets: ImportTarget[]
+  // the indexes of the `import * as` imports
+  readonly namespaces: Set<number> | undefined
   // the indexes of the `import defer` imports
   readonly defer: Set<number> | undefined
   readonly exports: LoaderExports | null
@@ -102,6 +104,7 @@ export class ModuleRecord {
     this.file = module.file === undefined ? module.id : module.file
     this.imports = module.imports
     this.targets = Array.from({ length: module.imports.length })
+    this.namespaces = module.namespaces && new Set(module.namespaces)
     this.defer = module.defer && new Set(module.defer)
     this.exports = module.exports
     this.uses = module.uses

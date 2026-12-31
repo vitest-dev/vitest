@@ -16,6 +16,8 @@ import { LoaderEvaluator } from './evaluator'
 import { ModuleGraph } from './graph'
 import { ModuleLoader } from './loader'
 import { LoaderMocker } from './mocker'
+import { spyableNamespaces } from './namespaces'
+import { StrictNamespaces } from './strictNamespaces'
 
 export interface ModuleLoaderRunnerOptions<Mocker extends LoaderMocker | undefined> {
   loader: ModuleLoader
@@ -121,6 +123,7 @@ export function createStandaloneRunner(options: StandaloneRunnerOptions): Module
     evaluatedModules,
     fetchModuleGraph: options.fetchModuleGraph,
     inlineSourceMap: () => options.inlineSourceMap,
+    namespaces: spyableNamespaces,
     getVitestExternal: options.getVitestExternal,
   })
   return new ModuleLoaderRunner({
@@ -155,6 +158,8 @@ export function startModuleLoaderRunner(
       ? { context: options.context, externalModulesExecutor: options.externalModulesExecutor }
       : undefined
   const evaluatedModules = options.evaluatedModules
+  const { syncModuleRunner } = state().config.experimental
+  const strict = syncModuleRunner !== false && syncModuleRunner.strict
 
   const evaluator = new LoaderEvaluator(
     {
@@ -169,6 +174,7 @@ export function startModuleLoaderRunner(
       getCurrentTestFilepath: () => state().filepath,
       getEnvironmentName: environment,
       scope: options.moduleScope,
+      contextPromises: strict,
     },
     vm,
   )
@@ -250,6 +256,7 @@ export function startModuleLoaderRunner(
       // a debugger attached to the main process can attach to worker threads too
       inlineSourceMap: () => state().config.inspector.openInMainProcess || isInspectorOpen(),
       mocks: mocker,
+      namespaces: strict ? new StrictNamespaces() : spyableNamespaces,
       getVitestExternal,
       tracking: {
         resolvingModules: () => state().resolvingModules,

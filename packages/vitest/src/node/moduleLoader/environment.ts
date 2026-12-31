@@ -26,6 +26,7 @@ export function resolveSyncModuleRunner(
   }
   return {
     enabled: true,
+    strict: typeof option === 'object' && option.strict === true,
     lazyImports: resolveLazyImports(typeof option === 'object' ? option.lazyImports : false),
   }
 }

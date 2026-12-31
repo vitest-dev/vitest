@@ -393,6 +393,17 @@ interface LazyImportsOptions {
 A syntax error in an unused module that Vitest doesn't transform is not reported.
 :::
 
+### experimental.syncModuleRunner.strict {#experimental-syncmodulerunner-strict}
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+Follows ECMAScript also where Vitest is less strict to support its own features:
+
+- A module namespace (`import * as ns`, `await import()`) cannot be changed, so [`vi.spyOn`](/api/vi#vi-spyon) throws an error for an export of a module. Use [`vi.mock(path, { spy: true })`](/api/vi#vi-mock) instead.
+- JSON modules have only a default export, unless [`json.namedExports`](https://vite.dev/config/shared-options#json-namedexports) is set.
+- [Import attributes](https://github.com/tc39/proposal-import-attributes) are enabled if Vite supports them.
+
 ## experimental.nodeLoader <Version type="experimental">4.1.0</Version> {#experimental-nodeloader}
 
 - **Type:** `boolean`

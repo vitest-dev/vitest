@@ -27,6 +27,10 @@ export interface InstanceHost {
   evaluateAtRead: (instance: ModuleInstance) => void
   // the instance of an import of the module, the import does not run
   getImportInstance: (record: ModuleRecord, importer: ModuleInstance) => ModuleInstance
+  // what other code gets as the namespace of the module
+  toNamespace: (exports: any) => any
+  // the exports of the module are final
+  lockNamespace: (instance: ModuleInstance) => void
   // the namespace of an `import defer`, the import does not run
   getDeferredImport: (importer: ModuleInstance, index: number) => unknown
   // the namespace of an external, if it is loaded
@@ -206,7 +210,7 @@ export class ModuleInstance {
     const target = this.record.targets[index]
     if (target instanceof ModuleRecord) {
       const source = this.host.getImportInstance(target, this)
-      return name === null ? source.exports : source.readBinding(name)
+      return name === null ? this.host.toNamespace(source.exports) : source.readBinding(name)
     }
     if (isExternal(target)) {
       const namespace = this.host.getExternalNamespace(target, this)
@@ -340,7 +344,7 @@ export class ModuleInstance {
         name,
         this.track(
           name,
-          imported === null ? () => namespace : () => namespace[imported],
+          imported === null ? () => this.host.toNamespace(namespace) : () => namespace[imported],
           index,
           imported,
         ),
@@ -444,6 +448,7 @@ export class ModuleInstance {
       sortKeys(this.exports)
     }
     Object.preventExtensions(this.exports)
+    this.host.lockNamespace(this)
   }
 
   fail(error: unknown): void {
@@ -461,6 +466,7 @@ export class ModuleInstance {
       this.define(name, get)
     }
     Object.preventExtensions(this.exports)
+    this.host.lockNamespace(this)
   }
 
   /**
@@ -487,6 +493,11 @@ export class ModuleInstance {
       this.definePlaceholders()
     }
   }
+}
+
+// the module of the object that the module loader uses as the namespace
+export function getOwner(exports: unknown): ModuleInstance | undefined {
+  return typeof exports === 'object' && exports !== null ? owners.get(exports) : undefined
 }
 
 // each placeholder keeps only the scope of this call, a module can have thousands of names

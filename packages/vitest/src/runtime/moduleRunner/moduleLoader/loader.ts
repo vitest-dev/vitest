@@ -22,13 +22,9 @@ import {
 } from './exports'
 import { ExternalModules } from './externals'
 import { createImportMeta } from './importMeta'
-import { isAncestor, ModuleInstance } from './instance'
+import { getOwner, isAncestor, ModuleInstance } from './instance'
 import { createLinkError, findImportLocation } from './linkError'
-import {
-  createDeferredNamespace,
-  isNativeModuleNamespace,
-  patchModuleNamespaceCheck,
-} from './namespace'
+import { isNativeModuleNamespace, patchModuleNamespaceCheck } from './namespace'
 import { findImport, isDeferred, isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
@@ -701,7 +697,7 @@ export class ModuleLoader implements InstanceHost {
     const namespaces = (instance.deferredNamespaces ??= new Map())
     let namespace = namespaces.get(nodeMode)
     if (!namespace) {
-      namespace = createDeferredNamespace(
+      namespace = this.options.namespaces.createDeferred(
         hasKnownNames(record) ? getNames(record) : undefined,
         () => {
           this.evaluateDeferred(instance)
@@ -720,7 +716,7 @@ export class ModuleLoader implements InstanceHost {
     const key = `${target.externalize}\0${importer.record.nodeMode}`
     let namespace = this.deferredExternals.get(key)
     if (!namespace) {
-      namespace = createDeferredNamespace(undefined, () =>
+      namespace = this.options.namespaces.createDeferred(undefined, () =>
         withoutRestart(() => this.externals.load(target, importer)),
       )
       this.deferredExternals.set(key, namespace)
@@ -1217,14 +1213,34 @@ export class ModuleLoader implements InstanceHost {
     }
   }
 
+  toNamespace(exports: any): any {
+    if (exports instanceof Promise) {
+      return exports.then((exports) => this.toNamespace(exports))
+    }
+    const owner = getOwner(exports)
+    return owner ? this.options.namespaces.get(owner) : exports
+  }
+
+  lockNamespace(instance: ModuleInstance): void {
+    this.options.namespaces.lock(instance)
+  }
+
   private createContext(instance: ModuleInstance): LoaderContext {
+    const importDynamic = (specifier: unknown, options: unknown, defer: boolean) => {
+      return instance.evaluator.toImportPromise(
+        this.importDynamic(instance, specifier, options, defer),
+      )
+    }
     return {
-      import: (index, wait) => this.importStatic(instance, index, wait),
+      import: (index, wait) => {
+        const exports = this.importStatic(instance, index, wait)
+        // named imports read the exports without the namespace
+        return instance.record.namespaces?.has(index) ? this.toNamespace(exports) : exports
+      },
       dynamicImport: Object.assign(
-        (specifier: unknown, options?: unknown) => this.importDynamic(instance, specifier, options),
+        (specifier: unknown, options?: unknown) => importDynamic(specifier, options, false),
         {
-          defer: (specifier: unknown, options?: unknown) =>
-            this.importDynamic(instance, specifier, options, true),
+          defer: (specifier: unknown, options?: unknown) => importDynamic(specifier, options, true),
         },
       ),
       exports: instance.exports,
@@ -1310,7 +1326,7 @@ export class ModuleLoader implements InstanceHost {
     instance: ModuleInstance,
     rawSpecifier: unknown,
     options: unknown,
-    defer = false,
+    defer: boolean,
   ): Promise<any> {
     const specifier = String(rawSpecifier)
     checkImportOptions(options, instance.evaluator.TypeError)
@@ -1330,7 +1346,7 @@ export class ModuleLoader implements InstanceHost {
     }
     await this.mocks?.prepare()
     const loaded = target
-    return this.afterPendingFactories(
+    const exports = await this.afterPendingFactories(
       this.externals.after(() =>
         defer
           ? this.requestDeferred(instance, specifier, loaded, 'dynamic')
@@ -1338,6 +1354,7 @@ export class ModuleLoader implements InstanceHost {
       ),
       instance,
     )
+    return this.toNamespace(exports)
   }
 
   private requestDependency(

@@ -53,6 +53,9 @@ const saveCachePromises = new Map<
 >()
 const readFilePromises = new Map<string, Promise<string | null>>()
 
+// they parse the module before it runs
+const JSON_PLUGINS = ['vite:json', 'builtin:vite-json', 'vite:import-attribute-loaders']
+
 export class ModuleTransformService {
   private tmpDirectories = new Set<string>()
   private fsCacheEnabled: boolean
@@ -564,7 +567,12 @@ export class ModuleTransformService {
     const moduleRunnerModule = await fetchModule(environment, url, importer, {
       ...options,
       inlineSourceMap: false,
-    }).catch(handleRollupError)
+    }).catch((error) => {
+      if (getModuleLoaderOptions(environment) && JSON_PLUGINS.includes(error?.plugin)) {
+        error.name = 'SyntaxError'
+      }
+      handleRollupError(error)
+    })
 
     const moduleLoader = getModuleLoaderOptions(environment)
     if ('code' in moduleRunnerModule && moduleLoader) {
