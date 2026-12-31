@@ -18,7 +18,9 @@ test.for(['threads', 'forks'])(
   'runs only the modules whose exports the test file uses (%s)',
   async (pool) => {
     const { stderr, testTree } = await runInlineTests({
-      'vitest.config.js': { test: { pool, experimental: { lazyImports: true } } },
+      'vitest.config.js': {
+        test: { pool, experimental: { syncModuleRunner: { lazyImports: true } } },
+      },
       'src/a.ts': `export const a = 'a'`,
       'src/b.ts': `export function b() { return 'b' }`,
       'src/c.ts': `export default class C {}`,
@@ -49,7 +51,7 @@ test.for(['threads', 'forks'])(
 
 test('modules with side effects run when they are imported', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/log.ts': `export const log: string[] = []`,
     'src/effect.ts': `import { log } from './log'\nlog.push('effect')`,
     'src/unused.ts': `import './effect'\nexport const unused = 'unused'`,
@@ -80,7 +82,7 @@ test('modules with side effects run when they are imported', async () => {
 
 test('a module with top-level await runs in the order of ES modules', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/log.ts': `export const log: string[] = []`,
     'src/tla.ts': /* ts */ `
       import { log } from './log'
@@ -118,7 +120,7 @@ test('a module with top-level await runs in the order of ES modules', async () =
 // top-level await and its import `e` run before the test file
 test('a module that no code uses does not run when its graph has top-level await', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/log.ts': `globalThis.log = []`,
     'src/b.ts': `globalThis.log.push('b')`,
     'src/c.ts': `import { d } from './d'\nimport { f } from './f'\nexport const value = d + f`,
@@ -161,7 +163,7 @@ test('a module that no code uses does not run when its graph has top-level await
 // Node evaluates an external with top-level await in `import()`, no module runs until it ends
 test('a package with top-level await runs before the next import', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'node_modules/esm-tla/package.json': JSON.stringify({
       name: 'esm-tla',
       type: 'module',
@@ -209,7 +211,7 @@ test.for(['threads', 'vmThreads'] as const)(
   async (pool) => {
     const { stderr, testTree } = await runInlineTests(
       {
-        'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+        'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
         'node_modules/esm-tla/package.json': JSON.stringify({
           name: 'esm-tla',
           type: 'module',
@@ -299,8 +301,10 @@ test('plugins, package.json and the config mark modules without side effects', a
         ],
         test: {
           experimental: {
-            lazyImports: {
-              moduleSideEffects: (id) => (id.endsWith('/configured.ts') ? false : undefined),
+            syncModuleRunner: {
+              lazyImports: {
+                moduleSideEffects: (id) => (id.endsWith('/configured.ts') ? false : undefined),
+              },
             },
           },
         },
@@ -337,7 +341,9 @@ test('plugins, package.json and the config mark modules without side effects', a
 
 test('modules are evaluated once with isolate: false', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { isolate: false, experimental: { lazyImports: true } } },
+    'vitest.config.js': {
+      test: { isolate: false, experimental: { syncModuleRunner: { lazyImports: true } } },
+    },
     'src/counter.ts': /* ts */ `
       globalThis.count = (globalThis.count ?? 0) + 1
       export const count = globalThis.count
@@ -499,7 +505,7 @@ function orderedFilesConfig(pool: string): string {
       test: {
         pool: '${pool}',
         maxWorkers: 1,
-        experimental: { lazyImports: true },
+        experimental: { syncModuleRunner: { lazyImports: true } },
         sequence: {
           sequencer: class extends BaseSequencer {
             async sort(files) {
@@ -514,7 +520,7 @@ function orderedFilesConfig(pool: string): string {
 
 test('a module that a factory replaces is not transformed', async () => {
   const { stderr, testTree, ctx } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/heavy.ts': `export const heavy = 'heavy'`,
     'src/a.ts': `import { heavy } from './heavy'\nexport const a = () => heavy`,
     'src/b.ts': `export const b = 'b'`,
@@ -551,7 +557,7 @@ test('a module that a factory replaces is not transformed', async () => {
 
 test('vi.doMock applies to the imports after it', async () => {
   const { errorTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/dep.ts': `export const value = 'real'`,
     'src/sync.ts': `import { value } from './dep'\nexport const read = () => value`,
     'src/async.ts': `import { value } from './dep'\nexport const read = () => value`,
@@ -593,7 +599,7 @@ test('vi.doMock applies to the imports after it', async () => {
 
 test('a module imported before a helper with vi.mock runs before the mock', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'node_modules/router/package.json': JSON.stringify({
       name: 'router',
       type: 'module',
@@ -662,7 +668,7 @@ test('a module imported before a helper with vi.mock runs before the mock', asyn
 
 test('an error of a factory fails the test file that imports the mock', async () => {
   const { errorTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/dep.ts': `export const value = 'real'`,
     'src/lazy.ts': `import { value } from './dep'\nexport const read = () => value`,
     'src/mock-dep.ts': /* ts */ `
@@ -694,7 +700,7 @@ test('an error of a factory fails the test file that imports the mock', async ()
 
 test('importOriginal.sync, vi.requireActual and vi.requireMock', async () => {
   const { errorTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/math.ts': `export function add(a: number, b: number) { return a + b }\nexport const name = 'math'`,
     'src/calc.ts': `import { add, name } from './math'\nexport const sum = (a: number, b: number) => name + ':' + add(a, b)`,
     'src/auto.ts': `export function double(a: number) { return a * 2 }`,
@@ -742,7 +748,7 @@ test('importOriginal.sync, vi.requireActual and vi.requireMock', async () => {
 
 test('vi.requireActual and vi.requireMock add a static path to the module graph', async () => {
   const { errorTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/math.ts': `export const add = (a: number, b: number) => a + b`,
     'src/calc.ts': `import { add } from './math'\nexport const sum = add`,
     'src/side.ts': `(globalThis as any).sideRuns = ((globalThis as any).sideRuns ?? 0) + 1\nexport const value = 'side'`,
@@ -789,7 +795,7 @@ test('vi.requireActual and vi.requireMock add a static path to the module graph'
 
 test('a sync original with top-level await shows how to load it', async () => {
   const { errorTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/tla.ts': `await Promise.resolve()\nexport const value = 'tla'`,
     'require-actual.test.ts': /* ts */ `
       import { expect, test, vi } from 'vitest'
@@ -830,7 +836,7 @@ test('a sync original with top-level await shows how to load it', async () => {
 
 test('a sync read of a package with top-level await shows how to load it', async () => {
   const { errorTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'node_modules/esm-tla/package.json': JSON.stringify({
       name: 'esm-tla',
       type: 'module',
@@ -881,7 +887,7 @@ test('a sync read of a package with top-level await shows how to load it', async
   `)
 })
 
-test('sync mock APIs need lazyImports', async () => {
+test('sync mock APIs need syncModuleRunner', async () => {
   const { errorTree } = await runInlineTests({
     'src/math.ts': `export const name = 'math'`,
     'basic.test.ts': /* ts */ `
@@ -908,10 +914,10 @@ test('sync mock APIs need lazyImports', async () => {
           "[vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure there are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/api/vi.html#vi-mock",
         ],
         "requireActual": [
-          "[vitest] "vi.requireActual" is supported only with "experimental.lazyImports".",
+          "[vitest] "vi.requireActual" is supported only with "experimental.syncModuleRunner".",
         ],
         "requireMock": [
-          "[vitest] "vi.requireMock" is supported only with "experimental.lazyImports".",
+          "[vitest] "vi.requireMock" is supported only with "experimental.syncModuleRunner".",
         ],
       },
     }
@@ -931,7 +937,11 @@ describe('suite', () => {
 `
   const vitest = await createVitest(
     'test',
-    { config: false, includeTaskLocation: true, experimental: { lazyImports: true } },
+    {
+      config: false,
+      includeTaskLocation: true,
+      experimental: { syncModuleRunner: { lazyImports: true } },
+    },
     {
       plugins: [
         {
@@ -994,7 +1004,7 @@ test.for([
   'a module that throws at a read and that no code uses ($name)',
   async ({ lazyImports, expected }) => {
     const { errorTree } = await runInlineTests({
-      'vitest.config.js': { test: { experimental: { lazyImports } } },
+      'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports } } } },
       'src/property.ts': `export const value = (null as any).property`,
       'src/global.ts': `export const value = missingGlobal`,
       'property.test.ts': /* ts */ `
@@ -1017,7 +1027,9 @@ test.for([
 test('a module that throws and that the test file uses fails the test file', async () => {
   const { errorTree } = await runInlineTests({
     'vitest.config.js': {
-      test: { experimental: { lazyImports: { propertyReadSideEffects: false } } },
+      test: {
+        experimental: { syncModuleRunner: { lazyImports: { propertyReadSideEffects: false } } },
+      },
     },
     'src/throws.ts': `export const value = (null as any).property`,
     'basic.test.ts': /* ts */ `
@@ -1042,7 +1054,7 @@ test('a module that throws and that the test file uses fails the test file', asy
 
 test('a dynamic import runs the module', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/lazy.ts': `export const lazy = 'lazy'`,
     'utils.ts': evaluatedUtils,
     'basic.test.ts': /* ts */ `
@@ -1069,7 +1081,7 @@ test('a dynamic import runs the module', async () => {
 
 test('a module runs after a test stubs the global URL', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/static.ts': `export function url() { return import.meta.url }`,
     'src/dynamic.ts': `export function url() { return import.meta.url }`,
     'utils.ts': evaluatedUtils,
@@ -1107,11 +1119,11 @@ test('a module runs after a test stubs the global URL', async () => {
   `)
 })
 
-test.for([true, false])(
-  'static imports keep one graph after vi.resetModules (lazyImports: %s)',
-  async (lazyImports) => {
+test.for([{ lazyImports: true }, true, false])(
+  'static imports keep one graph after vi.resetModules (syncModuleRunner: %o)',
+  async (syncModuleRunner) => {
     const { stderr, testTree } = await runInlineTests({
-      'vitest.config.js': { test: { experimental: { lazyImports } } },
+      'vitest.config.js': { test: { experimental: { syncModuleRunner } } },
       'src/registry.ts': /* ts */ `
         const handlers: Array<() => void> = []
         export function register(fn: () => void) { handlers.push(fn) }
@@ -1187,7 +1199,7 @@ test.for([
     {
       ...sideEffectFiles,
       'vitest.config.js': {
-        test: { experimental: { lazyImports: { moduleSideEffects } } },
+        test: { experimental: { syncModuleRunner: { lazyImports: { moduleSideEffects } } } },
       },
       'setup.js': `globalThis.expectedEvaluated = ${JSON.stringify(expected)}`,
     },
@@ -1213,7 +1225,7 @@ test('sideEffects patterns in package.json and no-treeshake from a plugin', asyn
             },
           },
         ],
-        test: { experimental: { lazyImports: true } },
+        test: { experimental: { syncModuleRunner: { lazyImports: true } } },
       }
     `,
     'src/pkg/package.json': JSON.stringify({ sideEffects: ['*.css', './polyfill.ts'] }),
@@ -1260,7 +1272,7 @@ const unusedCheck = {
 
 test('the flag works as a CLI option', async () => {
   const { stderr, testTree } = await runInlineTests(unusedCheck, {
-    $cliOptions: { experimental: { lazyImports: true } as any },
+    $cliOptions: { experimental: { syncModuleRunner: { lazyImports: true } } as any },
   })
   expect(stderr).toBe('')
   expect(testTree()).toMatchInlineSnapshot(`
@@ -1276,7 +1288,10 @@ test('a project inherits the flag from the root config', async () => {
   const { stderr, testTree } = await runInlineTests({
     ...unusedCheck,
     'vitest.config.js': {
-      test: { experimental: { lazyImports: true }, projects: [{ test: { name: 'child' } }] },
+      test: {
+        experimental: { syncModuleRunner: { lazyImports: true } },
+        projects: [{ test: { name: 'child' } }],
+      },
     },
   })
   expect(stderr).toBe('')
@@ -1292,7 +1307,7 @@ test('a project inherits the flag from the root config', async () => {
 test('a run with a warm fsModuleCache does not run a module that no code uses', async () => {
   const structure = {
     ...unusedCheck,
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
   }
   const first = await runInlineTests(structure, { fsModuleCache: true })
   expect(first.stderr).toBe('')
@@ -1310,7 +1325,7 @@ test('a run with a warm fsModuleCache does not run a module that no code uses', 
 
 test('watch mode runs the edited lazy module', async () => {
   const { fs } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/value.ts': `export const value = 1`,
     'basic.test.ts': /* ts */ `
       import { expect, test } from 'vitest'
@@ -1359,7 +1374,7 @@ const rewritePackages = {
 test('imports from a package without side effects load only the files of the names that the code reads', async () => {
   const { stderr, testTree } = await runInlineTests({
     ...rewritePackages,
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/letters.ts': /* ts */ `
       import { a, b } from 'pure-lib'
       export function getA() { return a }
@@ -1452,7 +1467,7 @@ test.for([
 ])('"sideEffects" of a package lists $name', async ({ sideEffects, index, loaded }) => {
   const log = (name: string) => `(globalThis.loaded ??= []).push('${name}')\n`
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'node_modules/lib/package.json': JSON.stringify({
       name: 'lib',
       type: 'module',
@@ -1487,7 +1502,7 @@ test.for([
 
 test('a package without side effects exports the names that it imports', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'node_modules/pure-lib/package.json': JSON.stringify({
       name: 'pure-lib',
       type: 'module',
@@ -1533,7 +1548,7 @@ test('a package without side effects exports the names that it imports', async (
 test('a namespace import of a package without side effects loads the package entry', async () => {
   const { stderr, testTree } = await runInlineTests({
     ...rewritePackages,
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'basic.test.ts': /* ts */ `
       import { expect, test } from 'vitest'
       import * as lib from 'pure-lib'

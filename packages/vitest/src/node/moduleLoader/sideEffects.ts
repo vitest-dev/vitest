@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { dirname, join, relative } from 'pathe'
 import picomatch from 'picomatch'
+import { resolveSyncModuleRunner } from './environment'
 
 type ModuleSideEffects = boolean | 'no-treeshake'
 
@@ -17,7 +18,8 @@ export function ModuleSideEffectsPlugin(): Plugin {
     name: 'vitest:module-side-effects',
     enforce: 'pre',
     configResolved(config) {
-      enabled = !!config.test?.experimental?.lazyImports
+      const runner = resolveSyncModuleRunner(config.test?.experimental?.syncModuleRunner)
+      enabled = runner && !!runner.lazyImports
     },
     resolveId: {
       order: 'pre',
@@ -79,7 +81,8 @@ export function getModuleSideEffectsResolver(config: ResolvedConfig): ModuleSide
 function createConfigSideEffects(
   config: ResolvedConfig,
 ): (id: string) => ModuleSideEffects | undefined {
-  const lazyImports = config.experimental.lazyImports
+  const runner = config.experimental.syncModuleRunner
+  const lazyImports = runner && runner.lazyImports
   const option = lazyImports ? lazyImports.moduleSideEffects : undefined
   if (option == null) {
     return () => undefined

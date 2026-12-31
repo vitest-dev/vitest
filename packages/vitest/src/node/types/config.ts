@@ -211,7 +211,7 @@ interface DepsOptions {
   /**
    * Interpret CJS module's default as named exports
    *
-   * With `experimental.lazyImports`, the default is `false`: the imports of CommonJS packages follow the interop of rolldown.
+   * With `experimental.syncModuleRunner`, the default is `false`: the imports of CommonJS packages follow the interop of rolldown.
    * The default export is `module.exports`, or `module.exports.default` if the package sets `__esModule`
    * and the importer is not `.mjs`, `.mts`, or in a package with `"type": "module"`.
    *
@@ -332,7 +332,7 @@ export interface InlineConfig {
    * This option doesn't affect externalized modules which are always
    * executed by the native runtime.
    *
-   * With `experimental.lazyImports`, this option has no effect: only CommonJS modules get these variables.
+   * With `experimental.syncModuleRunner`, this option has no effect: only CommonJS modules get these variables.
    *
    * @default true
    */
@@ -1080,18 +1080,18 @@ export interface InlineConfig {
      */
     viteModuleRunner?: boolean
     /**
-     * Do not run a module that has no side effects if the code of the test file does not
-     * use its exports. The modules that the code uses run before the module that imports them.
-     * Vitest loads the static import graph of a test file in one request and evaluates
+     * Load the static import graph of a test file in one request and evaluate
      * the modules without top-level `await` synchronously.
      *
      * The modules behave like ES modules: a missing export fails before the graph runs,
      * and only CommonJS modules get `require`, `module`, `exports`, `__filename` and `__dirname`.
      * The imports of CommonJS packages follow the interop of rolldown, see `deps.interopDefault`.
      *
+     * `true` enables the runner without `lazyImports`.
+     *
      * @default false
      */
-    lazyImports?: boolean | LazyImportsOptions
+    syncModuleRunner?: boolean | SyncModuleRunnerOptions
     /**
      * If module runner is disabled, Vitest uses a module loader to transform files to support
      * `import.meta.vitest` and `vi.mock`.
@@ -1484,8 +1484,8 @@ export interface ResolvedConfig extends Omit<
     }
   }
 
-  experimental: Omit<Required<UserConfig>['experimental'], 'diagnostics' | 'lazyImports'> & {
-    lazyImports: ResolvedLazyImportsOptions | false
+  experimental: Omit<Required<UserConfig>['experimental'], 'diagnostics' | 'syncModuleRunner'> & {
+    syncModuleRunner: ResolvedSyncModuleRunnerOptions | false
     diagnostics: {
       isolate: boolean
       environment: boolean
@@ -1737,6 +1737,24 @@ export type TestProjectConfiguration =
   | TestProjectInlineConfiguration
   | Promise<UserWorkspaceConfig>
   | UserProjectConfigFn
+
+export interface SyncModuleRunnerOptions {
+  /**
+   * @default true
+   */
+  enabled?: boolean
+  /**
+   * Do not run a module that has no side effects if the code of the test file does not
+   * use its exports. The modules that the code uses run before the module that imports them.
+   * @default false
+   */
+  lazyImports?: boolean | LazyImportsOptions
+}
+
+export interface ResolvedSyncModuleRunnerOptions {
+  enabled: true
+  lazyImports: ResolvedLazyImportsOptions | false
+}
 
 export interface LazyImportsOptions {
   /**

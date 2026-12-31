@@ -176,7 +176,7 @@ const ESM_SYNTAX_MARKERS = [
   ssrImportMetaKey,
   // TODO: use ssrExportNameKey when Vite 6 support is over
   '__vite_ssr_exportName__',
-  // the code of the module loader of `experimental.lazyImports`
+  // the code of the module loader of `experimental.syncModuleRunner`
   '__module_runner_import__',
   '__module_runner_export',
   '__module_runner_import_meta__',

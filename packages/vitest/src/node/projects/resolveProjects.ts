@@ -612,6 +612,10 @@ function getOwnServerReason(
   if (affecting) {
     return `\`test.${affecting}\` affects the Vite config`
   }
+  // the server transforms the modules for the runner
+  if (test.experimental?.syncModuleRunner !== undefined) {
+    return '`test.experimental.syncModuleRunner` affects the transformed modules'
+  }
   // the dependency optimizer state (scanned deps, rewritten import URLs)
   // belongs to the server, and `deps.moduleDirectories` configures the
   // server's `resolve` options

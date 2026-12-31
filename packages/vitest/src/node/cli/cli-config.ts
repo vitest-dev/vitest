@@ -1033,7 +1033,24 @@ export const cliOptionsConfig: VitestCLIOptions = {
         transform: transformImportDurations,
         subcommands: null,
       },
-      lazyImports: null,
+      syncModuleRunner: {
+        description:
+          'Load the static import graph of a test file in one request and evaluate the modules synchronously. (default: `false`)',
+        argument: '',
+        transform: transformNestedBoolean,
+        subcommands: {
+          enabled: {
+            description:
+              'Enable the synchronous module runner. Can be overridden using the `--experimental.syncModuleRunner` CLI option (default: `false`)',
+          },
+          lazyImports: {
+            description:
+              'Do not run a module that has no side effects if the test file does not use its exports. (default: `false`)',
+            argument: '',
+            subcommands: null,
+          },
+        },
+      },
       viteModuleRunner: {
         description:
           "Control whether Vitest uses Vite's module runner to run the code or fallback to the native `import`. (default: `true`)",

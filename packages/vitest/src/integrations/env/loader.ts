@@ -109,7 +109,7 @@ function resolveEnvironmentFromModule(
   return environment
 }
 
-// with `experimental.lazyImports`, the module loader runs the modules of the `__vitest__` environment
+// with `experimental.syncModuleRunner`, the module loader runs the modules of the `__vitest__` environment
 async function createModuleLoaderRunner(root: string, rpc: WorkerRPC): Promise<ModuleRunner> {
   const cachedLoader = _loaders.get(root)
   if (cachedLoader && !cachedLoader.isClosed()) {
@@ -139,7 +139,7 @@ export async function loadEnvironment(
   rpc: WorkerRPC,
   traces: Traces,
   viteModuleRunner: boolean,
-  lazyImports: boolean,
+  syncModuleRunner: boolean,
 ): Promise<{ environment: Environment; loader?: ModuleRunner }> {
   if (isBuiltinEnvironment(name)) {
     return { environment: environments[name] }
@@ -147,7 +147,7 @@ export async function loadEnvironment(
   if (!viteModuleRunner) {
     return { environment: await loadNativeEnvironment(name, root, traces) }
   }
-  const loader = lazyImports
+  const loader = syncModuleRunner
     ? await createModuleLoaderRunner(root, rpc)
     : createEnvironmentLoader(root, rpc)
   const packageId =

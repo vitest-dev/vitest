@@ -9,7 +9,7 @@ import { ModuleRunner } from 'vite/module-runner'
 import { VitestModuleEvaluator } from '#module-evaluator'
 import { VitestEvaluatedModules } from '../../runtime/moduleRunner/evaluatedModules'
 import { splitSourceMap, withInlineSourceMap } from '../../utils/moduleSourceMap'
-import { usesModuleLoader } from '../moduleLoader/environment'
+import { usesLazyImports, usesModuleLoader } from '../moduleLoader/environment'
 import { ModuleGraphSession } from '../moduleLoader/session'
 import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
@@ -73,7 +73,7 @@ class ServerModuleRunner extends ModuleRunner {
 }
 
 /**
- * The runner of the main process for an environment. With `experimental.lazyImports`,
+ * The runner of the main process for an environment. With `experimental.syncModuleRunner`,
  * the module loader runs the modules, and the server answers its graph requests directly.
  */
 export async function createServerModuleRunner(
@@ -87,7 +87,9 @@ export async function createServerModuleRunner(
   const { createStandaloneRunner } = await import('../../runtime/moduleRunner/moduleLoader/runner')
   const session = new ModuleGraphSession(environment, {
     fetch: (url, importer) => transformService.fetch(url, importer, environment, false),
-    hasSideEffects: getModuleSideEffectsResolver(config),
+    lazyImports: usesLazyImports(config)
+      ? { hasSideEffects: getModuleSideEffectsResolver(config) }
+      : undefined,
   })
   return createStandaloneRunner({
     fetchModuleGraph: (url, importer, request) => session.fetch(url, importer, request),

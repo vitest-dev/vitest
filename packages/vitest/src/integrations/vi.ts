@@ -343,7 +343,7 @@ export interface VitestUtils {
 
   /**
    * Returns the original module synchronously, bypassing all checks if it should be mocked.
-   * Requires `experimental.lazyImports`.
+   * Requires `experimental.syncModuleRunner`.
    * The module must be loaded already, for example, imported or mocked by the test file.
    * @example
    * ```ts
@@ -359,7 +359,7 @@ export interface VitestUtils {
 
   /**
    * Returns a module with all of its properties and nested properties mocked synchronously.
-   * Requires `experimental.lazyImports`.
+   * Requires `experimental.syncModuleRunner`.
    * The module must be loaded already, for example, imported or mocked by the test file.
    * @param path Path to the module. Can be aliased, if your config supports it
    * @returns Fully mocked module
@@ -1071,7 +1071,7 @@ function requireOriginal<T>(api: string, path: string, importer: string): T {
 }
 
 function createSyncImportError(api: string) {
-  return new Error(`[vitest] "${api}" is supported only with "experimental.lazyImports".`)
+  return new Error(`[vitest] "${api}" is supported only with "experimental.syncModuleRunner".`)
 }
 
 function getImporter() {

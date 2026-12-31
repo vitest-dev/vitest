@@ -91,8 +91,16 @@ export class ModuleInstance {
       return
     }
     if (record.exports && hasKnownNames(record)) {
+      const own = new Set(record.exports.names)
       for (const name of getNames(record)) {
-        this.define(name, readUndefined)
+        if (own.has(name)) {
+          this.define(name, readUndefined)
+          continue
+        }
+        // a module in a cycle reads the binding before the line of `export *` runs
+        const get = () => this.readBeforeRun(name)
+        placeholders.add(get)
+        this.define(name, get)
       }
       // a mock of the source of `export *` can have other names
       if (!record.exports.star.length) {

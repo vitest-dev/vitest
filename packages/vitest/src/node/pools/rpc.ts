@@ -14,7 +14,7 @@ import { isBuiltin, toBuiltin } from '../../utils/modules'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
 import { getReplacedModules, getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
 import { handleRollupError } from '../environments/transformService'
-import { usesModuleLoader } from '../moduleLoader/environment'
+import { usesLazyImports, usesModuleLoader } from '../moduleLoader/environment'
 import { ModuleGraphSession, SharedModules } from '../moduleLoader/session'
 import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
 
@@ -377,10 +377,14 @@ function createModuleGraphSession(
   const fetchModule = createModuleFetcher(project, false)
   return new ModuleGraphSession(environment, {
     fetch: (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
-    hasSideEffects: getModuleSideEffectsResolver(project.config),
     getReplacedModules: (testFile) =>
       getReplacedModules(environment, project.config, [...project.config.setupFiles, testFile]),
-    isExternalized: async (id) => !!(await project._resolver.shouldExternalize(id)),
+    lazyImports: usesLazyImports(project.config)
+      ? {
+          hasSideEffects: getModuleSideEffectsResolver(project.config),
+          isExternalized: async (id) => !!(await project._resolver.shouldExternalize(id)),
+        }
+      : undefined,
     shared: getSharedModules(project, environment),
   })
 }

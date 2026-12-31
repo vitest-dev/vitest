@@ -35,7 +35,7 @@ function getTransformed(ctx: Vitest | undefined): string[] {
 async function run(files: Record<string, string>, config: Record<string, unknown> = {}) {
   const result = await runInlineTests(
     { ...ui, ...files },
-    { ...config, experimental: { lazyImports: true } },
+    { ...config, experimental: { syncModuleRunner: { lazyImports: true } } },
   )
   return { ...result, transformed: getTransformed(result.ctx) }
 }
@@ -326,7 +326,13 @@ test.for([
       'first.test.ts': file('first'),
       'second.test.ts': file('second'),
     },
-    { watch: true, pool, isolate, reporters: ['default'], experimental: { lazyImports: true } },
+    {
+      watch: true,
+      pool,
+      isolate,
+      reporters: ['default'],
+      experimental: { syncModuleRunner: { lazyImports: true } },
+    },
   )
   const getLogs = () => vitest.stdout.match(/(?:first|second): .+/g)?.sort()
   await vitest.waitForStdout('Waiting for file changes')
@@ -359,7 +365,11 @@ test('the file with the code does not keep the old code in watch mode', async ()
         test('logs', () => console.log('value:', value))
       `,
     },
-    { watch: true, reporters: ['default'], experimental: { lazyImports: true } },
+    {
+      watch: true,
+      reporters: ['default'],
+      experimental: { syncModuleRunner: { lazyImports: true } },
+    },
   )
   await vitest.waitForStdout('Waiting for file changes')
   const { tmpDir } = ctx!.projects[0]

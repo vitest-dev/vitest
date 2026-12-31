@@ -54,7 +54,7 @@ test.runIf(supportsImportAttributes).for(['forks', 'threads', 'vmThreads'] as co
       },
       {
         pool,
-        experimental: { lazyImports: true },
+        experimental: { syncModuleRunner: { lazyImports: true } },
         $viteConfig: { experimental: importAttributes },
       },
     )
@@ -144,7 +144,7 @@ test.runIf(supportsImportAttributes).for(['forks', 'threads', 'vmThreads'] as co
       },
       {
         pool,
-        experimental: { lazyImports: true },
+        experimental: { syncModuleRunner: { lazyImports: true } },
         $viteConfig: { experimental: importAttributes },
       },
     )
@@ -186,7 +186,7 @@ test('the options of import() are checked', async () => {
         })
       `,
     },
-    { experimental: { lazyImports: true } },
+    { experimental: { syncModuleRunner: { lazyImports: true } } },
   )
   expect(errorTree()).toEqual({ 'basic.test.js': { options: 'passed' } })
   expect(stderr.includes('Error:')).toBe(false)

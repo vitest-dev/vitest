@@ -50,7 +50,7 @@ const sources = {
 
 test('the modules that the code refers to run before the tests', async () => {
   const { stderr, stdout } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     ...sources,
     'src/star/index.ts': `export * from './a'\nexport * from './b'`,
     'src/star/a.ts': `export const a = 'a'`,
@@ -234,7 +234,7 @@ test('the modules that the code refers to run before the tests', async () => {
 
 test('a module that reads a value that a test changes later runs before the test', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/random.ts': `export const random = Math.random`,
     'src/config.ts': `export const config = { x: 1 }`,
     'src/frozen.ts': `import { config } from './config'\nexport const frozen = Object.freeze(config)`,
@@ -282,7 +282,7 @@ test('a file of a package that a later test file of the worker reads runs before
       }
       export default {
         test: {
-          experimental: { lazyImports: true },
+          experimental: { syncModuleRunner: { lazyImports: true } },
           isolate: false,
           fileParallelism: false,
           sequence: { sequencer: Sequencer },
@@ -346,7 +346,7 @@ test('a module that a later test file of the worker refers to runs before its te
       }
       export default {
         test: {
-          experimental: { lazyImports: true },
+          experimental: { syncModuleRunner: { lazyImports: true } },
           isolate: false,
           fileParallelism: false,
           sequence: { sequencer: Sequencer },

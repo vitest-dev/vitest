@@ -321,6 +321,78 @@ The `message` option of `expect.poll`, `vi.waitFor`, and `vi.waitUntil` names th
 
 This option has no effect in browser mode, which prints the same timeline with [`browser.traceView`](/config/browser/traceview).
 
+## experimental.syncModuleRunner <Version type="experimental">5.2.0</Version> {#experimental-syncmodulerunner}
+
+- **Type:** `boolean | { enabled?: boolean, lazyImports?: boolean | LazyImportsOptions }`
+- **Default:** `false`
+
+Loads the static import graph of a test file in one request and evaluates the modules without top-level `await` synchronously, instead of requesting and awaiting every module separately.
+
+```ts [vitest.config.ts]
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    experimental: {
+      syncModuleRunner: true,
+    },
+  },
+})
+```
+
+The modules behave like ES modules in Node.js:
+
+- A missing export throws a `SyntaxError` before any module of the graph runs.
+- Only CommonJS modules have `require`, `module`, `exports`, `__filename` and `__dirname`. [`injectCjsGlobals`](/config/injectcjsglobals) has no effect.
+- [`deps.interopDefault`](/config/deps#deps-interopdefault) is `false` by default.
+
+The runner also supports [`vi.requireActual`](/api/vi#vi-requireactual), [`vi.requireMock`](/api/vi#vi-requiremock) and [`import defer`](https://github.com/tc39/proposal-defer-import-eval).
+
+This option has no effect on the tests that run in the browser.
+
+### experimental.syncModuleRunner.enabled {#experimental-syncmodulerunner-enabled}
+
+- **Type:** `boolean`
+- **Default:** `true` if `syncModuleRunner` is an object
+
+Enables the runner. A project can set it to `false` to not use the runner of the root config.
+
+### experimental.syncModuleRunner.lazyImports {#experimental-syncmodulerunner-lazyimports}
+
+- **Type:** `boolean | LazyImportsOptions`
+- **Default:** `false`
+
+Doesn't run a module that has no side effects if the test file doesn't use its exports. This helps if tests import a few names from files that re-export many modules.
+
+Vitest checks the top-level statements of each module to find side effects. If `package.json` has [`"sideEffects": false`](https://webpack.js.org/guides/tree-shaking/#mark-the-file-as-side-effect-free), Vitest also doesn't transform the unused modules of that package.
+
+```ts
+interface LazyImportsOptions {
+  /**
+   * Which modules have side effects if no plugin and no `package.json` tells it.
+   * An array lists the only modules with side effects, as globs relative to the `root`.
+   */
+  moduleSideEffects?:
+    | boolean
+    | string[]
+    | ((id: string) => boolean | 'no-treeshake' | undefined | null)
+  /**
+   * A read of a property at the top level of a module is a side effect.
+   * @default 'always'
+   */
+  propertyReadSideEffects?: false | 'always'
+  /**
+   * A read of a global variable that Vitest does not know is a side effect.
+   * @default true
+   */
+  unknownGlobalSideEffects?: boolean
+}
+```
+
+::: warning
+A syntax error in an unused module that Vitest doesn't transform is not reported.
+:::
+
 ## experimental.nodeLoader <Version type="experimental">4.1.0</Version> {#experimental-nodeloader}
 
 - **Type:** `boolean`

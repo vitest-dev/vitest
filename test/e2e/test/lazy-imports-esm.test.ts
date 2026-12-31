@@ -6,12 +6,23 @@ import { runInlineTests } from '#test-utils'
 
 type Cases = Record<string, Record<string, string>>
 
-// each case runs once with Node and once with the module loader of Vitest
+// each case runs with Node and with the module loader of Vitest, with and without lazy imports
 async function runCases(cases: Cases, config: Record<string, unknown> = {}) {
+  const result = await runCasesIn(cases, config, { lazyImports: true })
+  const sync = await runCasesIn(cases, config, true)
+  expect(sync.vitest).toEqual(result.vitest)
+  return result
+}
+
+async function runCasesIn(
+  cases: Cases,
+  config: Record<string, unknown>,
+  syncModuleRunner: boolean | { lazyImports: boolean },
+) {
   const names = Object.keys(cases)
   const structure: Record<string, string | object> = {
     'package.json': '{ "type": "module" }',
-    'vitest.config.js': { test: { ...config, experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { ...config, experimental: { syncModuleRunner } } },
     'log.js': /* js */ `
       export const lines = []
       export function log(...values) {
@@ -306,7 +317,7 @@ test.for(['forks', 'vmThreads'])('cycles of modules behave like ES modules (%s)'
 
 test('a link error shows the import in the code frame', async () => {
   const missing = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/types.ts': `export interface Options { size: number }`,
     'src/dep.ts': `export const a = 1`,
     'src/index.ts': /* ts */ `
@@ -351,7 +362,7 @@ test('reads the value', () => {
   `)
 
   const conflict = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/s1.js': `export const dup = 1`,
     'src/s2.js': `export const dup = 2`,
     'src/star.js': `export * from './s1.js'\nexport * from './s2.js'`,
@@ -385,7 +396,7 @@ test('reads dup', () => {
 
 test('a mock can replace a module that does not exist or give a name that it does not export', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'dep.js': `export const a = 1`,
     'basic.test.js': /* js */ `
       import { expect, test, vi } from 'vitest'
@@ -413,7 +424,7 @@ test('a mock can replace a module that does not exist or give a name that it doe
 
 test('an ES module package without an imported name fails when it loads', async () => {
   const { stderr } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'node_modules/esm-pkg/package.json':
       '{ "name": "esm-pkg", "type": "module", "main": "index.js" }',
     'node_modules/esm-pkg/index.js': `export const a = 1`,
@@ -526,7 +537,7 @@ test('the scope of a module is the scope of an ES module', async () => {
 
 test('a re-export reads the spy and the mock of its source', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/source.js': `export function value() { return 'real' }`,
     'src/eager-barrel.js': `export { value } from './source.js'\nexport const eager = typeof window`,
     'src/lazy-barrel.js': `export { value } from './source.js'`,
@@ -583,7 +594,7 @@ test('a name of export * reads the spy and the mock of its source', async () => 
     }
   `
   const { stderr, testTree, fs } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/source.js': `export function value() { return 'real' }\nexport const other = 1`,
     'src/star.js': `export * from './source.js'`,
     'src/nested.js': `export * from './star.js'`,
@@ -686,7 +697,7 @@ test('benchmark mode counts the reads of export getters and names the source of 
       `,
     },
     {
-      experimental: { lazyImports: true },
+      experimental: { syncModuleRunner: { lazyImports: true } },
       benchmark: { enabled: true },
       provide: { options: { time: 0, iterations: 1, warmupTime: 0, warmupIterations: 0 } },
     },
@@ -711,7 +722,7 @@ test('benchmark mode counts the reads of export getters and names the source of 
 
 test('a JSON file that mentions CommonJS variables is an ES module', async () => {
   const { stderr, testTree } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'schema.json': JSON.stringify({ data: { text: 'module.exports and require(x)' } }),
     'basic.test.js': /* js */ `
       import { expect, test } from 'vitest'
@@ -735,7 +746,7 @@ test('a JSON file that mentions CommonJS variables is an ES module', async () =>
 
 test('a CommonJS module keeps the CommonJS variables, an ES module gets a hint', async () => {
   const { stderr, testTree, root } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'dep.cjs': `module.exports = { isExports: this === module.exports, file: typeof __filename }`,
     'esm.js': `export const dir = __dirname`,
     'basic.test.js': /* js */ `
@@ -790,7 +801,7 @@ async function readInterop(interopDefault: boolean) {
   const { stderr, root } = await runInlineTests({
     'vitest.config.js': {
       test: {
-        experimental: { lazyImports: true },
+        experimental: { syncModuleRunner: { lazyImports: true } },
         ...(interopDefault ? { deps: { interopDefault } } : {}),
       },
     },

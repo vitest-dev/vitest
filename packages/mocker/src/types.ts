@@ -6,7 +6,7 @@ export interface ModuleMockImportOriginal<M = unknown> {
   <T extends M = M>(): Promise<T>
   /**
    * Loads the original module synchronously.
-   * Vitest supports it only with `experimental.lazyImports`.
+   * Vitest supports it only with `experimental.syncModuleRunner`.
    */
   sync: <T extends M = M>() => T
 }

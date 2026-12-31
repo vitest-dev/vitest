@@ -45,7 +45,7 @@ export async function startVitestModuleRunner(
   options: ContextModuleRunnerOptions,
 ): Promise<WorkerModuleRunner> {
   const state = getSafeWorkerState() || options.state
-  if (state.config.experimental.lazyImports) {
+  if (state.config.experimental.syncModuleRunner) {
     // the module loader loads only with the flag
     const { startModuleLoaderRunner } = await import('./moduleLoader/runner')
     return startModuleLoaderRunner(options)

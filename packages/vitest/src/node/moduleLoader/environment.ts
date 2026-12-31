@@ -1,12 +1,36 @@
 import type { DevEnvironment } from 'vite'
-import type { LazyImportsOptions, ResolvedLazyImportsOptions } from '../types/config'
+import type {
+  ResolvedConfig,
+  LazyImportsOptions,
+  ResolvedLazyImportsOptions,
+  ResolvedSyncModuleRunnerOptions,
+  SyncModuleRunnerOptions,
+} from '../types/config'
 
 // also the environment that `applyToEnvironment` of a plugin gets
 type Environment = Pick<DevEnvironment, 'name' | 'getTopLevelConfig'>
 
-const resolvedOptions = new WeakMap<object, ResolvedLazyImportsOptions>()
+const resolvedOptions = new WeakMap<object, ResolvedSyncModuleRunnerOptions>()
 
-export function resolveLazyImports(
+export function isSyncModuleRunnerEnabled(
+  option: boolean | SyncModuleRunnerOptions | undefined,
+): boolean {
+  return typeof option === 'object' ? option.enabled !== false : !!option
+}
+
+export function resolveSyncModuleRunner(
+  option: boolean | SyncModuleRunnerOptions | undefined,
+): ResolvedSyncModuleRunnerOptions | false {
+  if (!isSyncModuleRunnerEnabled(option)) {
+    return false
+  }
+  return {
+    enabled: true,
+    lazyImports: resolveLazyImports(typeof option === 'object' ? option.lazyImports : false),
+  }
+}
+
+function resolveLazyImports(
   lazyImports: boolean | LazyImportsOptions | undefined,
 ): ResolvedLazyImportsOptions | false {
   if (!lazyImports) {
@@ -23,30 +47,36 @@ export function resolveLazyImports(
 // the `config` hook decides it before the environments exist
 export function isModuleLoaderEnvironment(
   name: string,
-  lazyImports: boolean,
+  syncModuleRunner: boolean,
   browserEnabled: boolean,
 ): boolean {
-  return lazyImports && name !== '__vitest_vm__' && !(name === 'client' && browserEnabled)
+  return syncModuleRunner && name !== '__vitest_vm__' && !(name === 'client' && browserEnabled)
 }
 
 /**
- * The options of `experimental.lazyImports` if the module loader runs the code of the environment.
+ * The options of `experimental.syncModuleRunner` if the module loader runs the code of the environment.
  * Vitest transforms the modules of these environments itself, so the module loader gets the
  * analysis from the same parse. The config of the server of the environment decides it:
  * a project server can use the transform service of the root.
  */
 export function getModuleLoaderOptions(
   environment: Environment,
-): ResolvedLazyImportsOptions | false {
+): ResolvedSyncModuleRunnerOptions | false {
   const config = environment.getTopLevelConfig()
   const test = config.test
-  const lazyImports = test?.experimental?.lazyImports
-  if (!isModuleLoaderEnvironment(environment.name, !!lazyImports, !!test?.browser?.enabled)) {
+  const option = test?.experimental?.syncModuleRunner
+  if (
+    !isModuleLoaderEnvironment(
+      environment.name,
+      isSyncModuleRunnerEnabled(option),
+      !!test?.browser?.enabled,
+    )
+  ) {
     return false
   }
   let options = resolvedOptions.get(config)
   if (!options) {
-    options = resolveLazyImports(lazyImports) || undefined
+    options = resolveSyncModuleRunner(option) || undefined
     if (options) {
       resolvedOptions.set(config, options)
     }
@@ -56,4 +86,9 @@ export function getModuleLoaderOptions(
 
 export function usesModuleLoader(environment: Environment): boolean {
   return getModuleLoaderOptions(environment) !== false
+}
+
+export function usesLazyImports(config: ResolvedConfig): boolean {
+  const runner = config.experimental.syncModuleRunner
+  return runner && !!runner.lazyImports
 }

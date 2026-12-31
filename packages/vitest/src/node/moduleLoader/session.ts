@@ -40,11 +40,14 @@ const normalizedDistDir = normalize(distDir)
 
 export interface ModuleGraphSessionOptions {
   fetch: Fetch
-  hasSideEffects: ModuleSideEffectsResolver
   // the modules that the static mocks of the setup files and of the test file replace
   getReplacedModules?: (testFile: string) => Promise<ReplacedModules | undefined>
-  // without it, every module of the static graph is transformed
-  isExternalized?: (id: string) => Promise<boolean>
+  // without it, every module of the static graph runs
+  lazyImports?: {
+    hasSideEffects: ModuleSideEffectsResolver
+    // without it, every module of the static graph is transformed
+    isExternalized?: (id: string) => Promise<boolean>
+  }
   // the sessions of one project share the prepared modules
   shared?: SharedModules
 }
@@ -189,7 +192,7 @@ export class ModuleGraphSession {
         result.type === 'module' ? await getExternalModuleType(result.externalize) : result.type
       const external: LoaderExternal = { externalize: result.externalize, type }
       const providers =
-        names?.length && type === 'module'
+        this.options.lazyImports && names?.length && type === 'module'
           ? await findExternalProviders(environment, result.externalize, names)
           : undefined
       if (providers) {
@@ -213,8 +216,8 @@ export class ModuleGraphSession {
 
   // like a bundler, a module without side effects is not transformed if no code reads it
   private async defer(specifier: string): Promise<LoaderDeferred | undefined> {
-    const { isExternalized, hasSideEffects } = this.options
-    if (!isExternalized || specifier[0] !== '/') {
+    const { hasSideEffects, isExternalized } = this.options.lazyImports ?? {}
+    if (!hasSideEffects || !isExternalized || specifier[0] !== '/') {
       return undefined
     }
     const node = this.environment.moduleGraph.urlToModuleMap.get(specifier)
@@ -336,7 +339,11 @@ export class ModuleGraphSession {
         module.sourceMap = sourceMap
       }
     }
-    if (this.options.hasSideEffects(environment, id, result.file, analysis.sideEffects)) {
+    const { lazyImports } = this.options
+    if (
+      !lazyImports ||
+      lazyImports.hasSideEffects(environment, id, result.file, analysis.sideEffects)
+    ) {
       module.sideEffects = true
     }
     if (analysis.topLevelAwait) {

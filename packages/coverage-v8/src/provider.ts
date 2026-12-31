@@ -298,7 +298,7 @@ export class V8CoverageProvider extends BaseCoverageProvider implements Coverage
           return true
         }
 
-        // `export *` of the module loader of `experimental.lazyImports`
+        // `export *` of the module loader of `experimental.syncModuleRunner`
         if (type === 'statement' && node.type === 'ExpressionStatement') {
           const expression =
             node.expression.type === 'AwaitExpression' ? node.expression.argument : node.expression
@@ -635,7 +635,7 @@ function removeStartsWith(filepath: string, start: string) {
   return filepath
 }
 
-// the import variables of Vite's transform and of the module loader of `experimental.lazyImports`
+// the import variables of Vite's transform and of the module loader of `experimental.syncModuleRunner`
 function isImportVariable(name: string): boolean {
   return name.startsWith('__vite_ssr_import_') || name.startsWith('__module_runner_import_')
 }

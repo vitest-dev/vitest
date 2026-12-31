@@ -5,16 +5,20 @@ import { runInlineTests } from '#test-utils'
 
 type InlineConfig = NonNullable<Parameters<typeof runInlineTests>[1]>
 
-// the runner without `lazyImports` defines the expected results
+// the runner of Vite defines the expected results
 async function runInBothModes(structure: TestFsStructure, config: InlineConfig = {}) {
-  const run = async (lazyImports: boolean) => {
+  const run = async (syncModuleRunner: boolean | { lazyImports: boolean }) => {
     const result = await runInlineTests(structure, {
       ...config,
-      experimental: { ...config.experimental, lazyImports },
+      experimental: { ...config.experimental, syncModuleRunner },
     })
     return { stderr: result.stderr, errors: result.errorTree(), tests: result.testTree() }
   }
-  return { classic: await run(false), lazy: await run(true) }
+  const lazy = await run({ lazyImports: true })
+  const sync = await run(true)
+  expect(sync.tests).toEqual(lazy.tests)
+  expect(sync.errors).toEqual(lazy.errors)
+  return { classic: await run(false), lazy }
 }
 
 test('import cycles', async () => {
@@ -190,7 +194,7 @@ test('an import that cannot be resolved in a dependency', async () => {
 // the parser of Vite 7 has another message
 test.skipIf(!rolldownVersion)('a syntax error in a dependency', async () => {
   const { errorTree, stderr } = await runInlineTests({
-    'vitest.config.js': { test: { experimental: { lazyImports: true } } },
+    'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/broken.js': `export const broken = ;`,
     'basic.test.ts': /* ts */ `
       import { test } from 'vitest'

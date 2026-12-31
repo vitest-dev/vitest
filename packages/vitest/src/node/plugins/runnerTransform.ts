@@ -1,6 +1,6 @@
 import type { UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
-import { isModuleLoaderEnvironment } from '../moduleLoader/environment'
+import { isModuleLoaderEnvironment, isSyncModuleRunnerEnabled } from '../moduleLoader/environment'
 import { resolveOptimizerConfig } from './utils'
 
 export function ModuleRunnerTransform(): VitePlugin {
@@ -28,7 +28,10 @@ export function ModuleRunnerTransform(): VitePlugin {
         const usesOptimizer = Object.values(testConfig.deps?.optimizer ?? {}).some(
           (optimizer) => optimizer?.enabled,
         )
-        if (testConfig.experimental?.lazyImports && !browserEnabled && !usesOptimizer) {
+        const syncModuleRunner = isSyncModuleRunnerEnabled(
+          testConfig.experimental?.syncModuleRunner,
+        )
+        if (syncModuleRunner && !browserEnabled && !usesOptimizer) {
           config.experimental = Object.assign({ preserveImportDefer: true }, config.experimental)
         }
 
@@ -60,7 +63,7 @@ export function ModuleRunnerTransform(): VitePlugin {
             // Vitest transforms the modules for the module loader itself
             environment.dev.moduleRunnerTransform = !isModuleLoaderEnvironment(
               name,
-              !!testConfig.experimental?.lazyImports,
+              syncModuleRunner,
               browserEnabled,
             )
           }

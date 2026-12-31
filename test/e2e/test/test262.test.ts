@@ -74,8 +74,13 @@ const expectedVite8Failures = [
 // the parser of Rollup reads the first `await` before a regular expression as a variable
 const expectedVite7Failures = ['module-code/top-level-await/await-expr-regexp.js']
 
-test.for(['forks', 'vmThreads'] as const)('modules pass test262 (%s)', async (pool) => {
-  const failures = await runTest262(pool)
+test.for([
+  ['forks', true],
+  ['forks', false],
+  ['vmThreads', true],
+  ['vmThreads', false],
+] as const)('modules pass test262 (%s, lazyImports: %s)', async ([pool, lazyImports]) => {
+  const failures = await runTest262(pool, lazyImports)
   const expected = [
     ...Object.values(expectedFailures).flat(),
     ...(pool === 'vmThreads' ? expectedVmFailures : []),
@@ -90,7 +95,7 @@ test.for(['forks', 'vmThreads'] as const)('modules pass test262 (%s)', async (po
   expect(fixed, 'remove the tests that pass from the expected failures').toEqual([])
 })
 
-async function runTest262(pool: 'forks' | 'vmThreads') {
+async function runTest262(pool: 'forks' | 'vmThreads', lazyImports: boolean) {
   // every test has its own file, because some of them change global objects or their imports
   const wrappers = files.map((file, index) => {
     const root = '../../fixtures/test262'
@@ -105,7 +110,7 @@ async function runTest262(pool: 'forks' | 'vmThreads') {
   const { results } = await runInlineTests(Object.fromEntries(wrappers), {
     pool,
     maxWorkers: 4,
-    experimental: { lazyImports: true },
+    experimental: { syncModuleRunner: { lazyImports } },
     $viteConfig: { experimental: importAttributes },
     // the tests reject promises on purpose
     dangerouslyIgnoreUnhandledErrors: true,

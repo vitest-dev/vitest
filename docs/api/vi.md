@@ -51,7 +51,7 @@ If the `factory` function is defined, all imports will return its result. Vitest
 
 Unlike in `jest`, the factory can be asynchronous. You can use [`vi.importActual`](#vi-importactual) or a helper with the factory passed in as the first argument, and get the original module inside.
 
-With `experimental.lazyImports`, the helper also has a `sync` method that returns the original module synchronously, so the factory does not have to return a promise:
+With `experimental.syncModuleRunner`, the helper also has a `sync` method that returns the original module synchronously, so the factory does not have to return a promise:
 
 ```ts
 vi.mock('./example.js', (importOriginal) => {
@@ -362,7 +362,7 @@ Imports a module with all of its properties (including nested properties) mocked
 function requireActual<T>(path: string): T
 ```
 
-Returns the original module synchronously, bypassing all checks if it should be mocked. It works only with `experimental.lazyImports`.
+Returns the original module synchronously, bypassing all checks if it should be mocked. It works only with `experimental.syncModuleRunner`.
 
 ```ts
 vi.mock('./example.js', () => {
@@ -386,7 +386,7 @@ A module with top-level `await` cannot run synchronously. If the module or one o
 function requireMock<T>(path: string): MaybeMockedDeep<T>
 ```
 
-Returns a module with all of its properties (including nested properties) mocked, like [`vi.importMock`](#vi-importmock), but synchronously. It works only with `experimental.lazyImports`, and it follows the same rules for the path and for top-level `await` as [`vi.requireActual`](#vi-requireactual). If the `vi.mock` factory of the module returns a promise and the module was not imported yet, `vi.requireMock` throws an error.
+Returns a module with all of its properties (including nested properties) mocked, like [`vi.importMock`](#vi-importmock), but synchronously. It works only with `experimental.syncModuleRunner`, and it follows the same rules for the path and for top-level `await` as [`vi.requireActual`](#vi-requireactual). If the `vi.mock` factory of the module returns a promise and the module was not imported yet, `vi.requireMock` throws an error.
 
 ### vi.unmock
 

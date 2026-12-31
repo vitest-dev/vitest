@@ -421,10 +421,10 @@ export class FileSystemModuleCache {
           ].map((name) => Reflect.get(config.experimental, name)),
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
           // Vitest transforms these modules itself for the module loader
-          lazyImports: moduleLoader && [
+          syncModuleRunner: moduleLoader && [
             MODULE_ANALYSIS_VERSION,
-            moduleLoader.propertyReadSideEffects,
-            moduleLoader.unknownGlobalSideEffects,
+            moduleLoader.lazyImports && moduleLoader.lazyImports.propertyReadSideEffects,
+            moduleLoader.lazyImports && moduleLoader.lazyImports.unknownGlobalSideEffects,
           ],
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it

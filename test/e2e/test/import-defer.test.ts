@@ -32,7 +32,7 @@ const files = {
 async function run(tests: Record<string, string>, config: Record<string, unknown> = {}) {
   const { stderr, errorTree } = await runInlineTests(
     { ...files, ...tests },
-    { ...config, experimental: { lazyImports: true } },
+    { ...config, experimental: { syncModuleRunner: { lazyImports: true } } },
   )
   return { stderr, tree: errorTree() }
 }

@@ -22,7 +22,7 @@ import type {
 } from '../cache/fsModuleCache'
 import type { ModuleLoaderTransformOptions } from '../moduleLoader/transform'
 import type { VitestResolver } from '../resolver'
-import type { ResolvedConfig } from '../types/config'
+import type { ResolvedConfig, ResolvedLazyImportsOptions } from '../types/config'
 import { hash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -571,8 +571,7 @@ export class ModuleTransformService {
       try {
         applyModuleLoaderTransform(moduleGraphModule, moduleRunnerModule, {
           root: environment.config.root,
-          propertyReadSideEffects: moduleLoader.propertyReadSideEffects !== false,
-          unknownGlobalSideEffects: moduleLoader.unknownGlobalSideEffects,
+          ...getSideEffectsOptions(moduleLoader.lazyImports),
         })
       } catch (error) {
         handleRollupError(error)
@@ -745,6 +744,17 @@ function applyModuleLoaderTransform(
   transformResult.__vitestStaticMocks = transformed.staticMocks.length
     ? transformed.staticMocks
     : null
+}
+
+function getSideEffectsOptions(
+  lazyImports: ResolvedLazyImportsOptions | false,
+): ModuleLoaderTransformOptions {
+  return lazyImports
+    ? {
+        propertyReadSideEffects: lazyImports.propertyReadSideEffects !== false,
+        unknownGlobalSideEffects: lazyImports.unknownGlobalSideEffects,
+      }
+    : {}
 }
 
 export function getTransformResultSource(result: TransformResult): {

@@ -17,8 +17,8 @@ export function startWebWorkerModuleRunner(
 
   const vm = (globalThis as any)[VITEST_VM_CONTEXT_SYMBOL]
 
-  // the module loader of `experimental.lazyImports` has its own evaluator, it gets `moduleScope`
-  const evaluator = state.config.experimental.lazyImports
+  // the module loader of `experimental.syncModuleRunner` has its own evaluator, it gets `moduleScope`
+  const evaluator = state.config.experimental.syncModuleRunner
     ? undefined
     : new VitestModuleEvaluator(
         {
