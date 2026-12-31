@@ -1,6 +1,7 @@
 import { globSync } from 'node:fs'
 import { join } from 'pathe'
 import { expect, test } from 'vitest'
+import { rolldownVersion } from 'vitest/node'
 import { runInlineTests } from '#test-utils'
 
 // The module tests of ECMAScript, `node scripts/update-test262.js` updates them.
@@ -92,11 +93,15 @@ const expectedVmFailures = [
   'expressions/dynamic-import/indirect-resolution.js',
 ]
 
+// the parser of Rollup reads the first `await` before a regular expression as a variable
+const expectedVite7Failures = ['module-code/top-level-await/await-expr-regexp.js']
+
 test.for(['forks', 'vmThreads'] as const)('modules pass test262 (%s)', async (pool) => {
   const failures = await runTest262(pool)
   const expected = [
     ...Object.values(expectedFailures).flat(),
     ...(pool === 'vmThreads' ? expectedVmFailures : []),
+    ...(rolldownVersion ? [] : expectedVite7Failures),
   ]
   const fixed = expected.filter((file) => !(file in failures))
   for (const file of expected) {
