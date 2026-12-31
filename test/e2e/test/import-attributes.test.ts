@@ -78,6 +78,99 @@ test.runIf(supportsImportAttributes).for(['forks', 'threads', 'vmThreads'] as co
   },
 )
 
+test.runIf(supportsImportAttributes).for(['forks', 'threads', 'vmThreads'] as const)(
+  'vi.mock without a factory (%s)',
+  async (pool) => {
+    const { stderr, errorTree } = await runInlineTests(
+      {
+        ...files,
+        'function.js': `export const fn = () => 1`,
+        'redirect.txt': 'original',
+        '__mocks__/redirect.txt': 'from __mocks__',
+        'redirect.json': JSON.stringify({ original: true }),
+        '__mocks__/redirect.json': JSON.stringify({ redirected: true }),
+        'automock.test.js': /* js */ `
+          import { expect, test, vi } from 'vitest'
+          import json from './data.json' with { type: 'json' }
+          import text from './text.txt' with { type: 'text' }
+          import bytes from './text.txt' with { type: 'bytes' }
+          vi.mock('./data.json')
+          vi.mock('./text.txt')
+          test('automock', () => {
+            expect(json).toEqual({ value: 1 })
+            expect(text).toBe('hello')
+            expect(bytes).toBeInstanceOf(Uint8Array)
+          })
+        `,
+        'spy.test.js': /* js */ `
+          import { expect, test, vi } from 'vitest'
+          import json from './data.json' with { type: 'json' }
+          vi.mock('./data.json', { spy: true })
+          test('spy', () => expect(json).toEqual({ value: 1 }))
+        `,
+        'redirect.test.js': /* js */ `
+          import { expect, test, vi } from 'vitest'
+          import json from './redirect.json' with { type: 'json' }
+          import text from './redirect.txt' with { type: 'text' }
+          vi.mock('./redirect.json')
+          vi.mock('./redirect.txt')
+          test('redirect', () => {
+            expect(json).toEqual({ redirected: true })
+            expect(text).toBe('from __mocks__')
+          })
+        `,
+        'variants.test.js': /* js */ `
+          import { expect, test, vi } from 'vitest'
+          import source from './function.js' with { type: 'text' }
+          import { fn } from './function.js'
+          vi.mock('./function.js')
+          test('imports with and without attributes', () => {
+            expect(source).toBe('export const fn = () => 1')
+            expect(vi.isMockFunction(fn)).toBe(true)
+          })
+        `,
+        'remock.test.js': /* js */ `
+          import { expect, test, vi } from 'vitest'
+          test('a new mock replaces the automock', async () => {
+            const load = async () => (await import('./text.txt', { with: { type: 'text' } })).default
+            vi.doMock('./text.txt')
+            expect(await load()).toBe('hello')
+            vi.doMock('./text.txt', () => ({ default: 'factory' }))
+            expect(await load()).toBe('factory')
+            vi.doMock('./text.txt')
+            expect(await load()).toBe('hello')
+          })
+        `,
+      },
+      {
+        pool,
+        experimental: { lazyImports: true },
+        $viteConfig: { experimental: importAttributes },
+      },
+    )
+    expect(stderr).toBe('')
+    expect(errorTree()).toMatchInlineSnapshot(`
+      {
+        "automock.test.js": {
+          "automock": "passed",
+        },
+        "redirect.test.js": {
+          "redirect": "passed",
+        },
+        "remock.test.js": {
+          "a new mock replaces the automock": "passed",
+        },
+        "spy.test.js": {
+          "spy": "passed",
+        },
+        "variants.test.js": {
+          "imports with and without attributes": "passed",
+        },
+      }
+    `)
+  },
+)
+
 test('the options of import() are checked', async () => {
   const { stderr, errorTree } = await runInlineTests(
     {

@@ -61,6 +61,11 @@ export function removeImportAttributes(path: string): string {
     : path
 }
 
+// the query with the import attributes, if the url has them
+export function getImportAttributes(url: string): string | undefined {
+  return IMPORT_ATTRIBUTES_RE.exec(url)?.[0].replace(/^[?&]|&$/g, '')
+}
+
 export function removeExtension(path: string): string {
   const extension = extname(path)
   return extension ? path.slice(0, -extension.length) : path

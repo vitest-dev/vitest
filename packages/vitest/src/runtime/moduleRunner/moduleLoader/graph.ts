@@ -314,6 +314,11 @@ export class ModuleGraph {
     return importers
   }
 
+  // the modules of the file that are imported with attributes
+  getAttributeVariants(id: string): ModuleRecord[] {
+    return Array.from(this.attributeVariants.get(id) ?? [])
+  }
+
   private addAttributeVariant(record: ModuleRecord): void {
     const id = removeImportAttributes(record.id)
     if (id === record.id) {

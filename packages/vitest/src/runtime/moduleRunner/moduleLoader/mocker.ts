@@ -13,7 +13,7 @@ import { isAbsolute } from 'node:path'
 import vm from 'node:vm'
 import { AutomockedModule, RedirectedModule } from '@vitest/mocker'
 import { cleanUrl, noop } from '@vitest/utils/helpers'
-import { dirname, resolve } from 'pathe'
+import { dirname, extname, resolve } from 'pathe'
 import { distDir } from '../../../paths'
 import { isBuiltin } from '../../../utils/modules'
 import { BareModuleMocker, normalizeModuleId } from '../bareModuleMocker'
@@ -21,7 +21,13 @@ import { getNames, hasKnownNames } from './exports'
 import { MockFactories } from './factories'
 import { createModuleNamespace } from './namespace'
 import { findImport, isDeferred, isExternal, ModuleRecord } from './record'
-import { NOT_MOCKED, removeExtension, SyncRequestError, withoutRestart } from './utils'
+import {
+  getImportAttributes,
+  NOT_MOCKED,
+  removeExtension,
+  SyncRequestError,
+  withoutRestart,
+} from './utils'
 
 const spyModulePath = resolve(distDir, 'spy.js')
 
@@ -100,6 +106,9 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
 
   protected override invalidateModuleById(id: string): void {
     this.factories.invalidate(id)
+    for (const record of this.loader?.graph.getAttributeVariants(id) ?? []) {
+      this.factories.invalidate(record.id)
+    }
   }
 
   public override mockPath(...args: Parameters<BareModuleMocker['mockPath']>): void {
@@ -360,14 +369,15 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
       return exports
     }
     if (mock.type === 'redirect') {
-      const redirect = this.redirects.get(mock.redirect)
+      const path = getRedirectPath(mock, target)
+      const redirect = this.redirects.get(path)
       if (redirect !== undefined) {
         return this.loader.requestOriginal(importer, redirect, mode)
       }
       if (mode === 'static') {
         throw this.createReplacedError(mock.redirect, importer)
       }
-      return this.loadRedirect(mock.redirect).then((loaded) =>
+      return this.loadRedirect(path).then((loaded) =>
         this.loadOriginals().then(() => this.loader.requestOriginal(importer, loaded, mode)),
       )
     }
@@ -382,9 +392,11 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
     importer: ModuleInstance | undefined,
     mode: RequestMode,
   ): any {
+    // a file that is imported with attributes has other exports
+    const mocked = target instanceof ModuleRecord && getImportAttributes(target.url) ? target : mock
     const node = this.options.evaluatedModules.ensureModule(
-      this.getMockPath(mock.id),
-      this.getMockPath(mock.url),
+      this.getMockPath(mocked.id),
+      this.getMockPath(mocked.url),
     )
     if (node.exports) {
       return node.exports
@@ -469,11 +481,19 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
   public async prepare(): Promise<void> {
     const mocks = this.hasRegisteredMocks() ? this.getRegisteredMocks() : []
     await Promise.all(
-      mocks.flatMap((mock) =>
-        mock.type === 'redirect' && !this.redirects.has(mock.redirect)
-          ? [this.loadRedirect(mock.redirect)]
-          : [],
-      ),
+      mocks.flatMap((mock) => {
+        if (mock.type !== 'redirect') {
+          return []
+        }
+        const variants = this.loader.graph.getAttributeVariants(mock.id)
+        const paths = new Set([
+          mock.redirect,
+          ...variants.map((record) => getRedirectPath(mock, record)),
+        ])
+        return Array.from(paths)
+          .filter((path) => !this.redirects.has(path))
+          .map((path) => this.loadRedirect(path))
+      }),
     )
     await this.loadOriginals()
     await this.loader.loadMissing()
@@ -900,4 +920,12 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
         `${module ? `"${module}"` : 'the module'} was imported. Import the module again after the mock changes.`,
     )
   }
+}
+
+// the file in `__mocks__` is loaded with the attributes of the import that it replaces
+function getRedirectPath(mock: RedirectedModule, target: ImportTarget): string {
+  const attributes = target instanceof ModuleRecord ? getImportAttributes(target.url) : undefined
+  return attributes && extname(mock.redirect) === extname(mock.id)
+    ? `${mock.redirect}?${attributes}`
+    : mock.redirect
 }
