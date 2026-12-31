@@ -1715,7 +1715,7 @@ export interface TestAnnotation {
  * Artifact type for test annotations.
  */
 export interface TestAnnotationArtifact extends TestArtifactBase {
-  type: 'internal:annotation'
+  type: 'vitest:annotation'
   annotation: TestAnnotation
 }
 
@@ -1729,7 +1729,7 @@ interface VisualRegressionArtifactAttachment extends TestAttachment {
  * Artifact type for visual regressions.
  */
 export interface VisualRegressionArtifact extends TestArtifactBase {
-  type: 'internal:toMatchScreenshot'
+  type: 'vitest:toMatchScreenshot'
   kind: 'visual-regression'
   message: string
   attachments: VisualRegressionArtifactAttachment[]
@@ -1739,7 +1739,7 @@ export interface VisualRegressionArtifact extends TestArtifactBase {
  * Artifact type for browser traces.
  */
 export interface BrowserTraceArtifact extends TestArtifactBase {
-  type: 'internal:browserTrace'
+  type: 'vitest:browserTrace'
   // TODO: should save a dedicated file/binary as attachments?
   data: unknown
 }
@@ -1755,7 +1755,7 @@ interface FailureScreenshotArtifactAttachment extends TestAttachment {
  * Artifact type for failure screenshots.
  */
 export interface FailureScreenshotArtifact extends TestArtifactBase {
-  type: 'internal:failureScreenshot'
+  type: 'vitest:failureScreenshot'
   attachments: [FailureScreenshotArtifactAttachment] | []
   /** The zero-based retry index of the attempt that took the screenshot. */
   retryIndex?: number
@@ -1774,7 +1774,7 @@ export interface FailureScreenshotArtifact extends TestArtifactBase {
  *
  * @remarks
  * - Use a `Symbol` as the **registry key** to guarantee uniqueness
- * - The `type` property should follow the pattern `'package-name:artifact-name'`, `'internal:'` is a reserved prefix
+ * - The `type` property should follow the pattern `'package-name:artifact-name'`, `'vitest:'` is a reserved prefix
  * - Use `attachments` to include files or data; extend {@linkcode TestAttachment} for custom metadata
  * - `location` property is automatically injected to indicate where the artifact was created
  *

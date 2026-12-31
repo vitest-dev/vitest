@@ -19,7 +19,7 @@ export function formatTraceTimeline(
   root: string,
 ): string | undefined {
   const traces = test.artifacts.flatMap((artifact) =>
-    artifact.type === 'internal:browserTrace' ? [artifact.data as BrowserTraceData] : [],
+    artifact.type === 'vitest:browserTrace' ? [artifact.data as BrowserTraceData] : [],
   )
   const attempt = groupTraceAttempts(traces).get(
     getTraceAttemptKey({ retry: retryIndex, repeats: repeatIndex }),

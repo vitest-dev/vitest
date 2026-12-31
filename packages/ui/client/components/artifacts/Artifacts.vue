@@ -9,7 +9,7 @@ import VisualRegression from './visual-regression/VisualRegression.vue'
 
 const { test } = defineProps<{ test: RunnerTestCase }>()
 const hasTrace = computed(() =>
-  test.artifacts.some((artifact) => artifact.type === 'internal:browserTrace'),
+  test.artifacts.some((artifact) => artifact.type === 'vitest:browserTrace'),
 )
 
 interface HandledArtifact {
@@ -29,7 +29,7 @@ const handledArtifacts = computed<readonly HandledArtifact[]>(() => {
 
   for (const artifact of test.artifacts) {
     switch (artifact.type) {
-      case 'internal:toMatchScreenshot': {
+      case 'vitest:toMatchScreenshot': {
         if (artifact.kind === 'visual-regression') {
           handledArtifacts.push({
             artifact,

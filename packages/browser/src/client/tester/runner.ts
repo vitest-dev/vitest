@@ -232,7 +232,7 @@ function createBrowserRunner(
           })
         if (screenshot) {
           await recordArtifact(task, {
-            type: 'internal:failureScreenshot',
+            type: 'vitest:failureScreenshot',
             attachments: [{ contentType: 'image/png', path: screenshot, originalPath: screenshot }],
             retryIndex: retry,
             repeatIndex: repeats,
@@ -312,7 +312,7 @@ function createBrowserRunner(
 
     onTestAnnotate = (test: Test, annotation: TestAnnotation): Promise<TestAnnotation> => {
       const artifact: TestArtifact = {
-        type: 'internal:annotation',
+        type: 'vitest:annotation',
         annotation,
         location: annotation.location,
       }
@@ -346,7 +346,7 @@ function createBrowserRunner(
             file: /\/\w:\//.test(file) ? file.slice(1) : file,
           }
 
-          if (artifact.type === 'internal:annotation') {
+          if (artifact.type === 'vitest:annotation') {
             artifact.annotation.location = artifact.location
           }
         }

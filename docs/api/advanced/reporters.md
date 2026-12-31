@@ -323,7 +323,7 @@ At this point, [`testCase.result()`](/api/advanced/test-case#result) will have n
 ## onTestCaseAnnotate <Version>3.2.0</Version> <Deprecated /> {#ontestcaseannotate}
 
 ::: warning
-This hook will be removed in the next major version. Annotations will be reported via [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) with the `internal:annotation` type instead.
+This hook will be removed in the next major version. Annotations will be reported via [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) with the `vitest:annotation` type instead.
 
 Until then, `onTestCaseArtifactRecord` does not receive annotations. To support both versions, implement both hooks:
 
@@ -334,7 +334,7 @@ class MyReporter implements Reporter {
   }
 
   onTestCaseArtifactRecord(testCase: TestCase, artifact: TestArtifact) {
-    if (artifact.type === 'internal:annotation') {
+    if (artifact.type === 'vitest:annotation') {
       this.onTestCaseAnnotate(testCase, artifact.annotation)
     }
   }

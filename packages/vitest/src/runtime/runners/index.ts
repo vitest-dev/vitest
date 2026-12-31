@@ -76,7 +76,7 @@ export async function resolveTestRunner(
   const originalOnTestAnnotate = testRunner.onTestAnnotate
   testRunner.onTestAnnotate = async (test, annotation) => {
     const p = rpc().onTaskArtifactRecord(test.id, {
-      type: 'internal:annotation',
+      type: 'vitest:annotation',
       location: annotation.location,
       annotation,
     })

@@ -279,7 +279,7 @@ export function setupBrowserRpc(
         },
         async onTaskArtifactRecord(id, artifact) {
           if (!canWrite(project)) {
-            if (artifact.type === 'internal:annotation' && artifact.annotation.attachment) {
+            if (artifact.type === 'vitest:annotation' && artifact.annotation.attachment) {
               artifact.annotation.attachment = undefined
               vitest.logger.error(
                 `[vitest] Cannot record annotation attachment because file writing is disabled. See https://vitest.dev/config/api.`,
@@ -300,7 +300,7 @@ export function setupBrowserRpc(
             // attachment files are copied into `attachmentsDir`, so confine
             // client-supplied paths to Vite's `server.fs` boundary
             const attachments =
-              artifact.type === 'internal:annotation'
+              artifact.type === 'vitest:annotation'
                 ? artifact.annotation.attachment
                   ? [artifact.annotation.attachment]
                   : []

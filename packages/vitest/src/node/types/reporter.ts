@@ -80,7 +80,7 @@ export interface Reporter {
 
   /**
    * Called when annotation is added via the `task.annotate` API.
-   * @deprecated In the next major version, annotations will be reported via `onTestCaseArtifactRecord` with the `internal:annotation` type.
+   * @deprecated In the next major version, annotations will be reported via `onTestCaseArtifactRecord` with the `vitest:annotation` type.
    */
   onTestCaseAnnotate?: (testCase: TestCase, annotation: TestAnnotation) => Awaitable<void>
 

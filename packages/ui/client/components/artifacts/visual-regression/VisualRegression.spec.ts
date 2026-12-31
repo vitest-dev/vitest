@@ -33,7 +33,7 @@ describe('VisualRegression', () => {
     const result = await render(VisualRegression, {
       props: {
         regression: {
-          type: 'internal:toMatchScreenshot',
+          type: 'vitest:toMatchScreenshot',
           kind: 'visual-regression',
           message: messageContent,
           attachments: [],
@@ -60,7 +60,7 @@ describe('VisualRegression', () => {
     const result = await render(VisualRegression, {
       props: {
         regression: {
-          type: 'internal:toMatchScreenshot',
+          type: 'vitest:toMatchScreenshot',
           kind: 'visual-regression',
           message: 'Happy testing!',
           attachments: [diff],
@@ -87,7 +87,7 @@ describe('VisualRegression', () => {
     await render(VisualRegression, {
       props: {
         regression: {
-          type: 'internal:toMatchScreenshot',
+          type: 'vitest:toMatchScreenshot',
           kind: 'visual-regression',
           message: faker.lorem.words(5),
           attachments: [reference],
@@ -103,7 +103,7 @@ describe('VisualRegression', () => {
     await render(VisualRegression, {
       props: {
         regression: {
-          type: 'internal:toMatchScreenshot',
+          type: 'vitest:toMatchScreenshot',
           kind: 'visual-regression',
           message: faker.lorem.words(5),
           attachments: [actual],
@@ -119,7 +119,7 @@ describe('VisualRegression', () => {
     const result = await render(VisualRegression, {
       props: {
         regression: {
-          type: 'internal:toMatchScreenshot',
+          type: 'vitest:toMatchScreenshot',
           kind: 'visual-regression',
           message: faker.lorem.words(5),
           attachments: [reference, actual],
@@ -171,7 +171,7 @@ describe('VisualRegression', () => {
     const result = await render(VisualRegression, {
       props: {
         regression: {
-          type: 'internal:toMatchScreenshot',
+          type: 'vitest:toMatchScreenshot',
           kind: 'visual-regression',
           message: faker.lorem.words(5),
           attachments: [diff, reference, actual],
