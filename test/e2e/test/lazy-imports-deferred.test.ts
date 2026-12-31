@@ -267,8 +267,11 @@ test('only the errors of the modules that the code reads are reported', async ()
     `,
   }
   const { errorTree } = await run(files)
-  expect(JSON.parse(JSON.stringify(errorTree()).replace(/vitest-test-[\w-]+/g, '<root>')))
-    .toMatchInlineSnapshot(`
+  // the other lines of a syntax error depend on the version of Vite
+  const errors = JSON.stringify(errorTree(), (_, value) =>
+    typeof value === 'string' ? value.split('\n')[0] : value,
+  )
+  expect(JSON.parse(errors)).toMatchInlineSnapshot(`
     {
       "missing.test.ts": {
         "__module_errors__": [
@@ -277,16 +280,7 @@ test('only the errors of the modules that the code reads are reported', async ()
       },
       "syntax.test.ts": {
         "__module_errors__": [
-          "Transform failed with 1 error:
-
-    [PARSE_ERROR] Unexpected token
-       ╭─[ <root>/src/ui/c.ts:1:18 ]
-       │
-     1 │ export const c = = 1
-       │                  ┬  
-       │                  ╰── 
-    ───╯
-    ",
+          "Transform failed with 1 error:",
         ],
       },
       "unused.test.ts": {

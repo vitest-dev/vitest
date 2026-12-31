@@ -1,4 +1,5 @@
 import { DecodedMap, getOriginalPosition } from '@vitest/utils/source-map'
+import { normalize } from 'pathe'
 import { transformWithOxc } from 'vite'
 import { describe, expect, test } from 'vitest'
 import { moduleLoaderTransform } from '../../../packages/vitest/src/node/moduleLoader/transform'
@@ -420,8 +421,9 @@ test('the analysis of exports', () => {
 describe('vi.mock', () => {
   // Vite imports it from the root if the root has it in `node_modules`
   test('the import of Vitest in the root runs before the mocks', () => {
-    const root = distDir.slice(0, distDir.indexOf('/packages/'))
-    const vitest = `${distDir.slice(root.length)}/index.js`
+    const dist = normalize(distDir)
+    const root = dist.slice(0, dist.indexOf('/packages/'))
+    const vitest = `${dist.slice(root.length)}/index.js`
     const code = `import { a } from './a'\nimport { vi } from '${vitest}'\nconst value = vi.hoisted(() => 1)\nconsole.log(a, value)`
     expect(moduleLoaderTransform(code, null, '/a.test.ts', { root }).code).toMatchInlineSnapshot(`
       "const __module_runner_import_0__ = __module_runner_import__(0);
