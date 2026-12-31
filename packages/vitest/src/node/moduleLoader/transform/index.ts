@@ -17,7 +17,7 @@ import {
   isNodeInPattern,
 } from '@vitest/mocker/node'
 import MagicString from 'magic-string'
-import { normalize } from 'pathe'
+import { join, normalize } from 'pathe'
 import { distDir } from '../../../paths'
 import {
   DYNAMIC_IMPORT,
@@ -101,11 +101,13 @@ const HOISTED_MODULES = ['vitest', 'vite-plus/test']
 const normalizedDistDir = normalize(distDir)
 
 // import analysis already replaced "vitest" with the file in its dist folder
-function isMockApiModule(source: string): boolean {
+// Vite makes the import relative to the root if the root has Vitest in its `node_modules`
+function isMockApiModule(source: string, root: string | undefined): boolean {
   return (
     HOISTED_MODULES.includes(source) ||
     source.includes(normalizedDistDir) ||
-    source.includes(distDir)
+    source.includes(distDir) ||
+    (!!root && source[0] === '/' && join(root, source).startsWith(`${normalizedDistDir}/`))
   )
 }
 
@@ -441,7 +443,7 @@ export function moduleLoaderTransform(
   const processed = new Set<Node>()
   if (hoistedMocks.length) {
     for (const node of imports) {
-      if (node.type === 'ImportDeclaration' && isMockApiModule(node.source.value)) {
+      if (node.type === 'ImportDeclaration' && isMockApiModule(node.source.value, options.root)) {
         processImport(node, true)
         processed.add(node)
       }
