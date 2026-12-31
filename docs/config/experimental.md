@@ -348,6 +348,10 @@ The modules behave like ES modules in Node.js:
 
 The runner also supports [`vi.requireActual`](/api/vi#vi-requireactual), [`vi.requireMock`](/api/vi#vi-requiremock) and [`import defer`](https://github.com/tc39/proposal-defer-import-eval).
 
+::: tip
+Vite 7 and older versions transform TypeScript with esbuild, which rejects `import defer` for the default target. To use it there, set [`esbuild.supported`](https://esbuild.github.io/api/#supported) to `{ 'import-defer': true }` in the Vite config.
+:::
+
 This option has no effect on the tests that run in the browser.
 
 ### experimental.syncModuleRunner.enabled {#experimental-syncmodulerunner-enabled}

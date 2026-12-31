@@ -4,7 +4,6 @@ import type { ResolvedApiConfig } from '../types/config'
 import { relative } from 'pathe'
 import * as vite from 'vite'
 import { generateScopedClassName } from '../../integrations/css/css-modules'
-import { isSyncModuleRunnerEnabled } from '../moduleLoader/environment'
 import { createViteLogger, silenceViteWarnings } from '../viteLogger'
 import { BundledEnvironmentPlugin, BundledModuleGraphPlugin } from './bundledEnvironment'
 import { ModuleRunnerTransform } from './runnerTransform'
@@ -87,15 +86,6 @@ export function ViteConfigPlugin(harness: PluginHarness): Plugin[] {
           viteConfig.esbuild.sourcemap = 'external'
           // Enables using ignore hint for coverage providers with @preserve keyword
           viteConfig.esbuild.legalComments = 'inline'
-          if (
-            !browserEnabled &&
-            isSyncModuleRunnerEnabled(testConfig.experimental?.syncModuleRunner)
-          ) {
-            viteConfig.esbuild.supported = {
-              'import-defer': true,
-              ...viteConfig.esbuild.supported,
-            }
-          }
         }
 
         const classNameStrategy =

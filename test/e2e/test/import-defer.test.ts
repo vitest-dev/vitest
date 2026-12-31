@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { rolldownVersion } from 'vitest/node'
 import { runInlineTests } from '#test-utils'
 
 const pools = ['forks', 'threads', 'vmThreads'] as const
@@ -32,7 +33,12 @@ const files = {
 async function run(tests: Record<string, string>, config: Record<string, unknown> = {}) {
   const { stderr, errorTree } = await runInlineTests(
     { ...files, ...tests },
-    { ...config, experimental: { syncModuleRunner: { lazyImports: true } } },
+    {
+      ...config,
+      experimental: { syncModuleRunner: { lazyImports: true } },
+      // esbuild rejects the syntax for the default target
+      $viteConfig: rolldownVersion ? {} : { esbuild: { supported: { 'import-defer': true } } },
+    },
   )
   return { stderr, tree: errorTree() }
 }
