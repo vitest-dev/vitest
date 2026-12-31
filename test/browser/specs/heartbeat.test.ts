@@ -136,3 +136,97 @@ test('warns when VITEST_BROWSER_HEARTBEAT_INTERVAL is not a number and uses the 
   )
   expect(ctx!.state.getUnhandledErrors()).toEqual([])
 })
+
+test(
+  'rejects in-flight RPC calls when the tester WebSocket closes and keeps rpc working after reconnect',
+  { timeout: 30_000 },
+  async () => {
+    const { ctx, errorTree } = await runInlineBrowserTests(
+      {
+        'basic.test.ts': `
+          import { client } from '@vitest/browser/client'
+          import { commands } from 'vitest/browser'
+          import { expect, test } from 'vitest'
+
+          test('rejects pending rpc on close and reconnects', async () => {
+            const pending = (commands as any).pendingCommand()
+            // Close the tester WebSocket while the RPC call is in flight
+            client.ws.close()
+
+            await expect(pending).rejects.toThrow(
+              '[vitest] Browser WebSocket connection closed while calling "triggerCommand".',
+            )
+
+            // Wait for the client to reconnect, then verify RPC still works
+            await client.waitForConnection()
+            const result = await (commands as any).echoCommand('ok')
+            expect(result).toBe('ok')
+          })
+        `,
+      },
+      {
+        browser: {
+          instances: [instances[0]],
+          commands: {
+            pendingCommand: () => new Promise(() => {}),
+            echoCommand: (_ctx, value: string) => value,
+          },
+        },
+      },
+    )
+
+    expect(ctx!.state.getUnhandledErrors()).toEqual([
+      expect.objectContaining({
+        name: 'Error',
+        type: 'Run Error',
+        message: expect.stringContaining(
+          '[vitest] Browser WebSocket connection closed while calling',
+        ),
+      }),
+    ])
+    expect(errorTree()['basic.test.ts']).toEqual({
+      'rejects pending rpc on close and reconnects': 'passed',
+    })
+  },
+)
+
+test(
+  'fails the test file when an in-flight RPC call rejects due to WebSocket disconnect',
+  { timeout: 30_000 },
+  async () => {
+    const { ctx, fs } = await runInlineBrowserTests(
+      {
+        'basic.test.ts': `
+          import { client } from '@vitest/browser/client'
+          import { commands } from 'vitest/browser'
+          import { test } from 'vitest'
+
+          test('hangs on pending rpc if not rejected', async () => {
+            setTimeout(() => {
+              client.ws.close()
+            }, 50)
+            await (commands as any).pendingCommand()
+          })
+        `,
+      },
+      {
+        browser: {
+          instances: [instances[0]],
+          commands: {
+            pendingCommand: () => new Promise(() => {}),
+          },
+        },
+      },
+    )
+
+    const unhandledErrors = ctx!.state.getUnhandledErrors() as Error[]
+    const messages = unhandledErrors.map((error) => {
+      const cause = error.cause as Error | undefined
+      return cause ? `${error.message} ${cause.message}` : error.message
+    })
+    expect(messages).toContainEqual(
+      expect.stringContaining(`Failed to run the test ${fs.resolveFile('basic.test.ts')}.`),
+    )
+    expect(messages.some((m) => /WebSocket (connection closed|is not open)/.test(m))).toBe(true)
+  },
+)

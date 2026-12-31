@@ -123,7 +123,14 @@ function createClient() {
       },
     },
     {
-      post: (msg) => ctx.ws.send(msg),
+      post: (msg) => {
+        if (ctx.ws.readyState !== WebSocket.OPEN) {
+          throw new Error(
+            `[vitest] Cannot send RPC message because WebSocket is not open (readyState: ${ctx.ws.readyState}).`,
+          )
+        }
+        ctx.ws.send(msg)
+      },
       on: (fn) => (onMessage = fn),
       serialize: (e) => stringifyStructured(e, { keepUndefined: true }),
       deserialize: (e) => parseStructured(e),
@@ -154,6 +161,11 @@ function createClient() {
       onMessage(v.data)
     })
     ctx.ws.addEventListener('close', () => {
+      // Reject in-flight calls from the closed socket so callers do not hang
+      // forever with timeout: -1 after reconnect, while keeping ctx.rpc open.
+      ctx.rpc.$rejectPendingCalls(({ method, reject }) => {
+        reject(new Error(`[vitest] Browser WebSocket connection closed while calling "${method}".`))
+      })
       tries -= 1
       if (autoReconnect && tries > 0) {
         setTimeout(reconnect, reconnectInterval)

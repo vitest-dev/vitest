@@ -85,6 +85,14 @@ channel.addEventListener('message', async (e) => {
   }
   debug?.('event from orchestrator', JSON.stringify(e.data))
 
+  let responseError: string | undefined
+
+  async function reportError(error: any, type: string) {
+    if (!(await unhandledError(error, type))) {
+      responseError ??= error?.message || String(error)
+    }
+  }
+
   try {
     switch (data.event) {
       case 'execute': {
@@ -100,14 +108,14 @@ channel.addEventListener('message', async (e) => {
         state.metaEnv.VITEST_WORKER_ID = String(workerId)
 
         if (method === 'collect') {
-          await executeTests('collect', files).catch((err) => unhandledError(err, 'Collect Error'))
+          await executeTests('collect', files).catch((err) => reportError(err, 'Collect Error'))
         } else {
-          await executeTests('run', files).catch((err) => unhandledError(err, 'Run Error'))
+          await executeTests('run', files).catch((err) => reportError(err, 'Run Error'))
         }
         break
       }
       case 'cleanup': {
-        await cleanup().catch((err) => unhandledError(err, 'Cleanup Error'))
+        await cleanup().catch((err) => reportError(err, 'Cleanup Error'))
         rootTesterSpan?.span.end()
         await traces.finish()
         break
@@ -118,7 +126,7 @@ channel.addEventListener('message', async (e) => {
         traces.recordInitSpan(tracesContext)
         rootTesterSpan = traces.startContextSpan(`vitest.browser.tester.run`, tracesContext)
         traces.bind(rootTesterSpan.context)
-        await prepare(data).catch((err) => unhandledError(err, 'Prepare Error'))
+        await prepare(data).catch((err) => reportError(err, 'Prepare Error'))
         break
       }
       case 'viewport:done':
@@ -134,7 +142,7 @@ channel.addEventListener('message', async (e) => {
   } catch (error: any) {
     // errors not handled by the cases above (e.g. tracing setup/teardown) must
     // not stop us from responding, otherwise the orchestrator would wait forever
-    await unhandledError(error, 'Tester Error')
+    await reportError(error, 'Tester Error')
   } finally {
     // always let the orchestrator know the event was handled so its
     // `sendEventToIframe` promise resolves, even if the work above threw
@@ -142,6 +150,7 @@ channel.addEventListener('message', async (e) => {
       event: `response:${data.event}`,
       iframeId: data.iframeId,
       messageId: data.messageId,
+      ...(responseError ? { error: responseError } : {}),
     })
   }
 })
@@ -330,7 +339,7 @@ async function cleanup() {
   )
 }
 
-function unhandledError(e: Error, type: string) {
+function unhandledError(e: Error, type: string): Promise<boolean> {
   return client.rpc
     .onUnhandledError(
       {
@@ -340,7 +349,10 @@ function unhandledError(e: Error, type: string) {
       },
       type,
     )
-    .catch(() => {})
+    .then(
+      () => true,
+      () => false,
+    )
 }
 function isEvent(data: unknown): data is IframeReceivedEvent {
   return typeof data === 'object' && !!data && 'event' in data
