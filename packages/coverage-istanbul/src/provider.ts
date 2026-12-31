@@ -126,6 +126,15 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
     return { code, map }
   }
 
+  getModuleCacheKey(): string {
+    const { ignoreClassMethods, mcdc } = this.options
+
+    return JSON.stringify({
+      ignoreClassMethods,
+      mcdc,
+    })
+  }
+
   getModuleCacheData(environment: Vite.Environment, id: string): InputSourceMap | undefined {
     return this.inputSourceMaps.get(environment)?.get(id)
   }

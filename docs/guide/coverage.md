@@ -375,6 +375,16 @@ export default CustomCoverageProviderModule
 
 Please refer to the type definition for more details.
 
+If your provider implements `requiresTransform` to instrument files in `onFileTransform`, also implement `getModuleCacheKey`. It should return a string that includes every option that changes the instrumented code. Otherwise [`fsModuleCache`](/config/fsmodulecache) can return code that was instrumented with different options:
+
+```ts
+class CustomCoverageProvider implements CoverageProvider {
+  getModuleCacheKey() {
+    return JSON.stringify({ ignoreClassMethods: this.options.ignoreClassMethods })
+  }
+}
+```
+
 ## Ignoring Code
 
 Both coverage providers have their own ways how to ignore code from coverage reports:
