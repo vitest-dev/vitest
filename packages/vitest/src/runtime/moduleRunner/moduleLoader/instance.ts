@@ -3,7 +3,14 @@ import type { LoaderExternal } from '../../../types/moduleLoader'
 import type { GetterTracker } from '../../getter-tracker'
 import type { LoaderEvaluator } from './evaluator'
 import { isPrimitive } from '@vitest/utils/helpers'
-import { exportsName, findStarSource, getAmbiguousNames, getNames, hasKnownNames } from './exports'
+import {
+  exportsName,
+  findStarSource,
+  getAmbiguousNames,
+  getNames,
+  hasKnownNames,
+  isCircularStar,
+} from './exports'
 import { createModuleNamespace } from './namespace'
 import { isExternal, ModuleRecord } from './record'
 
@@ -47,6 +54,8 @@ export class ModuleInstance {
   walkPromise: Promise<Record<string, any>> | undefined = undefined
   // the module that requested the evaluation, it finds cycles of async modules
   parent: ModuleInstance | undefined = undefined
+  // the first module that ran in the cycle of this module, if the cycle has top-level `await`
+  cycleRoot: ModuleInstance | undefined = undefined
   // a module with hoisted mocks checks its graph after the mocks register
   linkChecked = false
   // the getters of the exports, if a read during the walk created the scope of the module
@@ -143,7 +152,7 @@ export class ModuleInstance {
       if (target instanceof ModuleRecord) {
         const source = this.host.getImportInstance(target, this)
         const exported = hasKnownNames(target) ? exportsName(target, name) : name in source.exports
-        if (exported) {
+        if (exported && !isCircularStar(this.record, target, name)) {
           return source.readBinding(name)
         }
       } else if (isExternal(target)) {
@@ -348,11 +357,17 @@ export class ModuleInstance {
       return
     }
     const record = this.record
+    const owner = owners.get(source)?.record
     const known = hasKnownNames(record)
     // without known names, two sources give the same binding if they give the same value
     const ambiguous = known ? getAmbiguousNames(record) : (this.ambiguousNames ??= new Set())
     for (const key in source) {
-      if (key === 'default' || key === '__esModule' || ambiguous.has(key)) {
+      if (
+        key === 'default' ||
+        key === '__esModule' ||
+        ambiguous.has(key) ||
+        (owner && isCircularStar(record, owner, key))
+      ) {
         continue
       }
       const getter = Reflect.getOwnPropertyDescriptor(exports, key)?.get
@@ -418,6 +433,7 @@ export class ModuleInstance {
    */
   rewind(): void {
     this.parent = undefined
+    this.cycleRoot = undefined
     this.walking = false
     this.walkPromise = undefined
     if (this.status !== 'evaluating') {

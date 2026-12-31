@@ -8,6 +8,16 @@ const { readFileSync } = fs
 const TOKEN_RE =
   /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(['"])((?:\\.|(?!\1)[^\\\n])*)\1|([\p{ID_Start}$_][\p{ID_Continue}$‌‍]*)|(\S)/uy
 
+export type LinkProblem = 'missing' | 'ambiguous' | 'circular'
+
+const messages: Record<LinkProblem, (specifier: string, name: string) => string> = {
+  missing: (specifier, name) =>
+    `The requested module '${specifier}' does not provide an export named '${name}'`,
+  ambiguous: (specifier, name) =>
+    `The requested module '${specifier}' contains conflicting star exports for name '${name}'`,
+  circular: (specifier, name) => `Detected cycle while resolving name '${name}' in '${specifier}'`,
+}
+
 /**
  * Like the link errors of ES modules. With a location, the stack is only the import,
  * so the code frame shows it.
@@ -15,14 +25,10 @@ const TOKEN_RE =
 export function createLinkError(
   specifier: string,
   name: string,
-  problem: 'missing' | 'ambiguous',
+  problem: LinkProblem,
   location?: string,
 ): SyntaxError {
-  const error = new SyntaxError(
-    problem === 'missing'
-      ? `The requested module '${specifier}' does not provide an export named '${name}'`
-      : `The requested module '${specifier}' contains conflicting star exports for name '${name}'`,
-  )
+  const error = new SyntaxError(messages[problem](specifier, name))
   if (location) {
     error.stack = `${error.name}: ${error.message}\n    at ${location}`
   }

@@ -53,6 +53,8 @@ export class ModuleGraph {
   private asyncExternals = new Set<string>()
   // the imports of each module that the server did not send
   private deferred = new Map<string, [importer: ModuleRecord, index: number][]>()
+  // the number of the cycle of each async module, a module without a cycle has its own number
+  private cycles = new Map<ModuleRecord, number>()
   private session = randomUUID()
   // the responses that are in the graph, the next request sends them to the server
   private acks: number[] = []
@@ -166,7 +168,42 @@ export class ModuleGraph {
       }
     }
     propagate(importers, 'async')
+    this.cycles.clear()
     return true
+  }
+
+  // both modules are async, and each one imports the other one, maybe through other modules
+  isSameCycle(a: ModuleRecord, b: ModuleRecord): boolean {
+    return a.async && b.async && this.getCycle(a) === this.getCycle(b)
+  }
+
+  // Tarjan's algorithm. A module in a cycle with an async module is async too
+  private getCycle(root: ModuleRecord): number {
+    const cycles = this.cycles
+    const order = new Map<ModuleRecord, number>()
+    const stack: ModuleRecord[] = []
+    const visit = (record: ModuleRecord): number => {
+      const position = order.size
+      order.set(record, position)
+      stack.push(record)
+      let lowest = position
+      for (const target of record.targets) {
+        if (target instanceof ModuleRecord && target.async && !cycles.has(target)) {
+          lowest = Math.min(lowest, order.get(target) ?? visit(target))
+        }
+      }
+      if (lowest === position) {
+        const cycle = cycles.size
+        for (const member of stack.splice(stack.indexOf(record))) {
+          cycles.set(member, cycle)
+        }
+      }
+      return lowest
+    }
+    if (!cycles.has(root)) {
+      visit(root)
+    }
+    return cycles.get(root)!
   }
 
   // the imports of known modules are known, so the flags of new modules
@@ -224,6 +261,9 @@ export class ModuleGraph {
 
     const importers = this.settleDeferred(added, graph.deferred, canRequire)
     propagate([...added, ...importers], 'async')
+    if (importers.size) {
+      this.cycles.clear()
+    }
     for (const record of added) {
       record.lazy = !record.topLevelAwait && !record.sideEffects && hasKnownNames(record)
     }

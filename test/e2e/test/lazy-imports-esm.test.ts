@@ -168,6 +168,142 @@ test('a missing module or export fails before a module of the graph runs', async
   `)
 })
 
+test.for(['forks', 'vmThreads'])('cycles of modules behave like ES modules (%s)', async (pool) => {
+  const log = `import { log } from '../log.js'\n`
+  const { vitest, node } = await runCases(
+    {
+      'circular-reexport': {
+        'index.js': `import './first.js'\nimport { x } from './a.js'\nconsole.log(x)`,
+        'first.js': `${log}log('first runs')`,
+        'a.js': `export { x } from './b.js'`,
+        'b.js': `export { x } from './a.js'`,
+      },
+      'circular-reexport-renamed': {
+        'index.js': `import './first.js'\nimport './a.js'`,
+        'first.js': `${log}log('first runs')`,
+        'a.js': `export { x as y } from './b.js'`,
+        'b.js': `export { y as x } from './a.js'`,
+      },
+      'reexport-of-itself': {
+        'index.js': `import './first.js'\nimport './a.js'`,
+        'first.js': `${log}log('first runs')`,
+        'a.js': `export { x } from './a.js'`,
+      },
+      'reexport-of-a-circular-star': {
+        'index.js': `import './first.js'\nimport './b.js'`,
+        'first.js': `${log}log('first runs')`,
+        'a.js': `export * from './b.js'`,
+        'b.js': `export { foo } from './a.js'`,
+      },
+      'reexport-through-the-same-module': {
+        'index.js': `${log}import { y } from './a.js'\nlog(y)`,
+        'a.js': `export { x as y } from './b.js'\nexport const z = 1`,
+        'b.js': `export { z as x } from './a.js'`,
+      },
+      'star-and-circular-reexport': {
+        'index.js': `${log}import { foo } from './a.js'\nimport * as a from './a.js'\nimport * as b from './b.js'\nlog(foo, Object.keys(a), b.foo)`,
+        'a.js': `export * from './b.js'\nexport * from './c.js'`,
+        'b.js': `export { foo } from './a.js'`,
+        'c.js': `export let foo = 42`,
+      },
+      'eager-star-and-circular-reexport': {
+        'index.js': `${log}import { foo } from './a.js'\nimport * as a from './a.js'\nimport * as b from './b.js'\nlog(foo, Object.keys(a), b.foo)`,
+        'a.js': `${log}log('a runs')\nexport * from './b.js'\nexport * from './c.js'`,
+        'b.js': `${log}log('b runs')\nexport { foo } from './a.js'`,
+        'c.js': `${log}log('c runs')\nexport let foo = 42`,
+      },
+      'import-of-an-async-cycle': {
+        'index.js': `${log}import './root.js'\nimport './importer.js'\nlog('index')`,
+        'root.js': `${log}import './leaf.js'\nlog('root start')\nawait 1\nlog('root end')`,
+        'leaf.js': `${log}import './root.js'\nlog('leaf start')\nawait 1\nlog('leaf end')`,
+        'importer.js': `${log}import './leaf.js'\nlog('importer')`,
+      },
+      'import-in-an-async-cycle': {
+        'index.js': `${log}import './root.js'\nlog('index')`,
+        'root.js': `${log}import './leaf.js'\nimport './importer.js'\nlog('root start')\nawait 1\nlog('root end')`,
+        'leaf.js': `${log}import './root.js'\nlog('leaf start')\nawait 1\nlog('leaf end')`,
+        'importer.js': `${log}import './leaf.js'\nlog('importer')`,
+      },
+      'nested-async-cycles': {
+        'index.js': `${log}import './a.js'\nimport './importer.js'\nlog('index')`,
+        'a.js': `${log}import './b.js'\nlog('a start')\nawait 1\nlog('a end')`,
+        'b.js': `${log}import './c.js'\nimport './d.js'\nlog('b start')\nawait 1\nlog('b end')`,
+        'c.js': `${log}import './b.js'\nlog('c start')\nawait 1\nlog('c end')`,
+        'd.js': `${log}import './a.js'\nlog('d')`,
+        'importer.js': `${log}import './c.js'\nlog('importer')`,
+      },
+      'import-of-an-async-cycle-that-fails': {
+        'index.js': `${log}import './root.js'\nimport './importer.js'\nlog('index')`,
+        'root.js': `${log}import './leaf.js'\nlog('root start')\nawait 1\nthrow new Error('root fails')`,
+        'leaf.js': `${log}import './root.js'\nawait 1\nlog('leaf end')`,
+        'importer.js': `${log}import './leaf.js'\nlog('importer')`,
+      },
+    },
+    { pool },
+  )
+  expect(vitest).toEqual(node)
+  expect(node).toMatchInlineSnapshot(`
+    {
+      "circular-reexport": [
+        "SyntaxError: Detected cycle while resolving name 'x' in './b.js'",
+      ],
+      "circular-reexport-renamed": [
+        "SyntaxError: Detected cycle while resolving name 'x' in './b.js'",
+      ],
+      "eager-star-and-circular-reexport": [
+        "b runs",
+        "c runs",
+        "a runs",
+        "42 foo 42",
+      ],
+      "import-in-an-async-cycle": [
+        "leaf start",
+        "leaf end",
+        "importer",
+        "root start",
+        "root end",
+        "index",
+      ],
+      "import-of-an-async-cycle": [
+        "leaf start",
+        "leaf end",
+        "root start",
+        "root end",
+        "importer",
+        "index",
+      ],
+      "import-of-an-async-cycle-that-fails": [
+        "leaf end",
+        "root start",
+        "Error: root fails",
+      ],
+      "nested-async-cycles": [
+        "c start",
+        "d",
+        "c end",
+        "b start",
+        "b end",
+        "a start",
+        "a end",
+        "importer",
+        "index",
+      ],
+      "reexport-of-a-circular-star": [
+        "SyntaxError: The requested module './a.js' does not provide an export named 'foo'",
+      ],
+      "reexport-of-itself": [
+        "SyntaxError: Detected cycle while resolving name 'x' in './a.js'",
+      ],
+      "reexport-through-the-same-module": [
+        "1",
+      ],
+      "star-and-circular-reexport": [
+        "42 foo 42",
+      ],
+    }
+  `)
+})
+
 test('a link error shows the import in the code frame', async () => {
   const missing = await runInlineTests({
     'vitest.config.js': { test: { experimental: { lazyImports: true } } },

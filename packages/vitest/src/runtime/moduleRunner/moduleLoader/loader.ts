@@ -3,6 +3,7 @@ import type { GetterTracker } from '../../getter-tracker'
 import type { LoaderContext } from './evaluator'
 import type { ModuleGraph, ModuleGraphClient } from './graph'
 import type { InstanceHost } from './instance'
+import type { LinkProblem } from './linkError'
 import type { ImportTarget } from './record'
 import type { MissingImport } from './selection'
 import type { LoaderEvaluator, LoaderMocks, ModuleLoaderOptions, RequestMode } from './types'
@@ -12,7 +13,7 @@ import { isBrowserExternal, isBuiltin, toBuiltin } from '../../../utils/modules'
 import { withInlineSourceMap } from '../../../utils/moduleSourceMap'
 import { toModuleNotFoundError } from '../utils'
 import { toCommonJsNamespace } from './evaluator'
-import { findConflict, findExportProblem, hasKnownNames } from './exports'
+import { findCircularReexport, findConflict, findExportProblem, hasKnownNames } from './exports'
 import { ExternalModules } from './externals'
 import { createImportMeta } from './importMeta'
 import { isAncestor, ModuleInstance } from './instance'
@@ -375,9 +376,21 @@ export class ModuleLoader implements InstanceHost {
     ) {
       return
     }
+    const isMocked = (target: ModuleRecord, specifier: string) =>
+      !!this.mocks?.isMocked(target, specifier)
     for (const name of names) {
       const problem = findExportProblem(source, name)
       if (!problem) {
+        const circular = findCircularReexport(record, index, name, isMocked)
+        if (circular) {
+          throw this.createLinkError(
+            circular.record,
+            circular.index,
+            circular.record.imports[circular.index][0],
+            circular.name,
+            'circular',
+          )
+        }
         continue
       }
       const conflict = problem === 'ambiguous' ? findConflict(source, name) : undefined
@@ -401,7 +414,7 @@ export class ModuleLoader implements InstanceHost {
     importIndex: number | undefined,
     specifier: string,
     name: string,
-    problem: 'missing' | 'ambiguous',
+    problem: LinkProblem,
     imported: string | null = name,
   ): SyntaxError {
     let location: string | undefined
@@ -519,6 +532,17 @@ export class ModuleLoader implements InstanceHost {
     }
     this.options.tracking?.dependencies()?.add(instance.node.id)
 
+    if (record.async) {
+      const pending = canWait ? this.getPendingCycle(instance, importer) : undefined
+      if (pending) {
+        return pending.then(() => this.request(record, importer, mode, eager, evaluator))
+      }
+      instance.cycleRoot ??=
+        importer && this.graph.isSameCycle(record, importer.record)
+          ? (importer.cycleRoot ?? importer)
+          : instance
+    }
+
     switch (instance.status) {
       case 'evaluated':
         return this.isStale(instance) ? this.walk(instance, importer, canWait) : instance.exports
@@ -558,6 +582,27 @@ export class ModuleLoader implements InstanceHost {
       return instance.walkPromise
     }
     return instance.exports
+  }
+
+  // like ES modules, a module outside of an async cycle waits for the whole cycle
+  private getPendingCycle(
+    instance: ModuleInstance,
+    importer: ModuleInstance | undefined,
+  ): Promise<unknown> | undefined {
+    const root = instance.cycleRoot
+    if (!root || root === instance) {
+      return undefined
+    }
+    const pending = root.status === 'evaluating' ? root.promise : root.walkPromise
+    if (
+      !pending ||
+      isAncestor(root, importer) ||
+      this.mocks?.isWaitingForFactory(root) ||
+      (importer && this.graph.isSameCycle(instance.record, importer.record))
+    ) {
+      return undefined
+    }
+    return pending
   }
 
   private requestImport(instance: ModuleInstance, index: number, mode: RequestMode): any {
