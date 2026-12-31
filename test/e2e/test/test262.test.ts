@@ -32,13 +32,7 @@ const expectedFailures = {
     'module-code/namespace/internals/object-keys-binding-uninit.js',
     'module-code/namespace/internals/object-propertyIsEnumerable-binding-uninit.js',
   ],
-  bug: [
-    'import/import-attributes/json-invalid.js',
-    'module-code/namespace/internals/is-extensible.js',
-    'module-code/namespace/internals/own-property-keys-binding-types.js',
-    'module-code/namespace/internals/set-prototype-of.js',
-    'module-code/namespace/internals/set.js',
-  ],
+  bug: ['import/import-attributes/json-invalid.js'],
   // `import defer`, text and bytes imports, the options of `import()`,
   // and JSON modules without named exports
   'not supported yet': [

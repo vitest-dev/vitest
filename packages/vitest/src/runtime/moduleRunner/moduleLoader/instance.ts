@@ -14,7 +14,8 @@ import {
 import { createModuleNamespace } from './namespace'
 import { isExternal, ModuleRecord } from './record'
 
-const placeholders = new WeakSet<() => unknown>()
+const readUndefined = () => undefined
+const placeholders = new WeakSet<() => unknown>([readUndefined])
 // the instance of each namespace, `export *` links to it and benchmark mode reports its module
 const owners = new WeakMap<object, ModuleInstance>()
 
@@ -82,7 +83,19 @@ export class ModuleInstance {
       this.definePlaceholders()
       // like a module namespace, it has every name before the module runs
       Object.preventExtensions(this.exports)
-    } else if (record.reexports) {
+      owners.set(this.exports, this)
+      return
+    }
+    if (record.exports && hasKnownNames(record)) {
+      for (const name of getNames(record)) {
+        this.define(name, readUndefined)
+      }
+      // a mock of the source of `export *` can have other names
+      if (!record.exports.star.length) {
+        Object.preventExtensions(this.exports)
+      }
+    }
+    if (record.reexports) {
       // until the line of the import runs, a re-export reads the binding of the module that declares it
       for (const [index, names] of record.reexports) {
         for (const [name, imported] of names) {
@@ -402,9 +415,10 @@ export class ModuleInstance {
       this.getters = undefined
       this.resume = undefined
     }
-    if (this.record.lazy) {
+    if (this.record.lazy || hasKnownNames(this.record)) {
       this.removePlaceholders()
-    } else if (!this.record.exports || this.record.exports.star.length || this.record.reexports) {
+    }
+    if (Object.isExtensible(this.exports)) {
       sortKeys(this.exports)
     }
     Object.preventExtensions(this.exports)
