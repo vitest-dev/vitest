@@ -1034,7 +1034,6 @@ export const cliOptionsConfig: VitestCLIOptions = {
         subcommands: null,
       },
       lazyImports: null,
-      prebundleEnvironment: null,
       viteModuleRunner: {
         description:
           "Control whether Vitest uses Vite's module runner to run the code or fallback to the native `import`. (default: `true`)",
