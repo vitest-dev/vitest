@@ -189,6 +189,18 @@ test.concurrent('math is hard', ({ expect }) => {
 
 The fake random functions throw an error in concurrent tests on Node.js 22 and in browser mode. Use [`context.random`](#random) there.
 
+If you are writing a library that calls `TestRunner.getCurrentTest()`, use `TestRunner.tracksConcurrentTask()` to check if Vitest tracks the current test in concurrent tests:
+
+```ts
+import { TestRunner } from 'vitest'
+
+const test = TestRunner.getCurrentTest()
+
+if (test?.concurrent && !TestRunner.tracksConcurrentTask()) {
+  throw new Error('This library supports concurrent tests only on Node.js 24 and later.')
+}
+```
+
 Vitest doesn't track the current test on Node.js 22 because `AsyncLocalStorage` relies on promise hooks there, which slow down every promise.
 
 ## Extend Test Context
