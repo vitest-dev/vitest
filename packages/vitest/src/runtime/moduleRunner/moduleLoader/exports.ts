@@ -153,10 +153,40 @@ export function findStarSource(record: ModuleRecord, name: string): number | und
  */
 export function isCircularStar(record: ModuleRecord, source: ModuleRecord, name: string): boolean {
   const exports = source.exports
-  if (!exports || (includesSorted(exports.names, name) && !getOrigin(source, name))) {
+  if (
+    !exports ||
+    !canReexport(source, record) ||
+    (includesSorted(exports.names, name) && !getOrigin(source, name))
+  ) {
     return false
   }
   return resolveExport(source, name, new Set([getBindingKey(record, name)])) === CIRCULAR
+}
+
+// the modules that each module re-exports from, also through other modules
+const reexportedModules = new WeakMap<ModuleRecord, Set<ModuleRecord>>()
+
+function canReexport(source: ModuleRecord, record: ModuleRecord): boolean {
+  let reexported = reexportedModules.get(source)
+  if (!reexported) {
+    reexported = new Set([source])
+    let isFinal = true
+    for (const { exports, reexports, targets } of reexported) {
+      for (const index of [...(exports?.star ?? []), ...(reexports?.keys() ?? [])]) {
+        const target = targets[index]
+        if (target instanceof ModuleRecord) {
+          reexported.add(target)
+        } else if (isDeferred(target)) {
+          // the module can load later
+          isFinal = false
+        }
+      }
+    }
+    if (isFinal) {
+      reexportedModules.set(source, reexported)
+    }
+  }
+  return reexported.has(record)
 }
 
 /**

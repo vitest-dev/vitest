@@ -14,8 +14,7 @@ import {
 import { createModuleNamespace } from './namespace'
 import { isExternal, ModuleRecord } from './record'
 
-const readUndefined = () => undefined
-const placeholders = new WeakSet<() => unknown>([readUndefined])
+const placeholders = new WeakSet<() => unknown>()
 // the instance of each namespace, `export *` links to it and benchmark mode reports its module
 const owners = new WeakMap<object, ModuleInstance>()
 
@@ -79,6 +78,9 @@ export class ModuleInstance {
   // The names of a lazy module link to it when they are read
   private starNamespaces: Map<number, Record<string, any>> | undefined = undefined
   private ambiguousNames: Set<string> | undefined = undefined
+  private hasPlaceholders = true
+  // `export *` added a name that the analysis does not have
+  private isUnsorted = false
 
   constructor(
     private host: InstanceHost,
@@ -96,23 +98,24 @@ export class ModuleInstance {
       owners.set(this.exports, this)
       return
     }
-    if (record.exports && hasKnownNames(record)) {
-      const own = new Set(record.exports.names)
+    // the code of the other modules starts now and defines all exports first, in sorted order
+    this.hasPlaceholders =
+      hasKnownNames(record) && (record.async || !!record.reexports || !!record.exports?.star.length)
+    if (this.hasPlaceholders) {
       for (const name of getNames(record)) {
-        // the code of a module that does not wait for its imports defines its exports first
-        if (own.has(name) && !record.async) {
-          this.define(name, readUndefined)
-          continue
-        }
         // a module in a cycle reads the binding before this module or the line of `export *` runs
-        const get = () => this.readBeforeRun(name)
+        const get = () =>
+          this.linkStarName(name) ? Reflect.get(this.exports, name) : this.readBeforeRun(name)
         placeholders.add(get)
         this.define(name, get)
       }
       // a mock of the source of `export *` can have other names
-      if (!record.exports.star.length) {
+      if (!record.exports?.star.length) {
         Object.preventExtensions(this.exports)
       }
+    }
+    if (!this.hasPlaceholders && hasKnownNames(record) && !getNames(record).length) {
+      Object.preventExtensions(this.exports)
     }
     if (record.reexports) {
       // until the line of the import runs, a re-export reads the binding of the module that declares it
@@ -291,6 +294,9 @@ export class ModuleInstance {
         this.define(name, get)
       }
     }
+    if (!this.hasPlaceholders && this.record.knownNames) {
+      Object.preventExtensions(this.exports)
+    }
   }
 
   // the scope of the module exists, but its code did not run: the getters wait
@@ -353,7 +359,7 @@ export class ModuleInstance {
   }
 
   /**
-   * The line of `export *` ran. The names of a lazy module link to the source when
+   * The line of `export *` ran. If the names are known, they link to the source when
    * they are read, otherwise the names of the source are copied.
    */
   linkStar(index: number, namespace: unknown): void {
@@ -361,7 +367,7 @@ export class ModuleInstance {
       typeof namespace === 'object' && namespace !== null ? owners.get(namespace) : undefined
     if (
       source &&
-      this.record.lazy &&
+      (this.record.lazy || hasKnownNames(this.record)) &&
       source.record === this.record.targets[index] &&
       source.hasAllNames()
     ) {
@@ -421,6 +427,7 @@ export class ModuleInstance {
       if (!known) {
         ;(this.starSources ??= new Map()).set(key, source)
       }
+      this.isUnsorted ||= !getter
       try {
         this.define(
           key,
@@ -441,10 +448,10 @@ export class ModuleInstance {
       this.getters = undefined
       this.resume = undefined
     }
-    if (this.record.lazy || hasKnownNames(this.record)) {
+    if (this.hasPlaceholders) {
       this.removePlaceholders()
     }
-    if (Object.isExtensible(this.exports)) {
+    if (this.isUnsorted) {
       sortKeys(this.exports)
     }
     Object.preventExtensions(this.exports)
