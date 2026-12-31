@@ -16,8 +16,8 @@ let patched = false
 export const isNativeModuleNamespace: (value: unknown) => boolean = types.isModuleNamespaceObject
 
 /**
- * An object with the shape of a module namespace, but its properties stay configurable,
- * so `vi.spyOn` can replace them.
+ * An object with the shape of a module namespace, but its properties stay configurable:
+ * the module loader and `vi.spyOn` replace them.
  */
 export function createModuleNamespace(): Record<string, any> {
   const namespace: Record<string, any> = Object.create(null)

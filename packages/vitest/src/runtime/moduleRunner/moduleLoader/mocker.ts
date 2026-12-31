@@ -20,6 +20,7 @@ import { BareModuleMocker, normalizeModuleId } from '../bareModuleMocker'
 import { getNames, hasKnownNames } from './exports'
 import { MockFactories } from './factories'
 import { createModuleNamespace } from './namespace'
+import { getSpyTarget } from './namespaces'
 import { findImport, isDeferred, isExternal, ModuleRecord } from './record'
 import {
   getImportAttributes,
@@ -722,6 +723,11 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
     return this.afterPendingFactories(
       this.loader.externals.after(() => this.loadMock(rawId, target, 'dynamic')),
     )
+  }
+
+  // `vi.spyOn` changes the exports behind a namespace
+  public getSpyTarget(object: object): object {
+    return getSpyTarget(object)
   }
 
   public requireActual<T>(rawId: string, importer: string): T {

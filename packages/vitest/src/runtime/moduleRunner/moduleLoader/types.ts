@@ -4,7 +4,6 @@ import type { GetterTracker } from '../../getter-tracker'
 import type { LoaderEvaluator } from './evaluator'
 import type { FetchModuleGraph, ModuleGraph } from './graph'
 import type { ModuleInstance } from './instance'
-import type { ModuleNamespaces } from './namespaces'
 import type { ImportTarget, ModuleRecord } from './record'
 
 export type { LoaderEvaluator }
@@ -65,7 +64,6 @@ export interface ModuleLoaderOptions {
   fetchModuleGraph: FetchModuleGraph
   inlineSourceMap?: () => boolean
   mocks?: LoaderMocks
-  namespaces: ModuleNamespaces
   getVitestExternal?: (id: string) => LoaderExternal | null
   // the modules that are loading, and the modules that the current test file uses
   tracking?: {

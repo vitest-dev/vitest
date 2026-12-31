@@ -1049,10 +1049,6 @@ export const cliOptionsConfig: VitestCLIOptions = {
             argument: '',
             subcommands: null,
           },
-          strict: {
-            description:
-              'Follow ECMAScript also where it breaks features of Vitest, like `vi.spyOn` for an export of a module. (default: `false`)',
-          },
         },
       },
       viteModuleRunner: {

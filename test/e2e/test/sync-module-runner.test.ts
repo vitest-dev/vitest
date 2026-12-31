@@ -129,23 +129,24 @@ test.for([
   expect(exitCode).toBe(enabled ? 0 : 1)
 })
 
-test.for(['forks', 'vmThreads'] as const)('strict (%s)', async (pool) => {
+test.for(['forks', 'vmThreads'] as const)('module namespaces (%s)', async (pool) => {
   const { stderr, errorTree } = await runInlineTests(
     {
       'package.json': JSON.stringify({ type: 'module' }),
       'dep.js': `export let count = 0\nexport function increment() { return ++count }`,
+      'user.js': `import { increment } from './dep.js'\nexport const callIncrement = () => increment()`,
       'mocked.js': `export function fn() { return 'original' }\nexport const value = 1`,
-      'data.json': JSON.stringify({ value: 1 }),
       'namespace.test.js': /* js */ `
         import { inspect } from 'node:util'
         import { expect, test, vi } from 'vitest'
         import { count, increment } from './dep.js'
         import * as ns from './dep.js'
+        import { callIncrement } from './user.js'
 
         test('live bindings', () => {
           increment()
           expect([count, ns.count]).toEqual([1, 1])
-          expect(inspect(ns)).toContain('increment: [Function: increment]')
+          expect(inspect(ns)).toBe('[Module: null prototype] { count: 1, increment: [Function: increment] }')
           expect({ ...ns }).toEqual({ count: 1, increment })
         })
         test('one namespace', async () => {
@@ -157,7 +158,21 @@ test.for(['forks', 'vmThreads'] as const)('strict (%s)', async (pool) => {
         test('no changes', () => {
           expect(() => { ns.count = 2 }).toThrow(TypeError)
           expect(() => { delete ns.count }).toThrow(TypeError)
-          expect(() => vi.spyOn(ns, 'increment')).toThrow('Module namespace is not configurable in ESM')
+          expect(() => Object.defineProperty(ns, 'count', { value: 2 })).toThrow(TypeError)
+        })
+        test('vi.spyOn', async () => {
+          const original = increment
+          const spy = vi.spyOn(ns, 'increment').mockReturnValue('spy')
+          expect([ns.increment(), increment(), callIncrement()]).toEqual(['spy', 'spy', 'spy'])
+          expect((await import('./dep.js')).increment()).toBe('spy')
+          expect(spy).toHaveBeenCalledTimes(4)
+          expect(vi.isMockFunction(ns.increment)).toBe(true)
+          vi.restoreAllMocks()
+          expect(ns.increment).toBe(original)
+          vi.spyOn(ns, 'count', 'get').mockReturnValue(10)
+          expect(count).toBe(10)
+          vi.restoreAllMocks()
+          expect(count).toBe(1)
         })
       `,
       'mock.test.js': /* js */ `
@@ -173,26 +188,12 @@ test.for(['forks', 'vmThreads'] as const)('strict (%s)', async (pool) => {
           expect(dep.increment).toHaveBeenCalledOnce()
         })
       `,
-      'json.test.js': `import { value } from './data.json'\nconsole.log(value)`,
-      'json-default.test.js': /* js */ `
-        import { expect, test } from 'vitest'
-        import data from './data.json'
-        test('default export', () => expect(data).toEqual({ value: 1 }))
-      `,
     },
-    { pool, experimental: { syncModuleRunner: { strict: true } } },
+    { pool, experimental: { syncModuleRunner: true } },
   )
-  expect(stderr).toContain('SyntaxError')
+  expect(stderr).toBe('')
   expect(errorTree()).toMatchInlineSnapshot(`
     {
-      "json-default.test.js": {
-        "default export": "passed",
-      },
-      "json.test.js": {
-        "__module_errors__": [
-          "The requested module '/data.json' does not provide an export named 'value'",
-        ],
-      },
       "mock.test.js": {
         "vi.mock": "passed",
       },
@@ -200,6 +201,7 @@ test.for(['forks', 'vmThreads'] as const)('strict (%s)', async (pool) => {
         "live bindings": "passed",
         "no changes": "passed",
         "one namespace": "passed",
+        "vi.spyOn": "passed",
       },
     }
   `)

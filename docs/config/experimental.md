@@ -345,6 +345,7 @@ The modules behave like ES modules in Node.js:
 - A missing export throws a `SyntaxError` before any module of the graph runs.
 - Only CommonJS modules have `require`, `module`, `exports`, `__filename` and `__dirname`. [`injectCjsGlobals`](/config/injectcjsglobals) has no effect.
 - [`deps.interopDefault`](/config/deps#deps-interopdefault) is `false` by default.
+- A module namespace (`import * as ns`, `await import()`) cannot be changed. [`vi.spyOn`](/api/vi#vi-spyon) still works for its exports, but other libraries that patch a namespace don't.
 
 The runner also supports [`vi.requireActual`](/api/vi#vi-requireactual), [`vi.requireMock`](/api/vi#vi-requiremock) and [`import defer`](https://github.com/tc39/proposal-defer-import-eval).
 
@@ -396,17 +397,6 @@ interface LazyImportsOptions {
 ::: warning
 A syntax error in an unused module that Vitest doesn't transform is not reported.
 :::
-
-### experimental.syncModuleRunner.strict {#experimental-syncmodulerunner-strict}
-
-- **Type:** `boolean`
-- **Default:** `false`
-
-Follows ECMAScript also where Vitest is less strict to support its own features:
-
-- A module namespace (`import * as ns`, `await import()`) cannot be changed, so [`vi.spyOn`](/api/vi#vi-spyon) throws an error for an export of a module. Use [`vi.mock(path, { spy: true })`](/api/vi#vi-mock) instead.
-- JSON modules have only a default export, unless [`json.namedExports`](https://vite.dev/config/shared-options#json-namedexports) is set.
-- [Import attributes](https://github.com/tc39/proposal-import-attributes) are enabled if Vite supports them.
 
 ## experimental.nodeLoader <Version type="experimental">4.1.0</Version> {#experimental-nodeloader}
 

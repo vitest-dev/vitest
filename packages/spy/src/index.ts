@@ -472,7 +472,7 @@ export function spyOn<T extends object, K extends keyof any>(
       (StringPrototypeIncludes(error.message, 'Cannot redefine property') ||
         StringPrototypeIncludes(error.message, 'Cannot replace module namespace') ||
         StringPrototypeIncludes(error.message, "can't redefine non-configurable property") ||
-        // the namespaces of the strict module runner are proxies
+        // the namespaces of `experimental.syncModuleRunner` are proxies, `vi.spyOn` unwraps them
         StringPrototypeIncludes(error.message, "'defineProperty' on proxy"))
     ) {
       throw new TypeError(

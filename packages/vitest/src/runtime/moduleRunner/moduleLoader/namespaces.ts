@@ -1,142 +1,192 @@
 import type { ModuleInstance } from './instance'
 import type { InspectOptionsStylized } from './namespace'
 import { inspect } from 'node:util'
+import { getNames, hasKnownNames } from './exports'
 import { inspectNamespace, markModuleNamespace } from './namespace'
 
 type Exports = Record<string, any>
+type Target = Record<string | symbol, any>
+
+interface CreatedNamespace {
+  namespace: Exports
+  // the exports of the module are final
+  lock: () => void
+}
+
+// the objects behind the namespaces, the named imports of every module read them
+const spyTargets = new WeakMap<object, () => Exports>()
+
+/**
+ * The namespaces follow ECMAScript, so other code cannot change them. `vi.spyOn` is an exception:
+ * it replaces the export in the object behind the namespace.
+ */
+export function getSpyTarget(object: object): object {
+  return spyTargets.get(object)?.() ?? object
+}
 
 /**
  * What the code of a module gets as the namespace of another module: `import * as ns`,
  * `export * as ns` and `import()`. The module loader keeps the exports in `instance.exports`,
  * and named imports read them from there.
  */
-export interface ModuleNamespaces {
-  get: (instance: ModuleInstance) => Exports
-  // The namespace of `import defer`: the first read of an export calls `load`, which runs the
-  // module. `names` are the exports of the module, if they are known before it runs
-  createDeferred: (names: string[] | undefined, load: () => Exports) => Exports
-  // the module ran or failed, its exports are final
-  lock: (instance: ModuleInstance) => void
+export class ModuleNamespaces {
+  private created = new WeakMap<ModuleInstance, CreatedNamespace>()
+
+  get(instance: ModuleInstance): Exports {
+    // the exports of a CommonJS module are not bindings
+    if (instance.record.commonjs) {
+      return instance.exports
+    }
+    let created = this.created.get(instance)
+    if (!created) {
+      const { exports, record, status } = instance
+      created = createNamespace(exports, hasKnownNames(record) ? getNames(record) : undefined)
+      this.created.set(instance, created)
+      if (status === 'evaluated' || status === 'failed') {
+        created.lock()
+      }
+    }
+    return created.namespace
+  }
+
+  lock(instance: ModuleInstance): void {
+    this.created.get(instance)?.lock()
+  }
 }
 
-/**
- * The namespace is the object of the module loader, so `vi.spyOn` can replace an export
- * for every module that imports it.
- */
-export const spyableNamespaces: ModuleNamespaces = {
-  get: (instance) => instance.exports,
-  lock() {},
-  createDeferred(names, load) {
-    const target: Record<string | symbol, any> = Object.create(null)
-    const deferred = new DeferredExports(target, names, load, true)
-    Object.defineProperty(target, Symbol.toStringTag, { value: 'Deferred Module' })
-    // a log does not run the module
-    Object.defineProperty(target, inspect.custom, {
-      value: (depth: number, options: InspectOptionsStylized, nodeInspect: typeof inspect) =>
-        deferred.exports
-          ? inspectNamespace.call(deferred.exports, depth, options, nodeInspect)
-          : options.stylize('[Deferred Module]', 'special'),
-    })
-    deferred.addKnownNames()
-    return markModuleNamespace(
-      new Proxy(target, {
-        ...createDeferredTraps(target, deferred),
-        defineProperty: (_, key, descriptor) =>
-          Reflect.defineProperty(isDeferredExport(key) ? deferred.read() : target, key, descriptor),
-        deleteProperty: (_, key) =>
-          (!isDeferredExport(key) || Reflect.deleteProperty(deferred.read(), key)) &&
-          Reflect.deleteProperty(target, key),
-      }),
-    )
-  },
+// `names` are the exports of the module, if they are known before it runs
+function createNamespace(exports: Exports, names: string[] | undefined): CreatedNamespace {
+  const target: Target = Object.create(null)
+  Object.defineProperty(target, Symbol.toStringTag, { value: 'Module' })
+  defineInspect(target, (...args) => inspectNamespace.call(exports, ...args))
+  if (names) {
+    addNames(target, names)
+  }
+  const isLocked = () => !Object.isExtensible(target)
+  const has = (key: string) => (isLocked() ? Object.hasOwn(target, key) : key in exports)
+  const namespace = new Proxy(target, {
+    get: (_, key) => (typeof key === 'string' && has(key) ? exports[key] : target[key]),
+    has: (_, key) => (typeof key === 'string' ? has(key) : key in target),
+    set: () => false,
+    ownKeys: () => [...(isLocked() ? [] : Object.keys(exports)), ...Reflect.ownKeys(target)],
+    getOwnPropertyDescriptor(_, key) {
+      if (typeof key !== 'string') {
+        return Reflect.getOwnPropertyDescriptor(target, key)
+      }
+      // a proxy can report only the keys of its target as not configurable
+      return has(key) ? { ...getDescriptor(exports, key), configurable: !isLocked() } : undefined
+    },
+    defineProperty: (_, key, descriptor) =>
+      typeof key === 'string'
+        ? has(key) && isSameExport(descriptor, () => exports[key])
+        : Object.hasOwn(target, key) && Reflect.defineProperty(target, key, descriptor),
+    deleteProperty: (_, key) => (typeof key === 'string' ? !has(key) : !(key in target)),
+    setPrototypeOf: (_, prototype) => prototype === null,
+    preventExtensions: isLocked,
+  })
+  spyTargets.set(namespace, () => exports)
+  return {
+    namespace: markModuleNamespace(namespace),
+    lock() {
+      if (!isLocked()) {
+        addNames(target, Object.keys(exports))
+      }
+    },
+  }
 }
 
 // a promise that resolves with the namespace reads "then"
-export function isDeferredExport(key: string | symbol): key is string {
-  return typeof key === 'string' && key !== 'then'
-}
+const isExport = (key: string | symbol): key is string => typeof key === 'string' && key !== 'then'
 
 /**
- * The exports of a deferred module. A proxy can report only the keys of its target if the target
- * is not extensible, so the target has the names too.
+ * The namespace of `import defer`: the first read of an export calls `load`, which runs the module.
+ * `names` are the exports of the module, if they are known before it runs.
  */
-export class DeferredExports {
-  exports: Exports | undefined
-
-  constructor(
-    private target: object,
-    private names: string[] | undefined,
-    private load: () => Exports,
-    readonly configurable: boolean,
-  ) {}
-
-  get hasKnownNames(): boolean {
-    return !!this.names
-  }
-
-  read(): Exports {
-    if (!this.exports) {
-      this.exports = this.load()
-      if (!this.names) {
-        this.addNames(Object.keys(this.exports))
+export function createDeferredNamespace(names: string[] | undefined, load: () => Exports): Exports {
+  const target: Target = Object.create(null)
+  let exports: Exports | undefined
+  const read = () => {
+    if (!exports) {
+      exports = load()
+      if (!names) {
+        addNames(target, Object.keys(exports).filter(isExport))
       }
     }
-    return this.exports
+    return exports
   }
-
-  addKnownNames(): void {
-    if (this.names) {
-      this.addNames(this.names)
-    }
+  Object.defineProperty(target, Symbol.toStringTag, { value: 'Deferred Module' })
+  // a log does not run the module
+  defineInspect(target, (depth, options, nodeInspect) =>
+    exports
+      ? inspectNamespace.call(exports, depth, options, nodeInspect)
+      : options.stylize('[Deferred Module]', 'special'),
+  )
+  if (names) {
+    addNames(target, names.filter(isExport))
   }
-
-  private addNames(names: string[]): void {
-    for (const name of names) {
-      if (isDeferredExport(name)) {
-        Object.defineProperty(this.target, name, {
-          value: undefined,
-          writable: true,
-          enumerable: true,
-          configurable: this.configurable,
-        })
-      }
-    }
-    Object.preventExtensions(this.target)
-  }
-}
-
-export function createDeferredTraps(
-  target: Record<string | symbol, any>,
-  deferred: DeferredExports,
-): ProxyHandler<Exports> {
-  return {
-    get: (_, key) => (isDeferredExport(key) ? deferred.read()[key] : target[key]),
-    has: (_, key) => (isDeferredExport(key) ? key in deferred.read() : key in target),
+  const namespace = new Proxy(target, {
+    get: (_, key) => (isExport(key) ? read()[key] : target[key]),
+    has: (_, key) => (isExport(key) ? key in read() : key in target),
     set: () => false,
     ownKeys() {
-      deferred.read()
+      read()
       return Reflect.ownKeys(target)
     },
     getOwnPropertyDescriptor(_, key) {
-      if (!isDeferredExport(key)) {
+      if (!isExport(key)) {
         return Reflect.getOwnPropertyDescriptor(target, key)
       }
-      const exports = deferred.read()
-      return key in exports
-        ? {
-            value: exports[key],
-            writable: true,
-            enumerable: true,
-            configurable: deferred.configurable,
-          }
-        : undefined
+      const exports = read()
+      return key in exports ? { ...getDescriptor(exports, key), configurable: false } : undefined
     },
+    defineProperty(_, key, descriptor) {
+      if (!isExport(key)) {
+        return Reflect.defineProperty(target, key, descriptor)
+      }
+      const exports = read()
+      return key in exports && isSameExport(descriptor, () => exports[key])
+    },
+    deleteProperty: (_, key) =>
+      isExport(key) ? !(key in read()) : Reflect.deleteProperty(target, key),
     setPrototypeOf: (_, prototype) => prototype === null,
     preventExtensions() {
-      if (!deferred.hasKnownNames) {
-        deferred.read()
+      if (!names) {
+        read()
       }
       return true
     },
+  })
+  spyTargets.set(namespace, read)
+  return markModuleNamespace(namespace)
+}
+
+// a proxy can report only the keys of its target if the target is not extensible
+function addNames(target: Target, names: string[]): void {
+  for (const name of names) {
+    Object.defineProperty(target, name, { value: undefined, writable: true, enumerable: true })
   }
+  Object.preventExtensions(target)
+}
+
+// Node.js prints the target of a proxy, so the target has the function
+function defineInspect(
+  target: Target,
+  value: (depth: number, options: InspectOptionsStylized, nodeInspect: typeof inspect) => string,
+): void {
+  Object.defineProperty(target, inspect.custom, { value })
+}
+
+function getDescriptor(exports: Exports, key: string): PropertyDescriptor {
+  return { value: exports[key], writable: true, enumerable: true }
+}
+
+// like [[DefineOwnProperty]] of a module namespace, the call succeeds if it changes nothing
+function isSameExport(descriptor: PropertyDescriptor, getValue: () => unknown): boolean {
+  return (
+    descriptor.configurable !== true &&
+    descriptor.enumerable !== false &&
+    descriptor.writable !== false &&
+    !('get' in descriptor || 'set' in descriptor) &&
+    (!('value' in descriptor) || Object.is(descriptor.value, getValue()))
+  )
 }

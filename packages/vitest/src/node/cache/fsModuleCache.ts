@@ -423,7 +423,6 @@ export class FileSystemModuleCache {
           // Vitest transforms these modules itself for the module loader
           syncModuleRunner: moduleLoader && [
             MODULE_ANALYSIS_VERSION,
-            moduleLoader.strict,
             moduleLoader.lazyImports && moduleLoader.lazyImports.propertyReadSideEffects,
             moduleLoader.lazyImports && moduleLoader.lazyImports.unknownGlobalSideEffects,
           ],

@@ -48,7 +48,7 @@ export async function runVmTests(
     rpc,
     traces,
     true,
-    !!ctx.config.experimental.syncModuleRunner,
+    ctx.config.experimental.syncModuleRunner,
   )
   state.environment = environment
   loader?.evaluatedModules.idToModuleMap.forEach((_, id) => state.dependencies?.add(id))

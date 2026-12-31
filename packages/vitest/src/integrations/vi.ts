@@ -692,7 +692,7 @@ function createVitest(): VitestUtils {
       if (object?.[Symbol.toStringTag] === 'Module') {
         assertMockingSupported('vi.spyOn() on a module namespace')
       }
-      return spyOn(object, ...args)
+      return spyOn(getSpyTarget(object), ...args)
     }) as typeof spyOn,
     fn,
     when,
@@ -1053,6 +1053,21 @@ function _mocker(): VitestMocker {
           )
         },
       })
+}
+
+// the namespaces of `experimental.syncModuleRunner` cannot be changed, the mocker has the object behind them
+function getSpyTarget(object: any): any {
+  const tag = object?.[Symbol.toStringTag]
+  if (tag !== 'Module' && tag !== 'Deferred Module') {
+    return object
+  }
+  const mocker: unknown = Reflect.get(globalThis, '__vitest_mocker__')
+  return typeof mocker === 'object' &&
+    mocker !== null &&
+    'getSpyTarget' in mocker &&
+    typeof mocker.getSpyTarget === 'function'
+    ? mocker.getSpyTarget(object)
+    : object
 }
 
 function createImportOriginal(path: string, importer: string): ModuleMockImportOriginal {

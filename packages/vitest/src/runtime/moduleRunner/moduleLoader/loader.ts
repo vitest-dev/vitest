@@ -25,6 +25,7 @@ import { createImportMeta } from './importMeta'
 import { getOwner, isAncestor, ModuleInstance } from './instance'
 import { createLinkError, findImportLocation } from './linkError'
 import { isNativeModuleNamespace, patchModuleNamespaceCheck } from './namespace'
+import { createDeferredNamespace, ModuleNamespaces } from './namespaces'
 import { findImport, isDeferred, isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
@@ -54,6 +55,7 @@ export class ModuleLoader implements InstanceHost {
   private mocks: LoaderMocks | undefined
   private instances = new Map<ModuleRecord, ModuleInstance>()
   private resets = 0
+  private namespaces = new ModuleNamespaces()
   private commonJsNamespaces = new WeakMap<object, Record<string, unknown>>()
   private deferredExternals = new Map<string, Record<string, any>>()
   // the records that the modules of this loader can import
@@ -697,7 +699,7 @@ export class ModuleLoader implements InstanceHost {
     const namespaces = (instance.deferredNamespaces ??= new Map())
     let namespace = namespaces.get(nodeMode)
     if (!namespace) {
-      namespace = this.options.namespaces.createDeferred(
+      namespace = createDeferredNamespace(
         hasKnownNames(record) ? getNames(record) : undefined,
         () => {
           this.evaluateDeferred(instance)
@@ -716,7 +718,7 @@ export class ModuleLoader implements InstanceHost {
     const key = `${target.externalize}\0${importer.record.nodeMode}`
     let namespace = this.deferredExternals.get(key)
     if (!namespace) {
-      namespace = this.options.namespaces.createDeferred(undefined, () =>
+      namespace = createDeferredNamespace(undefined, () =>
         withoutRestart(() => this.externals.load(target, importer)),
       )
       this.deferredExternals.set(key, namespace)
@@ -1218,11 +1220,11 @@ export class ModuleLoader implements InstanceHost {
       return exports.then((exports) => this.toNamespace(exports))
     }
     const owner = getOwner(exports)
-    return owner ? this.options.namespaces.get(owner) : exports
+    return owner ? this.namespaces.get(owner) : exports
   }
 
   lockNamespace(instance: ModuleInstance): void {
-    this.options.namespaces.lock(instance)
+    this.namespaces.lock(instance)
   }
 
   private createContext(instance: ModuleInstance): LoaderContext {

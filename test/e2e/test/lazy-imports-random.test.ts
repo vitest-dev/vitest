@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { runInlineTests } from '#test-utils'
 
-// Every graph runs with lazy imports, without them, in strict mode and in Node. The side effects have to happen
+// Every graph runs with lazy imports, without them and in Node. The side effects have to happen
 // in the same order, and the code has to read the same values. A module logs its side effects,
 // so a graph also fails if a module with side effects is skipped.
 
@@ -329,12 +329,12 @@ async function runGraphs(graphs: Record<string, Graph>, pool: string) {
       export default {
         test: {
           pool: '${pool}',
-          projects: ['lazy', 'sync', 'strict'].map((name) => ({
+          projects: ['lazy', 'sync'].map((name) => ({
             extends: true,
             test: {
               name,
               provide: { output: import.meta.dirname + '/' + name + '.json' },
-              experimental: { syncModuleRunner: { lazyImports: name !== 'sync', strict: name === 'strict' } },
+              experimental: { syncModuleRunner: { lazyImports: name === 'lazy' } },
             },
           })),
         },
@@ -354,7 +354,7 @@ async function runGraphs(graphs: Record<string, Graph>, pool: string) {
   const node: Record<string, string[]> = JSON.parse(
     execFileSync(process.execPath, [join(root, 'node.js')], { encoding: 'utf8' }),
   )
-  return { lazy: read('lazy'), sync: read('sync'), strict: read('strict'), node }
+  return { lazy: read('lazy'), sync: read('sync'), node }
 }
 
 function isRun({ ran }: { ran: string[] }, name: string, path: string): boolean {
@@ -390,11 +390,10 @@ test('an unused module runs only if it can have side effects', async () => {
       pure: [],
     }
   })
-  const { lazy, sync, strict, node } = await runGraphs(graphs, 'forks')
+  const { lazy, sync, node } = await runGraphs(graphs, 'forks')
   expect(node.effects).toHaveLength(effects.length + 1)
   expect(sync.results).toEqual(node)
   expect(lazy.results).toEqual(node)
-  expect(strict.results).toEqual(node)
   expect(graphs.values.pure.filter((path) => isRun(lazy, 'values', path))).toEqual([])
 })
 
@@ -408,7 +407,7 @@ test('random module graphs run like in Node', { repeats: 9, shrink: true }, asyn
     },
     { min: 1, max: 20 },
   )
-  const { lazy, sync, strict, node } = await runGraphs(graphs, pool)
+  const { lazy, sync, node } = await runGraphs(graphs, pool)
   for (const [name, { files, pure }] of Object.entries(graphs)) {
     const { 'log.js': _, ...modules } = files
     // modules that wait for the same top-level `await` can run in another order than in Node
@@ -419,7 +418,6 @@ test('random module graphs run like in Node', { repeats: 9, shrink: true }, asyn
     })
     expect(getResult(sync.results)).toEqual(getResult(node))
     expect(getResult(lazy.results)).toEqual(getResult(node))
-    expect(getResult(strict.results)).toEqual(getResult(node))
     const skipped = pure.filter((path) => !isRun(lazy, name, path))
     expect.sometimes(skipped.length > 0, 'a module that does not run')
   }

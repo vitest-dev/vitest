@@ -45,8 +45,6 @@ export interface LoaderEvaluatorOptions {
   getEnvironmentName?: () => string
   // the variables of a web worker in the scope of each module
   scope?: Record<string, unknown>
-  // `import()` returns a promise of the vm context
-  contextPromises?: boolean
 }
 
 /**
@@ -208,9 +206,9 @@ export class LoaderEvaluator implements ModuleEvaluator {
     }
   }
 
-  // the promise that `import()` returns
+  // `import()` returns a promise of the context that runs the modules
   toImportPromise<T>(promise: Promise<T>): Promise<T> {
-    return this.vmOptions && this.options.contextPromises
+    return this.vmOptions
       ? new this.Promise((resolve, reject) => promise.then(resolve, reject))
       : promise
   }
