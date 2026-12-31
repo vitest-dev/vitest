@@ -7,7 +7,7 @@ import type { LinkProblem } from './linkError'
 import type { ImportTarget } from './record'
 import type { MissingImport } from './selection'
 import type { LoaderEvaluator, LoaderMocks, ModuleLoaderOptions, RequestMode } from './types'
-import { cleanUrl, isPrimitive } from '@vitest/utils/helpers'
+import { cleanUrl, isPrimitive, noop } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../../utils/modules'
 import { withInlineSourceMap } from '../../../utils/moduleSourceMap'
@@ -542,6 +542,8 @@ export class ModuleLoader implements InstanceHost {
       this.createContext(instance),
       `${code.slice(0, offset)}${YIELD}${code.slice(offset + YIELD.length)}`,
       instance.node,
+      instance.record.topLevelAwait,
+      () => this.finish(instance),
     )
   }
 
@@ -901,6 +903,7 @@ export class ModuleLoader implements InstanceHost {
         throw error
       },
     )
+    promise.catch(noop)
     instance.walkPromise = promise
     return promise
   }
@@ -1084,6 +1087,7 @@ export class ModuleLoader implements InstanceHost {
   }
 
   private run(instance: ModuleInstance): Record<string, any> {
+    instance.started = true
     try {
       if (instance.resume) {
         instance.resume()
@@ -1123,14 +1127,12 @@ export class ModuleLoader implements InstanceHost {
   }
 
   // like ES modules, the static imports of an async module start before
-  // its own code, and only the async ones are awaited
-  private evaluateAsync(
-    instance: ModuleInstance,
-    parent: ModuleInstance | undefined,
-  ): Promise<any> {
+  // its own code, and only the async ones are awaited. A module that has nothing
+  // to wait for runs now, also if a module with top-level `await` is in its cycle
+  private evaluateAsync(instance: ModuleInstance, parent: ModuleInstance | undefined): any {
     instance.status = 'evaluating'
     instance.parent = parent
-    let evaluation: Promise<unknown>
+    let evaluation: Promise<unknown> | void
     try {
       const pending = instance.record.hoistedMocks
         ? this.preloadVitest(instance)
@@ -1147,28 +1149,33 @@ export class ModuleLoader implements InstanceHost {
             ? waiting.then(() => this.runAsyncModule(instance))
             : this.runAsyncModule(instance)
         })
-      evaluation = pending ? pending.then(run) : Promise.resolve(run())
+      evaluation = pending ? pending.then(run) : run()
     } catch (error) {
-      evaluation = Promise.reject(error)
+      instance.fail(error)
+      throw error
     }
-    const promise = evaluation.then(
-      () => {
-        if (instance.status !== 'evaluated') {
-          this.finish(instance)
-        }
-        return instance.exports
-      },
-      (error) => {
-        instance.fail(error)
-        throw error
-      },
-    )
+    const finish = () => {
+      if (instance.status !== 'evaluated') {
+        this.finish(instance)
+      }
+      return instance.exports
+    }
+    if (!evaluation) {
+      return finish()
+    }
+    const promise = evaluation.then(finish, (error) => {
+      instance.fail(error)
+      throw error
+    })
+    // the importer can stop at the error of another import, the module keeps its error
+    promise.catch(noop)
     instance.promise = promise
     instance.node.promise = promise
     return promise
   }
 
   private runAsyncModule(instance: ModuleInstance): Promise<void> | void {
+    instance.started = true
     if (instance.resume) {
       return instance.resume()
     }

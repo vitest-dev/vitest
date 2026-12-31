@@ -155,9 +155,16 @@ export class LoaderEvaluator implements ModuleEvaluator {
     context: LoaderContext,
     code: string,
     module: Readonly<EvaluatedModuleNode>,
-  ): () => void {
+    topLevelAwait = false,
+    onFinished: () => void = noop,
+  ): () => void | Promise<void> {
     const scope = this.createScope(context, module)
-    const execution = this.compile(module, scope.names, code, 'function*')
+    const execution = this.compile(
+      module,
+      scope.names,
+      code,
+      topLevelAwait ? 'async function*' : 'function*',
+    )
     let generator: Iterator<unknown>
     try {
       const created = execution.run.apply(scope.self, scope.values)
@@ -173,6 +180,19 @@ export class LoaderEvaluator implements ModuleEvaluator {
     }
     return () => {
       const finish = execution.measure()
+      if (topLevelAwait) {
+        return Promise.resolve(generator.next())
+          .then(
+            () => {
+              scope.done()
+              onFinished()
+            },
+            (error: unknown) => {
+              throw enhanceError(error, scope)
+            },
+          )
+          .finally(finish)
+      }
       try {
         generator.next()
         scope.done()
@@ -313,7 +333,7 @@ export class LoaderEvaluator implements ModuleEvaluator {
     module: Readonly<EvaluatedModuleNode>,
     names: string[],
     code: string,
-    kind: 'function' | 'async function' | 'function*',
+    kind: 'function' | 'async function' | 'function*' | 'async function*',
   ): {
     run: (...args: unknown[]) => unknown
     finish: () => void

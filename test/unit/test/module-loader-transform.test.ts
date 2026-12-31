@@ -252,6 +252,38 @@ function hasSideEffects(
   return moduleLoaderTransform(code, null, '/src/m.ts', options).analysis.sideEffects
 }
 
+// like Rolldown
+test('a conversion has no side effects only for primitive values', () => {
+  const object = `const o = { toString() { run() }, valueOf() { run() } }\n`
+  const pure = [
+    `export const a = \`\${1 + 2}\``,
+    `const p = 'a'\nexport const a = \`\${p}-b\``,
+    `const p = 'a'\nexport const a = p + '-b'`,
+    `const second = 1000\nconst minute = second * 60\nexport const a = -minute`,
+    `export const a = true ? 'a' : 'b'\nexport const b = a + 1`,
+    `export const a = Math.PI * 2`,
+    `export const a = 1n * 2n`,
+    `${object}export const a = [!o, typeof o, void o, o === 1]`,
+    `import { p } from './p'\nexport const a = p === 1`,
+  ]
+  const impure = [
+    `${object}export const a = \`\${o}\``,
+    `${object}export const a = o + 1`,
+    `${object}export const a = -o`,
+    `const f = () => {}\nexport const a = \`\${f}\``,
+    `import { p } from './p'\nexport const a = \`\${p}\``,
+    `import { p } from './p'\nexport const a = p * 2`,
+    `const s = Symbol()\nexport const a = \`\${s}\``,
+    `export const a = Symbol() + ''`,
+    `export const a = 1n + 1`,
+    `export const a = 1n / 0n`,
+    `export const a = +1n`,
+    `let p = 'a'\np = o\nexport const a = \`\${p}\``,
+  ]
+  expect(pure.filter((code) => hasSideEffects(code))).toEqual([])
+  expect(impure.filter((code) => !hasSideEffects(code))).toEqual([])
+})
+
 test('a call of a global has no side effects only with safe arguments', () => {
   expect(hasSideEffects(`export const a = Symbol('a')`)).toBe(false)
   expect(hasSideEffects(`export const a = Math.max(1, 2)`)).toBe(false)

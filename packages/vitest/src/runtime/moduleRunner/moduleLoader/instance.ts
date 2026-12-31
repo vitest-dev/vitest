@@ -66,7 +66,9 @@ export class ModuleInstance {
   // the getters of the exports, if a read during the walk created the scope of the module
   getters: Map<string, () => unknown> | undefined = undefined
   // runs the module after the scope was created
-  resume: (() => void) | undefined = undefined
+  resume: (() => void | Promise<void>) | undefined = undefined
+  // the code of the module runs or ran, before that the module can wait for its imports
+  started = false
   // the `export *` source of each name, if the names of the module are not known before it runs
   private starSources: Map<string, any> | undefined = undefined
   // the namespace of each `export *` by the index of its import, after its line ran.
@@ -93,11 +95,12 @@ export class ModuleInstance {
     if (record.exports && hasKnownNames(record)) {
       const own = new Set(record.exports.names)
       for (const name of getNames(record)) {
-        if (own.has(name)) {
+        // the code of a module that does not wait for its imports defines its exports first
+        if (own.has(name) && !record.async) {
           this.define(name, readUndefined)
           continue
         }
-        // a module in a cycle reads the binding before the line of `export *` runs
+        // a module in a cycle reads the binding before this module or the line of `export *` runs
         const get = () => this.readBeforeRun(name)
         placeholders.add(get)
         this.define(name, get)
@@ -167,10 +170,14 @@ export class ModuleInstance {
       return this.readImportBinding(origin[0], origin[1])
     }
     if (exports.names.includes(name)) {
-      if (this.status === 'linked' && !this.resume) {
+      if (!this.started && !this.resume) {
         this.host.instantiate(this)
       }
-      return this.getters ? this.getters.get(name)?.() : Reflect.get(this.exports, name)
+      if (this.getters) {
+        return this.getters.get(name)?.()
+      }
+      const getter = Reflect.getOwnPropertyDescriptor(this.exports, name)?.get
+      return getter && placeholders.has(getter) ? undefined : Reflect.get(this.exports, name)
     }
     for (const index of exports.star) {
       const target = this.record.targets[index]
@@ -471,6 +478,7 @@ export class ModuleInstance {
       return
     }
     this.status = 'linked'
+    this.started = false
     this.resume = undefined
     this.getters = undefined
     this.starNamespaces = undefined

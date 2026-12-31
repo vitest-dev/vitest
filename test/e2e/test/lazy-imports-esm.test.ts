@@ -243,6 +243,21 @@ test.for(['forks', 'vmThreads'])('cycles of modules behave like ES modules (%s)'
         'd.js': `${log}import './a.js'\nlog('d')`,
         'importer.js': `${log}import './c.js'\nlog('importer')`,
       },
+      'read-in-an-async-cycle': {
+        'index.js': `${log}import './reader.js'\nimport './async.js'\nexport const value = 1\nexport function fn() {}\nlog('index')`,
+        'reader.js': `import { attempt, log } from '../log.js'\nimport { fn, value } from './index.js'\nlog(typeof fn, attempt(() => value))`,
+        'async.js': `${log}await 1\nlog('async')`,
+      },
+      'read-of-a-module-with-top-level-await-in-a-cycle': {
+        'index.js': `${log}import './reader.js'\nexport const value = 1\nexport function fn() {}\nawait 1\nlog('index')`,
+        'reader.js': `import { attempt, log } from '../log.js'\nimport { fn, value } from './index.js'\nlog(typeof fn, attempt(() => value))`,
+      },
+      'sync-modules-of-an-async-cycle': {
+        'index.js': `${log}import './a.js'\nimport './async.js'\nlog('index')`,
+        'a.js': `${log}import './b.js'\nlog('a')`,
+        'b.js': `${log}import './index.js'\nlog('b')`,
+        'async.js': `${log}log('async start')\nawait 1\nlog('async end')`,
+      },
       'import-of-an-async-cycle-that-fails': {
         'index.js': `${log}import './root.js'\nimport './importer.js'\nlog('index')`,
         'root.js': `${log}import './leaf.js'\nlog('root start')\nawait 1\nthrow new Error('root fails')`,
@@ -299,6 +314,15 @@ test.for(['forks', 'vmThreads'])('cycles of modules behave like ES modules (%s)'
         "importer",
         "index",
       ],
+      "read-in-an-async-cycle": [
+        "function ReferenceError: Cannot access 'value' before initialization",
+        "async",
+        "index",
+      ],
+      "read-of-a-module-with-top-level-await-in-a-cycle": [
+        "function ReferenceError: Cannot access 'value' before initialization",
+        "index",
+      ],
       "reexport-of-a-circular-star": [
         "SyntaxError: The requested module './a.js' does not provide an export named 'foo'",
       ],
@@ -310,6 +334,31 @@ test.for(['forks', 'vmThreads'])('cycles of modules behave like ES modules (%s)'
       ],
       "star-and-circular-reexport": [
         "42 foo 42",
+      ],
+      "sync-modules-of-an-async-cycle": [
+        "b",
+        "a",
+        "async start",
+        "async end",
+        "index",
+      ],
+    }
+  `)
+})
+
+test('an async module that fails after another import failed is not an unhandled error', async () => {
+  const { vitest, node } = await runCases({
+    'two-errors': {
+      'index.js': `import './async.js'\nimport './sync.js'`,
+      'async.js': `await 1\nthrow new Error('async')`,
+      'sync.js': `throw new Error('sync')`,
+    },
+  })
+  expect(vitest).toEqual(node)
+  expect(node).toMatchInlineSnapshot(`
+    {
+      "two-errors": [
+        "Error: sync",
       ],
     }
   `)

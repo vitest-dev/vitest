@@ -23,7 +23,7 @@ const debugMemory = createDebugger('vitest:cache:memory')
 // written by Vitest versions that stored all modules directly in the cache root
 const LEGACY_METADATA_FILE = '_metadata.json'
 // changes when the stored analysis of the module loader changes
-const MODULE_ANALYSIS_VERSION = 27
+const MODULE_ANALYSIS_VERSION = 28
 
 interface CacheManifest extends ManifestContent {
   name: string

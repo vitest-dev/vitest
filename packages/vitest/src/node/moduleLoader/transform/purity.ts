@@ -1,4 +1,5 @@
 import type { ESTree } from 'vite'
+import type { PrimitiveType } from './primitives'
 import {
   isErrorConstructor,
   isKnownGlobal,
@@ -6,6 +7,7 @@ import {
   isKnownObjectPrototypeProperty,
   isPureGlobalMethod,
 } from './knownGlobals'
+import { getPrimitiveType, isSafeBinaryOperator } from './primitives'
 
 type Node = ESTree.Node
 type TopLevelStatement = ESTree.Program['body'][number]
@@ -16,6 +18,8 @@ export interface PurityContext {
   code: string
   // the top-level bindings and the imports of the module
   declared: Set<string>
+  // the top-level constants with a primitive value
+  constants: Map<string, PrimitiveType>
   propertyReadSideEffects: boolean
   unknownGlobalSideEffects: boolean
 }
@@ -99,7 +103,10 @@ function isPure(node: Node | null | undefined, context: PurityContext): boolean 
     case 'ClassExpression':
       return isPureClass(node, context)
     case 'TemplateLiteral':
-      return node.expressions.every((expression) => isPure(expression, context))
+      return node.expressions.every(
+        (expression) =>
+          !!getPrimitiveType(expression, context.constants) && isPure(expression, context),
+      )
     case 'ArrayExpression':
       return node.elements.every(
         (element) =>
@@ -116,6 +123,13 @@ function isPure(node: Node | null | undefined, context: PurityContext): boolean 
       if (node.operator === 'delete') {
         return false
       }
+      // `+` throws for a BigInt
+      if (node.operator === '+' || node.operator === '-' || node.operator === '~') {
+        const type = getPrimitiveType(node.argument, context.constants)
+        if (!type || (type === 'bigint' && node.operator === '+')) {
+          return false
+        }
+      }
       // `typeof` does not throw for a global that does not exist
       return (
         (node.operator === 'typeof' && node.argument.type === 'Identifier') ||
@@ -126,6 +140,11 @@ function isPure(node: Node | null | undefined, context: PurityContext): boolean 
       return (
         node.operator !== 'in' &&
         node.operator !== 'instanceof' &&
+        isSafeBinaryOperator(
+          node.operator,
+          getPrimitiveType(node.left, context.constants),
+          getPrimitiveType(node.right, context.constants),
+        ) &&
         isPure(node.left, context) &&
         isPure(node.right, context)
       )

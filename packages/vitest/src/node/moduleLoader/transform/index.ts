@@ -31,6 +31,7 @@ import {
 import { getTestCall } from '../../testCalls'
 import { generateCodeFrame } from './codeFrame'
 import { parseModule } from './parse'
+import { getPrimitiveConstants } from './primitives'
 import { isPureModuleStatement } from './purity'
 import { addOriginalLocations, createTransformMap } from './sourceMap'
 import { findStatement, getModuleUses } from './uses'
@@ -245,6 +246,7 @@ export function moduleLoaderTransform(
   const purity: PurityContext = {
     code,
     declared: new Set(declared),
+    constants: getPrimitiveConstants(program.body),
     propertyReadSideEffects: options.propertyReadSideEffects ?? true,
     unknownGlobalSideEffects: options.unknownGlobalSideEffects ?? true,
   }

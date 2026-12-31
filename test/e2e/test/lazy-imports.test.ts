@@ -123,7 +123,7 @@ test('a module that no code uses does not run when its graph has top-level await
     'vitest.config.js': { test: { experimental: { syncModuleRunner: { lazyImports: true } } } },
     'src/log.ts': `globalThis.log = []`,
     'src/b.ts': `globalThis.log.push('b')`,
-    'src/c.ts': `import { d } from './d'\nimport { f } from './f'\nexport const value = d + f`,
+    'src/c.ts': `import { d } from './d'\nimport { f } from './f'\nexport const value = [d, f]`,
     'src/d.ts': /* ts */ `
       import './e'
       globalThis.log.push('d:start')
@@ -145,7 +145,7 @@ test('a module that no code uses does not run when its graph has top-level await
         expect(globalThis.log).toEqual(['b', 'e', 'd:start', 'd:end'])
         expect(evaluated()).toEqual(['b.ts', 'd.ts', 'e.ts', 'log.ts'])
         const { value } = await import('./src/c')
-        expect(value).toBe('df')
+        expect(value).toEqual(['d', 'f'])
         expect(evaluated()).toEqual(['b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'log.ts'])
       })
     `,
