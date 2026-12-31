@@ -20,7 +20,7 @@ import { BareModuleMocker, normalizeModuleId } from '../bareModuleMocker'
 import { getNames, hasKnownNames } from './exports'
 import { MockFactories } from './factories'
 import { createModuleNamespace } from './namespace'
-import { findImport, isExternal, ModuleRecord } from './record'
+import { findImport, isDeferred, isExternal, ModuleRecord } from './record'
 import { NOT_MOCKED, removeExtension, SyncRequestError, withoutRestart } from './utils'
 
 const spyModulePath = resolve(distDir, 'spy.js')
@@ -58,6 +58,7 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
   private originals = new Map<string, ImportTarget>()
   private loadingOriginals = new Map<string, Promise<ImportTarget>>()
   private staticMockTargets = new Set<string>()
+  private staticMockIds = new Set<string>()
   // a factory that runs before a module reads it throws at the read
   private factoryErrors = new WeakMap<MockedModule, unknown>()
 
@@ -222,6 +223,18 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
     return !!this.findMockOf(target, specifier)
   }
 
+  // a static `vi.mock` call registers its mock after the graph loads
+  public *getAutomocked(): Iterable<string> {
+    yield* this.staticMockIds
+    if (this.hasRegisteredMocks()) {
+      for (const mock of this.getRegisteredMocks()) {
+        if (mock.type === 'automock' || mock.type === 'autospy') {
+          yield mock.id
+        }
+      }
+    }
+  }
+
   public ordersImports(record: ModuleRecord): boolean {
     return this.ordered.has(record)
   }
@@ -262,6 +275,9 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
     for (const record of added) {
       for (const [specifier, resolved] of Object.entries(record.mocks ?? {})) {
         this.staticMockTargets.add(normalizeModuleId(resolved?.id ?? specifier))
+        if (resolved) {
+          this.staticMockIds.add(resolved.id)
+        }
         this.staticMockTargets.add(resolved?.url ?? specifier)
       }
     }
@@ -460,6 +476,7 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
       ),
     )
     await this.loadOriginals()
+    await this.loader.loadMissing()
     const factories = mocks.filter(
       (mock) => mock.type === 'manual' && !this.factories.getExports(mock),
     )
@@ -796,7 +813,7 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
       const index = findImport(record, rawId)
       return index === undefined
         ? this.loadedHere(graph.getTarget(`${record.path}\0${rawId}`))
-        : record.targets[index]
+        : this.loadedHere(record.targets[index])
     }
     const url = rawId[0] === '.' ? resolve(dirname(record.url), rawId) : rawId
     const loaded = this.loadedHere(graph.getTarget(url))
@@ -828,7 +845,10 @@ export class LoaderMocker extends BareModuleMocker implements LoaderMocks {
 
   // the modules that only other loaders loaded are not loaded here
   private loadedHere(target: ImportTarget | undefined): ImportTarget | undefined {
-    return !(target instanceof ModuleRecord) || this.loader.isEntered(target) ? target : undefined
+    if (isDeferred(target) || (target instanceof ModuleRecord && !this.loader.isEntered(target))) {
+      return undefined
+    }
+    return target
   }
 
   private createMockExports(exports: any, mock: ManualMockedModule): any {

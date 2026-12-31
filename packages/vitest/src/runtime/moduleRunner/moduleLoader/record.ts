@@ -1,4 +1,5 @@
 import type {
+  LoaderDeferred,
   LoaderError,
   LoaderExports,
   LoaderExternal,
@@ -10,19 +11,43 @@ import type {
   LoaderUses,
 } from '../../../types/moduleLoader'
 import fs from 'node:fs'
-import { splitSourceMap } from '../../../utils/moduleSourceMap'
 
-const { readFileSync } = fs
+const { openSync, readSync } = fs
+
+// the server appends to the files, and the worker keeps them open
+const codeFiles = new Map<string, number>()
+
+function readCode(file: string, start: number, length: number): string {
+  let fd = codeFiles.get(file)
+  if (fd === undefined) {
+    fd = openSync(file, 'r')
+    codeFiles.set(file, fd)
+  }
+  const buffer = Buffer.allocUnsafe(length)
+  for (let read = 0; read < length;) {
+    const count = readSync(fd, buffer, read, length - read, start + read)
+    if (!count) {
+      throw new Error(`[vitest] The code of the modules in "${file}" is not complete.`)
+    }
+    read += count
+  }
+  return buffer.toString('utf-8')
+}
 
 /**
  * What an import loads: an inlined module, a module that Node loads, a module that
  * a static `vi.mock` replaced, or the error of an import that cannot load.
  */
-export type ImportTarget = ModuleRecord | LoaderExternal | LoaderReplaced | LoaderError
+export type ImportTarget =
+  | ModuleRecord
+  | LoaderExternal
+  | LoaderReplaced
+  | LoaderError
+  | LoaderDeferred
 
 export interface ModuleSource {
   code: string
-  sourceMap: string | undefined
+  readonly sourceMap: string | undefined
 }
 
 /**
@@ -64,9 +89,12 @@ export class ModuleRecord {
   ambiguousNames: Set<string> | undefined
   dynamicImports: Map<string, ImportTarget> | undefined
   private source: ModuleSource | undefined
-  private tmp: string | undefined
+  private position: LoaderModule['position']
 
-  constructor(module: LoaderModule, tmpDir: string | undefined) {
+  constructor(
+    module: LoaderModule,
+    private codeFile: string | undefined,
+  ) {
     this.id = module.id
     this.url = module.url
     this.file = module.file === undefined ? module.id : module.file
@@ -95,10 +123,7 @@ export class ModuleRecord {
     this.dynamicImports = undefined
     this.source =
       module.code === undefined ? undefined : { code: module.code, sourceMap: module.sourceMap }
-    this.tmp =
-      module.tmp === undefined || module.tmp.includes('/') || tmpDir === undefined
-        ? module.tmp
-        : `${tmpDir}/${module.tmp}`
+    this.position = module.position
   }
 
   // the name of the module in messages and as an importer
@@ -109,10 +134,19 @@ export class ModuleRecord {
   // a lazy module that never runs is never read
   getSource(): ModuleSource {
     if (!this.source) {
-      if (this.tmp === undefined) {
+      const { codeFile, position } = this
+      if (!codeFile || !position) {
         throw new Error(`[vitest] The code of "${this.id}" was not sent to the worker.`)
       }
-      this.source = splitSourceMap(readFileSync(this.tmp, 'utf-8'))
+      const [start, code, map] = position
+      let sourceMap: string | undefined
+      this.source = {
+        code: readCode(codeFile, start, code),
+        // only a stack trace or a debugger needs it
+        get sourceMap() {
+          return map ? (sourceMap ??= readCode(codeFile, start + code, map)) : undefined
+        },
+      }
     }
     return this.source
   }
@@ -142,6 +176,10 @@ export function isExternal(target: ImportTarget | undefined): target is LoaderEx
 
 export function isReplaced(target: ImportTarget | undefined): target is LoaderReplaced {
   return target !== undefined && 'mocked' in target
+}
+
+export function isDeferred(target: ImportTarget | undefined): target is LoaderDeferred {
+  return target !== undefined && 'deferred' in target
 }
 
 export function isError(target: ImportTarget | undefined): target is LoaderError {

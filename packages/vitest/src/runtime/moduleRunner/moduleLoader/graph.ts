@@ -1,6 +1,8 @@
 import type {
+  DeferredRequest,
   LoaderGraph,
   LoaderMockPath,
+  LoaderModule,
   LoaderTarget,
   ModuleGraphRequest,
 } from '../../../types/moduleLoader'
@@ -10,7 +12,7 @@ import { isBuiltin, toBuiltin } from '../../../utils/modules'
 import { normalizeModuleId } from '../bareModuleMocker'
 import { toModuleNotFoundError } from '../utils'
 import { hasKnownNames } from './exports'
-import { isExternal, isReplaced, ModuleRecord } from './record'
+import { isDeferred, isExternal, isReplaced, ModuleRecord } from './record'
 import { hasAsyncExternal } from './utils'
 
 export type FetchModuleGraph = (
@@ -49,6 +51,8 @@ export class ModuleGraph {
   private pendingFetches = new Map<string, Promise<ImportTarget>>()
   // the externals with top-level `await` in their graph, `require` finds them
   private asyncExternals = new Set<string>()
+  // the imports of each module that the server did not send
+  private deferred = new Map<string, [importer: ModuleRecord, index: number][]>()
   private session = randomUUID()
   // the responses that are in the graph, the next request sends them to the server
   private acks: number[] = []
@@ -125,6 +129,24 @@ export class ModuleGraph {
     }
   }
 
+  isDeferred(id: string): boolean {
+    return this.deferred.has(id)
+  }
+
+  getDeferredImports(id: string): [importer: ModuleRecord, index: number][] {
+    return this.deferred.get(id) ?? []
+  }
+
+  async loadDeferred(requests: DeferredRequest[], client: ModuleGraphClient): Promise<void> {
+    const graph = await client.fetchModuleGraph(requests[0].url, requests[0].importer, {
+      session: this.session,
+      acks: this.acks.splice(0),
+      deferred: requests,
+    })
+    this.insert(graph, client)
+    this.acks.push(graph.response)
+  }
+
   canRequire(id: string, client: ModuleGraphClient): boolean {
     return !this.asyncExternals.has(id) && client.canRequire(id)
   }
@@ -151,11 +173,12 @@ export class ModuleGraph {
   // only depend on new modules and on the final flags of known modules
   private insert(graph: LoaderGraph, client: ModuleGraphClient): void {
     const added: ModuleRecord[] = []
-    for (const module of graph.modules) {
+    const packed: LoaderModule[] = graph.packed ? JSON.parse(graph.packed) : []
+    for (const module of [...packed, ...graph.modules]) {
       if (this.ordinals[module.n]) {
         continue
       }
-      const record = new ModuleRecord(module, graph.tmpDir)
+      const record = new ModuleRecord(module, graph.codeFile)
       this.ordinals[module.n] = record
       this.records.set(record.id, record)
       this.targets.set(record.url, record)
@@ -168,7 +191,21 @@ export class ModuleGraph {
     for (const record of added) {
       const imports = record.imports
       for (let index = 0; index < imports.length; index++) {
-        const target = this.resolveTarget(imports[index][1])
+        let target = this.resolveTarget(imports[index][1])
+        if (isDeferred(target)) {
+          const id = target.deferred
+          const loaded = this.records.get(id)
+          if (loaded) {
+            target = loaded
+          } else {
+            const edges = this.deferred.get(id)
+            if (edges) {
+              edges.push([record, index])
+            } else {
+              this.deferred.set(id, [[record, index]])
+            }
+          }
+        }
         record.targets[index] = target
         if (target instanceof ModuleRecord) {
           if (target.importers) {
@@ -185,16 +222,53 @@ export class ModuleGraph {
       }
     }
 
-    propagate(added, 'async')
+    const importers = this.settleDeferred(added, graph.deferred, canRequire)
+    propagate([...added, ...importers], 'async')
     for (const record of added) {
       record.lazy = !record.topLevelAwait && !record.sideEffects && hasKnownNames(record)
     }
     for (const record of added) {
       record.walk = record.targets.some(
-        (target) => !(target instanceof ModuleRecord) || !target.lazy,
+        (target) => !isDeferred(target) && (!(target instanceof ModuleRecord) || !target.lazy),
       )
     }
-    propagate(added, 'walk')
+    for (const importer of importers) {
+      importer.walk ||= importer.targets.some(
+        (target) => target instanceof ModuleRecord && !target.lazy,
+      )
+    }
+    propagate([...added, ...importers], 'walk')
+  }
+
+  // the modules that imported the new modules when they were deferred
+  private settleDeferred(
+    added: ModuleRecord[],
+    loaded: LoaderGraph['deferred'],
+    canRequire: (id: string) => boolean,
+  ): Set<ModuleRecord> {
+    const importers = new Set<ModuleRecord>()
+    const settle = (id: string, target: ImportTarget) => {
+      for (const [importer, index] of this.deferred.get(id) ?? []) {
+        importer.targets[index] = target
+        importers.add(importer)
+        if (target instanceof ModuleRecord) {
+          ;(target.importers ??= []).push(importer)
+        } else {
+          this.addOtherImporter(importer, target, importer.imports[index][0])
+          if (isExternal(target) && hasAsyncExternal(target, canRequire)) {
+            importer.async = true
+          }
+        }
+      }
+      this.deferred.delete(id)
+    }
+    for (const record of added) {
+      settle(record.id, record)
+    }
+    for (const id in loaded) {
+      settle(id, this.resolveTarget(loaded[id]))
+    }
+    return importers
   }
 
   private addOtherImporter(record: ModuleRecord, target: ImportTarget, specifier: string): void {
@@ -236,6 +310,9 @@ export class ModuleGraph {
     }
     if (isReplaced(target)) {
       return [target.mocked, target.url]
+    }
+    if (isDeferred(target)) {
+      return [target.deferred, target.url]
     }
     const id = isExternal(target) ? target.externalize : specifier
     return [normalizeModuleId(id), isBuiltin(id) ? toBuiltin(id) : id]

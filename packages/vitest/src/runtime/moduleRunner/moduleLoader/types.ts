@@ -27,6 +27,8 @@ export interface LoaderMocks {
   getOriginal: (target: LoaderReplaced, importer: string) => ImportTarget | undefined
   // the records are in the graph of the loader from now on
   enter: (records: ModuleRecord[]) => void
+  // the ids of the modules that an automock can read
+  getAutomocked: () => Iterable<string>
   isMocked: (target: ImportTarget, specifier: string) => boolean
   // the imports of the module run in order before it, a factory can make an import wait
   ordersImports: (record: ModuleRecord) => boolean

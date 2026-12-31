@@ -2,11 +2,14 @@ import type { LoaderExternal } from '../../../types/moduleLoader'
 import type { ModuleGraph } from './graph'
 import type { ImportTarget } from './record'
 import { exportsName, getNames, hasKnownNames } from './exports'
-import { isExternal, ModuleRecord } from './record'
+import { isDeferred, isExternal, ModuleRecord } from './record'
 
 const RUN = 0
 const EXPORT = 1
 const NAMESPACE = 2
+
+// an import of a module that is not in the graph of the loader
+export type MissingImport = [record: ModuleRecord, index: number, name: string | null]
 
 type Step = [record: ModuleRecord, kind: 0 | 1 | 2, name: string]
 
@@ -27,7 +30,24 @@ export class ModuleSelection {
   private namespaces = new Set<ModuleRecord>()
   private steps: Step[] = []
 
-  constructor(private graph: ModuleGraph) {}
+  private missing: MissingImport[] = []
+
+  constructor(
+    private graph: ModuleGraph,
+    private isEntered: (record: ModuleRecord) => boolean,
+  ) {}
+
+  takeMissing(): MissingImport[] {
+    return this.missing.splice(0)
+  }
+
+  // the modules of the imports are in the graph now
+  resume(imports: MissingImport[]): void {
+    for (const [record, index, name] of imports) {
+      this.useImport(record, index, name)
+    }
+    this.flush()
+  }
 
   // the modules that are not lazy run with the graph
   enter(records: ModuleRecord[]): void {
@@ -104,7 +124,9 @@ export class ModuleSelection {
   // `null` uses the namespace of the import
   private useImport(record: ModuleRecord, index: number, name: string | null): void {
     const target = record.targets[index]
-    if (target instanceof ModuleRecord) {
+    if (isDeferred(target) || (target instanceof ModuleRecord && !this.isEntered(target))) {
+      this.missing.push([record, index, name])
+    } else if (target instanceof ModuleRecord) {
       this.steps.push([target, name === null ? NAMESPACE : EXPORT, name ?? ''])
     } else {
       this.useProvider(record, target, name)

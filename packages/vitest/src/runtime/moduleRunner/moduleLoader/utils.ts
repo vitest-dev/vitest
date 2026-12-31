@@ -66,7 +66,9 @@ export function toFetchResult(
     id: record.id,
     url: record.url,
     invalidate: false,
-    sourceMap: source.sourceMap,
+    get sourceMap() {
+      return source.sourceMap
+    },
     moduleType: record.commonjs ? 'cjs' : undefined,
   }
 }

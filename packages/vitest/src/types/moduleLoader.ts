@@ -22,9 +22,26 @@ export interface LoaderReplaced {
 }
 
 /**
+ * A module that the server did not transform: it has no side effects, and no code
+ * that was sent reads it. The module loader asks for it if it needs it.
+ */
+export interface LoaderDeferred {
+  deferred: string
+  url: string
+}
+
+/**
  * The number of an inlined module in the session, or how to load a module that is not inlined.
  */
-export type LoaderTarget = number | LoaderExternal | LoaderError | LoaderReplaced
+export type LoaderTarget = number | LoaderExternal | LoaderError | LoaderReplaced | LoaderDeferred
+
+export interface DeferredRequest {
+  id: string
+  url: string
+  importer: string
+  // the names that the code reads, `null` for the namespace
+  names: string[] | null
+}
 
 export interface FetchModuleGraphOptions {
   // the module loader that asks, the server keeps the modules that it has
@@ -35,6 +52,8 @@ export interface FetchModuleGraphOptions {
   testFile?: string
   // the root is loaded even if a mock replaces it
   original?: boolean
+  // the deferred modules that the module loader needs, the url and the importer are not used
+  deferred?: DeferredRequest[]
 }
 
 export type ModuleGraphRequest = Omit<FetchModuleGraphOptions, 'testFile'>
@@ -75,11 +94,11 @@ export interface LoaderModule {
   url: string
   // not sent if it is equal to `id`
   file?: string | null
-  // the code, or the file that has the code with the source map:
-  // a name in `LoaderGraph.tmpDir` or an absolute path
+  // the code, or its place in `LoaderGraph.codeFile`: the start, the length of the code
+  // and the length of the source map after it, in bytes
   code?: string
   sourceMap?: string
-  tmp?: string
+  position?: [start: number, code: number, sourceMap: number]
   // static imports in source order, `__module_runner_import__(index)` imports one
   imports: LoaderImport[]
   // null if the export names cannot be known without evaluating the module
@@ -116,8 +135,12 @@ export interface LoaderMockPath {
 export interface LoaderGraph {
   root: LoaderTarget
   modules: LoaderModule[]
+  // the modules that are the same for every worker, as a JSON array
+  packed?: string
   // the module loader sends this number back after it adds the modules
   response: number
-  // the directory of the `tmp` files that are not absolute paths
-  tmpDir?: string
+  // the file with the code of the modules that have a `position`
+  codeFile?: string
+  // what the requested deferred modules load, by their id
+  deferred?: Record<string, LoaderTarget>
 }

@@ -1,9 +1,10 @@
-import type { LoaderError, LoaderExternal } from '../../../types/moduleLoader'
+import type { DeferredRequest, LoaderError, LoaderExternal } from '../../../types/moduleLoader'
 import type { GetterTracker } from '../../getter-tracker'
 import type { LoaderContext } from './evaluator'
 import type { ModuleGraph, ModuleGraphClient } from './graph'
 import type { InstanceHost } from './instance'
 import type { ImportTarget } from './record'
+import type { MissingImport } from './selection'
 import type { LoaderEvaluator, LoaderMocks, ModuleLoaderOptions, RequestMode } from './types'
 import { cleanUrl, isPrimitive } from '@vitest/utils/helpers'
 import { dirname, resolve } from 'pathe'
@@ -17,7 +18,7 @@ import { createImportMeta } from './importMeta'
 import { isAncestor, ModuleInstance } from './instance'
 import { createLinkError, findImportLocation } from './linkError'
 import { isNativeModuleNamespace, patchModuleNamespaceCheck } from './namespace'
-import { findImport, isError, isExternal, isReplaced, ModuleRecord } from './record'
+import { findImport, isDeferred, isError, isExternal, isReplaced, ModuleRecord } from './record'
 import { ModuleSelection } from './selection'
 import {
   AsyncExternalError,
@@ -48,6 +49,11 @@ export class ModuleLoader implements InstanceHost {
   // the records that the modules of this loader can import
   private entered = new Set<ModuleRecord>()
   private selection: ModuleSelection
+  private loadingMissing: Promise<void> | undefined
+  // the modules that have every module that a read of any of their exports needs
+  private complete = new Set<ModuleRecord>()
+  // a module with hoisted mocks checks the links after the mocks register
+  private checksLinksLater = false
 
   constructor(private options: ModuleLoaderOptions) {
     this.graph = options.graph
@@ -59,7 +65,7 @@ export class ModuleLoader implements InstanceHost {
           options.getVitestExternal?.(id)?.externalize ?? id,
         ),
     }
-    this.selection = new ModuleSelection(this.graph)
+    this.selection = new ModuleSelection(this.graph, (record) => this.isEntered(record))
     this.externals = new ExternalModules({
       evaluator: options.evaluator,
       graph: this.graph,
@@ -163,7 +169,112 @@ export class ModuleLoader implements InstanceHost {
       }
     }
     this.use(resolved, importer ?? url)
+    await this.loadMissing()
     return resolved
+  }
+
+  /**
+   * Loads the modules that the server deferred, but the code or a mock can read them.
+   */
+  async loadMissing(): Promise<void> {
+    for (;;) {
+      if (this.loadingMissing) {
+        await this.loadingMissing
+        continue
+      }
+      const missing = this.selection.takeMissing()
+      const automocked = this.getIncompleteAutomocks()
+      if (!missing.length && !automocked.length) {
+        return
+      }
+      this.loadingMissing = this.loadImports(this.selection, missing)
+        .then(() => this.completeAutomocks(automocked))
+        .finally(() => (this.loadingMissing = undefined))
+    }
+  }
+
+  private getIncompleteAutomocks(): string[] {
+    const ids: string[] = []
+    for (const id of this.mocks?.getAutomocked() ?? []) {
+      const record = this.graph.get(id)
+      if (
+        record ? this.isEntered(record) && !this.complete.has(record) : this.graph.isDeferred(id)
+      ) {
+        ids.push(id)
+      }
+    }
+    return ids
+  }
+
+  // an automock reads every export of the module, but the module runs only at the read
+  private async completeAutomocks(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      const edges = this.graph.getDeferredImports(id)
+      if (edges.length) {
+        await this.loadImports(
+          undefined,
+          edges.map(([record, index]) => [record, index, null]),
+        )
+      }
+      const record = this.graph.get(id)
+      if (record) {
+        await this.completeModule(record)
+      }
+    }
+  }
+
+  // loads the modules of every export, but does not select them to run
+  private async completeModule(record: ModuleRecord): Promise<void> {
+    if (this.complete.has(record)) {
+      return
+    }
+    const selection = new ModuleSelection(this.graph, (record) => this.isEntered(record))
+    selection.root(record)
+    for (;;) {
+      const missing = selection.takeMissing()
+      if (!missing.length) {
+        break
+      }
+      await this.loadImports(selection, missing)
+    }
+    this.complete.add(record)
+  }
+
+  private async loadImports(
+    selection: ModuleSelection | undefined,
+    missing: MissingImport[],
+  ): Promise<void> {
+    const requests = new Map<string, DeferredRequest>()
+    for (const [record, index, name] of missing) {
+      const target = record.targets[index]
+      if (!isDeferred(target)) {
+        continue
+      }
+      const request = requests.get(target.deferred)
+      if (!request) {
+        requests.set(target.deferred, {
+          id: target.deferred,
+          url: target.url,
+          importer: record.path,
+          names: name === null ? null : [name],
+        })
+      } else if (name === null) {
+        request.names = null
+      } else {
+        request.names?.push(name)
+      }
+    }
+    if (requests.size) {
+      await this.graph.loadDeferred(Array.from(requests.values()), this.client)
+    }
+    for (const [record, index] of missing) {
+      this.enter(record.targets[index], record.path)
+      if (!this.checksLinksLater) {
+        this.checkTarget(record, index)
+        this.checkNames(record, index)
+      }
+    }
+    selection?.resume(missing)
   }
 
   // adds the records that the target imports, the modules of other loaders
@@ -197,6 +308,7 @@ export class ModuleLoader implements InstanceHost {
       }
     }
     // a mock can replace a module that cannot load, so these modules check their graph later
+    this.checksLinksLater ||= added.some((record) => record.hoistedMocks)
     if (!added.some((record) => record.hoistedMocks)) {
       try {
         this.checkLinks(added[0], new Set(added))
@@ -234,43 +346,51 @@ export class ModuleLoader implements InstanceHost {
     visit(root)
     for (const record of order) {
       for (let index = 0; index < record.targets.length; index++) {
-        const target = record.targets[index]
-        const specifier = record.imports[index][0]
-        if (isError(target) && !this.mocks?.isMocked(target, specifier)) {
-          throw toModuleNotFoundError(target.error, specifier, record.path)
-        }
+        this.checkTarget(record, index)
       }
     }
     for (const record of linkOrder) {
-      const imports = record.imports
-      for (let index = 0; index < imports.length; index++) {
-        const names = imports[index][2]
-        const source = record.targets[index]
-        if (!names || !(source instanceof ModuleRecord)) {
-          continue
-        }
-        const specifier = imports[index][0]
-        if (!hasKnownNames(source) || this.mocks?.isMocked(source, specifier)) {
-          continue
-        }
-        for (const name of names) {
-          const problem = findExportProblem(source, name)
-          if (!problem) {
-            continue
-          }
-          const conflict = problem === 'ambiguous' ? findConflict(source, name) : undefined
-          throw conflict
-            ? this.createLinkError(
-                conflict.record,
-                conflict.index,
-                conflict.record.imports[conflict.index][0],
-                conflict.name,
-                problem,
-                conflict.imported,
-              )
-            : this.createLinkError(record, index, specifier, name, problem)
-        }
+      for (let index = 0; index < record.imports.length; index++) {
+        this.checkNames(record, index)
       }
+    }
+  }
+
+  private checkTarget(record: ModuleRecord, index: number): void {
+    const target = record.targets[index]
+    const specifier = record.imports[index][0]
+    if (isError(target) && !this.mocks?.isMocked(target, specifier)) {
+      throw toModuleNotFoundError(target.error, specifier, record.path)
+    }
+  }
+
+  private checkNames(record: ModuleRecord, index: number): void {
+    const [specifier, , names] = record.imports[index]
+    const source = record.targets[index]
+    if (
+      !names ||
+      !(source instanceof ModuleRecord) ||
+      !hasKnownNames(source) ||
+      this.mocks?.isMocked(source, specifier)
+    ) {
+      return
+    }
+    for (const name of names) {
+      const problem = findExportProblem(source, name)
+      if (!problem) {
+        continue
+      }
+      const conflict = problem === 'ambiguous' ? findConflict(source, name) : undefined
+      throw conflict
+        ? this.createLinkError(
+            conflict.record,
+            conflict.index,
+            conflict.record.imports[conflict.index][0],
+            conflict.name,
+            problem,
+            conflict.imported,
+          )
+        : this.createLinkError(record, index, specifier, name, problem)
     }
   }
 
@@ -442,7 +562,49 @@ export class ModuleLoader implements InstanceHost {
 
   private requestImport(instance: ModuleInstance, index: number, mode: RequestMode): any {
     const record = instance.record
-    return this.requestDependency(instance, record.imports[index][0], record.targets[index], mode)
+    const target = record.targets[index]
+    const specifier = record.imports[index][0]
+    if (this.isMissing(target) && !this.mocks?.isMocked(target, specifier)) {
+      return this.createMissingNamespace(instance, index)
+    }
+    return this.requestDependency(instance, specifier, target, mode)
+  }
+
+  // the module is not in the graph of this loader, because no code of the graph reads it
+  private isMissing(target: ImportTarget): boolean {
+    return isDeferred(target) || (target instanceof ModuleRecord && !this.isEntered(target))
+  }
+
+  // a module that is imported later can need the module, then the import reads it
+  private createMissingNamespace(
+    instance: ModuleInstance,
+    index: number,
+  ): Record<string | symbol, unknown> {
+    const load = (): any => {
+      const target = instance.record.targets[index]
+      if (this.isMissing(target)) {
+        throw new Error(
+          `[vitest] "${instance.record.imports[index][0]}" was not loaded, because no code reads it from ` +
+            `"${instance.record.path}". This is a bug in Vitest. Please, open a new issue with reproduction.`,
+        )
+      }
+      if (target instanceof ModuleRecord) {
+        const exports = this.getImportInstance(target, instance).exports
+        return this.interopCommonJs(target, instance, exports)
+      }
+      return this.requestDependency(instance, instance.record.imports[index][0], target, 'static')
+    }
+    return new Proxy<Record<string | symbol, unknown>>(Object.create(null), {
+      // a promise that resolves with the namespace reads "then"
+      get: (_, name) => (name === 'then' ? undefined : load()[name]),
+      has: (_, name) => name in load(),
+      ownKeys: () => Reflect.ownKeys(load()),
+      getOwnPropertyDescriptor(_, name) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(load(), name)
+        return descriptor && { ...descriptor, configurable: true }
+      },
+      defineProperty: (_, name, descriptor) => Reflect.defineProperty(load(), name, descriptor),
+    })
   }
 
   // a lazy module does not run with its importer, but the selected modules and the modules with
@@ -460,6 +622,9 @@ export class ModuleLoader implements InstanceHost {
     const indexes: number[] = []
     for (let index = 0; index < record.targets.length; index++) {
       const target = record.targets[index]
+      if (this.isMissing(target)) {
+        continue
+      }
       if (!(target instanceof ModuleRecord) || !this.isLazy(target) || this.needsWalk(target)) {
         indexes.push(index)
       }
@@ -603,6 +768,9 @@ export class ModuleLoader implements InstanceHost {
   // the import of a walk runs now: it is not a lazy module, or its graph has modules that run
   private isWalked(record: ModuleRecord, index: number): boolean {
     const target = record.targets[index]
+    if (this.isMissing(target)) {
+      return !!this.mocks?.isMocked(target, record.imports[index][0])
+    }
     if (!(target instanceof ModuleRecord)) {
       return true
     }
@@ -872,10 +1040,14 @@ export class ModuleLoader implements InstanceHost {
     // a static import of the module has the same specifier
     const index = findImport(record, specifier)
     let target = index === undefined ? undefined : record.targets[index]
-    if (target === undefined) {
+    if (isDeferred(target)) {
+      target = await this.load(target.url, record.path)
+    } else if (target === undefined) {
       const url = specifier[0] === '.' ? resolve(dirname(record.url), specifier) : specifier
       target = await this.load(url, record.path)
       ;(record.dynamicImports ??= new Map()).set(specifier, target)
+    } else if (target instanceof ModuleRecord) {
+      await this.completeModule(target)
     }
     await this.mocks?.prepare()
     const loaded = target
@@ -962,6 +1134,9 @@ export class ModuleLoader implements InstanceHost {
         )
       }
       return this.mocks.requestReplaced(importer, target, mode, eager, evaluator)
+    }
+    if (isDeferred(target)) {
+      throw new Error(`[vitest] "${target.url}" was not loaded.`)
     }
     if (isError(target)) {
       const error = this.toImportError(target, importer)

@@ -1,4 +1,4 @@
-import { isExternal, ModuleRecord } from './record'
+import { isDeferred, isExternal, ModuleRecord } from './record'
 
 const AMBIGUOUS = '\0ambiguous'
 
@@ -289,7 +289,11 @@ function resolveOrigin(
 ): string {
   const target = record.targets[index]
   if (!(target instanceof ModuleRecord)) {
-    const key = isExternal(target) ? target.externalize : record.imports[index][0]
+    const key = isExternal(target)
+      ? target.externalize
+      : isDeferred(target)
+        ? target.deferred
+        : record.imports[index][0]
     return `${key}\0${name ?? '*'}`
   }
   if (name === null) {
