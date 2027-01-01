@@ -72,7 +72,7 @@ catalog:
   birpc: ^4.2.0
   cac: ^6.7.14
   chai: ^6.3.0
-  fast-check: ^4.11.1
+  fast-check: ^5.0.1
   knip: ^6.57.0
   loupe: ^3.2.1
   magic-string: ^1.5.2
