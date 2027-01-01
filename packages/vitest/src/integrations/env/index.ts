@@ -8,6 +8,7 @@ export const environments: {
   node: Environment
   jsdom: Environment
   'happy-dom': Environment
+  /** @deprecated use the `@edge-runtime/vitest-environment` package instead */
   'edge-runtime': Environment
 } = {
   node,

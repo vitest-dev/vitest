@@ -12,7 +12,11 @@ The environment that will be used for testing. The default environment in Vitest
 is a Node.js environment. If you are building a web application, you can use
 browser-like environment through either [`jsdom`](https://github.com/jsdom/jsdom)
 or [`happy-dom`](https://github.com/capricorn86/happy-dom) instead.
-If you are building edge functions, you can use [`edge-runtime`](https://edge-runtime.vercel.app/packages/vm) environment
+If you are building edge functions, you can use the [`@edge-runtime/vitest-environment`](https://edge-runtime.vercel.app/packages/vitest-environment) package.
+
+::: warning
+The built-in `edge-runtime` environment is deprecated since Vitest 5.2. Install `@edge-runtime/vitest-environment` and set `environment` to `'@edge-runtime/vitest-environment'` instead.
+:::
 
 ::: tip
 You can also use [Browser Mode](/guide/browser/) to run integration or unit tests in the browser without mocking the environment.

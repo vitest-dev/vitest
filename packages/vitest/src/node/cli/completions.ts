@@ -9,7 +9,7 @@ export async function setupTabCompletions(cli: CAC): Promise<void> {
         complete('node', 'Node.js environment')
         complete('jsdom', 'JSDOM environment')
         complete('happy-dom', 'Happy DOM environment')
-        complete('edge-runtime', 'Edge runtime environment')
+        complete('edge-runtime', 'Edge runtime environment (deprecated)')
       },
       pool(complete) {
         complete('threads', 'Threads pool')
