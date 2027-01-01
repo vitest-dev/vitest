@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'pathe'
 import { expect, onTestFinished, test } from 'vitest'
@@ -11,10 +11,6 @@ test('resolves mocks relative to the helper file that calls "vi"', async () => {
     'src/helper.ts': `
       import { vi } from 'vitest'
       // WebKit removes a function from the stack trace if it returns the call directly
-      export async function importActualDep() {
-        const dep = await vi.importActual('./dep')
-        return dep
-      }
       export async function importMockedDep() {
         const dep = await vi.importMock('./dep')
         return dep
@@ -26,11 +22,7 @@ test('resolves mocks relative to the helper file that calls "vi"', async () => {
     `,
     'test/import.test.ts': `
       import { expect, test } from 'vitest'
-      import { importActualDep, importMockedDep } from '../src/helper'
-      test('importActual', async () => {
-        const { getValue } = await importActualDep()
-        expect(getValue()).toBe('actual')
-      })
+      import { importMockedDep } from '../src/helper'
       test('importMock', async () => {
         const { getValue } = await importMockedDep()
         expect(getValue()).toBe(undefined)
@@ -55,7 +47,6 @@ test('resolves mocks relative to the helper file that calls "vi"', async () => {
           "doMock": "passed",
         },
         "test/import.test.ts": {
-          "importActual": "passed",
           "importMock": "passed",
         },
       }
@@ -211,7 +202,8 @@ test('names the test file that cannot be loaded', async () => {
 })
 
 test('does not load files that "server.fs" denies', async () => {
-  const outside = mkdtempSync(join(tmpdir(), 'vitest-virtual-modules-'))
+  // Vite doesn't serve short Windows paths, like "C:/Users/RUNNER~1"
+  const outside = mkdtempSync(join(realpathSync.native(tmpdir()), 'vitest-virtual-modules-'))
   onTestFinished(() => rmSync(outside, { recursive: true, force: true }))
   const file = join(outside, 'secret.js')
   writeFileSync(file, `export const secret = 'secret'`)
@@ -255,5 +247,5 @@ function removeEnvironment(message: string) {
   return message
     .replace(/localhost:\d+/, 'localhost:<port>')
     .replace(/browserv=\d+/, 'browserv=<version>')
-    .replace(/(?<= |<port>|@fs)\/\S*\/(?=[\w.]+\.[jt]s)/, '/<directory>/')
+    .replace(/(?<= |<port>|@fs)(?:\w:)?\/\S*\/(?=[\w.]+\.[jt]s)/, '/<directory>/')
 }

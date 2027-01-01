@@ -45,15 +45,12 @@ export function createMockHandlers(
   })
   const mocker = project.browser?.provider?.mocker
 
-  // the browser takes the importer from a stack trace, so it can be a url
-  const toImporterId = (importer: string) => project.browser!.toId(importer)
-
   return {
     resolveId(id, importer) {
-      return mockResolver.resolveId(id, importer && toImporterId(importer))
+      return mockResolver.resolveId(id, importer)
     },
     resolveMock(rawId, importer, options) {
-      return mockResolver.resolveMock(rawId, toImporterId(importer), options)
+      return mockResolver.resolveMock(rawId, importer, options)
     },
     invalidate(ids) {
       return mockResolver.invalidate(ids)
@@ -76,7 +73,7 @@ export function createMockHandlers(
         // a setup file, is not added when the test file restores the module
         if (
           testFile &&
-          toImporterId(importer) !== testFile &&
+          importer !== testFile &&
           (await getStaticUnmocks(project, mockResolver, testFile)).has(module.id)
         ) {
           return
