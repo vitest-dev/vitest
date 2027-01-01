@@ -757,7 +757,7 @@ import.meta.env.NODE_ENV === 'staging'
 
 vi.unstubAllEnvs()
 
-// restores to the value that were stored before the first "stubEnv" call
+// restores to the value that was stored before the first "stubEnv" call
 process.env.NODE_ENV === 'development'
 import.meta.env.NODE_ENV === 'development'
 ```

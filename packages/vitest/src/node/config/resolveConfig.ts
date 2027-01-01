@@ -385,7 +385,7 @@ export function resolveTestConfig(
     }
 
     if (Number.isNaN(index) || index <= 0 || index > count) {
-      throw new Error('--shard <index> must be a positive number less then <count>')
+      throw new Error('--shard <index> must be a positive number less than <count>')
     }
 
     resolved.shard = { index, count }

@@ -487,7 +487,7 @@ test('stocks are instance of Stocks', () => {
 import { expect, test } from 'vitest'
 import { getApples } from './stocks.js'
 
-test('have more then 10 apples', () => {
+test('have more than 10 apples', () => {
   expect(getApples()).toBeGreaterThan(10)
 })
 ```
@@ -517,7 +517,7 @@ test('have 11 apples or more', () => {
 import { expect, test } from 'vitest'
 import { getApples } from './stocks.js'
 
-test('have less then 20 apples', () => {
+test('have less than 20 apples', () => {
   expect(getApples()).toBeLessThan(20)
 })
 ```
