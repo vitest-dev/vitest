@@ -34,6 +34,20 @@ Each run updates the records of the tests it ran, so the baseline moves with you
 
 The records live in the [cache](/config/cache). `vitest run --clearCache` deletes them, and the next `--since-last-run` run is a full run again.
 
+## Files that tests read without importing
+
+The records also include the files and directories that a test reads with `node:fs`, so a change to a fixture selects the tests that read it.
+
+Vitest cannot see what a program or a worker thread reads. A test that starts one depends on every file: it runs after any change with `--changed`, and always with `--since-last-run`. If you know what it reads, disable [`recordDependencies.childProcess`](/config/experimental#experimental-recorddependencies-childprocess) or [`recordDependencies.workerThreads`](/config/experimental#experimental-recorddependencies-workerthreads) and record the files yourself with [`recordDependency`](/api/advanced/dependencies):
+
+```ts
+import { recordDependency } from 'vitest'
+
+recordDependency(new URL('./fixtures/data.json', import.meta.url))
+```
+
+`--changed` uses the records only when [`experimental.recordDependencies`](/config/experimental#experimental-recorddependencies) is enabled. `--since-last-run` enables it for you.
+
 ## Which one to pick
 
 | You want to run the tests affected by…                                 | Use                               |

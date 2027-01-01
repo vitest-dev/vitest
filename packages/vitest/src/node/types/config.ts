@@ -247,6 +247,26 @@ type BuiltinPool = 'browser' | 'threads' | 'forks' | 'vmThreads' | 'vmForks' | '
 
 export type Pool = BuiltinPool | (string & {})
 
+export interface RecordDependenciesOptions {
+  /**
+   * Record the files and directories of the workspace that the tests read with `node:fs`.
+   * @default true
+   */
+  fs?: boolean
+  /**
+   * Treat every file as a dependency of the tests that launch a program with `node:child_process`,
+   * because the files that the program reads are unknown.
+   * @default true
+   */
+  childProcess?: boolean
+  /**
+   * Treat every file as a dependency of the tests that start a `Worker` from `node:worker_threads`,
+   * because the files that the worker reads are unknown.
+   * @default true
+   */
+  workerThreads?: boolean
+}
+
 export interface InlineConfig {
   /**
    * Name of the project. Will be used to display in the reporter.
@@ -1110,9 +1130,11 @@ export interface InlineConfig {
      * with `--changed` and `--related` instead of walking the module graph statically.
      *
      * A test file without a record always runs.
+     *
+     * Files that the tests access without importing them are also recorded. Pass an object to disable it.
      * @default false
      */
-    recordDependencies?: boolean
+    recordDependencies?: boolean | RecordDependenciesOptions
 
     /**
      * @deprecated Use the top-level `preParse` option instead.
@@ -1465,7 +1487,8 @@ export interface ResolvedConfig extends Omit<
     }
   }
 
-  experimental: Omit<Required<UserConfig>['experimental'], 'diagnostics'> & {
+  experimental: Omit<Required<UserConfig>['experimental'], 'diagnostics' | 'recordDependencies'> & {
+    recordDependencies: false | Required<RecordDependenciesOptions>
     diagnostics: {
       isolate: boolean
       environment: boolean

@@ -1,6 +1,6 @@
 import type { Vitest } from './core'
 import type { TestSpecification } from './test-specification'
-import { relative, resolve } from 'pathe'
+import { dirname, relative, resolve } from 'pathe'
 import pm from 'picomatch'
 import { groupFilters, parseFilter } from './cli/filter'
 import { IncludeTaskLocationDisabledError, LocationFilterFileNotFoundError } from './errors'
@@ -165,7 +165,12 @@ export class VitestSpecifications {
     }
 
     const affected = new Set([
-      ...(await resolver.getAffectedSpecifications(related)),
+      ...(await resolver.getAffectedSpecifications(
+        // a new file has no record, but a test can depend on the directory that lists it
+        this.vitest.config.changed
+          ? related
+          : Array.from(new Set([...related, ...related.map((file) => dirname(file))])),
+      )),
       ...failedSpecs,
     ])
     const affectedSpecs = specs.filter((spec) => affected.has(spec))

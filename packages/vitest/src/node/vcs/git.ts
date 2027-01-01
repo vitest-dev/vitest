@@ -1,8 +1,10 @@
 import type { Output } from 'tinyexec'
 import type { VCSProvider, VCSProviderOptions } from './vcs'
-import { resolve } from 'pathe'
+import { dirname, resolve } from 'pathe'
 import { NonZeroExitError, x } from 'tinyexec'
 import { GitCommandError, GitNotFoundError } from '../errors'
+
+const addedOrDeleted = ['--no-renames', '--diff-filter=AD']
 
 export class GitVCSProvider implements VCSProvider {
   private root!: string
@@ -35,33 +37,64 @@ export class GitVCSProvider implements VCSProvider {
 
     const changedSince = options.changedSince
     if (typeof changedSince === 'string') {
-      const [committed, staged, unstaged] = await Promise.all([
+      const [committed, local] = await Promise.all([
         this.getFilesSince(changedSince),
-        this.getStagedFiles(),
-        this.getUnstagedFiles(),
+        this.getLocalFiles(),
       ])
-      return [...committed, ...staged, ...unstaged]
+      const added = await this.getFilesSince(changedSince, addedOrDeleted)
+      return [...committed, ...this.getDirectories(added), ...local]
     }
-    const [staged, unstaged] = await Promise.all([this.getStagedFiles(), this.getUnstagedFiles()])
-    return [...staged, ...unstaged]
+    return this.getLocalFiles()
   }
 
-  private getFilesSince(hash: string) {
-    return this.resolveFilesWithGitCommand(['diff', '--name-only', '-z', `${hash}...HEAD`])
-  }
-
-  private getStagedFiles() {
-    return this.resolveFilesWithGitCommand(['diff', '--cached', '--name-only', '-z'])
-  }
-
-  private getUnstagedFiles() {
-    return this.resolveFilesWithGitCommand([
-      'ls-files',
-      '-z',
-      '--other',
-      '--modified',
-      '--exclude-standard',
+  private async getLocalFiles() {
+    const [staged, stagedAdded, modified, added, untracked] = await Promise.all([
+      this.getStagedFiles(),
+      this.getStagedFiles(addedOrDeleted),
+      this.getUnstagedFiles('--modified'),
+      this.resolveFilesWithGitCommand(['diff', '--name-only', '-z', ...addedOrDeleted]),
+      this.getUnstagedFiles('--other'),
     ])
+    return [
+      ...staged,
+      ...modified,
+      ...untracked,
+      ...this.getDirectories([...stagedAdded, ...added, ...untracked]),
+    ]
+  }
+
+  // the file can be the only one in its directory, so the parent directories can also change
+  private getDirectories(files: string[]): Set<string> {
+    const directories = new Set<string>()
+    for (const file of files) {
+      let directory = dirname(file)
+      while (!directories.has(directory)) {
+        directories.add(directory)
+        if (directory === this.root || directory === dirname(directory)) {
+          break
+        }
+        directory = dirname(directory)
+      }
+    }
+    return directories
+  }
+
+  private getFilesSince(hash: string, options: string[] = []) {
+    return this.resolveFilesWithGitCommand([
+      'diff',
+      '--name-only',
+      '-z',
+      ...options,
+      `${hash}...HEAD`,
+    ])
+  }
+
+  private getStagedFiles(options: string[] = []) {
+    return this.resolveFilesWithGitCommand(['diff', '--cached', '--name-only', '-z', ...options])
+  }
+
+  private getUnstagedFiles(type: '--other' | '--modified') {
+    return this.resolveFilesWithGitCommand(['ls-files', '-z', type, '--exclude-standard'])
   }
 
   async getRoot(cwd: string): Promise<string | null> {

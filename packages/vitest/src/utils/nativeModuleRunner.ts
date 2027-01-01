@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { resolveModule } from 'local-pkg'
 import { resolve } from 'pathe'
 import { ModuleRunner } from 'vite/module-runner'
+import { ignoreReads } from '../runtime/dependencies/ignoreReads'
 
 export class NativeModuleRunner extends ModuleRunner {
   /**
@@ -34,7 +35,9 @@ export class NativeModuleRunner extends ModuleRunner {
   }
 
   override async import(moduleId: string): Promise<any> {
-    const path = resolveModule(moduleId, { paths: [this.root] }) ?? resolve(this.root, moduleId)
+    const path =
+      ignoreReads(() => resolveModule(moduleId, { paths: [this.root] })) ??
+      resolve(this.root, moduleId)
 
     // resolveModule doesn't keep the query params, so we need to add them back
     let queryParams = ''

@@ -58,10 +58,14 @@ export async function run(
   // modules loaded before the first file are shared by every file in this worker
   const dependencies = workerState.dependencies
   const preparedModules = new Set(dependencies)
-  const getImports =
+  const getModuleImports =
     config.experimental.viteModuleRunner === false
       ? nativeImports.getImports
       : getEvaluatedImports(workerState.evaluatedModules)
+  const getImports = (id: string) => [
+    ...(getModuleImports(id) ?? []),
+    ...(workerState.dependencyRecorder?.getModuleFiles(id) ?? []),
+  ]
   try {
     await traces.$(`vitest.test.runner.${method}`, async () => {
       for (const file of files) {
@@ -71,6 +75,7 @@ export async function run(
 
         workerState.filepath = file.filepath
         dependencies?.clear()
+        workerState.dependencyRecorder?.startTestFile()
 
         if (method === 'run') {
           const collectAsyncLeaks = config.detectAsyncLeaks
@@ -86,7 +91,12 @@ export async function run(
           if (dependencies) {
             workerState.rpc.onTestModuleDependencies(
               file.filepath,
-              collectDependencies(getImports, preparedModules, dependencies),
+              collectDependencies(
+                getImports,
+                preparedModules,
+                dependencies,
+                (!config.isolate && workerState.dependencyRecorder?.workerFiles) || [],
+              ),
             )
           }
 

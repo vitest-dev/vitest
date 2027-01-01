@@ -34,6 +34,9 @@ export interface VCSProviderOptions {
 }
 
 export interface VCSProvider {
+  /**
+   * Returns the changed files, and the directories where a file was added or removed.
+   */
   // oxlint-disable-next-line typescript/method-signature-style
   findChangedFiles(options: VCSProviderOptions): Promise<string[]>
 }

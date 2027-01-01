@@ -151,6 +151,8 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
         getCurrentTestFilepath: () => state().filepath,
         getEnvironmentName: environment,
         getterTracker: state().getterTracker,
+        // isolated test files do not share modules
+        dependencyRecorder: state().config.isolate ? undefined : state().dependencyRecorder,
       },
       vm,
     )

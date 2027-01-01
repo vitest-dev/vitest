@@ -38,6 +38,7 @@ export type {
   WhenCalledWith,
   WhenOptions,
 } from '../integrations/mock/when'
+export { recordDependency } from '../integrations/recordDependency'
 export { Snapshots } from '../integrations/snapshot/chai'
 export { vi, vitest } from '../integrations/vi'
 export type { VitestUtils } from '../integrations/vi'

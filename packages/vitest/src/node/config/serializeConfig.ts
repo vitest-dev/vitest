@@ -1,7 +1,10 @@
 import type { SerializedDiffOptions } from '@vitest/utils/diff'
 import type { SerializedConfig } from '../../runtime/config'
 import type { TestProject } from '../project'
-import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { slash } from '@vitest/utils/helpers'
+import { searchForWorkspaceRoot } from 'vite'
 import { configDefaults } from '../../defaults'
 import { getCoverageFilesDirectory } from '../../utils/coverage'
 import { isAgent, isForceColor } from '../../utils/env'
@@ -155,7 +158,11 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     experimental: {
       viteModuleRunner: config.experimental.viteModuleRunner ?? true,
       nodeLoader: config.experimental.nodeLoader ?? true,
-      recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,
+      recordDependencies: globalConfig.cache !== false &&
+        globalConfig.experimental.recordDependencies && {
+          ...globalConfig.experimental.recordDependencies,
+          roots: getRecordedRoots(project),
+        },
       // browser mode records its own trace through `browser.traceView`
       traceTimeline: !!config.experimental.traceTimeline && !config.browser.enabled,
     },
@@ -169,6 +176,28 @@ export function serializeConfig(project: TestProject): SerializedConfig {
       configDefaults.slowTestThreshold,
     disableColors: isAgent && !isForceColor(),
     attachmentsDir: config.attachmentsDir,
+  }
+}
+
+// tests can read files of other projects, which are not always in the same workspace
+function getRecordedRoots({ config, globalConfig }: TestProject): string[] {
+  const roots = [searchForWorkspaceRoot(globalConfig.root), config.root]
+  const gitRoot = findGitRoot(globalConfig.root)
+  if (gitRoot) {
+    roots.push(gitRoot)
+  }
+  return Array.from(new Set(roots.map((root) => slash(root))))
+}
+
+function findGitRoot(root: string): string | undefined {
+  for (let directory = root; ; directory = dirname(directory)) {
+    // it is a file in worktrees and submodules
+    if (existsSync(resolve(directory, '.git'))) {
+      return directory
+    }
+    if (directory === dirname(directory)) {
+      return
+    }
   }
 }
 

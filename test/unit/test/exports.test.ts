@@ -38,6 +38,7 @@ it('exports snapshot', async ({ skip, task }) => {
         "onTestFailed": "function",
         "onTestFinished": "function",
         "recordArtifact": "function",
+        "recordDependency": "function",
         "should": "function",
         "suite": "function",
         "test": "function",
