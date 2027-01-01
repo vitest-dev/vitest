@@ -33,7 +33,7 @@ const debug =
 const otelConfig = getConfig().openTelemetry
 const traces = new Traces({
   enabled: !!(otelConfig?.enabled && otelConfig?.browserSdkPath),
-  sdkPath: `/@fs/${otelConfig?.browserSdkPath}`,
+  sdkPath: otelConfig?.browserSdkPath,
 })
 let rootTesterSpan: ReturnType<Traces['startContextSpan']> | undefined
 getBrowserState().traces = traces

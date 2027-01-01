@@ -5,7 +5,7 @@ import type { ProjectBrowser } from './project'
 import type { ParentBrowserProject } from './projectParent'
 import crypto from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'pathe'
+import { dirname, resolve } from 'pathe'
 import { prepareBundledTemplate, replacer } from './utils'
 
 export async function resolveTester(
@@ -84,7 +84,7 @@ export async function resolveTester(
         typeof browserProject.testerHtml === 'string'
           ? browserProject.testerHtml
           : await browserProject.testerHtml
-      const url = join('/@fs/', browserProject.testerFilepath)
+      const url = browserProject.toUrl(browserProject.testerFilepath)
       return await browserProject.vite.transformIndexHtml(url, testerHtml)
     })()
     const indexhtml = await browserProject.testerHtmlTransformed

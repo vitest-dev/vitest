@@ -109,7 +109,7 @@ test.runIf(provider.name === 'playwright')(
   'the shims of factory mocks are revalidated',
   async () => {
     const { plugin, responses } = recordResponses((path) =>
-      path.includes('/@id/__x00__vitest-mock:'),
+      path.startsWith('/__vitest_module__/mock/'),
     )
     const testFile = (name: string) => `
       import { expect, test, vi } from 'vitest'

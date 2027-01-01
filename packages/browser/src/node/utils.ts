@@ -6,8 +6,9 @@ import type {
 } from 'vitest/node'
 import { defaultKeyMap } from '@testing-library/user-event/dist/esm/keyboard/keyMap.js'
 import { parseKeyDef as tlParse } from '@testing-library/user-event/dist/esm/keyboard/parseKeyDef.js'
-import { basename, dirname, relative, resolve } from 'pathe'
-import { isFileLoadingAllowed } from 'vitest/node'
+import { cleanUrl } from '@vitest/utils/helpers'
+import { basename, dirname, extname, relative, resolve } from 'pathe'
+import { isCSSRequest, isFileLoadingAllowed } from 'vitest/node'
 
 declare enum DOM_KEY_LOCATION {
   STANDARD = 0,
@@ -101,6 +102,22 @@ export async function getBrowserProvider(
 
 export function slash(path: string): string {
   return path.replace(/\\/g, '/').replace(/\/+/g, '/')
+}
+
+// the new query goes first, like in Vite
+export function injectQuery(url: string, query: string): string {
+  const file = cleanUrl(url)
+  const postfix = url.slice(file.length)
+  return `${file}?${query}${postfix[0] === '?' ? `&${postfix.slice(1)}` : postfix}`
+}
+
+const knownJsSrcRE = /\.(?:[jt]sx?|m[jt]s|vue|marko|svelte|astro|imba|mdx)$/
+
+// Vite imports every module that is not JS or CSS with an `import` query
+export function markExplicitImport(url: string): string {
+  const file = cleanUrl(url)
+  const isJS = knownJsSrcRE.test(file) || (!extname(file) && !file.endsWith('/'))
+  return isJS || isCSSRequest(url) ? url : injectQuery(url, 'import')
 }
 
 export function assertBrowserFileAccess(project: TestProject, path: string): void {

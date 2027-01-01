@@ -28,6 +28,7 @@ import {
 import { version } from '../../package.json'
 import { BundledPages } from './bundledPages'
 import { distRoot } from './constants'
+import { createImportMiddleware } from './middlewares/importMiddleware'
 import { createOrchestratorMiddleware } from './middlewares/orchestratorMiddleware'
 import { createTesterMiddleware } from './middlewares/testerMiddleware'
 import BrowserPlugin from './plugin'
@@ -58,8 +59,6 @@ export {
 } from './utils'
 
 const versionRegexp = /(?:\?|&)v=\w{8}/
-// the url of a factory mock's shim, see `getManualMockUrl` in @vitest/mocker
-const manualMockRegexp = /\/@id\/__x00__vitest-mock:/
 
 const optimizedChunkFiles = new WeakMap<object, Set<string>>()
 
@@ -152,6 +151,7 @@ export const createBrowserServer: BrowserServerFactory = async () => {
       })
       server.middlewares.use(createOrchestratorMiddleware(parentServer))
       server.middlewares.use(createTesterMiddleware(parentServer))
+      server.middlewares.use(createImportMiddleware(parentServer))
 
       server.middlewares.use(`/favicon.svg`, (_, res) => {
         const content = readFileSync(resolve(distRoot, 'client/favicon.svg'))
@@ -196,7 +196,11 @@ export const createBrowserServer: BrowserServerFactory = async () => {
       // browser contexts don't outlive the process, so there is no reason
       // to revalidate them in every tester iframe. Skipped when the cache
       // outlives the process — it would survive a vitest upgrade
-      const immutablePrefixes = ['/__vitest_browser__/', `/@fs${vitestDist}`, `/@fs${distRoot}`]
+      const immutablePrefixes = [
+        '/__vitest_browser__/',
+        parentServer.toUrl(vitestDist),
+        parentServer.toUrl(distRoot),
+      ]
 
       // request interception serves a mocked dependency at the original URL,
       // so a cached original would never reach the mock; import map mocks
@@ -224,7 +228,7 @@ export const createBrowserServer: BrowserServerFactory = async () => {
             req.method === 'GET' &&
             req.headers['sec-fetch-dest'] === 'script' &&
             !versionRegexp.test(url) &&
-            !manualMockRegexp.test(url) &&
+            !url.startsWith('/__vitest_module__/') &&
             !cacheOutlivesProcess() &&
             !interceptsMocks()
           ) {

@@ -1,4 +1,3 @@
-import type { BrowserRPC } from '@vitest/browser/client'
 import type { Ivya } from 'ivya'
 import type { SerializedConfig, VitestTestRunner, WorkerGlobalState } from 'vitest'
 import type { OTELCarrier, Traces } from 'vitest/internal/traces'
@@ -6,59 +5,31 @@ import type { IframeOrchestrator } from './orchestrator'
 import type { CommandsManager } from './tester/tester-utils'
 import type { BrowserTraceAttempt } from './tester/trace'
 
-async function importId(id: string): Promise<any> {
-  if (isBundled()) {
-    return getBrowserState().wrapModule(() => importBundledEntry(id))
-  }
-  const name = `/@id/${id}`.replace(/\\/g, '/')
-  return getBrowserState().wrapModule(() => import(/* @vite-ignore */ name))
-}
-
-async function importFs(id: string): Promise<any> {
-  if (isBundled()) {
-    return getBrowserState().wrapModule(() => importBundledEntry(id))
-  }
-  const name = `/@fs/${id}`.replace(/\\/g, '/')
-  return getBrowserState().wrapModule(() => import(/* @vite-ignore */ name))
-}
-
-export function isBundled(): boolean {
-  return getConfig().bundledEnvironments.includes('client')
-}
-
-const bundledEntryUrls = new Map<string, string>()
+const moduleUrls = new Map<string, string>()
 
 /**
- * The bundle serves every file from its entry chunk.
- * A new `query` evaluates the chunk again.
+ * Imports a module by its file path or package name. A module is evaluated again
+ * for every new `version`.
  */
-export async function importBundledEntry(file: string, query?: string): Promise<any> {
-  const rpc = getWorkerState().rpc as unknown as BrowserRPC
-  const url = await rpc.resolveBundledEntry(file)
-  if (!url) {
-    throw new Error(
-      `Cannot import "${file}" because it is not an entry point of the bundle. Restart Vitest to bundle new files.`,
-    )
-  }
-  bundledEntryUrls.set(file, url)
-  return query ? import(/* @vite-ignore */ `${url}?${query}`) : import(/* @vite-ignore */ url)
+export async function importModule(id: string, version = ''): Promise<any> {
+  const query = new URLSearchParams({ id, version })
+  const { url, load } = await import(/* @vite-ignore */ `/__vitest_module__/import.js?${query}`)
+  moduleUrls.set(id, url)
+  return load()
 }
 
 /**
- * Stack traces point to the chunk that bundled the file.
+ * The URL that the module was imported from.
  */
-export function getBundledEntryUrl(file: string): string | undefined {
-  return bundledEntryUrls.get(file)
+export function getModuleUrl(id: string): string | undefined {
+  return moduleUrls.get(id)
 }
 
 export const moduleRunner = {
   isBrowser: true,
 
   import: (id: string): Promise<any> => {
-    if (id[0] === '/' || id[1] === ':') {
-      return importFs(id)
-    }
-    return importId(id)
+    return getBrowserState().wrapModule(() => importModule(id))
   },
 }
 

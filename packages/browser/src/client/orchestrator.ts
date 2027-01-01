@@ -56,7 +56,7 @@ export class IframeOrchestrator {
     const otelConfig = getBrowserState().config.openTelemetry
     this.traces = new Traces({
       enabled: !!(otelConfig?.enabled && otelConfig.browserSdkPath),
-      sdkPath: `/@fs/${otelConfig?.browserSdkPath}`,
+      sdkPath: otelConfig?.browserSdkPath,
     })
 
     channel.addEventListener('message', (e) => this.onIframeEvent(e))

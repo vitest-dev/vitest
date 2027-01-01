@@ -1,6 +1,6 @@
 import type { HtmlTagDescriptor, Manifest } from 'vite'
 import type { ParentBrowserProject } from './projectParent'
-import { join, resolve } from 'pathe'
+import { resolve } from 'pathe'
 import { defaultTesterHtmlPath } from './bundledPages'
 import { distRoot, errorCatcherPath, matchersPath } from './constants'
 
@@ -17,7 +17,7 @@ export async function createTesterTags(
   parent: ParentBrowserProject,
   { template, initScripts, bundled }: TesterTagsOptions,
 ): Promise<HtmlTagDescriptor[]> {
-  const resolveUrl = (file: string) => (bundled ? file : join('/@fs/', file))
+  const resolveUrl = (file: string) => (bundled ? file : parent.toUrl(file))
   const stateJs = typeof parent.stateJs === 'string' ? parent.stateJs : await parent.stateJs
 
   const testerTags: HtmlTagDescriptor[] = []

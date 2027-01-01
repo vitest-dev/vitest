@@ -70,31 +70,11 @@ export class ServerMockResolver {
   }
 
   private normalizeResolveIdToUrl(resolved: { id: string }) {
-    const isOptimized = resolved.id.startsWith(withTrailingSlash(this.server.config.cacheDir))
-    let url: string
-    // normalise the URL to be acceptable by the browser
-    // https://github.com/vitejs/vite/blob/14027b0f2a9b01c14815c38aab22baf5b29594bb/packages/vite/src/node/plugins/importAnalysis.ts#L103
-    const root = this.server.config.root
-    if (resolved.id.startsWith(withTrailingSlash(root))) {
-      url = resolved.id.slice(root.length)
-    } else if (
-      resolved.id !== '/@react-refresh' &&
-      isAbsolute(resolved.id) &&
-      existsSync(cleanUrl(resolved.id))
-    ) {
-      url = join('/@fs/', resolved.id)
-    } else {
-      url = resolved.id
-    }
-    if (url[0] !== '.' && url[0] !== '/') {
-      url = resolved.id.startsWith(VALID_ID_PREFIX)
-        ? resolved.id
-        : VALID_ID_PREFIX + resolved.id.replace('\0', '__x00__')
-    }
+    const { root, cacheDir } = this.server.config
     return {
       id: resolved.id,
-      url,
-      optimized: isOptimized,
+      url: getModuleUrl(root, resolved.id),
+      optimized: resolved.id.startsWith(withTrailingSlash(cacheDir)),
     }
   }
 
@@ -125,6 +105,25 @@ export class ServerMockResolver {
       external,
     }
   }
+}
+
+/**
+ * The URL that Vite serves a resolved module from.
+ * @see https://github.com/vitejs/vite/blob/14027b0f2a9b01c14815c38aab22baf5b29594bb/packages/vite/src/node/plugins/importAnalysis.ts#L103
+ */
+export function getModuleUrl(root: string, id: string): string {
+  let url: string
+  if (id.startsWith(withTrailingSlash(root))) {
+    url = id.slice(root.length)
+  } else if (id !== '/@react-refresh' && isAbsolute(id) && existsSync(cleanUrl(id))) {
+    url = join('/@fs/', id)
+  } else {
+    url = id
+  }
+  if (url[0] !== '.' && url[0] !== '/') {
+    url = id.startsWith(VALID_ID_PREFIX) ? id : VALID_ID_PREFIX + id.replace('\0', '__x00__')
+  }
+  return url
 }
 
 function isModuleDirectory(config: ServerResolverOptions, path: string) {

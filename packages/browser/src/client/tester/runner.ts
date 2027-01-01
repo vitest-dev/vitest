@@ -27,15 +27,18 @@ import {
   loadSnapshotSerializers,
   takeCoverageInsideWorker,
 } from 'vitest/internal/browser'
-import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
+import {
+  createStackString,
+  parseStacktrace,
+  stackUrlToPath,
+} from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
 import { getUiAPI } from '../ui'
 import {
   getBrowserState,
-  getBundledEntryUrl,
+  getModuleUrl,
   getWorkerState,
-  importBundledEntry,
-  isBundled,
+  importModule,
   moduleRunner,
   now,
 } from '../utils'
@@ -87,7 +90,8 @@ function createBrowserRunner(
     }
 
     getTestFileStackPath = (filepath: string): string => {
-      return getBundledEntryUrl(filepath) ?? filepath
+      const url = getModuleUrl(filepath)
+      return url ? stackUrlToPath(new URL(url, location.href).href) : filepath
     }
 
     private traces = new Map<string, string[]>()
@@ -266,14 +270,11 @@ function createBrowserRunner(
             rpc().getBrowserFileSourceMap(suite.filepath))
           this.sourceMapPrefetches.delete(suite.filepath)
           this.sourceMapCache.set(suite.filepath, map)
-          // stack traces point to the chunk of the test file
-          const chunkUrl = getBundledEntryUrl(suite.filepath)
-          if (chunkUrl) {
-            this.sourceMapCache.set(chunkUrl, map)
-          }
+          const stackPath = this.getTestFileStackPath(suite.filepath)
+          this.sourceMapCache.set(stackPath, map)
           const snapshotEnvironment = this.config.snapshotOptions.snapshotEnvironment
           if (snapshotEnvironment instanceof VitestBrowserSnapshotEnvironment) {
-            snapshotEnvironment.addSourceMap(suite.filepath, map, chunkUrl)
+            snapshotEnvironment.addSourceMap(suite.filepath, map, stackPath)
           }
         })(),
       ])
@@ -374,10 +375,6 @@ function createBrowserRunner(
         this.hashMap.set(filepath, hash)
       }
 
-      // on Windows we need the unit to resolve the test file
-      const prefix = `/${/^\w:/.test(filepath) ? '@fs/' : ''}`
-      const query = `browserv=${hash}`
-      const importpath = `${prefix}${filepath}?${query}`.replace(/\/+/g, '/')
       // start tracing before the test file is imported
       const trace = this.config.browser.trace
       if (mode === 'collect' && (trace === 'on' || trace === 'retain-on-failure')) {
@@ -386,11 +383,7 @@ function createBrowserRunner(
       // static imports don't wait for mocks queued by a setup file
       await mocker.prepare()
       try {
-        if (isBundled()) {
-          await importBundledEntry(filepath, query)
-        } else {
-          await import(/* @vite-ignore */ importpath)
-        }
+        await importModule(filepath, hash)
       } catch (err) {
         throw new Error(`Failed to import test file ${filepath}`, { cause: err })
       }

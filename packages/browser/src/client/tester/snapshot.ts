@@ -6,15 +6,11 @@ import { DecodedMap, getOriginalPosition } from 'vitest/internal/browser'
 export class VitestBrowserSnapshotEnvironment implements SnapshotEnvironment {
   private sourceMaps = new Map<string, any>()
   private traceMaps = new Map<string, DecodedMap>()
-  private chunkFiles = new Map<string, string>()
+  private stackFiles = new Map<string, string>()
 
-  public addSourceMap(filepath: string, map: any, chunkUrl?: string): void {
-    this.sourceMaps.set(filepath, map)
-    // the bundle runs the test file from its chunk
-    if (chunkUrl) {
-      this.sourceMaps.set(chunkUrl, map)
-      this.chunkFiles.set(chunkUrl, filepath)
-    }
+  public addSourceMap(filepath: string, map: any, stackPath: string): void {
+    this.sourceMaps.set(stackPath, map)
+    this.stackFiles.set(stackPath, filepath)
   }
 
   getVersion(): string {
@@ -64,7 +60,7 @@ export class VitestBrowserSnapshotEnvironment implements SnapshotEnvironment {
     if (position) {
       return {
         ...stack,
-        file: this.chunkFiles.get(stack.file) ?? stack.file,
+        file: this.stackFiles.get(stack.file) ?? stack.file,
         line: position.line,
         column: position.column,
       }

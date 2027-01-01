@@ -517,6 +517,15 @@ export interface ProjectBrowser {
   close: () => Promise<void>
   initBrowserProvider: (project: TestProject) => Promise<void>
   closeBrowserProvider: (options?: BrowserProviderCloseOptions) => Promise<void>
+  /**
+   * The URL that serves a module to the browser.
+   */
+  toUrl: (id: string) => string
+  /**
+   * The id of the module that the browser loaded from a URL.
+   * Returns the same URL if there is no such module.
+   */
+  toId: (url: string) => string
   parseStacktrace: (stack: string, options?: StackTraceParserOptions) => ParsedStack[]
   parseErrorStacktrace: (error: TestError, options?: StackTraceParserOptions) => ParsedStack[]
   registerCommand: <K extends keyof BrowserCommands>(

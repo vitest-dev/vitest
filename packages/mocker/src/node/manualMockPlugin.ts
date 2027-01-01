@@ -15,6 +15,7 @@ export interface ManualMockPluginOptions {
 }
 
 const PREFIX = '\0vitest-mock:'
+const URL_PREFIX = '/__vitest_module__/mock/'
 
 // the shim id carries the registry url and the module id, but not the module
 // path, so plugins that guard the original by its path never see the shim
@@ -24,7 +25,7 @@ export function getManualMockId(url: string, moduleId: string): string {
 }
 
 export function getManualMockUrl(url: string, moduleId: string): string {
-  return `/@id/__x00__${getManualMockId(url, moduleId).slice(1)}`
+  return `${URL_PREFIX}${getManualMockId(url, moduleId).slice(PREFIX.length)}.js`
 }
 
 // serves the shim of a factory mock: a module that exports every name of the
@@ -36,6 +37,9 @@ export function manualMockPlugin(options: ManualMockPluginOptions = {}): Plugin 
     resolveId(id) {
       if (id.startsWith(PREFIX)) {
         return id
+      }
+      if (id.startsWith(URL_PREFIX)) {
+        return PREFIX + id.slice(URL_PREFIX.length, -'.js'.length)
       }
     },
     load: {

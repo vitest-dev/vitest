@@ -693,14 +693,10 @@ class BrowserWorker {
     debug?.('[%s] run test %s', sessionId, file)
 
     // warm the transform cache while the iframe is booting so the test
-    // file import doesn't wait for the transform; mirrors the URL the
-    // tester will request (see `importFile` in the browser runner);
+    // file import doesn't wait for the transform;
     // the bundle serves test files from their chunks instead
     if (!this.project.vite.environments.client.bundledDev) {
-      const fileUrl = `/${/^\w:/.test(file.filepath) ? '@fs/' : ''}${file.filepath}`.replace(
-        /\/+/g,
-        '/',
-      )
+      const fileUrl = this.project.browser!.toUrl(file.filepath)
       void this.project.vite.transformRequest(fileUrl).catch(() => {})
     }
 
