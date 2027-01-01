@@ -5,7 +5,7 @@ import type { IframeOrchestrator } from './orchestrator'
 import type { CommandsManager } from './tester/tester-utils'
 import type { BrowserTraceAttempt } from './tester/trace'
 
-const chunkUrls = new Map<string, string>()
+const moduleUrls = new Map<string, string>()
 
 /**
  * Imports a module by its file path or package name. A module is evaluated again
@@ -13,20 +13,16 @@ const chunkUrls = new Map<string, string>()
  */
 export async function importModule(id: string, version = ''): Promise<any> {
   const query = new URLSearchParams({ id, version })
-  const { chunkUrl, load } = await import(
-    /* @vite-ignore */ `/__vitest_module__/import.js?${query}`
-  )
-  if (chunkUrl) {
-    chunkUrls.set(id, chunkUrl)
-  }
+  const { url, load } = await import(/* @vite-ignore */ `/__vitest_module__/import.js?${query}`)
+  moduleUrls.set(id, url)
   return load()
 }
 
 /**
- * Stack traces point to the chunk that bundled the file.
+ * The URL that the module was imported from.
  */
-export function getChunkUrl(file: string): string | undefined {
-  return chunkUrls.get(file)
+export function getModuleUrl(id: string): string | undefined {
+  return moduleUrls.get(id)
 }
 
 export const moduleRunner = {

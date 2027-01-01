@@ -27,12 +27,16 @@ import {
   loadSnapshotSerializers,
   takeCoverageInsideWorker,
 } from 'vitest/internal/browser'
-import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
+import {
+  createStackString,
+  parseSingleStack,
+  parseStacktrace,
+} from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
 import { getUiAPI } from '../ui'
 import {
   getBrowserState,
-  getChunkUrl,
+  getModuleUrl,
   getWorkerState,
   importModule,
   moduleRunner,
@@ -86,7 +90,10 @@ function createBrowserRunner(
     }
 
     getTestFileStackPath = (filepath: string): string => {
-      return getChunkUrl(filepath) ?? filepath
+      const url = getModuleUrl(filepath)
+      // parsed the same way as the stack traces that it is compared with
+      const stack = url && parseSingleStack(`at ${new URL(url, location.href)}:1:1`)
+      return stack ? stack.file : filepath
     }
 
     private traces = new Map<string, string[]>()
@@ -265,14 +272,11 @@ function createBrowserRunner(
             rpc().getBrowserFileSourceMap(suite.filepath))
           this.sourceMapPrefetches.delete(suite.filepath)
           this.sourceMapCache.set(suite.filepath, map)
-          // stack traces point to the chunk of the test file
-          const chunkUrl = getChunkUrl(suite.filepath)
-          if (chunkUrl) {
-            this.sourceMapCache.set(chunkUrl, map)
-          }
+          const stackPath = this.getTestFileStackPath(suite.filepath)
+          this.sourceMapCache.set(stackPath, map)
           const snapshotEnvironment = this.config.snapshotOptions.snapshotEnvironment
           if (snapshotEnvironment instanceof VitestBrowserSnapshotEnvironment) {
-            snapshotEnvironment.addSourceMap(suite.filepath, map, chunkUrl)
+            snapshotEnvironment.addSourceMap(suite.filepath, map, stackPath)
           }
         })(),
       ])
