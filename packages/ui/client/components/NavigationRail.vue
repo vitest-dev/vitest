@@ -3,18 +3,19 @@ import { Tooltip as VueTooltip } from 'floating-vue'
 import { computed } from 'vue'
 import logoUrl from '~/assets/favicon.svg?inline'
 import { isDark, toggleDark } from '~/composables'
+import { iframeRunning } from '~/composables/browser'
+import { browserState } from '~/composables/client'
 import {
   compactLayout,
   coverageConfigured,
   coverageEnabled,
-  coverageVisible,
-  dashboardVisible,
   disableCoverage,
   explorerVisible,
   panels,
-  showCoverage,
-  showDashboard,
   showNavigationPanel,
+  showWorkspace,
+  traceOnly,
+  workspaceView,
 } from '~/composables/navigation'
 import IconButton from './IconButton.vue'
 
@@ -22,6 +23,12 @@ const treeVisible = computed(
   () => explorerVisible.value && (compactLayout.value || panels.navigation > 0),
 )
 const treeAction = computed(() => (treeVisible.value ? 'Hide test tree' : 'Show test tree'))
+const activeView = computed(() => {
+  if (compactLayout.value && explorerVisible.value) {
+    return 'explorer'
+  }
+  return traceOnly.value ? 'trace' : workspaceView.value
+})
 
 function toggleExplorer() {
   if (!treeVisible.value && !compactLayout.value && panels.navigation <= 15) {
@@ -43,8 +50,16 @@ function toggleExplorer() {
       v-tooltip.right="'Dashboard'"
       title="Show dashboard"
       icon="i-carbon:dashboard"
-      :active="dashboardVisible && !(compactLayout && explorerVisible)"
-      @click="showDashboard(true)"
+      :active="activeView === 'dashboard'"
+      @click="showWorkspace('dashboard')"
+    />
+    <IconButton
+      v-if="browserState"
+      v-tooltip.right="'Trace Viewer'"
+      title="Show Trace Viewer"
+      icon="i-carbon:timeline"
+      :active="activeView === 'trace'"
+      @click="showWorkspace('trace')"
     />
     <VueTooltip
       v-if="coverageConfigured && !coverageEnabled"
@@ -62,10 +77,10 @@ function toggleExplorer() {
       v-if="coverageEnabled"
       v-tooltip.right="'Coverage'"
       :disabled="disableCoverage"
-      :active="coverageVisible && !(compactLayout && explorerVisible)"
+      :active="activeView === 'coverage'"
       title="Show coverage"
       icon="i-carbon:chart-pie"
-      @click="showCoverage()"
+      @click="showWorkspace('coverage')"
     />
     <div class="flex-1" />
     <a
@@ -81,6 +96,7 @@ function toggleExplorer() {
     <IconButton
       v-tooltip.right="treeAction"
       :title="treeAction"
+      :disabled="compactLayout && iframeRunning"
       :icon="treeVisible ? 'i-carbon:open-panel-filled-left' : 'i-carbon:open-panel-left'"
       aria-controls="test-tree"
       :aria-expanded="treeVisible"
