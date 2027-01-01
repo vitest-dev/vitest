@@ -46,6 +46,8 @@ When a test fails, the error in the terminal is followed by a timeline of its re
 
 The timeline lists the same steps as the trace viewer, truncated for long tests and without DOM snapshots. The trace viewer shows every step and the page when the test failed.
 
+Below the timeline, Vitest prints a link that opens the trace viewer on the failed attempt. The link is available when you run [Vitest UI](/guide/ui) in watch mode, or when the HTML reporter uses [`singleFile`](/guide/ui#share-as-a-single-file).
+
 ## Opening Traces
 
 The trace viewer is available wherever you already look at test results:

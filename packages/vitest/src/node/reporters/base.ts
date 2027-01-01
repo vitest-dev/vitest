@@ -64,6 +64,7 @@ import {
   indentSeedDetail,
   renderTapeSummary,
 } from './renderers/seeds'
+import { getTraceViewerUrl } from './renderers/trace-link'
 import { formatTraceTimeline } from './renderers/trace-timeline'
 import {
   divider,
@@ -1691,12 +1692,16 @@ export abstract class BaseReporter implements Reporter {
 
       for (const [task, attempts] of shownAttemptsByTask) {
         for (const attempt of attempts) {
-          const timeline =
-            task.type === 'test' &&
-            attempt &&
-            formatTraceTimeline(task, attempt, this.ctx.config.root)
+          if (task.type !== 'test' || !attempt) {
+            continue
+          }
+          const timeline = formatTraceTimeline(task, attempt, this.ctx.config.root)
           if (timeline) {
             this.error(`${timeline}\n`)
+          }
+          const traceUrl = getTraceViewerUrl(this.ctx, task, attempt)
+          if (traceUrl) {
+            this.error(`  ${c.dim('View trace:')} ${traceUrl}\n`)
           }
         }
       }

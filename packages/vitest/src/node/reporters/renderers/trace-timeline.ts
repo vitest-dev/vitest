@@ -1,4 +1,8 @@
-import type { BrowserTraceData, NormalizedBrowserTraceEntry } from '@vitest/utils/trace'
+import type {
+  BrowserTraceData,
+  NormalizedBrowserTraceData,
+  NormalizedBrowserTraceEntry,
+} from '@vitest/utils/trace'
 import type { TaskResultAttempt, Test } from '../../../runtime/runner/types'
 import { getTraceAttemptKey, groupTraceAttempts } from '@vitest/utils/trace'
 import { relative } from 'pathe'
@@ -13,17 +17,24 @@ interface TimelineRow {
 
 const MAX_STEPS = 10
 
-export function formatTraceTimeline(
+export function getAttemptTrace(
   test: Test,
   { retryIndex, repeatIndex }: TaskResultAttempt,
-  root: string,
-): string | undefined {
+): NormalizedBrowserTraceData | undefined {
   const traces = test.artifacts.flatMap((artifact) =>
     artifact.type === 'vitest:browserTrace' ? [artifact.data as BrowserTraceData] : [],
   )
-  const attempt = groupTraceAttempts(traces).get(
+  return groupTraceAttempts(traces).get(
     getTraceAttemptKey({ retry: retryIndex, repeats: repeatIndex }),
   )
+}
+
+export function formatTraceTimeline(
+  test: Test,
+  resultAttempt: TaskResultAttempt,
+  root: string,
+): string | undefined {
+  const attempt = getAttemptTrace(test, resultAttempt)
   if (!attempt) {
     return
   }
