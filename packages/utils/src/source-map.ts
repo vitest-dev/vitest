@@ -64,6 +64,17 @@ function extractLocation(urlLike: string) {
   if (url.startsWith('async ')) {
     url = url.slice(6)
   }
+  url = stackUrlToPath(url)
+  if (url.includes('vitest=')) {
+    url = url.replace(REGEXP_VITEST, '').replace(/[?&]$/, '')
+  }
+  return [url, parts[2] || undefined, parts[3] || undefined]
+}
+
+/**
+ * The path that parsed stack traces show for a module URL.
+ */
+export function stackUrlToPath(url: string): string {
   if (url.startsWith('http:') || url.startsWith('https:')) {
     const urlObj = new URL(url)
     urlObj.searchParams.delete('import')
@@ -74,10 +85,7 @@ function extractLocation(urlLike: string) {
     const isWindows = /^\/@fs\/[a-zA-Z]:\//.test(url)
     url = url.slice(isWindows ? 5 : 4)
   }
-  if (url.includes('vitest=')) {
-    url = url.replace(REGEXP_VITEST, '').replace(/[?&]$/, '')
-  }
-  return [url, parts[2] || undefined, parts[3] || undefined]
+  return url
 }
 
 function tryDecode(value: string, decode: (value: string) => string): string {

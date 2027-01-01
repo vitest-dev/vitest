@@ -29,8 +29,8 @@ import {
 } from 'vitest/internal/browser'
 import {
   createStackString,
-  parseSingleStack,
   parseStacktrace,
+  stackUrlToPath,
 } from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
 import { getUiAPI } from '../ui'
@@ -91,9 +91,7 @@ function createBrowserRunner(
 
     getTestFileStackPath = (filepath: string): string => {
       const url = getModuleUrl(filepath)
-      // parsed the same way as the stack traces that it is compared with
-      const stack = url && parseSingleStack(`at ${new URL(url, location.href)}:1:1`)
-      return stack ? stack.file : filepath
+      return url ? stackUrlToPath(new URL(url, location.href).href) : filepath
     }
 
     private traces = new Map<string, string[]>()
