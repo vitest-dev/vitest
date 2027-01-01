@@ -1116,6 +1116,10 @@ export const cliOptionsConfig: VitestCLIOptions = {
   name: null,
   snapshotEnvironment: null,
   json: null,
+  why: null,
+  code: null,
+  measure: null,
+  test: null,
   provide: null,
   filesOnly: null,
   staticParse: null,
@@ -1155,5 +1159,30 @@ export const collectCliOptionsConfig: VitestCLIOptions = {
   },
   lastFailed: {
     description: 'Print only the tests that failed in the last run (default: `false`)',
+  },
+}
+
+export const explainCliOptionsConfig: VitestCLIOptions = {
+  ...cliOptionsConfig,
+  json: {
+    description: 'Print the report as JSON or write it to a `.json` file (default: `false`)',
+    argument: '[path]',
+    transform: (value) => (value === 'true' ? true : value),
+  },
+  why: {
+    description: 'Print the shortest import chain from the file to this module or package',
+    argument: '<module>',
+  },
+  code: {
+    description: 'Print the transformed code of the file (default: `false`)',
+  },
+  measure: {
+    description:
+      'Import a test file that loads the file, without running its tests, to measure how long modules take to load (default: `false`)',
+  },
+  test: {
+    description: 'Path to the test file to measure with. Enables `--measure`',
+    argument: '<path>',
+    array: true,
   },
 }

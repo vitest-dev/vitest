@@ -115,7 +115,9 @@ export class AffectedModulesResolver implements ModulesResolver {
     const affected: TestSpecification[] = []
     const related = new Set(this.related)
     const snapshotContext = { config: project.serializedConfig }
-    const environments = await Promise.all(specs.map((spec) => this.getViteEnvironment(spec)))
+    const environments = await Promise.all(
+      specs.map((spec) => getSpecificationViteEnvironment(spec)),
+    )
     const specsByEnvironment = new Map<DevEnvironment, TestSpecification[]>()
     specs.forEach((spec, index) => {
       // always run the spec if environment file is updated
@@ -145,20 +147,6 @@ export class AffectedModulesResolver implements ModulesResolver {
   private getSnapshotFile(spec: TestSpecification, context: object): string {
     const path = this.vitest.snapshot.resolvePath(spec.moduleId, context)
     return resolve(spec.project.config.root, path)
-  }
-
-  // mirrors the `viteEnvironment` of the builtin environments, custom ones are only known in the worker
-  private async getViteEnvironment(spec: TestSpecification): Promise<DevEnvironment> {
-    const server = spec.project.vite
-    const { client, ssr } = server.environments
-    if (spec.pool === 'browser') {
-      return getTransformEnvironment(server, ssr)
-    }
-    const { environment } = await getSpecificationDocblock(spec)
-    return getTransformEnvironment(
-      server,
-      (clientEnvironments.has(environment.name) && client) || ssr,
-    )
   }
 
   private async findAffectedInEnvironment(
@@ -285,6 +273,28 @@ export class AffectedModulesResolver implements ModulesResolver {
       this.transformQueue.shift()?.()
     }
   }
+}
+
+export async function getSpecificationViteEnvironment(
+  spec: TestSpecification,
+): Promise<DevEnvironment> {
+  if (spec.pool === 'browser') {
+    return getProjectViteEnvironment(spec.project)
+  }
+  const { environment } = await getSpecificationDocblock(spec)
+  return getProjectViteEnvironment(spec.project, environment.name)
+}
+
+// mirrors the `viteEnvironment` of the builtin environments, custom ones are only known in the worker
+export function getProjectViteEnvironment(
+  project: TestProject,
+  environmentName?: string,
+): DevEnvironment {
+  const { client, ssr } = project.vite.environments
+  return getTransformEnvironment(
+    project.vite,
+    (environmentName && clientEnvironments.has(environmentName) && client) || ssr,
+  )
 }
 
 // files loaded into `import.meta.env`, mirrors Vite's `loadEnv`

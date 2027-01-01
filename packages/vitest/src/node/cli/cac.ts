@@ -7,7 +7,7 @@ import { normalize } from 'pathe'
 import { disableDefaultColors } from 'tinyrainbow'
 import { version } from '../../../package.json' with { type: 'json' }
 import { isAgent, isForceColor } from '../../utils/env'
-import { cliOptionsConfig, collectCliOptionsConfig } from './cli-config'
+import { cliOptionsConfig, collectCliOptionsConfig, explainCliOptionsConfig } from './cli-config'
 import { setupTabCompletions } from './completions'
 
 // removed from the config types, but still reported as deprecated when the config is resolved
@@ -209,29 +209,52 @@ export function createCLI(options: CliParseOptions = {}): CAC {
     return info
   })
 
-  cli.command('run [...filters]', undefined, options).action(run)
+  cli.command('run [...filters]', 'Run tests once, without watch mode', options).action(run)
 
-  cli.command('related [...filters]', undefined, options).action(runRelated)
+  cli
+    .command('related [...filters]', 'Run only the tests that import the source files', options)
+    .action(runRelated)
 
-  cli.command('watch [...filters]', undefined, options).action(watch)
+  cli
+    .command('watch [...filters]', 'Run tests and rerun them when files change', options)
+    .action(watch)
 
-  cli.command('dev [...filters]', undefined, options).action(watch)
+  cli.command('dev [...filters]', 'Alias of watch', options).action(watch)
 
-  cli.command('bench [...filters]', undefined, options).action(benchmark)
+  cli.command('bench [...filters]', 'Run only benchmarks', options).action(benchmark)
 
-  cli.command('init <project>', undefined, options).action(init)
+  cli
+    .command('init <project>', 'Set up a project, only "browser" is supported', options)
+    .action(init)
 
-  cli.command('doctor [...filters]', undefined, options).action(doctorCommand)
+  cli
+    .command(
+      'doctor [...filters]',
+      'Find a faster config by running the tests with different options',
+      options,
+    )
+    .action(doctorCommand)
 
   addCliOptions(
     cli
-      .command('list [...filters]', undefined, options)
+      .command('list [...filters]', 'Print the matching tests without running them', options)
       .action((filters, options) => collect(filters, options)),
     collectCliOptionsConfig,
   )
 
+  addCliOptions(
+    cli
+      .command(
+        'explain [...files]',
+        'Show what files load, how imports are resolved and what makes them slow',
+        options,
+      )
+      .action(explainCommand),
+    explainCliOptionsConfig,
+  )
+
   cli
-    .command('[...filters]', undefined, options)
+    .command('[...filters]', 'Run tests, in watch mode if the terminal is interactive', options)
     .action((filters, options) => start(filters, options))
 
   setupTabCompletions(cli)
@@ -380,6 +403,21 @@ async function doctorCommand(cliFilters: string[], options: CliOptions): Promise
   } catch (e) {
     const { errorBanner } = await import('../reporters/renderers/utils')
     console.error(`\n${errorBanner('Doctor Error')}`)
+    console.error(e)
+    console.error('\n\n')
+
+    process.exitCode ??= 1
+    process.exit()
+  }
+}
+
+async function explainCommand(files: string[], options: CliOptions): Promise<void> {
+  try {
+    const { explain } = await import('./explain')
+    await explain(files.map(normalize), normalizeCliOptions([], options))
+  } catch (e) {
+    const { errorBanner } = await import('../reporters/renderers/utils')
+    console.error(`\n${errorBanner('Explain Error')}`)
     console.error(e)
     console.error('\n\n')
 
