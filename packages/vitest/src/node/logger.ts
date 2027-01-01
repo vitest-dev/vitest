@@ -20,6 +20,7 @@ import {
   withLabel,
 } from './reporters/renderers/utils'
 import { matchesItself } from './similar-names'
+import { getUiUrl } from './uiUrl'
 
 export interface ErrorOptions {
   type?: string
@@ -325,9 +326,7 @@ export class Logger {
     const origin = resolvedUrls?.local[0] ?? resolvedUrls?.network[0]
     if (origin && this.ctx.config._apiRequested) {
       if (this.ctx.config.ui) {
-        const url = new URL(this.ctx.config.uiBase, origin)
-        url.searchParams.set('token', this.ctx.config.api.token)
-        this.log(PAD + c.dim(c.green(`UI started at ${url}`)))
+        this.log(PAD + c.dim(c.green(`UI started at ${getUiUrl(this.ctx)}`)))
       } else {
         this.log(PAD + c.dim(c.green(`API started at ${new URL('/', origin)}`)))
       }

@@ -5,6 +5,7 @@ import type { CliOptions, Vitest } from 'vitest/node'
 import assert from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { Writable } from 'node:stream'
+import { stripVTControlCharacters } from 'node:util'
 import { test as base, expect } from '@playwright/test'
 import { preview } from 'vite'
 import { startVitest } from 'vitest/node'
@@ -35,23 +36,37 @@ export const test = base.extend<{ virtualization: boolean }>({
   },
 })
 
-export async function startVitestSimple(cliOptions: CliOptions): Promise<Vitest> {
+export async function startVitestSimple(
+  cliOptions: CliOptions,
+): Promise<{ vitest: Vitest; stderr: string }> {
   const stdout = new Writable({ write: (_, __, callback) => callback() })
-  const stderr = new Writable({ write: (_, __, callback) => callback() })
+  let output = ''
+  const stderr = new Writable({
+    write: (chunk, _, callback) => {
+      output += chunk
+      callback()
+    },
+  })
   const vitest = await preserveStackTrace(() =>
     startVitest(undefined, cliOptions, {}, { stdout, stderr }),
   )
   await vitest.close()
-  return vitest
+  return { vitest, stderr: stripVTControlCharacters(output) }
 }
 
 export async function startVitestUi(
   cliOptions: CliOptions,
   viteOverrides: InlineConfig = {},
-): Promise<{ vitest: Vitest; url: string }> {
+): Promise<{ vitest: Vitest; url: string; stderr: string }> {
   // silence Vitest logs
   const stdout = new Writable({ write: (_, __, callback) => callback() })
-  const stderr = new Writable({ write: (_, __, callback) => callback() })
+  let output = ''
+  const stderr = new Writable({
+    write: (chunk, _, callback) => {
+      output += chunk
+      callback()
+    },
+  })
   const vitest = await preserveStackTrace(() =>
     startVitest(undefined, cliOptions, viteOverrides, { stdout, stderr }),
   )
@@ -65,6 +80,7 @@ export async function startVitestUi(
   return {
     vitest,
     url: uiUrl.toString(),
+    stderr: stripVTControlCharacters(output),
   }
 }
 
