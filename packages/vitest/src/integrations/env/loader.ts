@@ -109,12 +109,37 @@ function resolveEnvironmentFromModule(
   return environment
 }
 
+// with `experimental.syncModuleRunner`, the module loader runs the modules of the `__vitest__` environment
+async function createModuleLoaderRunner(root: string, rpc: WorkerRPC): Promise<ModuleRunner> {
+  const cachedLoader = _loaders.get(root)
+  if (cachedLoader && !cachedLoader.isClosed()) {
+    return cachedLoader
+  }
+  const [{ createStandaloneRunner }, { getCachedVitestImport }] = await Promise.all([
+    import('../../runtime/moduleRunner/moduleLoader/runner'),
+    import('../../runtime/moduleRunner/cachedResolver'),
+  ])
+  const moduleRunner = createStandaloneRunner({
+    fetchModuleGraph: (url, importer, request) =>
+      rpc.fetchModuleGraph(url, importer, '__vitest__', request),
+    // the worker does not wait for an answer, the pool does not answer while it stops
+    closeModuleGraph: (session) => {
+      rpc.closeModuleGraph.asEvent(session).catch(() => {})
+    },
+    inlineSourceMap: true,
+    getVitestExternal: (id) => getCachedVitestImport(id, root),
+  })
+  _loaders.set(root, moduleRunner)
+  return moduleRunner
+}
+
 export async function loadEnvironment(
   name: string,
   root: string,
   rpc: WorkerRPC,
   traces: Traces,
   viteModuleRunner: boolean,
+  syncModuleRunner: boolean,
 ): Promise<{ environment: Environment; loader?: ModuleRunner }> {
   if (isBuiltinEnvironment(name)) {
     return { environment: environments[name] }
@@ -122,7 +147,9 @@ export async function loadEnvironment(
   if (!viteModuleRunner) {
     return { environment: await loadNativeEnvironment(name, root, traces) }
   }
-  const loader = createEnvironmentLoader(root, rpc)
+  const loader = syncModuleRunner
+    ? await createModuleLoaderRunner(root, rpc)
+    : createEnvironmentLoader(root, rpc)
   const packageId =
     name[0] === '.' || name[0] === '/'
       ? resolve(root, name)

@@ -4,6 +4,8 @@ import type { FetchCachedFileSystemResult, ResolveFunctionResult } from '../../t
 import type { WorkerGlobalState } from '../../types/worker'
 import type { Traces } from '../../utils/traces'
 import type { ExternalModulesExecutor } from '../external-executor'
+import type { LoaderMocker } from './moduleLoader/mocker'
+import type { ModuleLoaderRunner } from './moduleLoader/runner'
 import type { CreateImportMeta } from './moduleRunner'
 import fs from 'node:fs'
 import { isBrowserExternal, isBuiltin, toBuiltin } from '../../utils/modules'
@@ -22,7 +24,7 @@ export const VITEST_VM_CONTEXT_SYMBOL: string = '__vitest_vm_context__'
 
 export interface ContextModuleRunnerOptions {
   evaluatedModules: EvaluatedModules
-  mocker?: VitestMocker
+  mocker?: VitestMocker | LoaderMocker
   evaluator?: VitestModuleEvaluator
   context?: vm.Context
   externalModulesExecutor?: ExternalModulesExecutor
@@ -33,6 +35,22 @@ export interface ContextModuleRunnerOptions {
   traces?: Traces // optional to keep backwards compat
   spyModule?: typeof import('@vitest/spy')
   createImportMeta?: CreateImportMeta
+  // the variables of a web worker in the scope of each module, for the module loader
+  moduleScope?: Record<string, unknown>
+}
+
+export type WorkerModuleRunner = VitestModuleRunner | ModuleLoaderRunner<LoaderMocker>
+
+export async function startVitestModuleRunner(
+  options: ContextModuleRunnerOptions,
+): Promise<WorkerModuleRunner> {
+  const state = getSafeWorkerState() || options.state
+  if (state.config.experimental.syncModuleRunner) {
+    // the module loader loads only with the flag
+    const { startModuleLoaderRunner } = await import('./moduleLoader/runner')
+    return startModuleLoaderRunner(options)
+  }
+  return startClassicModuleRunner(options)
 }
 
 const cwd = process.cwd()
@@ -42,7 +60,7 @@ const isWindows = process.platform === 'win32'
 // the module's compiled script (`vmInlineScriptCache`), so its text is read only once
 const vmModuleFiles = new Map<string, ReturnType<typeof splitSourceMap>>()
 
-export function startVitestModuleRunner(options: ContextModuleRunnerOptions): VitestModuleRunner {
+function startClassicModuleRunner(options: ContextModuleRunnerOptions): VitestModuleRunner {
   const traces = options.traces
   const state = (): WorkerGlobalState => getSafeWorkerState() || options.state
   const rpc = () => state().rpc
@@ -160,7 +178,7 @@ export function startVitestModuleRunner(options: ContextModuleRunnerOptions): Vi
     evaluatedModules: options.evaluatedModules,
     evaluator,
     traces,
-    mocker: options.mocker,
+    mocker: options.mocker && !('loader' in options.mocker) ? options.mocker : undefined,
     transport: {
       get inlineSourceMap() {
         // a debugger attached to the main process can attach to worker threads too

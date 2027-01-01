@@ -11,6 +11,8 @@ import { EnvironmentTeardownError } from '../utils'
 export interface VitestTransportOptions {
   fetchModule: FetchFunction
   resolveId: (id: string, importer?: string) => Promise<ResolveFunctionResult | null>
+  // the result of an earlier `resolveId` call with the same arguments
+  getResolvedId?: (id: string, importer?: string) => ResolveFunctionResult | null | undefined
   /**
    * Add the source map comment to the fetched code, debuggers read it from the compiled script.
    * Stack traces don't need it, they read the source map from the module.

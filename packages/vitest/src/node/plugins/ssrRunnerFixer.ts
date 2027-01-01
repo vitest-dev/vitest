@@ -10,9 +10,9 @@ export function SsrRunnerFixerPlugin(harness: PluginHarness): Plugin {
     enforce: 'pre',
     configureServer: {
       order: 'pre',
-      handler(server) {
+      async handler(server) {
         const vitest = harness.getVitest()
-        installSsrModuleRunner(server, vitest._transformService, vitest.config)
+        await installSsrModuleRunner(server, vitest._transformService, vitest.config)
       },
     },
   }

@@ -471,7 +471,9 @@ export function spyOn<T extends object, K extends keyof any>(
       (object as any)[Symbol.toStringTag] === 'Module' &&
       (StringPrototypeIncludes(error.message, 'Cannot redefine property') ||
         StringPrototypeIncludes(error.message, 'Cannot replace module namespace') ||
-        StringPrototypeIncludes(error.message, "can't redefine non-configurable property"))
+        StringPrototypeIncludes(error.message, "can't redefine non-configurable property") ||
+        // the namespaces of `experimental.syncModuleRunner` are proxies, `vi.spyOn` unwraps them
+        StringPrototypeIncludes(error.message, "'defineProperty' on proxy"))
     ) {
       throw new TypeError(
         `Cannot spy on export "${String(key)}". Module namespace is not configurable in ESM. See: https://vitest.dev/guide/mocking/modules#mocking-a-module`,

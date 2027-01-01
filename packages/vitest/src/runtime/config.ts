@@ -183,6 +183,7 @@ export interface SerializedConfig {
   }
   experimental: {
     viteModuleRunner: boolean
+    syncModuleRunner: boolean
     nodeLoader: boolean
     recordDependencies: boolean
     traceTimeline: boolean

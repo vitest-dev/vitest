@@ -364,10 +364,12 @@ export function createBench(
         : getterTracker?.getExcessiveInvocations()
       if (excessiveInvocations?.length) {
         const entries = excessiveInvocations
-          .map(
-            ({ moduleId, exportName }) =>
-              `  - ${formatModuleId(moduleId, workerState.config.root)} > ${exportName}`,
-          )
+          .map(({ moduleId, exportName, reexportOf }) => {
+            const entry = `  - ${formatModuleId(moduleId, workerState.config.root)} > ${exportName}`
+            return reexportOf
+              ? `${entry} (re-exported from ${formatModuleId(reexportOf.moduleId, workerState.config.root)}${reexportOf.exportName === null ? '' : ` > ${reexportOf.exportName}`})`
+              : entry
+          })
           .join('\n')
         console.warn(
           [

@@ -1073,6 +1073,20 @@ Should Vitest throw an error if test has a tag that is not defined in the config
 
 Let inline projects that don't modify the Vite config reuse the Vite server of the config that declares them. (default: `true`)
 
+### experimental.syncModuleRunner.enabled
+
+- **CLI:** `--experimental.syncModuleRunner.enabled`
+- **Config:** [experimental.syncModuleRunner.enabled](/config/experimental#experimental-syncmodulerunner-enabled)
+
+Enable the synchronous module runner. Can be overridden using the `--experimental.syncModuleRunner` CLI option (default: `false`)
+
+### experimental.syncModuleRunner.lazyImports
+
+- **CLI:** `--experimental.syncModuleRunner.lazyImports`
+- **Config:** [experimental.syncModuleRunner.lazyImports](/config/experimental#experimental-syncmodulerunner-lazyimports)
+
+Do not run a module that has no side effects if the test file does not use its exports. (default: `false`)
+
 ### experimental.viteModuleRunner
 
 - **CLI:** `--experimental.viteModuleRunner`

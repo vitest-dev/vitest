@@ -8,6 +8,14 @@ export interface TestCall {
   dynamic: boolean
   concurrent: boolean | undefined
   tags: string[]
+  // the original position, if it is known when the call is found
+  location?: { line: number; column: number }
+}
+
+export interface TestCallBindings {
+  // the imported name of a local import binding
+  importedName: (local: string) => string | undefined
+  isNamespace: (local: string) => boolean
 }
 
 const INTERMEDIATE_CALL_PROPERTIES = new Set([
@@ -19,6 +27,11 @@ const INTERMEDIATE_CALL_PROPERTIES = new Set([
   'scoped',
   'override',
 ])
+
+const noBindings: TestCallBindings = {
+  importedName: () => undefined,
+  isNamespace: () => false,
+}
 
 function isTestFunctionName(name: string) {
   return name === 'it' || name === 'test' || name.startsWith('test') || name.endsWith('Test')
@@ -69,48 +82,60 @@ function isTaskNameNode(node: any): boolean {
   }
 }
 
-function getName(callee: any): string | null {
+function isImportObject(name: string | undefined, bindings: TestCallBindings): boolean {
+  return (
+    !!name &&
+    // direct call as `__vite_ssr_exports_0__.test()`
+    (name.startsWith('__vite_ssr_') ||
+      name.startsWith('__module_runner_') ||
+      // Vitest's module mocker uses `__vi_import_N__` for mocked/dynamic imports
+      // e.g. `__vi_import_0__.it()` when vi.mock is present in the file
+      name.startsWith('__vi_import_') ||
+      bindings.isNamespace(name))
+  )
+}
+
+function getName(callee: any, bindings: TestCallBindings): string | null {
   if (!callee) {
     return null
   }
   if (callee.type === 'Identifier') {
-    return callee.name
+    return bindings.importedName(callee.name) ?? callee.name
   }
   if (callee.type === 'CallExpression') {
-    return getName(callee.callee)
+    return getName(callee.callee, bindings)
   }
   if (callee.type === 'TaggedTemplateExpression') {
-    return getName(callee.tag)
+    return getName(callee.tag, bindings)
   }
   if (callee.type === 'MemberExpression') {
     // A computed access like `it[1].call(it[2])` is not a Vitest call.
     if (callee.computed) {
       return null
     }
-    if (callee.object?.type === 'Identifier' && isVitestFunctionName(callee.object.name)) {
-      return callee.object?.name
+    if (callee.object?.type === 'Identifier') {
+      const objectName = bindings.importedName(callee.object.name) ?? callee.object.name
+      if (isVitestFunctionName(objectName)) {
+        return objectName
+      }
     }
     if (
-      // direct call as `__vite_ssr_exports_0__.test()`
-      callee.object?.name?.startsWith('__vite_ssr_') ||
-      // Vitest's module mocker uses `__vi_import_N__` for mocked/dynamic imports
-      // e.g. `__vi_import_0__.it()` when vi.mock is present in the file
-      callee.object?.name?.startsWith('__vi_import_') ||
+      isImportObject(callee.object?.name, bindings) ||
       // call as `__vite_ssr_exports_0__.Vitest.test`,
       // this is a special case for using Vitest namespaces popular in Effect
-      (callee.object?.object?.name?.startsWith('__vite_ssr_') &&
+      (isImportObject(callee.object?.object?.name, bindings) &&
         callee.object?.property?.name === 'Vitest')
     ) {
-      return getName(callee.property)
+      return getName(callee.property, noBindings)
     }
     // call as `__vite_ssr__.test.skip()` or `describe.concurrent.each()`
-    return getName(callee.object)
+    return getName(callee.object, bindings)
   }
   // unwrap (0, ...)
   if (callee.type === 'SequenceExpression' && callee.expressions.length === 2) {
     const [e0, e1] = callee.expressions
     if (e0.type === 'Literal' && e0.value === 0) {
-      return getName(e1)
+      return getName(e1, bindings)
     }
   }
   return null
@@ -142,9 +167,13 @@ function getProperties(callee: any): string[] {
 /**
  * Returns the test or the suite that a call defines, if the call looks like one.
  */
-export function getTestCall(node: any, code: string): TestCall | undefined {
+export function getTestCall(
+  node: any,
+  code: string,
+  bindings: TestCallBindings = noBindings,
+): TestCall | undefined {
   const { callee } = node
-  const name = getName(callee)
+  const name = getName(callee, bindings)
   if (!name || !isVitestFunctionName(name)) {
     return
   }

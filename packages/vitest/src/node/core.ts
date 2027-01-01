@@ -52,7 +52,7 @@ import { VitestCache } from './cache'
 import { matchesProjectFilter, resolveConfig } from './config/resolveConfig'
 import { getCoverageProvider } from './coverage'
 import { getBundledSourceMap, waitForLatestBundle } from './environments/bundledEnvironments'
-import { ServerModuleRunner } from './environments/serverRunner'
+import { createServerModuleRunner } from './environments/serverRunner'
 import { ModuleTransformService } from './environments/transformService'
 import { FilesNotFoundError } from './errors'
 import {
@@ -375,7 +375,7 @@ export class Vitest {
     this.runner =
       resolved.experimental.viteModuleRunner === false
         ? new NativeModuleRunner(resolved.root)
-        : new ServerModuleRunner(environment, this._transformService, resolved)
+        : await createServerModuleRunner(environment, this._transformService, resolved)
     this.vcs = await loadVCSProvider(this.runner, resolved.experimental.vcsProvider)
 
     if (resolved.watch) {

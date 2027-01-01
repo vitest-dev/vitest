@@ -13,7 +13,7 @@ import { createCustomConsole } from '../console'
 import { ExternalModulesExecutor } from '../external-executor'
 import { emitModuleRunner } from '../listeners'
 import { listenForErrors } from '../moduleRunner/errorCatcher'
-import { getDefaultRequestStubs } from '../moduleRunner/moduleEvaluator'
+import { getDefaultRequestStubs } from '../moduleRunner/evaluatorUtils'
 import { createNodeImportMeta } from '../moduleRunner/moduleRunner'
 import {
   startVitestModuleRunner,
@@ -48,6 +48,7 @@ export async function runVmTests(
     rpc,
     traces,
     true,
+    ctx.config.experimental.syncModuleRunner,
   )
   state.environment = environment
   loader?.evaluatedModules.idToModuleMap.forEach((_, id) => state.dependencies?.add(id))
@@ -152,7 +153,7 @@ export async function runVmTests(
 
   listenForErrors(() => state)
 
-  const moduleRunner = startVitestModuleRunner({
+  const moduleRunner = await startVitestModuleRunner({
     context,
     evaluatedModules: state.evaluatedModules,
     state,

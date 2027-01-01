@@ -142,6 +142,50 @@ function createFileTask(
   options?: AstCollectOptions,
 ) {
   const { definitions, ast } = astParseFile(testFilepath, code)
+  const indexMap = createIndexLocationsMap(code)
+  const map = requestMap && new TraceMap(requestMap)
+  const getLocation = (definition: LocalCallDefinition) => {
+    const processedLocation = indexMap.get(definition.start)
+    if (map && processedLocation) {
+      const originalLocation = originalPositionFor(map, {
+        line: processedLocation.line,
+        column: processedLocation.column,
+      })
+      if (originalLocation.column != null) {
+        verbose?.(
+          `Found location for`,
+          definition.type,
+          definition.name,
+          `${processedLocation.line}:${processedLocation.column + 1}`,
+          '->',
+          `${originalLocation.line}:${originalLocation.column + 1}`,
+        )
+        return {
+          line: originalLocation.line,
+          column: originalLocation.column + 1,
+        }
+      }
+    }
+    debug?.(
+      'Cannot find original location for',
+      definition.type,
+      definition.name,
+      `${definition.start}`,
+    )
+  }
+  const file = buildFileTask(project, filepath, definitions, ast, getLocation, fileTags, options)
+  return { file, definitions }
+}
+
+function buildFileTask(
+  project: TestProject,
+  filepath: string,
+  definitions: LocalCallDefinition[],
+  range: { start: number; end: number },
+  getLocation: (definition: LocalCallDefinition) => { line: number; column: number } | undefined,
+  fileTags: string[] | undefined,
+  options?: AstCollectOptions,
+): ParsedFile {
   const config = project.serializedConfig
   const pool = options?.pool ?? config.pool
   const baseFile = createFileTaskOriginal(filepath, config.root, config.name, pool, undefined, {
@@ -151,13 +195,11 @@ function createFileTask(
   const file: ParsedFile = {
     ...baseFile,
     mode: 'run',
-    start: ast.start,
-    end: ast.end,
+    start: range.start,
+    end: range.end,
     tags: fileTags || [],
   }
   file.file = file
-  const indexMap = createIndexLocationsMap(code)
-  const map = requestMap && new TraceMap(requestMap)
   let lastSuite: ParsedSuite = file as any
   const updateLatestSuite = (index: number) => {
     while (lastSuite.suite && lastSuite.end < index) {
@@ -175,42 +217,7 @@ function createFileTask(
         // inherit suite mode, if it's set
         mode = latestSuite.mode
       }
-      const processedLocation = indexMap.get(definition.start)
-      let location: { line: number; column: number } | undefined
-      if (map && processedLocation) {
-        const originalLocation = originalPositionFor(map, {
-          line: processedLocation.line,
-          column: processedLocation.column,
-        })
-        if (originalLocation.column != null) {
-          verbose?.(
-            `Found location for`,
-            definition.type,
-            definition.name,
-            `${processedLocation.line}:${processedLocation.column + 1}`,
-            '->',
-            `${originalLocation.line}:${originalLocation.column + 1}`,
-          )
-          location = {
-            line: originalLocation.line,
-            column: originalLocation.column + 1,
-          }
-        } else {
-          debug?.(
-            'Cannot find original location for',
-            definition.type,
-            definition.name,
-            `${processedLocation.column}:${processedLocation.line}`,
-          )
-        }
-      } else {
-        debug?.(
-          'Cannot find original location for',
-          definition.type,
-          definition.name,
-          `${definition.start}`,
-        )
-      }
+      const location = getLocation(definition)
       // Inherit tags from parent suite and merge with own tags
       const parentTags = latestSuite.tags || []
       const taskTags = unique([...parentTags, ...definition.tags])
@@ -287,7 +294,7 @@ function createFileTask(
       ],
     }
   }
-  return { file, definitions }
+  return file
 }
 
 export async function astCollectTests(project: TestProject, filepath: string): Promise<File> {
@@ -316,6 +323,23 @@ export async function astCollectFileInformation(
       map: null,
       definitions: [],
     }
+  }
+  // the transform for the module loader found the calls already
+  if (request.__vitestTestCalls && options?.pool !== 'typescript') {
+    const definitions: LocalCallDefinition[] = request.__vitestTestCalls.map((call) => ({
+      ...call,
+      task: null as any,
+    }))
+    const file = buildFileTask(
+      project,
+      filepath,
+      definitions,
+      { start: 0, end: Number.POSITIVE_INFINITY },
+      (definition) => definition.location,
+      request.fileTags,
+      options,
+    )
+    return { file, filepath, parsed: request.code, map: request.map, definitions }
   }
   const { file, definitions } = createFileTask(
     project,

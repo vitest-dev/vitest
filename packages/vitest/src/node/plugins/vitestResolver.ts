@@ -3,6 +3,7 @@ import type { PluginHarness } from '../config/pluginHarness'
 import { join, resolve } from 'pathe'
 import { distDir } from '../../paths'
 import { isBrowserExternal, isBuiltin } from '../../utils/modules'
+import { usesModuleLoader } from '../moduleLoader/environment'
 
 export function VitestProjectResolver(harness: PluginHarness): Plugin {
   let browserEnabled = false
@@ -81,7 +82,8 @@ export function VitestBuiltinResolver(): Plugin {
     enforce: 'pre',
     applyToEnvironment(environment) {
       return (
-        environment.config.consumer === 'client' && environment.config.dev.moduleRunnerTransform
+        environment.config.consumer === 'client' &&
+        (environment.config.dev.moduleRunnerTransform || usesModuleLoader(environment))
       )
     },
     async resolveId(id, importer, options) {

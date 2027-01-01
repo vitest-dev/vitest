@@ -1,5 +1,10 @@
 [files]
-extend-exclude = ["*.js.map", "*.svg", "test/e2e/test/fixtures/reporters/html/**"]
+extend-exclude = [
+  "*.js.map",
+  "*.svg",
+  "test/e2e/test/fixtures/reporters/html/**",
+  "test/e2e/fixtures/test262/**",
+]
 
 [default.extend-words]
 # AsyncLocalStorage abbreviation

@@ -43,7 +43,7 @@ export function isChildProcess(): boolean {
   return typeof process !== 'undefined' && !!process.send
 }
 
-export function resetModules(modules: EvaluatedModules): void {
+export function resetModules(modules: EvaluatedModules & { resets?: number }): void {
   modules.idToModuleMap.forEach((node, path) => {
     // keep mocked modules, so modules imported after the reset get the same mock as the test
     // https://github.com/vitest-dev/vitest/issues/1645
@@ -57,4 +57,7 @@ export function resetModules(modules: EvaluatedModules): void {
     node.importers.clear()
     node.imports.clear()
   })
+  if (modules.resets !== undefined) {
+    modules.resets++
+  }
 }

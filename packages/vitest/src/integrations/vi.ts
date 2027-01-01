@@ -1,4 +1,5 @@
 import type { TemporalTimelike } from '@sinonjs/fake-timers'
+import type { ModuleMockImportOriginal, TestModuleMocker } from '@vitest/mocker'
 import type {
   MaybeMocked,
   MaybeMockedDeep,
@@ -341,6 +342,31 @@ export interface VitestUtils {
   importMock: <T = ESModuleExports>(path: string) => Promise<MaybeMockedDeep<T>>
 
   /**
+   * Returns the original module synchronously, bypassing all checks if it should be mocked.
+   * Requires `experimental.syncModuleRunner`.
+   * The module must be loaded already, for example, imported or mocked by the test file.
+   * @example
+   * ```ts
+   * vi.mock('./example.js', () => {
+   *  const original = vi.requireActual<typeof import('./example.js')>('./example.js')
+   *
+   *  return { ...original, get: vi.fn() }
+   * })
+   * ```
+   * @param path Path to the module. Can be aliased, if your config supports it
+   */
+  requireActual: <T = ESModuleExports>(path: string) => T
+
+  /**
+   * Returns a module with all of its properties and nested properties mocked synchronously.
+   * Requires `experimental.syncModuleRunner`.
+   * The module must be loaded already, for example, imported or mocked by the test file.
+   * @param path Path to the module. Can be aliased, if your config supports it
+   * @returns Fully mocked module
+   */
+  requireMock: <T = ESModuleExports>(path: string) => MaybeMockedDeep<T>
+
+  /**
    * Deeply mocks properties and methods of a given object
    * in the same way as `vi.mock()` mocks module exports.
    *
@@ -666,7 +692,7 @@ function createVitest(): VitestUtils {
       if (object?.[Symbol.toStringTag] === 'Module') {
         assertMockingSupported('vi.spyOn() on a module namespace')
       }
-      return spyOn(object, ...args)
+      return spyOn(getSpyTarget(object), ...args)
     }) as typeof spyOn,
     fn,
     when,
@@ -707,10 +733,7 @@ function createVitest(): VitestUtils {
         path,
         importer,
         typeof factory === 'function'
-          ? () =>
-              factory(() =>
-                _mocker().importActual(path, importer, _mocker().getMockContext().callstack),
-              )
+          ? () => factory(createImportOriginal(path, importer))
           : factory,
       )
     },
@@ -732,10 +755,7 @@ function createVitest(): VitestUtils {
         path,
         importer,
         typeof factory === 'function'
-          ? () =>
-              factory(() =>
-                _mocker().importActual(path, importer, _mocker().getMockContext().callstack),
-              )
+          ? () => factory(createImportOriginal(path, importer))
           : factory,
       )
 
@@ -766,6 +786,18 @@ function createVitest(): VitestUtils {
       assertMockingSupported('vi.importMock()')
       const importer = getImporter()
       return _mocker().importMock(path, importer)
+    },
+
+    requireActual<T = unknown>(path: string): T {
+      return requireOriginal<T>('vi.requireActual', path, getImporter())
+    },
+
+    requireMock<T>(path: string): MaybeMockedDeep<T> {
+      const mocker: TestModuleMocker = _mocker()
+      if (!mocker.requireMock) {
+        throw createSyncImportError('vi.requireMock')
+      }
+      return mocker.requireMock(path, getImporter())
     },
 
     mockObject<T>(value: T, options?: MockOptions) {
@@ -1021,6 +1053,40 @@ function _mocker(): VitestMocker {
           )
         },
       })
+}
+
+// the namespaces of `experimental.syncModuleRunner` cannot be changed, the mocker has the object behind them
+function getSpyTarget(object: any): any {
+  const tag = object?.[Symbol.toStringTag]
+  if (tag !== 'Module' && tag !== 'Deferred Module') {
+    return object
+  }
+  const mocker: unknown = Reflect.get(globalThis, '__vitest_mocker__')
+  return typeof mocker === 'object' &&
+    mocker !== null &&
+    'getSpyTarget' in mocker &&
+    typeof mocker.getSpyTarget === 'function'
+    ? mocker.getSpyTarget(object)
+    : object
+}
+
+function createImportOriginal(path: string, importer: string): ModuleMockImportOriginal {
+  return Object.assign(
+    <T>() => _mocker().importActual<T>(path, importer, _mocker().getMockContext().callstack),
+    { sync: <T>() => requireOriginal<T>('importOriginal.sync', path, importer) },
+  )
+}
+
+function requireOriginal<T>(api: string, path: string, importer: string): T {
+  const mocker: TestModuleMocker = _mocker()
+  if (!mocker.requireActual) {
+    throw createSyncImportError(api)
+  }
+  return mocker.requireActual<T>(path, importer)
+}
+
+function createSyncImportError(api: string) {
+  return new Error(`[vitest] "${api}" is supported only with "experimental.syncModuleRunner".`)
 }
 
 function getImporter() {

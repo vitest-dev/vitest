@@ -325,7 +325,10 @@ async function parseTransformResult(
   transformResult: TransformResult,
 ) {
   const code = transformResult.code
-  const regexp = /(?:__vite_ssr_import__|__vite_ssr_dynamic_import__)\("([^"]+)"/g
+  // the module loader of `experimental.syncModuleRunner` imports a module by its index in the analysis
+  const analysis = transformResult.__vitestModuleAnalysis
+  const regexp =
+    /__(?:vite_ssr_(?:dynamic_)?import|module_runner_(?:dynamic_import|import|export_all))__\((?:"([^"]+)"|(\d+))/g
   const lineColumnMap = createIndexLocationsMap(code)
   const importPositions: {
     raw: string
@@ -335,9 +338,13 @@ async function parseTransformResult(
   let match: RegExpMatchArray | null
   // oxlint-disable-next-line no-cond-assign
   while ((match = regexp.exec(code))) {
+    const raw = match[2] === undefined ? match[1] : analysis?.imports[Number(match[2])]?.specifier
+    if (raw === undefined) {
+      continue
+    }
     const startIndex = match.index!
-    const endIndex = match.index! + match[0].length - 1 // 1 is "
-    importPositions.push({ raw: match[1], startIndex, endIndex })
+    const endIndex = match.index! + match[0].length - 1 // 1 is " or the last digit
+    importPositions.push({ raw, startIndex, endIndex })
   }
 
   const results = await Promise.all(

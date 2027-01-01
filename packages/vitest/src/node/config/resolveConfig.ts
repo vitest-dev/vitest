@@ -31,6 +31,7 @@ import { wildcardPatternToRegExp } from '../../utils/base'
 import { isAgent, isCI, stdProvider } from '../../utils/env'
 import { DEFAULT_SHRINK_TIME, shortenTape } from '../../utils/random'
 import { getDefaultMaxWorkers, resolveMaxWorkers } from '../../utils/workers'
+import { resolveSyncModuleRunner } from '../moduleLoader/environment'
 import { BrowserLoaderPlugin } from '../plugins/browserLoader'
 import { ViteConfigPlugin } from '../plugins/config'
 import { VitestCorePlugin } from '../plugins/index'
@@ -613,6 +614,14 @@ export function resolveTestConfig(
 
   resolved.deps ??= {}
   resolved.deps.moduleDirectories ??= []
+  resolved.experimental ??= {} as any
+  resolved.experimental.syncModuleRunner = resolveSyncModuleRunner(
+    resolved.experimental.syncModuleRunner,
+  )
+  // the module loader follows the CommonJS interop of rolldown, unless the config asks for the interop of Vitest
+  if (resolved.experimental.syncModuleRunner) {
+    resolved.deps.interopDefault ??= false
+  }
 
   resolved.deps.optimizer ??= {}
   // `deps.optimizer` is keyed by Vite environment name, so `web` is a valid

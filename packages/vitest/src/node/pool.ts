@@ -19,6 +19,7 @@ import { getSpecificationsOptions } from '../utils/test-helpers'
 import { createBrowserPool } from './pools/browser'
 import { supportsReadOnlyCompileCache } from './pools/compileCache'
 import { Pool } from './pools/pool'
+import { removeOldCode } from './pools/rpc'
 
 const suppressWarningsPath = resolve(rootDir, './suppress-warnings.cjs')
 
@@ -59,6 +60,8 @@ export function createPool(ctx: Vitest): ProcessPool {
 
   let browserPool: BrowserPool | undefined
 
+  let activeRuns = 0
+
   async function executeTests(
     method: 'run' | 'collect',
     specs: TestSpecification[],
@@ -66,6 +69,24 @@ export function createPool(ctx: Vitest): ProcessPool {
   ): Promise<void> {
     ctx.onCancel(() => pool.cancel())
 
+    const projects = new Set(specs.map((spec) => spec.project))
+    // the workers of another run can read the code
+    if (!activeRuns) {
+      await Promise.all(Array.from(projects, removeOldCode))
+    }
+    activeRuns++
+    try {
+      await executeSpecs(method, specs, invalidates)
+    } finally {
+      activeRuns--
+    }
+  }
+
+  async function executeSpecs(
+    method: 'run' | 'collect',
+    specs: TestSpecification[],
+    invalidates?: string[],
+  ): Promise<void> {
     const taskGroups: {
       tasks: PoolTask[]
       maxWorkers: number

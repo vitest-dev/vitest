@@ -1,7 +1,6 @@
-import type vm from 'node:vm'
 import type { EvaluatedModuleNode, EvaluatedModules, SSRImportMetadata } from 'vite/module-runner'
 import type { WorkerGlobalState } from '../../types/worker'
-import type { ExternalModulesExecutor } from '../external-executor'
+import type { VitestVmOptions } from './evaluatorUtils'
 import type { ModuleExecutionInfo } from './moduleDebug'
 import type { VitestModuleEvaluator } from './moduleEvaluator'
 import type { VitestTransportOptions } from './moduleTransport'
@@ -259,9 +258,4 @@ export interface VitestModuleRunnerOptions {
   spyModule?: typeof import('@vitest/spy')
   createImportMeta?: CreateImportMeta
   rolldownRuntime?: boolean
-}
-
-export interface VitestVmOptions {
-  context: vm.Context
-  externalModulesExecutor: ExternalModulesExecutor
 }

@@ -1,17 +1,4 @@
-import type {
-  Node as _Node,
-  CallExpression,
-  Function as FunctionNode,
-  Identifier,
-  ImportExpression,
-  Literal,
-  MetaProperty,
-  Pattern,
-  Property,
-  VariableDeclaration,
-} from 'estree'
-import type { Rollup } from 'vite'
-import { walk as eswalk } from 'estree-walker'
+import type { Node as _Node, Function as FunctionNode, Identifier, Literal, Pattern } from 'estree'
 
 export type * from 'estree'
 
@@ -22,56 +9,162 @@ export type Positioned<T> = T & {
 
 export type Node = Positioned<_Node>
 
-interface IdentifierInfo {
-  /**
-   * If the identifier is used in a property shorthand
-   * { foo } -> { foo: __import_x__.foo }
-   */
-  hasBindingShortcut: boolean
-  /**
-   * The identifier is used in a class declaration
-   */
-  classDeclaration: boolean
-  /**
-   * The identifier is a name for a class expression
-   */
-  classExpression: boolean
+export interface AnyNode {
+  type: string
+  start: number
+  end: number
 }
 
-interface Visitors {
-  onIdentifier?: (node: Positioned<Identifier>, info: IdentifierInfo, parentStack: Node[]) => void
-  onImportMeta?: (node: Positioned<MetaProperty>) => void
-  onDynamicImport?: (node: Positioned<ImportExpression>) => void
-  onCallExpression?: (node: Positioned<CallExpression>, parentStack: Node[]) => void
+export type NodeOfType<N, Type extends string> = Extract<N, { type: Type }>
+
+// the parents of a node, the nearest first, a node keeps its chain without a copy
+export interface Parents<N = Node> {
+  node: N
+  next: Parents<N> | undefined
 }
 
-const isNodeInPatternWeakSet = new WeakSet<_Node>()
-function setIsNodeInPattern(node: Property): WeakSet<_Node> {
-  return isNodeInPatternWeakSet.add(node)
-}
-function isNodeInPattern(node: _Node): node is Property {
-  return isNodeInPatternWeakSet.has(node)
+export interface Reference<N = Node> {
+  id: NodeOfType<N, 'Identifier'>
+  parents: Parents<N>
 }
 
-/**
- * Same logic from \@vue/compiler-core & \@vue/compiler-sfc
- * Except this is using acorn AST
- */
-export function esmWalker(
-  root: ReturnType<Rollup.PluginContext['parse']>,
-  { onIdentifier, onImportMeta, onDynamicImport, onCallExpression }: Visitors,
+interface Visitors<N = Node> {
+  // the walk does not enter the node
+  isSkipped?: (node: N) => boolean
+  // the statements of the program, of a block or of a `switch` case
+  onStatements?: (statements: N[]) => void
+  onImportMeta?: (node: NodeOfType<N, 'MetaProperty'>) => void
+  onDynamicImport?: (node: NodeOfType<N, 'ImportExpression'>) => void
+  onCallExpression?: (node: NodeOfType<N, 'CallExpression'>, parents: Parents<N>) => void
+  // `await`, `for await` or `await using` outside of a function
+  onTopLevelAwait?: () => void
+}
+
+type EsmWalker = <N extends AnyNode = Node>(root: N, visitors: Visitors<N>) => Reference<N>[]
+
+const nodesInPattern = new WeakSet<object>()
+
+export function isNodeInPattern(node: object): boolean {
+  return nodesInPattern.has(node)
+}
+
+export function isFunctionNode(node: { type: string }): boolean {
+  return (
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'FunctionExpression' ||
+    node.type === 'ArrowFunctionExpression'
+  )
+}
+
+function isFunction(node: _Node): node is FunctionNode {
+  return isFunctionNode(node)
+}
+
+function isBlock(node: _Node): boolean {
+  return (
+    node.type === 'BlockStatement' ||
+    node.type === 'SwitchStatement' ||
+    node.type === 'ForStatement' ||
+    node.type === 'ForInStatement' ||
+    node.type === 'ForOfStatement'
+  )
+}
+
+export function findParent<N, S extends N>(
+  parents: Parents<N> | undefined,
+  predicate: (node: N) => node is S,
+): S | undefined
+export function findParent<N>(
+  parents: Parents<N> | undefined,
+  predicate: (node: N) => boolean,
+): N | undefined
+export function findParent<N>(
+  parents: Parents<N> | undefined,
+  predicate: (node: N) => boolean,
+): N | undefined {
+  for (let current = parents; current; current = current.next) {
+    if (predicate(current.node)) {
+      return current.node
+    }
+  }
+}
+
+// the statement of the program that contains the node
+export function getTopLevelStatement<N>(parents: Parents<N>): N {
+  let current = parents
+  while (current.next?.next) {
+    current = current.next
+  }
+  return current.node
+}
+
+export function isInDestructuringAssignment<N extends { type: string }>(
+  parent: { type: string },
+  parents: Parents<N> | undefined,
+): boolean {
+  if (parent.type === 'Property' || parent.type === 'ArrayPattern') {
+    return !!findParent(parents, (node) => node.type === 'AssignmentExpression')
+  }
+  return false
+}
+
+// the `else` branch and the discriminant are not in the scope of their statement
+function isSkippedParent(node: _Node, parent: _Node): boolean {
+  return (
+    (parent.type === 'IfStatement' && node === parent.alternate) ||
+    (parent.type === 'SwitchStatement' && node === parent.discriminant)
+  )
+}
+
+function isNode(value: unknown): value is Node {
+  return (
+    typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string'
+  )
+}
+
+function traverse(
+  node: Node,
+  parent: Node | null,
+  enter: (node: Node, parent: Node | null) => boolean | void,
+  leave: (node: Node, parent: Node | null) => void,
 ): void {
-  const parentStack: Node[] = []
-  const varKindStack: VariableDeclaration['kind'][] = []
+  if (enter(node, parent) === false) {
+    return
+  }
+  for (const key in node) {
+    if (key === 'parent') {
+      continue
+    }
+    const value: unknown = Reflect.get(node, key)
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isNode(item)) {
+          traverse(item, node, enter, leave)
+        }
+      }
+    } else if (isNode(value)) {
+      traverse(value, node, enter, leave)
+    }
+  }
+  leave(node, parent)
+}
+
+function walk(root: Node, visitors: Visitors): Reference[] {
+  const {
+    isSkipped,
+    onStatements,
+    onImportMeta,
+    onDynamicImport,
+    onCallExpression,
+    onTopLevelAwait,
+  } = visitors
+  let parents: Parents | undefined
+  const varKinds: string[] = []
   const scopeMap = new WeakMap<_Node, Set<string>>()
-  const identifiers: [id: any, stack: Node[]][] = []
+  const references: Reference[] = []
 
   const setScope = (node: _Node, name: string) => {
     let scopeIds = scopeMap.get(node)
-    if (scopeIds && scopeIds.has(name)) {
-      return
-    }
-
     if (!scopeIds) {
       scopeIds = new Set()
       scopeMap.set(node, scopeIds)
@@ -79,124 +172,112 @@ export function esmWalker(
     scopeIds.add(name)
   }
 
-  function isInScope(name: string, parents: Node[]) {
-    return parents.some((node) => node && scopeMap.get(node)?.has(name))
-  }
-  function handlePattern(p: Pattern, parentScope: _Node) {
-    if (p.type === 'Identifier') {
-      setScope(parentScope, p.name)
-    } else if (p.type === 'RestElement') {
-      handlePattern(p.argument, parentScope)
-    } else if (p.type === 'ObjectPattern') {
-      p.properties.forEach((property) => {
-        if (property.type === 'RestElement') {
-          setScope(parentScope, (property.argument as Identifier).name)
-        } else {
-          handlePattern(property.value, parentScope)
-        }
-      })
-    } else if (p.type === 'ArrayPattern') {
-      p.elements.forEach((element) => {
+  const isInScope = (name: string, parents: Parents | undefined) =>
+    !!findParent(parents, (node) => !!scopeMap.get(node)?.has(name))
+
+  const findParentScope = (isVar = false) => findParent(parents, isVar ? isFunction : isBlock)
+
+  function handlePattern(pattern: Pattern, parentScope: _Node): void {
+    if (pattern.type === 'Identifier') {
+      setScope(parentScope, pattern.name)
+    } else if (pattern.type === 'RestElement') {
+      handlePattern(pattern.argument, parentScope)
+    } else if (pattern.type === 'ObjectPattern') {
+      for (const property of pattern.properties) {
+        handlePattern(
+          property.type === 'RestElement' ? property.argument : property.value,
+          parentScope,
+        )
+      }
+    } else if (pattern.type === 'ArrayPattern') {
+      for (const element of pattern.elements) {
         if (element) {
           handlePattern(element, parentScope)
         }
-      })
-    } else if (p.type === 'AssignmentPattern') {
-      handlePattern(p.left, parentScope)
-    } else {
-      setScope(parentScope, (p as any).name)
+      }
+    } else if (pattern.type === 'AssignmentPattern') {
+      handlePattern(pattern.left, parentScope)
     }
   }
 
-  eswalk(root as Node, {
-    enter(node, parent) {
-      if (node.type === 'ImportDeclaration') {
-        return this.skip()
+  traverse(
+    root,
+    null,
+    (node, parent) => {
+      if (node.type === 'ImportDeclaration' || isSkipped?.(node)) {
+        return false
       }
-
-      // track parent stack, skip for "else-if"/"else" branches as acorn nests
-      // the ast within "if" nodes instead of flattening them
-      if (parent && !(parent.type === 'IfStatement' && node === parent.alternate)) {
-        parentStack.unshift(parent as Node)
+      if (onStatements) {
+        if (
+          node.type === 'Program' ||
+          node.type === 'BlockStatement' ||
+          node.type === 'StaticBlock'
+        ) {
+          onStatements(node.body as Node[])
+        } else if (node.type === 'SwitchCase') {
+          onStatements(node.consequent as Node[])
+        }
       }
-
-      // track variable declaration kind stack used by VariableDeclarator
+      if (parent && !isSkippedParent(node, parent)) {
+        parents = { node: parent, next: parents }
+      }
       if (node.type === 'VariableDeclaration') {
-        varKindStack.unshift(node.kind)
+        varKinds.push(node.kind)
+        if (node.kind === 'await using' && !findParent(parents, isFunction)) {
+          onTopLevelAwait?.()
+        }
       }
-
       if (node.type === 'CallExpression') {
-        onCallExpression?.(node as Positioned<CallExpression>, parentStack)
-      }
-
-      if (node.type === 'MetaProperty' && node.meta.name === 'import') {
-        onImportMeta?.(node as Positioned<MetaProperty>)
+        if (parents) {
+          onCallExpression?.(node, parents)
+        }
+      } else if (node.type === 'MetaProperty') {
+        if (node.meta.name === 'import') {
+          onImportMeta?.(node)
+        }
       } else if (node.type === 'ImportExpression') {
-        onDynamicImport?.(node as Positioned<ImportExpression>)
+        onDynamicImport?.(node)
+      } else if (
+        (node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) &&
+        !findParent(parents, isFunction)
+      ) {
+        onTopLevelAwait?.()
       }
 
       if (node.type === 'Identifier') {
-        if (!isInScope(node.name, parentStack) && isRefIdentifier(node, parent!, parentStack)) {
-          // record the identifier, for DFS -> BFS
-          identifiers.push([node, parentStack.slice(0)])
+        if (
+          parent &&
+          parents &&
+          !isInScope(node.name, parents) &&
+          isRefIdentifier(node, parent, parents)
+        ) {
+          // a declaration after the identifier can still shadow it
+          references.push({ id: node, parents })
+        }
+      } else if (isFunction(node)) {
+        if (node.type === 'FunctionDeclaration' && node.id) {
+          const parentScope = findParentScope()
+          if (parentScope) {
+            setScope(parentScope, node.id.name)
+          }
+        }
+        if (node.type === 'FunctionExpression' && node.id) {
+          setScope(node, node.id.name)
+        }
+        for (const param of node.params) {
+          handlePattern(param, node)
         }
       } else if (node.type === 'ClassDeclaration' && node.id) {
-        // A class declaration name could shadow an import, so add its name to the parent scope
-        const parentScope = findParentScope(parentStack)
+        const parentScope = findParentScope()
         if (parentScope) {
           setScope(parentScope, node.id.name)
         }
       } else if (node.type === 'ClassExpression' && node.id) {
-        // A class expression name could shadow an import, so add its name to the scope
         setScope(node, node.id.name)
-      } else if (isFunctionNode(node)) {
-        // If it is a function declaration, it could be shadowing an import
-        // Add its name to the scope so it won't get replaced
-        if (node.type === 'FunctionDeclaration') {
-          const parentScope = findParentScope(parentStack)
-          if (parentScope) {
-            setScope(parentScope, node.id!.name)
-          }
-        }
-        // walk function expressions and add its arguments to known identifiers
-        // so that we don't prefix them
-        node.params.forEach((p) => {
-          if (p.type === 'ObjectPattern' || p.type === 'ArrayPattern') {
-            handlePattern(p, node)
-            return
-          }
-          ;(eswalk as any)(p.type === 'AssignmentPattern' ? p.left : p, {
-            enter(child: Node, parent: Node) {
-              // skip params default value of destructure
-              if (parent?.type === 'AssignmentPattern' && parent?.right === child) {
-                return this.skip()
-              }
-
-              if (child.type !== 'Identifier') {
-                return
-              }
-              // do not record as scope variable if is a destructuring keyword
-              if (isStaticPropertyKey(child, parent)) {
-                return
-              }
-              // do not record if this is a default value
-              // assignment of a destructuring variable
-              if (
-                (parent?.type === 'TemplateLiteral' && parent?.expressions.includes(child)) ||
-                (parent?.type === 'CallExpression' && parent?.callee === child)
-              ) {
-                return
-              }
-
-              setScope(node, child.name)
-            },
-          })
-        })
-      } else if (node.type === 'Property' && parent!.type === 'ObjectPattern') {
-        // mark property in destructuring pattern
-        setIsNodeInPattern(node)
+      } else if (node.type === 'Property' && parent?.type === 'ObjectPattern') {
+        nodesInPattern.add(node)
       } else if (node.type === 'VariableDeclarator') {
-        const parentFunction = findParentScope(parentStack, varKindStack[0] === 'var')
+        const parentFunction = findParentScope(varKinds[varKinds.length - 1] === 'var')
         if (parentFunction) {
           handlePattern(node.id, parentFunction)
         }
@@ -204,48 +285,34 @@ export function esmWalker(
         handlePattern(node.param, node)
       }
     },
-
-    leave(node, parent) {
-      // untrack parent stack from above
-      if (parent && !(parent.type === 'IfStatement' && node === parent.alternate)) {
-        parentStack.shift()
+    (node, parent) => {
+      if (parent && !isSkippedParent(node, parent)) {
+        parents = parents?.next
       }
-
       if (node.type === 'VariableDeclaration') {
-        varKindStack.shift()
+        varKinds.pop()
       }
     },
-  })
+  )
 
-  // emit the identifier events in BFS so the hoisted declarations
-  // can be captured correctly
-  identifiers.forEach(([node, stack]) => {
-    if (!isInScope(node.name, stack)) {
-      const parent = stack[0]
-      const hasBindingShortcut =
-        isStaticProperty(parent) &&
-        parent.shorthand &&
-        (!isNodeInPattern(parent) || isInDestructuringAssignment(parent, parentStack))
-
-      const classDeclaration = parent.type === 'ClassDeclaration' && node === parent.superClass
-
-      const classExpression = parent.type === 'ClassExpression' && node === parent.id
-
-      onIdentifier?.(
-        node,
-        {
-          hasBindingShortcut,
-          classDeclaration,
-          classExpression,
-        },
-        stack,
-      )
+  let count = 0
+  for (const reference of references) {
+    if (!isInScope(reference.id.name, reference.parents)) {
+      references[count++] = reference
     }
-  })
+  }
+  references.length = count
+  return references
 }
 
-function isRefIdentifier(id: Identifier, parent: _Node, parentStack: _Node[]) {
-  // declaration id
+/**
+ * The scope analysis of Vite's `ssrTransform`. Returns the identifiers that read a binding
+ * of the module scope or a global, in the order of the code. The walk reads every syntax tree
+ * as ESTree nodes, the caller keeps the node types of its parser.
+ */
+export const esmWalker: EsmWalker = walk as unknown as EsmWalker
+
+function isRefIdentifier(id: Identifier, parent: _Node, parents: Parents): boolean {
   if (
     parent.type === 'CatchClause' ||
     ((parent.type === 'VariableDeclarator' || parent.type === 'ClassDeclaration') &&
@@ -253,90 +320,45 @@ function isRefIdentifier(id: Identifier, parent: _Node, parentStack: _Node[]) {
   ) {
     return false
   }
-
-  if (isFunctionNode(parent)) {
-    // function declaration/expression id
-    if ((parent as any).id === id) {
-      return false
-    }
-
-    // params list
-    if (parent.params.includes(id)) {
+  if (isFunction(parent)) {
+    if (('id' in parent && parent.id === id) || parent.params.includes(id)) {
       return false
     }
   }
-
-  // class method name
   if (parent.type === 'MethodDefinition' && !parent.computed) {
     return false
   }
-
-  // class property
   if (parent.type === 'PropertyDefinition' && !parent.computed) {
-    // Default values can still reference identifiers
-    return id === parent.value
+    return parent.value === id
   }
-
-  // property key
-  if (isStaticPropertyKey(id, parent)) {
+  if (parent.type === 'Property' && !parent.computed && parent.key === id) {
     return false
   }
-
-  // object destructuring pattern
-  if (isNodeInPattern(parent) && parent.value === id) {
+  if (parent.type === 'Property' && nodesInPattern.has(parent) && parent.value === id) {
     return false
   }
-
-  // non-assignment array destructuring pattern
-  if (parent.type === 'ArrayPattern' && !isInDestructuringAssignment(parent, parentStack)) {
+  if (parent.type === 'ArrayPattern' && !isInDestructuringAssignment(parent, parents)) {
     return false
   }
-
-  // member expression property
   if (parent.type === 'MemberExpression' && parent.property === id && !parent.computed) {
     return false
   }
-
-  if (parent.type === 'ExportSpecifier') {
+  if (
+    (parent.type === 'LabeledStatement' ||
+      parent.type === 'BreakStatement' ||
+      parent.type === 'ContinueStatement') &&
+    parent.label === id
+  ) {
     return false
   }
-
-  // is a special keyword but parsed as identifier
-  if (id.name === 'arguments') {
+  if (
+    parent.type === 'MetaProperty' ||
+    parent.type === 'ExportSpecifier' ||
+    parent.type === 'ExportAllDeclaration'
+  ) {
     return false
   }
-
-  return true
-}
-
-function isStaticProperty(node: _Node): node is Property {
-  return node && node.type === 'Property' && !node.computed
-}
-
-function isStaticPropertyKey(node: _Node, parent: _Node): boolean {
-  return isStaticProperty(parent) && parent.key === node
-}
-
-const functionNodeTypeRE = /Function(?:Expression|Declaration)$|Method$/
-function isFunctionNode(node: _Node): node is FunctionNode {
-  return functionNodeTypeRE.test(node.type)
-}
-
-const blockNodeTypeRE = /^BlockStatement$|^For(?:In|Of)?Statement$/
-function isBlock(node: _Node) {
-  return blockNodeTypeRE.test(node.type)
-}
-
-function findParentScope(parentStack: _Node[], isVar = false): _Node | undefined {
-  return parentStack.find(isVar ? isFunctionNode : isBlock)
-}
-
-function isInDestructuringAssignment(parent: _Node, parentStack: _Node[]): boolean {
-  if (parent && (parent.type === 'Property' || parent.type === 'ArrayPattern')) {
-    return parentStack.some((i) => i.type === 'AssignmentExpression')
-  }
-
-  return false
+  return id.name !== 'arguments'
 }
 
 export function getArbitraryModuleIdentifier(node: Identifier | Literal): string {

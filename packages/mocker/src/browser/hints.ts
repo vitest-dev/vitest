@@ -1,5 +1,9 @@
 import type { MaybeMockedDeep } from '@vitest/spy'
-import type { ModuleMockFactoryWithHelper, ModuleMockOptions } from '../types'
+import type {
+  ModuleMockFactoryWithHelper,
+  ModuleMockImportOriginal,
+  ModuleMockOptions,
+} from '../types'
 import type { ModuleMocker } from './mocker'
 import { createSimpleStackTrace } from '@vitest/utils/helpers'
 import { parseSingleStack } from '@vitest/utils/source-map'
@@ -52,6 +56,14 @@ export function createCompilerHints(options?: CompilerHintsOptions): ModuleMocke
         })
   }
 
+  function createImportOriginal(path: string, importer: string): ModuleMockImportOriginal {
+    return Object.assign(<T>() => _mocker().importActual<T>(path, importer), {
+      sync: () => {
+        throw new Error('[vitest] "importOriginal.sync" is not supported by this mocker.')
+      },
+    })
+  }
+
   return {
     hoisted<T>(factory: () => T): T {
       if (typeof factory !== 'function') {
@@ -72,7 +84,7 @@ export function createCompilerHints(options?: CompilerHintsOptions): ModuleMocke
         path,
         importer,
         typeof factory === 'function'
-          ? () => factory(() => _mocker().importActual(path, importer))
+          ? () => factory(createImportOriginal(path, importer))
           : factory,
       )
     },
@@ -96,7 +108,7 @@ export function createCompilerHints(options?: CompilerHintsOptions): ModuleMocke
         path,
         importer,
         typeof factory === 'function'
-          ? () => factory(() => _mocker().importActual(path, importer))
+          ? () => factory(createImportOriginal(path, importer))
           : factory,
       )
     },

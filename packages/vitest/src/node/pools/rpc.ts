@@ -7,13 +7,16 @@ import type { StaticMockedModules } from '../environments/staticMocks'
 import type { TestProject } from '../project'
 import type { ResolveSnapshotPathHandlerContext } from '../types/config'
 import { fileURLToPath } from 'node:url'
-import { cleanUrl } from '@vitest/utils/helpers'
-import { normalize } from 'pathe'
+import { cleanUrl, nanoid } from '@vitest/utils/helpers'
+import { join, normalize } from 'pathe'
 import { distDir } from '../../paths'
 import { isBuiltin, toBuiltin } from '../../utils/modules'
 import { normalizeResolvedIdToUrl } from '../environments/normalizeUrl'
-import { getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
+import { getReplacedModules, getStaticMocks, resolveStaticMocks } from '../environments/staticMocks'
 import { handleRollupError } from '../environments/transformService'
+import { usesLazyImports, usesModuleLoader } from '../moduleLoader/environment'
+import { ModuleGraphSession, SharedModules } from '../moduleLoader/session'
+import { getModuleSideEffectsResolver } from '../moduleLoader/sideEffects'
 
 interface MethodsOptions {
   cacheFs?: boolean
@@ -96,6 +99,8 @@ export function createMethodsRPC(
 ): RuntimeRPC {
   const vitest = project.vitest
   const fetchModule = createModuleFetcher(project, methodsOptions.cacheFs ?? false)
+  // the module graphs of the module loaders in this worker
+  const graphSessions = new Map<string, ModuleGraphSession>()
 
   function getEnvironment(environmentName: string): DevEnvironment {
     const environment = project.vite.environments[environmentName]
@@ -177,6 +182,18 @@ export function createMethodsRPC(
       }
 
       return warm
+    },
+    async fetchModuleGraph(url, importer, environmentName, options) {
+      let session = graphSessions.get(options.session)
+      if (!session) {
+        const environment = getEnvironment(environmentName)
+        session = createModuleGraphSession(project, environment)
+        graphSessions.set(options.session, session)
+      }
+      return session.fetch(url, importer, options)
+    },
+    async closeModuleGraph(session) {
+      graphSessions.delete(session)
     },
     async prewarmModuleGraph(environmentName, files) {
       const environment = getEnvironment(environmentName)
@@ -324,6 +341,54 @@ export function createMethodsRPC(
   }
 }
 
+const sharedModules = new WeakMap<TestProject, WeakMap<DevEnvironment, SharedModules>>()
+
+function getSharedModules(project: TestProject, environment: DevEnvironment): SharedModules {
+  let environments = sharedModules.get(project)
+  if (!environments) {
+    environments = new WeakMap()
+    sharedModules.set(project, environments)
+  }
+  let shared = environments.get(environment)
+  if (!shared) {
+    shared = new SharedModules(join(project.tmpDir, `modules-${environment.name}-${nanoid()}`))
+    environments.set(environment, shared)
+  }
+  return shared
+}
+
+/**
+ * Removes the code of old module versions, before a run starts its workers.
+ */
+export async function removeOldCode(project: TestProject): Promise<void> {
+  const environments = sharedModules.get(project)
+  await Promise.all(
+    Object.values(project.vite.environments).map((environment) =>
+      environments?.get(environment)?.removeOldCode(),
+    ),
+  )
+}
+
+function createModuleGraphSession(
+  project: TestProject,
+  environment: DevEnvironment,
+): ModuleGraphSession {
+  // the workers read the code from the file of the shared modules, so it needs no copies
+  const fetchModule = createModuleFetcher(project, false)
+  return new ModuleGraphSession(environment, {
+    fetch: (url, importer) => fetchModule(url, importer, environment, undefined, undefined, false),
+    getReplacedModules: (testFile) =>
+      getReplacedModules(environment, project.config, [...project.config.setupFiles, testFile]),
+    lazyImports: usesLazyImports(project.config)
+      ? {
+          hasSideEffects: getModuleSideEffectsResolver(project.config),
+          isExternalized: async (id) => !!(await project._resolver.shouldExternalize(id)),
+        }
+      : undefined,
+    shared: getSharedModules(project, environment),
+  })
+}
+
 /**
  * Transforms the import graphs of the test files (and the setup files) ahead
  * of the worker, skipping what the worker won't request: mocked modules and
@@ -338,6 +403,20 @@ export async function prewarmModuleGraph(
     importer: string | undefined,
   ) => Promise<FetchResult | FetchCachedFileSystemResult>,
 ): Promise<void> {
+  if (usesModuleLoader(environment)) {
+    const session = createModuleGraphSession(project, environment)
+    // the worker's own fetch reports the errors
+    await Promise.allSettled(
+      [...project.config.setupFiles, ...files].map((file) =>
+        session.fetch(normalizeResolvedIdToUrl(environment, file), undefined, {
+          acks: [],
+          testFile: file,
+        }),
+      ),
+    )
+    return
+  }
+
   const moduleGraph = environment.moduleGraph
 
   function getNodeMocks(node: EnvironmentModuleNode) {

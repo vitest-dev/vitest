@@ -2,6 +2,8 @@ import type { StaticMockCall } from '@vitest/mocker/node'
 import type { DevEnvironment, TransformResult } from 'vite'
 import type { ModuleType, VitestFetchResult } from '../../types/general'
 import type { Vitest } from '../core'
+import type { ModuleAnalysis } from '../moduleLoader/transform'
+import type { TestCall } from '../testCalls'
 import type { ResolvedConfig } from '../types/config'
 import { hash } from 'node:crypto'
 import fs, { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -11,6 +13,7 @@ import c from 'tinyrainbow'
 import { searchForWorkspaceRoot } from 'vite'
 import { createDebugger } from '../../utils/debugger'
 import { appendCacheMeta, appendSourceMap, splitCachedModule } from '../../utils/moduleSourceMap'
+import { getModuleLoaderOptions } from '../moduleLoader/environment'
 import { withLabel } from '../reporters/renderers/utils'
 import { forgetCacheDirTag, tagCacheDir } from './cachedirTag'
 
@@ -19,6 +22,8 @@ const debugMemory = createDebugger('vitest:cache:memory')
 
 // written by Vitest versions that stored all modules directly in the cache root
 const LEGACY_METADATA_FILE = '_metadata.json'
+// changes when the stored analysis of the module loader changes
+const MODULE_ANALYSIS_VERSION = 29
 
 interface CacheManifest extends ManifestContent {
   name: string
@@ -192,6 +197,8 @@ export class FileSystemModuleCache {
       deps: meta.deps,
       dynamicDeps: meta.dynamicDeps,
       staticMocks: meta.staticMocks,
+      analysis: meta.analysis,
+      tests: meta.tests,
       hasCoverageData: meta.hasCoverageData,
       coverageData: meta.hasCoverageData ? await readCoverageData(cachedFilePath) : undefined,
     }
@@ -215,6 +222,8 @@ export class FileSystemModuleCache {
         deps: transformResult?.deps,
         dynamicDeps: transformResult?.dynamicDeps,
         staticMocks: transformResult?.__vitestStaticMocks,
+        analysis: transformResult?.__vitestModuleAnalysis,
+        tests: transformResult?.__vitestTestCalls,
         hasCoverageData: coverageData !== undefined,
       } satisfies Omit<CachedInlineModuleMeta, 'code' | 'coverageData'>
       debugFs?.(`${c.yellow('[write]')} ${fetchResult.id} is cached in ${cachedFilePath}`)
@@ -393,6 +402,7 @@ export class FileSystemModuleCache {
 
     let environmentHash = this.fsEnvironmentHashMap.get(environment)
     if (!environmentHash) {
+      const moduleLoader = getModuleLoaderOptions(environment)
       const cacheConfig = JSON.stringify(
         {
           root: config.root,
@@ -401,7 +411,20 @@ export class FileSystemModuleCache {
           mode: config.mode,
           consumer: config.consumer,
           resolve: config.resolve,
+          // the experimental options of Vite that change the transformed code,
+          // the types of older versions do not have all of them
+          experimental: [
+            'importAttributes',
+            'preserveImportDefer',
+            'importGlobRestoreExtension',
+          ].map((name) => Reflect.get(config.experimental, name)),
           injectCjsGlobal: vitestConfig.injectCjsGlobals,
+          // Vitest transforms these modules itself for the module loader
+          syncModuleRunner: moduleLoader && [
+            MODULE_ANALYSIS_VERSION,
+            moduleLoader.lazyImports && moduleLoader.lazyImports.propertyReadSideEffects,
+            moduleLoader.lazyImports && moduleLoader.lazyImports.unknownGlobalSideEffects,
+          ],
           // plugins can have different options, so this is not the best key,
           // but we cannot access the options because there is no standard API for it
           plugins: config.plugins.filter((p) => !this.ignoresFsModuleCache(p)).map((p) => p.name),
@@ -696,6 +719,8 @@ export interface CachedInlineModuleMeta {
   deps?: string[]
   dynamicDeps?: string[]
   staticMocks?: StaticMockCall[] | null
+  analysis?: ModuleAnalysis
+  tests?: TestCall[]
   hasCoverageData?: boolean
   coverageData?: unknown
 }

@@ -20,8 +20,9 @@ import type {
   CachedModuleImports,
   FileSystemModuleCache,
 } from '../cache/fsModuleCache'
+import type { ModuleLoaderTransformOptions } from '../moduleLoader/transform'
 import type { VitestResolver } from '../resolver'
-import type { ResolvedConfig } from '../types/config'
+import type { ResolvedConfig, ResolvedLazyImportsOptions } from '../types/config'
 import { hash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -31,6 +32,8 @@ import { dirname, isAbsolute, join } from 'pathe'
 import c from 'tinyrainbow'
 import { fetchModule } from 'vite'
 import { createDebugger } from '../../utils/debugger'
+import { getModuleLoaderOptions } from '../moduleLoader/environment'
+import { moduleLoaderTransform } from '../moduleLoader/transform'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
 import {
@@ -49,6 +52,9 @@ const saveCachePromises = new Map<
   Promise<VitestFetchResult | FetchCachedFileSystemResult>
 >()
 const readFilePromises = new Map<string, Promise<string | null>>()
+
+// they parse the module before it runs
+const JSON_PLUGINS = ['vite:json', 'builtin:vite-json', 'vite:import-attribute-loaders']
 
 export class ModuleTransformService {
   private tmpDirectories = new Set<string>()
@@ -480,6 +486,8 @@ export class ModuleTransformService {
       __vitestModuleType: moduleType,
       __vitestStaticMocks: cachedModule.staticMocks,
       __vitestSourceMap: cachedModule.sourceMap ?? null,
+      __vitestModuleAnalysis: cachedModule.analysis,
+      __vitestTestCalls: cachedModule.tests,
     }
 
     // we populate the module graph to make the watch mode work because it relies on importers
@@ -559,7 +567,24 @@ export class ModuleTransformService {
     const moduleRunnerModule = await fetchModule(environment, url, importer, {
       ...options,
       inlineSourceMap: false,
-    }).catch(handleRollupError)
+    }).catch((error) => {
+      if (getModuleLoaderOptions(environment) && JSON_PLUGINS.includes(error?.plugin)) {
+        error.name = 'SyntaxError'
+      }
+      handleRollupError(error)
+    })
+
+    const moduleLoader = getModuleLoaderOptions(environment)
+    if ('code' in moduleRunnerModule && moduleLoader) {
+      try {
+        applyModuleLoaderTransform(moduleGraphModule, moduleRunnerModule, {
+          root: environment.config.root,
+          ...getSideEffectsOptions(moduleLoader.lazyImports),
+        })
+      } catch (error) {
+        handleRollupError(error)
+      }
+    }
 
     const result: VitestFetchResult = processResultSource(environment, moduleRunnerModule)
     if ('code' in result) {
@@ -693,6 +718,60 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
     code: node?.transformResult?.code || result.code,
     sourceMap,
   }
+}
+
+// Vite does not apply its module runner transform in these environments,
+// the transformed code of a module is updated in place only once
+function applyModuleLoaderTransform(
+  node: EnvironmentModuleNode,
+  fetchResult: { code: string },
+  options: ModuleLoaderTransformOptions,
+): void {
+  const transformResult = node.transformResult
+  if (!transformResult) {
+    fetchResult.code = moduleLoaderTransform(fetchResult.code, null, node.url, {
+      ...options,
+      file: node.file,
+    }).code
+    return
+  }
+  if (transformResult.__vitestModuleAnalysis) {
+    return
+  }
+  const transformed = moduleLoaderTransform(transformResult.code, transformResult.map, node.url, {
+    ...options,
+    file: node.file,
+  })
+  transformResult.code = transformed.code
+  transformResult.map = transformed.map
+  transformResult.deps = transformed.deps
+  transformResult.dynamicDeps = transformed.dynamicDeps
+  transformResult.ssr = true
+  transformResult.__vitestModuleAnalysis = transformed.analysis
+  transformResult.__vitestTestCalls = transformed.tests.length ? transformed.tests : undefined
+  transformResult.__vitestStaticMocks = transformed.staticMocks.length
+    ? transformed.staticMocks
+    : null
+}
+
+function getSideEffectsOptions(
+  lazyImports: ResolvedLazyImportsOptions | false,
+): ModuleLoaderTransformOptions {
+  return lazyImports
+    ? {
+        propertyReadSideEffects: lazyImports.propertyReadSideEffects !== false,
+        unknownGlobalSideEffects: lazyImports.unknownGlobalSideEffects,
+      }
+    : {}
+}
+
+export function getTransformResultSource(result: TransformResult): {
+  code: string
+  sourceMap: string | undefined
+} {
+  // reads the source map first, it removes other source map comments from the code
+  const sourceMap = getSourceMap(result)
+  return { code: result.code, sourceMap }
 }
 
 // Vite appends the url of the source and its source map to the end of the code

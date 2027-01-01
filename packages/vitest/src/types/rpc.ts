@@ -18,6 +18,7 @@ import type {
   UserConsoleLog,
   VitestFetchResult,
 } from './general'
+import type { FetchModuleGraphOptions, LoaderGraph } from './moduleLoader'
 
 export interface RuntimeRPC {
   fetch: (
@@ -48,6 +49,20 @@ export interface RuntimeRPC {
    * importing its environment package.
    */
   prewarmModuleGraph: (environment: string, files: string[]) => Promise<void>
+  /**
+   * Returns the static import graph of the module with the code of every
+   * module in it, except the modules that the session has and their imports.
+   */
+  fetchModuleGraph: (
+    url: string,
+    importer: string | undefined,
+    environment: string,
+    options: FetchModuleGraphOptions,
+  ) => Promise<LoaderGraph>
+  /**
+   * Removes the modules that the server keeps for the session of a module loader.
+   */
+  closeModuleGraph: (session: string) => Promise<void>
   transform: (id: string) => Promise<{ code?: string }>
 
   onUserConsoleLog: (log: UserConsoleLog) => void

@@ -6,7 +6,7 @@ const { VitestModuleEvaluator, startVitestModuleRunner, VITEST_VM_CONTEXT_SYMBOL
 
 export function startWebWorkerModuleRunner(
   context: Record<string, unknown>,
-): __TYPES['VitestModuleRunner'] {
+): Promise<__TYPES['WorkerModuleRunner']> {
   const state = getWorkerState()
   const mocker = (globalThis as any).__vitest_mocker__
 
@@ -17,20 +17,24 @@ export function startWebWorkerModuleRunner(
 
   const vm = (globalThis as any)[VITEST_VM_CONTEXT_SYMBOL]
 
-  const evaluator = new VitestModuleEvaluator(
-    {
-      interopDefault: state.config.deps.interopDefault,
-      injectCjsGlobals: state.config.injectCjsGlobals,
-      moduleExecutionInfo: state.moduleExecutionInfo,
-      getCurrentTestFilepath: () => state.filepath,
-      compiledFunctionArgumentsNames,
-      compiledFunctionArgumentsValues,
-    },
-    vm,
-  )
+  // the module loader of `experimental.syncModuleRunner` has its own evaluator, it gets `moduleScope`
+  const evaluator = state.config.experimental.syncModuleRunner
+    ? undefined
+    : new VitestModuleEvaluator(
+        {
+          interopDefault: state.config.deps.interopDefault,
+          injectCjsGlobals: state.config.injectCjsGlobals,
+          moduleExecutionInfo: state.moduleExecutionInfo,
+          getCurrentTestFilepath: () => state.filepath,
+          compiledFunctionArgumentsNames,
+          compiledFunctionArgumentsValues,
+        },
+        vm,
+      )
 
   return startVitestModuleRunner({
     evaluator,
+    moduleScope: { ...context, importScripts },
     evaluatedModules: state.evaluatedModules,
     mocker,
     state,

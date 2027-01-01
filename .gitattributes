@@ -2,3 +2,7 @@
 
 test/e2e/fixtures/reporters/indicator-position.test.js eol=crlf
 test/e2e/test/watch/raw/snapshot-review.diff -text
+
+# copied by scripts/update-test262.js, GitHub collapses them in the diff
+test/e2e/fixtures/test262/harness/** linguist-generated
+test/e2e/fixtures/test262/language/** linguist-generated

@@ -360,3 +360,35 @@ test('a cached importer is re-transformed after its unresolved import is created
     }
   `)
 })
+
+test('an experimental option of Vite that changes the code is in the cache key', async () => {
+  const { root, ctx, stderr } = await runInlineTests({
+    'vitest.config.js': /* js */ `
+      export default {
+        test: {
+          fsModuleCache: true,
+          fsModuleCachePath: './node_modules/.vitest-fs-cache',
+        },
+      }
+    `,
+    'data.txt': 'data',
+    'basic.test.js': /* js */ `
+      import { it } from 'vitest'
+      const files = import.meta.glob('./data.txt', { query: '?raw' })
+      it('loads', () => Object.values(files)[0]())
+    `,
+  })
+  expect(stderr).toBe('')
+  await ctx?.close()
+
+  const cachePath = join(root, 'node_modules/.vitest-fs-cache')
+  const count = cacheTimestamps(cachePath).length
+
+  // the config file is in the key, so the option is not there
+  const run = (importGlobRestoreExtension: boolean) =>
+    runVitest({ root, $viteConfig: { experimental: { importGlobRestoreExtension } } })
+  await run(false)
+  expect(cacheTimestamps(cachePath)).toHaveLength(count)
+  await run(true)
+  expect(cacheTimestamps(cachePath).length).toBeGreaterThan(count)
+})

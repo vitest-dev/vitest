@@ -1,5 +1,6 @@
 import type { UserConfig, Plugin as VitePlugin } from 'vite'
 import { builtinModules } from 'node:module'
+import { isModuleLoaderEnvironment, isSyncModuleRunnerEnabled } from '../moduleLoader/environment'
 import { resolveOptimizerConfig } from './utils'
 
 export function ModuleRunnerTransform(): VitePlugin {
@@ -21,6 +22,18 @@ export function ModuleRunnerTransform(): VitePlugin {
         const browserEnabled = !!config.test?.browser?.enabled
 
         config.environments ??= {}
+
+        // Vite 8.5 replaces `import defer` with `import`, because browsers do not support it.
+        // The flag also removes the interop of optimized dependencies
+        const usesOptimizer = Object.values(testConfig.deps?.optimizer ?? {}).some(
+          (optimizer) => optimizer?.enabled,
+        )
+        const syncModuleRunner = isSyncModuleRunnerEnabled(
+          testConfig.experimental?.syncModuleRunner,
+        )
+        if (syncModuleRunner && !browserEnabled && !usesOptimizer) {
+          config.experimental = Object.assign({ preserveImportDefer: true }, config.experimental)
+        }
 
         const names = new Set(Object.keys(config.environments))
         names.add('client')
@@ -47,7 +60,12 @@ export function ModuleRunnerTransform(): VitePlugin {
           } else if (name === 'client' && browserEnabled) {
             environment.dev.moduleRunnerTransform = false
           } else {
-            environment.dev.moduleRunnerTransform = true
+            // Vitest transforms the modules for the module loader itself
+            environment.dev.moduleRunnerTransform = !isModuleLoaderEnvironment(
+              name,
+              syncModuleRunner,
+              browserEnabled,
+            )
           }
           if (name !== 'client' || !browserEnabled) {
             environment.dev.preTransformRequests = false

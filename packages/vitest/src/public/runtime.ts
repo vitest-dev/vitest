@@ -1,3 +1,4 @@
+import type { WorkerModuleRunner } from '../runtime/moduleRunner/startVitestModuleRunner'
 // #region internal
 import type { TestModuleRunner } from '../runtime/moduleRunner/testModuleRunner'
 import { VitestModuleEvaluator } from '../runtime/moduleRunner/moduleEvaluator'
@@ -24,6 +25,7 @@ export type { SnapshotEnvironment } from '@vitest/snapshot/environment'
  */
 export interface __TYPES {
   VitestModuleRunner: VitestModuleRunner
+  WorkerModuleRunner: WorkerModuleRunner
   TestModuleRunner: TestModuleRunner
 }
 /**
