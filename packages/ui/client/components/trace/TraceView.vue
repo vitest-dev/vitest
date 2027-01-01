@@ -1,32 +1,63 @@
 <script setup lang="ts">
-import type { NormalizedBrowserTraceData, NormalizedBrowserTraceEntry } from '@vitest/utils/trace'
+import type { NormalizedBrowserTraceEntry } from '@vitest/utils/trace'
 import type { SplitpanesResizedPayload } from 'splitpanes'
-import type { TraceSelection } from '~/composables/trace-view'
+import { useEventListener, useResizeObserver } from '@vueuse/core'
 import { createCache, createMirror, rebuild } from 'rrweb-snapshot'
 import { Pane, Splitpanes } from 'splitpanes'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import CopyButton from '~/components/CopyButton.vue'
+import { iframeRunning } from '~/composables/browser'
 import { openLocation } from '~/composables/location'
 import { traceViewSplitSizes } from '~/composables/navigation'
 import { useTracePlayback } from '~/composables/trace-playback'
 import {
   getTraceEntryClass,
+  hasLiveStep,
   selectActiveTraceStep,
+  selectedTrace as trace,
+  selectedTraceEntry as selectedStep,
   showTraceSelectorHighlight,
+  showingLiveBrowser,
   useTraceSnapshotViewMode,
   useTraceZoom,
+  visibleTraceView as selection,
 } from '~/composables/trace-view'
 import TracePlaybackControls from './TracePlaybackControls.vue'
 import TracePlaybackCursor from './TracePlaybackCursor.vue'
 
-const props = defineProps<{
-  trace: NormalizedBrowserTraceData
-  selection: TraceSelection
+defineProps<{
   stacked: boolean
 }>()
 
-const entries = computed(() => props.trace.entries)
-const selectedStep = computed(() => entries.value[props.selection.selectedStepIndex])
+const entries = computed(() => trace.value?.entries ?? [])
+const { showAriaSnapshot } = useTraceSnapshotViewMode()
+const liveStep = useTemplateRef('liveStep')
+const steps = useTemplateRef('steps')
+const liveStepIndex = -1
+
+if (!CSS.supports('container-type: scroll-state')) {
+  useEventListener(steps, 'scroll', () => {
+    const s = steps.value
+    if (s) {
+      s.toggleAttribute('data-scrolled', s.scrollTop > 0)
+    }
+  })
+}
+
+useResizeObserver(liveStep, ([entry]) => {
+  // When Live Preview wraps, focused steps need a larger scroll margin to stay below it
+  steps.value?.style.setProperty('--live-step-height', `${entry.borderBoxSize[0].blockSize}px`)
+})
+
+watch(
+  () => entries.value.length,
+  () => {
+    if (steps.value && iframeRunning.value) {
+      steps.value.scrollTop = steps.value.scrollHeight
+    }
+  },
+  { flush: 'post' },
+)
 const {
   playing,
   snapshot: playbackSnapshot,
@@ -34,19 +65,21 @@ const {
   toggle: togglePlayback,
 } = useTracePlayback({
   entries: () => entries.value,
-  selectedIndex: () => props.selection.selectedStepIndex,
+  selectedIndex: () => {
+    const index = selection.value?.selectedStepIndex
+    return typeof index === 'number' ? index : liveStepIndex
+  },
   showStep: onSelectStep,
   getTargetPoint,
   viewport: getViewport,
 })
 const displayedSnapshot = computed(() => playbackSnapshot.value ?? selectedStep.value?.snapshot)
-const { showAriaSnapshot } = useTraceSnapshotViewMode(() => props.trace)
 
 const iframeEl = ref<HTMLIFrameElement>()
 const iframeSandbox = computed(() => {
   // Canvas replay needs scripts for rrweb's image.onload -> drawImage path,
   // but allow-same-origin + allow-scripts gives replayed app HTML more capability.
-  return props.trace.recordCanvas ? 'allow-same-origin allow-scripts' : 'allow-same-origin'
+  return trace.value?.recordCanvas ? 'allow-same-origin allow-scripts' : 'allow-same-origin'
 })
 
 const { level: zoomLevel, setFitContainer } = useTraceZoom()
@@ -61,23 +94,35 @@ const scaledViewportStyle = computed(() =>
 )
 
 function onSelectStep(index: number) {
-  selectActiveTraceStep(index)
+  if (
+    !selection.value ||
+    iframeRunning.value ||
+    (index === liveStepIndex && showingLiveBrowser.value)
+  ) {
+    return
+  }
+  selectActiveTraceStep(index === liveStepIndex ? 'live' : index)
   const step = entries.value[index]
-  if (step?.location?.file === props.selection.test.file.filepath) {
-    openLocation(props.selection.test, step.location)
+  if (step?.location?.file === selection.value.test.file.filepath) {
+    openLocation(selection.value.test, step.location)
   }
 }
 
 function onStepKeydown(event: KeyboardEvent, index: number) {
+  if (iframeRunning.value) {
+    return
+  }
+  const firstIndex = hasLiveStep.value ? liveStepIndex : 0
+  const lastIndex = entries.value.length - 1
   let nextIndex: number
   if (event.key === 'ArrowUp') {
-    nextIndex = Math.max(index - 1, 0)
+    nextIndex = Math.max(index - 1, firstIndex)
   } else if (event.key === 'ArrowDown') {
-    nextIndex = Math.min(index + 1, entries.value.length - 1)
+    nextIndex = Math.min(index + 1, lastIndex)
   } else if (event.key === 'Home') {
-    nextIndex = 0
+    nextIndex = firstIndex
   } else if (event.key === 'End') {
-    nextIndex = entries.value.length - 1
+    nextIndex = lastIndex
   } else {
     return
   }
@@ -87,7 +132,7 @@ function onStepKeydown(event: KeyboardEvent, index: number) {
     return
   }
   onSelectStep(nextIndex)
-  const nextButton = (event.currentTarget as HTMLButtonElement).parentElement?.children[nextIndex]
+  const nextButton = steps.value?.children[nextIndex - firstIndex]
   if (nextButton instanceof HTMLButtonElement) {
     nextButton.focus()
   }
@@ -261,18 +306,36 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
 
 <template>
   <Splitpanes class="h-full min-h-0" :horizontal="stacked" @resized="onSplitpanesResized">
-    <Pane :size="traceViewSplitSizes[0]" min-size="20" class="flex flex-col">
+    <Pane :size="traceViewSplitSizes[0]" min-size="20" class="steps-pane flex flex-col">
       <TracePlaybackControls
         class="px-3 pt-2 pb-1"
         :playing="playing"
-        :disabled="entries.length < 2"
+        :disabled="iframeRunning || entries.length < 2"
         @toggle="togglePlayback()"
       />
       <div
-        class="steps flex-1 min-h-0 p-1 flex flex-col gap-0.5 scrolls"
+        ref="steps"
+        class="steps flex-1 min-h-0 grid grid-cols-1 content-start scrolls"
         role="listbox"
         aria-label="Trace steps"
+        :title="iframeRunning ? 'Inspect recorded steps after the run finishes' : undefined"
       >
+        <button
+          v-if="hasLiveStep"
+          ref="liveStep"
+          type="button"
+          role="option"
+          data-testid="trace-step"
+          class="step live-step sticky z-2 flex items-center gap-2 text-left px-2 py-1.5 rounded text-13px font-medium"
+          :aria-selected="showingLiveBrowser"
+          :tabindex="showingLiveBrowser ? 0 : -1"
+          @click="onSelectStep(liveStepIndex)"
+          @keydown="onStepKeydown($event, liveStepIndex)"
+        >
+          <span class="i-carbon:application-web text-base text-$accent" aria-hidden="true" />
+          <span data-testid="trace-step-name">Live Preview</span>
+          <span v-if="iframeRunning" class="ml-auto text-muted text-11px font-mono">running</span>
+        </button>
         <button
           v-for="(step, index) of entries"
           :key="index"
@@ -280,11 +343,12 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
           role="option"
           data-testid="trace-step"
           :data-test-range="step.range?.phase"
-          class="step relative w-full text-left px-2 py-1.5 rounded text-13px hover:bg-active"
+          :disabled="iframeRunning"
+          class="step relative text-left px-2 py-1.5 rounded text-13px enabled:hover:bg-active disabled:cursor-not-allowed"
           :class="{ 'text-warn': isTraceStepInProgress(step), 'text-fail': step.status === 'fail' }"
           :style="{ paddingInlineStart: `${0.5 + step.depth}rem` }"
-          :aria-selected="selection.selectedStepIndex === index"
-          :tabindex="selection.selectedStepIndex === index ? 0 : -1"
+          :aria-selected="selection?.selectedStepIndex === index"
+          :tabindex="selection?.selectedStepIndex === index ? 0 : -1"
           @click="onSelectStep(index)"
           @keydown="onStepKeydown($event, index)"
         >
@@ -325,68 +389,158 @@ function onSplitpanesResized({ panes }: SplitpanesResizedPayload) {
       </div>
     </Pane>
     <Pane :size="traceViewSplitSizes[1]" min-size="20">
-      <div
-        v-if="showAriaSnapshot && displayedSnapshot?.ariaSnapshot != null"
-        class="h-full flex flex-col"
-      >
-        <div class="flex items-center gap-2 px-3 py-1.5 border-b border-base text-13px">
-          <span class="i-carbon:accessibility text-base text-$accent" />
-          Accessibility tree
-          <CopyButton
-            class="ml-auto"
-            :text="displayedSnapshot.ariaSnapshot"
-            label="Copy ARIA snapshot"
-          />
-        </div>
-        <pre
-          data-testid="trace-aria-snapshot"
-          class="scrolls p-3 font-mono text-xs leading-relaxed whitespace-pre"
-          >{{ displayedSnapshot.ariaSnapshot }}</pre>
-      </div>
-      <div v-else class="preview-canvas h-full">
+      <!-- The orchestrator owns the tester iframe. Moving it would reload the test page. -->
+      <slot />
+      <template v-if="!showingLiveBrowser">
         <div
-          :ref="setFitContainer"
-          role="region"
-          aria-label="Trace preview"
-          class="h-full flex flex-col scrolls"
+          v-if="showAriaSnapshot && displayedSnapshot?.ariaSnapshot != null"
+          class="h-full flex flex-col"
         >
-          <div
-            v-if="!displayedSnapshot || showAriaSnapshot"
-            class="m-auto flex flex-col items-center text-center gap-2 text-13px text-muted"
-          >
-            <span class="i-carbon:screen-off text-2xl" />
-            <span v-if="!selectedStep">No trace step found</span>
-            <span v-else-if="!displayedSnapshot">No snapshot captured for this trace step</span>
-            <span v-else>No aria snapshot for this step</span>
-          </div>
-          <div
-            v-else
-            class="preview-frame relative m-auto flex-none overflow-hidden"
-            :style="scaledViewportStyle"
-          >
-            <iframe
-              ref="iframeEl"
-              title="Recorded viewport"
-              :key="iframeSandbox"
-              :sandbox="iframeSandbox"
-              style="background: white; border: none; color-scheme: normal; transform-origin: 0 0"
-              :style="{ transform: `scale(${zoomLevel})` }"
+          <div class="flex items-center gap-2 px-3 py-1.5 border-b border-base text-13px">
+            <span class="i-carbon:accessibility text-base text-$accent" />
+            Accessibility tree
+            <CopyButton
+              class="ml-auto"
+              :text="displayedSnapshot.ariaSnapshot"
+              label="Copy ARIA snapshot"
             />
-            <TracePlaybackCursor :cursor="cursor" :zoom="zoomLevel" />
+          </div>
+          <pre
+            data-testid="trace-aria-snapshot"
+            class="scrolls p-3 font-mono text-xs leading-relaxed whitespace-pre"
+            >{{ displayedSnapshot.ariaSnapshot }}</pre>
+        </div>
+        <div v-else class="preview-canvas h-full">
+          <div
+            :ref="setFitContainer"
+            role="region"
+            aria-label="Trace preview"
+            class="h-full flex flex-col scrolls"
+          >
+            <div
+              v-if="!displayedSnapshot || showAriaSnapshot"
+              class="m-auto flex flex-col items-center text-center gap-2 text-13px text-muted"
+            >
+              <span class="i-carbon:screen-off text-2xl" />
+              <span v-if="!selectedStep">No trace step found</span>
+              <span v-else-if="!displayedSnapshot">No snapshot captured for this trace step</span>
+              <span v-else>No aria snapshot for this step</span>
+            </div>
+            <div
+              v-else
+              class="preview-frame relative m-auto flex-none overflow-hidden"
+              :style="scaledViewportStyle"
+            >
+              <iframe
+                ref="iframeEl"
+                title="Recorded viewport"
+                :key="iframeSandbox"
+                :sandbox="iframeSandbox"
+                style="background: white; border: none; color-scheme: normal; transform-origin: 0 0"
+                :style="{ transform: `scale(${zoomLevel})` }"
+              />
+              <TracePlaybackCursor :cursor="cursor" :zoom="zoomLevel" />
+            </div>
           </div>
         </div>
-      </div>
+      </template>
     </Pane>
   </Splitpanes>
 </template>
 
 <style scoped>
+/*
+ * Splitpanes' 20% minimum can leave only Live Preview visible, try fitting one
+ * recorded step below it
+ */
+.steps-pane:has(.live-step) {
+  min-block-size: min(9rem, 50%);
+}
+
 .steps {
+  --padding: 0.25rem;
+  --gap: 0.125rem;
+
+  gap: var(--gap);
+  padding-bottom: var(--padding);
+  background: var(--background-color);
   container-type: inline-size;
+
+  & > .step {
+    margin-inline: var(--padding);
+
+    &:first-child {
+      margin-top: var(--padding);
+    }
+
+    &.live-step {
+      grid-area: 1 / 1;
+      top: var(--padding);
+      margin-bottom: var(--gap);
+
+      &[aria-selected='false']:hover {
+        background-color: var(--panel);
+      }
+
+      & ~ .step {
+        scroll-margin-block: calc(var(--live-step-height) + 1.25rem) 0.25rem;
+      }
+    }
+  }
+
+  &:has(.live-step) {
+    container-type: inline-size scroll-state;
+
+    &::before,
+    &::after {
+      content: '';
+      z-index: 1;
+      grid-area: 1 / 1;
+      position: sticky;
+      top: 0;
+    }
+
+    &::after {
+      --fade: 1rem;
+
+      pointer-events: none;
+      box-sizing: border-box;
+      height: calc(100% + var(--fade));
+      padding-bottom: var(--fade);
+      background:
+        linear-gradient(var(--background-color) 0 0) content-box,
+        linear-gradient(
+            var(--background-color) 25%,
+            color-mix(in srgb, var(--background-color) 95.7%, transparent) 34.375%,
+            color-mix(in srgb, var(--background-color) 84.4%, transparent) 43.75%,
+            color-mix(in srgb, var(--background-color) 68.4%, transparent) 53.125%,
+            color-mix(in srgb, var(--background-color) 50%, transparent) 62.5%,
+            color-mix(in srgb, var(--background-color) 31.6%, transparent) 71.875%,
+            color-mix(in srgb, var(--background-color) 15.6%, transparent) 81.25%,
+            color-mix(in srgb, var(--background-color) 4.3%, transparent) 90.625%,
+            transparent 100%
+          )
+          left var(--fade-position, bottom var(--fade)) / 100% var(--fade) no-repeat;
+
+      @media (prefers-reduced-motion: no-preference) {
+        transition: background-position 150ms cubic-bezier(0.65, 0.05, 0.36, 1);
+      }
+    }
+
+    &[data-scrolled]::after {
+      --fade-position: bottom;
+    }
+
+    @container scroll-state(scrollable: top) {
+      &::after {
+        --fade-position: bottom;
+      }
+    }
+  }
 }
 
 .step[aria-selected='true'] {
-  background-color: color-mix(in srgb, currentColor 10%, transparent);
+  background-color: color-mix(in srgb, currentColor 10%, var(--background-color));
 }
 
 .step[aria-selected='true']:not(.text-warn, .text-fail) {

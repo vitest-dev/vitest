@@ -13,8 +13,7 @@ import type {
   Page,
   CDPSession as PlaywrightCDPSession,
 } from 'playwright'
-import type { SourceMap } from 'rollup'
-import type { ResolvedConfig } from 'vite'
+import type { ResolvedConfig, Rollup } from 'vite'
 import type {
   Locator,
   ScreenshotComparatorRegistry,
@@ -91,6 +90,7 @@ export function playwright(
 ): BrowserProviderOption<PlaywrightProviderOptions> {
   return defineBrowserProvider({
     name: 'playwright',
+    initScripts: [resolve(distRoot, 'locators.js')],
     supportedBrowser: playwrightBrowsers,
     options,
     prewarm(ctx) {
@@ -310,8 +310,6 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
 
   public tracingContexts: Set<string> = new Set()
   public pendingTraces: Map<string, string> = new Map()
-
-  public initScripts: string[] = [resolve(distRoot, 'locators.js')]
 
   constructor(
     private project: TestProject,
@@ -877,7 +875,7 @@ function getHeaders(config: ResolvedConfig) {
   return headers
 }
 
-function getCodeWithSourcemap(type: 'js' | 'css', code: string, map: SourceMap): string {
+function getCodeWithSourcemap(type: 'js' | 'css', code: string, map: Rollup.SourceMap): string {
   if (type === 'js') {
     code += `\n//# sourceMappingURL=${genSourceMapUrl(map)}`
   } else if (type === 'css') {
@@ -887,7 +885,7 @@ function getCodeWithSourcemap(type: 'js' | 'css', code: string, map: SourceMap):
   return code
 }
 
-function genSourceMapUrl(map: SourceMap | string): string {
+function genSourceMapUrl(map: Rollup.SourceMap | string): string {
   if (typeof map !== 'string') {
     map = JSON.stringify(map)
   }

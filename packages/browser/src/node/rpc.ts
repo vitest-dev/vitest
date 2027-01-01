@@ -213,7 +213,7 @@ export function setupBrowserRpc(
   }
 
   function checkFileAccess(path: string) {
-    if (!isFileLoadingAllowed(vite.config, path)) {
+    if (!isFileLoadingAllowed(vite.environments.client.config, path)) {
       throw new Error(
         `Access denied to "${path}". See Vite config documentation for "server.fs": https://vitejs.dev/config/server-options.html#server-fs-strict.`,
       )
@@ -279,7 +279,7 @@ export function setupBrowserRpc(
         },
         async onTaskArtifactRecord(id, artifact) {
           if (!canWrite(project)) {
-            if (artifact.type === 'internal:annotation' && artifact.annotation.attachment) {
+            if (artifact.type === 'vitest:annotation' && artifact.annotation.attachment) {
               artifact.annotation.attachment = undefined
               vitest.logger.error(
                 `[vitest] Cannot record annotation attachment because file writing is disabled. See https://vitest.dev/config/api.`,
@@ -300,7 +300,7 @@ export function setupBrowserRpc(
             // attachment files are copied into `attachmentsDir`, so confine
             // client-supplied paths to Vite's `server.fs` boundary
             const attachments =
-              artifact.type === 'internal:annotation'
+              artifact.type === 'vitest:annotation'
                 ? artifact.annotation.attachment
                   ? [artifact.annotation.attachment]
                   : []
@@ -405,6 +405,9 @@ export function setupBrowserRpc(
           await fs.unlink(id)
         },
         getBrowserFileSourceMap(id) {
+          if (globalServer.vite.environments.client.bundledDev) {
+            return globalServer.getBundledSourceMap(id)
+          }
           const mod = globalServer.vite.moduleGraph.getModuleById(id)
           const result = mod?.transformResult
           // handle non-inline source map such as pre-bundled deps in node_modules/.vite
@@ -414,6 +417,10 @@ export function setupBrowserRpc(
             return extracted?.map
           }
           return result?.map
+        },
+        async resolveBundledEntry(file) {
+          await globalServer.waitForBundle()
+          return globalServer.resolveBundledEntryUrl(file)
         },
         cancelCurrentRun(reason) {
           vitest.cancelCurrentRun(reason)

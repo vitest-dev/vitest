@@ -4,6 +4,7 @@ import type { RunnerTestFile, RunnerTask as Task, TestAnnotation, TestError } fr
 import { until, useResizeObserver, watchDebounced } from '@vueuse/core'
 import { createTooltip, destroyTooltip } from 'floating-vue'
 import { computed, h, nextTick, onBeforeUnmount, ref, render, shallowRef, watch } from 'vue'
+import { iframeRunning } from '~/composables/browser'
 import { client, config, isReport } from '~/composables/client'
 import { finished } from '~/composables/client/state'
 import { codemirrorRef } from '~/composables/codemirror'
@@ -11,10 +12,10 @@ import { isDark } from '~/composables/dark'
 import { createAnsiToHtmlFilter, openInEditor } from '~/composables/error'
 import { columnNumber, lineNumber } from '~/composables/params'
 import {
-  activeTraceView,
   getTraceEditorMarkersForFile,
   getTraceEntryClass,
   selectActiveTraceStep,
+  visibleTraceView,
 } from '~/composables/trace-view'
 import { escapeHtml } from '~/utils/escape'
 import CodeMirrorContainer from '../CodeMirrorContainer.vue'
@@ -137,14 +138,15 @@ function codemirrorChanges() {
 }
 
 const TRACE_GUTTER_ID = 'trace-step-gutter'
-const traceGutterEnabled = computed(() => activeTraceView.value?.test.file.id === props.file.id)
+const traceGutterEnabled = computed(
+  () => !iframeRunning.value && visibleTraceView.value?.test.file.id === props.file.id,
+)
 let traceGutterLines: number[] = []
 
 const traceEditorMarkersForFile = computed(() => {
-  const selection = activeTraceView.value
   const file = props.file?.filepath
-  if (selection && file) {
-    return getTraceEditorMarkersForFile(selection, file)
+  if (traceGutterEnabled.value && file) {
+    return getTraceEditorMarkersForFile(file)
   }
   return []
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useDebounceFn } from '@vueuse/core'
 import { Pane, Splitpanes } from 'splitpanes'
-import BrowserIframe from '~/components/BrowserIframe.vue'
+import { computed } from 'vue'
 import ClosedDetailsHeader from '~/components/ClosedDetailsHeader.vue'
 import ConnectionOverlay from '~/components/ConnectionOverlay.vue'
 import Coverage from '~/components/Coverage.vue'
@@ -14,7 +14,6 @@ import TraceViewPane from '~/components/trace/TraceViewPane.vue'
 import { browserState } from '~/composables/client'
 import {
   compactLayout,
-  coverageVisible,
   detailSizes,
   detailsPanelVisible,
   detailsPosition,
@@ -25,14 +24,20 @@ import {
   mainSizes,
   panels,
   showDetailsPanel,
+  traceOnly,
+  workspaceView,
 } from '~/composables/navigation'
 import { layoutMode } from '~/composables/params'
-import { activeTraceView, initializeTraceView } from '~/composables/trace-view'
+import { initializeTraceView, visibleTraceView } from '~/composables/trace-view'
 
 // the router's first navigation replaces the URL with its initial value,
 // so restore the trace selection only after it, when this page is set up
 initializeTraceView()
-const dashboardVisible = initializeNavigation()
+initializeNavigation()
+const reportOnly = computed(() => workspaceView.value !== 'file' && !traceOnly.value)
+const showDetails = computed(() =>
+  workspaceView.value === 'file' ? detailsPanelVisible.value : !traceOnly.value,
+)
 
 const onBrowserPanelResizing = useDebounceFn(({ panes }: { panes: { size: number }[] }) => {
   // don't trigger events in the iframe while resizing
@@ -94,7 +99,6 @@ function allowBrowserEvents() {
   }
 }
 
-// handle visibility here, the switcher at 4 places
 async function toggleDetailsPanel() {
   if (detailsPanelVisible.value) {
     await hideDetailsPanel()
@@ -106,7 +110,7 @@ async function toggleDetailsPanel() {
 
 <template>
   <div v-if="layoutMode === 'trace'" class="h-screen w-screen overflow-hidden">
-    <TraceViewPane v-if="activeTraceView" :selection="activeTraceView" />
+    <TraceViewPane v-if="visibleTraceView" />
     <div v-else class="h-full flex items-center justify-center text-sm op-50">No trace found</div>
   </div>
   <div v-else class="h-screen w-screen flex overflow-hidden">
@@ -121,9 +125,9 @@ async function toggleDetailsPanel() {
         <Navigation />
       </Pane>
       <Pane v-show="!compactLayout || !explorerVisible" :size="mainSizes[1]">
-        <transition v-if="!browserState && !activeTraceView" key="ui-detail">
-          <Dashboard v-if="dashboardVisible" key="summary" />
-          <Coverage v-else-if="coverageVisible" key="coverage" />
+        <transition v-if="!browserState && !visibleTraceView" key="ui-detail">
+          <Dashboard v-if="workspaceView === 'dashboard'" key="summary" />
+          <Coverage v-else-if="workspaceView === 'coverage'" key="coverage" />
           <FileDetails v-else key="details" />
         </transition>
         <template v-else>
@@ -132,46 +136,31 @@ async function toggleDetailsPanel() {
               id="details-splitpanes"
               key="browser-detail"
               :horizontal="detailsPosition === 'bottom'"
-              :class="
-                detailsPosition === 'bottom' && !detailsPanelVisible
-                  ? 'flex-1 min-h-0 overflow-hidden'
-                  : 'h-full'
-              "
+              class="flex-1 min-h-0 overflow-hidden"
+              :class="{ 'single-pane': reportOnly || !showDetails }"
               @resize="onBrowserPanelResizing"
               @resized="onModuleResized"
             >
-              <Pane :size="panels.details.browser" min-size="10">
-                <template v-if="browserState">
-                  <Splitpanes
-                    v-if="browserState.config.browser?.traceView.enabled"
-                    class="h-full"
-                    :horizontal="detailsPosition === 'right'"
-                  >
-                    <Pane :size="activeTraceView ? 55 : 100" min-size="10">
-                      <BrowserIframe v-once @toggle-details-panel="toggleDetailsPanel()" />
-                    </Pane>
-                    <Pane v-if="activeTraceView" size="45" min-size="10">
-                      <TraceViewPane :selection="activeTraceView" />
-                    </Pane>
-                  </Splitpanes>
-                  <BrowserIframe v-else v-once @toggle-details-panel="toggleDetailsPanel()" />
-                </template>
-                <TraceViewPane v-else-if="activeTraceView" :selection="activeTraceView" />
+              <!-- Keep the tester mounted across report navigation so its document survives. -->
+              <Pane v-show="!reportOnly" :size="panels.details.browser" min-size="10">
+                <TraceViewPane @toggle-details-panel="toggleDetailsPanel()" />
               </Pane>
-              <Pane v-if="detailsPanelVisible" :size="panels.details.main" min-size="10">
+              <Pane v-show="showDetails" :size="panels.details.main" min-size="10">
                 <div class="h-full overflow-hidden">
-                  <Dashboard
-                    v-if="dashboardVisible"
-                    key="summary"
+                  <Dashboard v-if="workspaceView === 'dashboard'" key="summary" />
+                  <Coverage v-else-if="workspaceView === 'coverage'" key="coverage" />
+                  <FileDetails
+                    v-else-if="showDetails"
+                    key="details"
                     @toggle-details-panel="toggleDetailsPanel()"
                   />
-                  <Coverage v-else-if="coverageVisible" key="coverage" />
-                  <FileDetails v-else key="details" />
                 </div>
               </Pane>
             </Splitpanes>
             <ClosedDetailsHeader
-              v-if="detailsPosition === 'bottom' && !detailsPanelVisible"
+              v-if="
+                workspaceView === 'file' && detailsPosition === 'bottom' && !detailsPanelVisible
+              "
               @toggle-details-panel="toggleDetailsPanel()"
             />
           </div>

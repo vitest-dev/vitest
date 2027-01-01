@@ -97,7 +97,7 @@ export class TestRun {
     const testCase = this.getTestCaseById(testId, 'Artifact')
 
     // annotations won't resolve as artifacts for backwards compatibility until next major
-    if (artifact.type === 'internal:annotation') {
+    if (artifact.type === 'vitest:annotation') {
       await this.resolveTestAttachment(
         testCase,
         artifact.annotation.attachment,
@@ -117,7 +117,7 @@ export class TestRun {
       )
     }
 
-    if (artifact.type === 'internal:browserTrace') {
+    if (artifact.type === 'vitest:browserTrace') {
       const { entries } = artifact.data as BrowserTraceData
       for (const entry of entries) {
         if (entry.stack && !entry.location) {

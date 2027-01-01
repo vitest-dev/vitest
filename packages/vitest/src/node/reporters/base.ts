@@ -1726,7 +1726,7 @@ function getFailureScreenshotPaths(task: Task, attempt: TaskResultAttempt): stri
   const paths: string[] = []
   for (const artifact of task.artifacts) {
     if (
-      artifact.type === 'internal:failureScreenshot' &&
+      artifact.type === 'vitest:failureScreenshot' &&
       artifact.attachments.length &&
       artifact.retryIndex === attempt.retryIndex &&
       artifact.repeatIndex === attempt.repeatIndex

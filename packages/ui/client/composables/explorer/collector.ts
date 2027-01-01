@@ -90,7 +90,7 @@ export function recordTestArtifact(id: string, artifact: TestArtifact) {
     }
     file.add(test.id)
 
-    if (artifact.type === 'internal:annotation') {
+    if (artifact.type === 'vitest:annotation') {
       test.annotations.push(artifact.annotation)
     } else {
       test.artifacts.push(artifact)

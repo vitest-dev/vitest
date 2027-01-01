@@ -223,7 +223,7 @@ export async function runVitest(
         env: {
           NO_COLOR: 'true',
           FORCE_COLOR: undefined,
-          AI_AGENT: '',
+          VITEST_NO_AGENT: '1',
           ...rest.env,
           ...cliOptions?.env,
         },
@@ -397,6 +397,11 @@ async function waitForWatcherReady(ctx: Vitest): Promise<void> {
     return
   }
 
+  // new files are not reported in full bundle mode, so the probe would never be seen
+  if (ctx.vite.config.experimental.bundledDev) {
+    return
+  }
+
   const deadline = Date.now() + 10_000
   const probe = resolve(root, '.vitest-watcher-ready-probe')
   const suppressRerun = () => {
@@ -477,7 +482,7 @@ async function runCli(command: 'vitest', _options?: CliOptions | string, ...args
     ...(options as Options),
     nodeOptions: {
       ...(options as Options)?.nodeOptions,
-      env: { ...process.env, AI_AGENT: '', ...(options as Options)?.nodeOptions?.env },
+      env: { ...process.env, VITEST_NO_AGENT: '1', ...(options as Options)?.nodeOptions?.env },
     },
   }).process!
   const cli = new Cli({

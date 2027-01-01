@@ -49,6 +49,10 @@ export class VitestTransport implements ModuleRunnerTransport {
       // as we need builtins to go through `fetchModule`
       return { result: [] }
     }
+    if (name === 'resetBundledDevClient') {
+      // the server doesn't track module runners, they only need to import the entry again
+      return { result: undefined }
+    }
     if (name !== 'fetchModule') {
       return { error: new Error(`Unknown method: ${name}. Expected "fetchModule".`) }
     }

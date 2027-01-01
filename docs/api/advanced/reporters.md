@@ -15,8 +15,8 @@ Vitest has its own test run lifecycle. These are represented by reporter's metho
       - [`onHookStart(beforeAll)`](#onhookstart)
       - [`onHookEnd(beforeAll)`](#onhookend)
         - [`onTestCaseReady`](#ontestcaseready)
-          - [`onTestCaseAnnotate`](#ontestcaseannotate) <Version>3.2.0</Version>
-          - [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) <Version type="experimental">4.0.11</Version>
+          - [`onTestCaseAnnotate`](#ontestcaseannotate) <Version>3.2.0</Version> <Deprecated />
+          - [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) <Version>4.0.11</Version>
           - [`onHookStart(beforeEach)`](#onhookstart)
           - [`onHookEnd(beforeEach)`](#onhookend)
           - [`onHookStart(afterEach)`](#onhookstart)
@@ -320,7 +320,27 @@ This method is called when the test has finished running or was just skipped. No
 
 At this point, [`testCase.result()`](/api/advanced/test-case#result) will have non-pending state.
 
-## onTestCaseAnnotate <Version>3.2.0</Version> {#ontestcaseannotate}
+## onTestCaseAnnotate <Version>3.2.0</Version> <Deprecated /> {#ontestcaseannotate}
+
+::: warning
+This hook will be removed in the next major version. Annotations will be reported via [`onTestCaseArtifactRecord`](#ontestcaseartifactrecord) with the `vitest:annotation` type instead.
+
+Until then, `onTestCaseArtifactRecord` does not receive annotations. To support both versions, implement both hooks:
+
+```ts
+class MyReporter implements Reporter {
+  onTestCaseAnnotate(testCase: TestCase, annotation: TestAnnotation) {
+    // report the annotation
+  }
+
+  onTestCaseArtifactRecord(testCase: TestCase, artifact: TestArtifact) {
+    if (artifact.type === 'vitest:annotation') {
+      this.onTestCaseAnnotate(testCase, artifact.annotation)
+    }
+  }
+}
+```
+:::
 
 ```ts
 function onTestCaseAnnotate(
@@ -333,7 +353,7 @@ The `onTestCaseAnnotate` hook is associated with the [`context.annotate`](/guide
 
 If the path is specified, Vitest stores it in a separate directory (configured by [`attachmentsDir`](/config/attachmentsdir)) and modifies the `path` property to reference it.
 
-## onTestCaseArtifactRecord <Version type="experimental">4.0.11</Version> {#ontestcaseartifactrecord}
+## onTestCaseArtifactRecord <Version>4.0.11</Version> {#ontestcaseartifactrecord}
 
 ```ts
 function onTestCaseArtifactRecord(

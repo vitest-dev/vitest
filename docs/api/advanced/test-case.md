@@ -469,7 +469,7 @@ function annotations(): ReadonlyArray<TestAnnotation>
 
 Each annotation has the `retryIndex` and `repeatIndex` of the [attempt](#attempts) that added it. The output of a failed test shows only the annotations of the attempts with the shown error.
 
-## artifacts <Version type="experimental">4.0.11</Version> <Experimental /> {#artifacts}
+## artifacts <Version>4.0.11</Version> {#artifacts}
 
 ```ts
 function artifacts(): ReadonlyArray<TestArtifact>

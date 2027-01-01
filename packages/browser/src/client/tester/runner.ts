@@ -29,7 +29,15 @@ import {
 } from 'vitest/internal/browser'
 import { createStackString, parseStacktrace } from '../../../../utils/src/source-map'
 import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/utils/tasks'
-import { getBrowserState, getWorkerState, importModule, moduleRunner, now } from '../utils'
+import { getUiAPI } from '../ui'
+import {
+  getBrowserState,
+  getBundledEntryUrl,
+  getWorkerState,
+  importModule,
+  moduleRunner,
+  now,
+} from '../utils'
 import { rpc } from './rpc'
 import { VitestBrowserSnapshotEnvironment } from './snapshot'
 import { recordBrowserTraceEntry } from './trace'
@@ -77,6 +85,10 @@ function createBrowserRunner(
       this.method = method
     }
 
+    getTestFileStackPath = (filepath: string): string => {
+      return getBundledEntryUrl(filepath) ?? filepath
+    }
+
     private traces = new Map<string, string[]>()
     private testAttemptIndexMap = new Map<string, TestTryOptions>()
 
@@ -93,6 +105,11 @@ function createBrowserRunner(
         !(trace === 'on-all-retries' && retry === 0) &&
         !(trace === 'on-first-retry' && retry !== 1)
       const shouldTraceView = !options.shrink && this.config.browser.traceView.enabled
+      if (this.config.browser.ui && this.config.browser.traceView.enabled) {
+        getUiAPI(window.parent)?.setIframeTest?.(
+          shouldTraceView ? { testId: test.id, retry, repeats } : undefined,
+        )
+      }
       if (!shouldTraceView && !shouldTrace) {
         getBrowserState().activeTraceTaskIds.delete(test.id)
         getBrowserState().browserTraceAttempts.delete(test.id)
@@ -220,7 +237,7 @@ function createBrowserRunner(
           })
         if (screenshot) {
           await recordArtifact(task, {
-            type: 'internal:failureScreenshot',
+            type: 'vitest:failureScreenshot',
             attachments: [{ contentType: 'image/png', path: screenshot, originalPath: screenshot }],
             retryIndex: retry,
             repeatIndex: repeats,
@@ -248,9 +265,14 @@ function createBrowserRunner(
             rpc().getBrowserFileSourceMap(suite.filepath))
           this.sourceMapPrefetches.delete(suite.filepath)
           this.sourceMapCache.set(suite.filepath, map)
+          // stack traces point to the chunk of the test file
+          const chunkUrl = getBundledEntryUrl(suite.filepath)
+          if (chunkUrl) {
+            this.sourceMapCache.set(chunkUrl, map)
+          }
           const snapshotEnvironment = this.config.snapshotOptions.snapshotEnvironment
           if (snapshotEnvironment instanceof VitestBrowserSnapshotEnvironment) {
-            snapshotEnvironment.addSourceMap(suite.filepath, map)
+            snapshotEnvironment.addSourceMap(suite.filepath, map, chunkUrl)
           }
         })(),
       ])
@@ -295,7 +317,7 @@ function createBrowserRunner(
 
     onTestAnnotate = (test: Test, annotation: TestAnnotation): Promise<TestAnnotation> => {
       const artifact: TestArtifact = {
-        type: 'internal:annotation',
+        type: 'vitest:annotation',
         annotation,
         location: annotation.location,
       }
@@ -329,7 +351,7 @@ function createBrowserRunner(
             file: /\/\w:\//.test(file) ? file.slice(1) : file,
           }
 
-          if (artifact.type === 'internal:annotation') {
+          if (artifact.type === 'vitest:annotation') {
             artifact.annotation.location = artifact.location
           }
         }

@@ -47,6 +47,7 @@ interface Options extends VitestWorker {
 
 const __vitest_worker_response__ = true
 const memoryUsage = process.memoryUsage.bind(process)
+const processListenerCount = process.listenerCount.bind(process)
 let reportMemory = false
 let memoryLimit: number | null = null
 // The previous file's GC left at most half of memoryLimit free.
@@ -116,8 +117,23 @@ function flushStdio(): Promise<unknown> {
 
 let traces!: Traces
 
+function flushCompileCache() {
+  try {
+    Module.flushCompileCache?.()
+  } catch {}
+}
+
 /** @experimental */
 export function init(worker: Options): void {
+  // the pool sets these only for Node to enable the compile cache on startup
+  const compileCacheMode = process.env.VITEST_INTERNAL_COMPILE_CACHE
+  const processChannel = compileCacheMode === 'read' ? process.channel : undefined
+  if (compileCacheMode) {
+    delete process.env.NODE_COMPILE_CACHE
+    delete process.env.NODE_COMPILE_CACHE_READONLY
+    delete process.env.VITEST_INTERNAL_COMPILE_CACHE
+  }
+
   let runPromise: Promise<unknown> | undefined
   let isRunning = false
   let workerTeardown: (() => Promise<unknown>) | undefined | void
@@ -180,6 +196,10 @@ export function init(worker: Options): void {
           )
 
           send({ type: 'started', __vitest_worker_response__ })
+
+          if (compileCacheMode === 'write') {
+            flushCompileCache()
+          }
         } catch (error) {
           send({ type: 'started', __vitest_worker_response__, error: serializeError(error) })
         }
@@ -318,13 +338,19 @@ export function init(worker: Options): void {
         // worker down — forks are SIGTERM'd and never reach Node's exit-time
         // flush, so without this the cache stays write-only for them. Runs
         // even when teardown throws (the compiled modules are still worth
-        // persisting). A no-op when the cache is disabled or was fully loaded
-        // from disk, and cheap (~tens of ms) otherwise, so every worker can
-        // afford it.
+        // persisting).
         const persistCompileCache = () => {
-          try {
-            Module.flushCompileCache?.()
-          } catch {}
+          if (compileCacheMode === 'read') {
+            // Node writes the cache on a natural exit, so stay alive until killed
+            // by Vitest pool in the main thread
+            try {
+              if (!processListenerCount('SIGTERM')) {
+                processChannel?.ref()
+              }
+            } catch {}
+          } else if (compileCacheMode !== 'readonly') {
+            flushCompileCache()
+          }
         }
 
         try {

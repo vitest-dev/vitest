@@ -12,7 +12,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@vitest/ui": "latest",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "latest",
     "vitest": "latest"
   },

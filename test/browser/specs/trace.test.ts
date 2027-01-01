@@ -64,7 +64,7 @@ test('trace view artifacts', async () => {
   const projectArtifactTree = buildTestProjectTree(result.results, (testCase) => {
     const artifacts = testCase.artifacts()
     const traces = artifacts.map((artifact) => {
-      if (artifact.type === 'internal:browserTrace') {
+      if (artifact.type === 'vitest:browserTrace') {
         const data = artifact.data as BrowserTraceData
         return {
           entries: data.entries.map((e) => formatEntry(e)),
@@ -1764,7 +1764,7 @@ test('locator without a match is traced without reading its selector', async () 
     .flatMap((testModule) => [...testModule.children.allTests()])
     .flatMap((testCase) => testCase.artifacts())
     .flatMap((artifact) =>
-      artifact.type === 'internal:browserTrace' ? (artifact.data as BrowserTraceData).entries : [],
+      artifact.type === 'vitest:browserTrace' ? (artifact.data as BrowserTraceData).entries : [],
     )
     .map((entry) => ({
       name: entry.name,

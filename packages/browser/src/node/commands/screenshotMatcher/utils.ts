@@ -147,7 +147,10 @@ export function resolveOptions({
 
   return {
     codec: getCodec(extension),
-    comparator: getComparator(resolvedOptions.comparatorName, context),
+    comparator: getComparator(
+      resolvedOptions.comparatorName,
+      context.project.config.browser.expect?.toMatchScreenshot?.comparators,
+    ),
     resolvedOptions,
     paths: {
       reference: resolvedOptions.resolveScreenshotPath(resolvePathData),
@@ -226,40 +229,13 @@ function sanitizeArg(input: string): string {
   return sanitize(relative('/', join('/', input)), true)
 }
 
-/**
- * Takes a screenshot and decodes it using the provided codec.
- *
- * The screenshot is taken as a base64 string and then decoded into the format
- * expected by the comparator.
- *
- * @returns `Promise` resolving to the decoded screenshot data
- */
-export function takeScreenshotBuffer({
+export async function takeScreenshot({
+  codec,
   context,
   element,
   name,
   screenshotOptions,
   target,
-}: {
-  context: BrowserCommandContext
-  element?: SerializedLocator
-  name: string
-  screenshotOptions: ScreenshotMatcherArguments[2]['screenshotOptions']
-  target?: ScreenshotMatcherArguments[2]['target']
-}): Promise<Buffer<ArrayBufferLike>> {
-  return context
-    .triggerCommand('__vitest_takeScreenshot', name, {
-      ...screenshotOptions,
-      save: false,
-      element,
-      target,
-    })
-    .then(({ buffer }) => buffer)
-}
-
-export function takeDecodedScreenshot({
-  codec,
-  ...options
 }: {
   codec: AnyCodec
   context: BrowserCommandContext
@@ -267,8 +243,15 @@ export function takeDecodedScreenshot({
   name: string
   screenshotOptions: ScreenshotMatcherArguments[2]['screenshotOptions']
   target?: ScreenshotMatcherArguments[2]['target']
-}): ReturnType<AnyCodec['decode']> {
-  return takeScreenshotBuffer(options).then((buffer) => codec.decode(buffer, {}))
+}): Promise<Screenshot> {
+  const { buffer } = await context.triggerCommand('__vitest_takeScreenshot', name, {
+    ...screenshotOptions,
+    save: false,
+    element,
+    target,
+  })
+
+  return createScreenshot(buffer, codec)
 }
 
 /**
@@ -292,4 +275,23 @@ export function asyncTimeout(timeout: number): { promise: Promise<null>; clear: 
   })
 
   return { promise, clear: () => clearTimeout(timer) }
+}
+
+type DecoderOutput = ReturnType<AnyCodec['decode']>
+export type DecodedImage = Awaited<DecoderOutput>
+
+export interface Screenshot {
+  readonly encoded: Buffer<ArrayBufferLike>
+  readonly decoded: DecoderOutput
+}
+
+export function createScreenshot(buffer: Buffer<ArrayBufferLike>, codec: AnyCodec): Screenshot {
+  let decoded: DecoderOutput | undefined
+
+  return {
+    encoded: buffer,
+    get decoded() {
+      return (decoded ??= codec.decode(buffer, {}))
+    },
+  }
 }

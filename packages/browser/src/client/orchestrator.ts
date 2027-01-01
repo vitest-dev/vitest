@@ -81,13 +81,6 @@ export class IframeOrchestrator {
     orchestratorSpan.span.setAttributes({
       'vitest.browser.files': options.files.map((f) => f.filepath),
     })
-    const endSpan = async () => {
-      orchestratorSpan.span.end()
-      // orchestrator doesn't know specific timing when it gets torn down,
-      // so we ensure flushing traces here after each run
-      await this.traces.flush()
-    }
-
     // tester iframes have their own time origin
     const startTime = performance.timeOrigin + performance.now()
 
@@ -106,35 +99,42 @@ export class IframeOrchestrator {
       }
     }
 
-    if (config.isolate === false) {
-      await this.runNonIsolatedTests(container, options, startTime, orchestratorSpan.context)
-      await endSpan()
-      return
-    }
-
-    this.iframes.forEach((iframe) => iframe.remove())
-    this.iframes.clear()
-    this.readyIframes.clear()
-    this.readyWaiters.clear()
-
-    for (let i = 0; i < options.files.length; i++) {
-      if (this.cancelled) {
-        await endSpan()
+    const ui = getUiAPI()
+    ui?.setIframeRunning?.(true)
+    try {
+      if (config.isolate === false) {
+        ui?.setIframeTest?.()
+        await this.runNonIsolatedTests(container, options, startTime, orchestratorSpan.context)
         return
       }
 
-      const file = options.files[i]
-      debug('create iframe', file.filepath)
+      this.iframes.forEach((iframe) => iframe.remove())
+      this.iframes.clear()
+      this.readyIframes.clear()
+      this.readyWaiters.clear()
 
-      await this.runIsolatedTestInIframe(
-        container,
-        file,
-        options,
-        startTime,
-        orchestratorSpan.context,
-      )
+      for (const file of options.files) {
+        if (this.cancelled) {
+          return
+        }
+
+        debug('create iframe', file.filepath)
+        ui?.setIframeTest?.()
+
+        await this.runIsolatedTestInIframe(
+          container,
+          file,
+          options,
+          startTime,
+          orchestratorSpan.context,
+        )
+      }
+    } finally {
+      ui?.setIframeRunning?.(false)
+      orchestratorSpan.span.end()
+      // The orchestrator has no teardown hook, so flush traces after each run.
+      await this.traces.flush()
     }
-    await endSpan()
   }
 
   public async cleanupTesters(): Promise<void> {

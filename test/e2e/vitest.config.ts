@@ -17,28 +17,9 @@ const serialTests = [
   'test/watch/related.test.ts',
 ]
 
-// `std-env` reads these to detect an AI agent, which changes the default reporter and colors.
-// Workers inherit `process.env`, so tests behave the same when an agent runs them.
-const agentEnvs = [
-  'AI_AGENT',
-  'CLAUDECODE',
-  'CLAUDE_CODE',
-  'REPL_ID',
-  'GEMINI_CLI',
-  'CODEX_SANDBOX',
-  'CODEX_THREAD_ID',
-  'OPENCODE',
-  'AUGMENT_AGENT',
-  'GOOSE_PROVIDER',
-  'JUNIE_DATA',
-  'JUNIE_SHIM_PATH',
-  'COPILOT_AGENT',
-  'COPILOT_CLI',
-  'CURSOR_AGENT',
-]
-for (const name of agentEnvs) {
-  delete process.env[name]
-}
+// an AI agent changes the default reporter and colors, workers inherit `process.env`,
+// so tests behave the same when an agent runs them
+process.env.VITEST_NO_AGENT = '1'
 
 export default defineConfig({
   test: {

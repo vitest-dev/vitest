@@ -81,7 +81,7 @@ export function interceptorPlugin(options: InterceptorPluginOptions = {}): Plugi
             const redirect = join(server.config.root, slash(redirectUrl.pathname))
             // the redirect is served through the `load` hook below, so it must
             // stay inside the file-serving allowlist and never escape the root
-            if (!isFileLoadingAllowed(server.config, redirect)) {
+            if (!isFileLoadingAllowed(server.environments.client.config, redirect)) {
               server.ws.send('vitest:interceptor:register:result')
               return
             }
