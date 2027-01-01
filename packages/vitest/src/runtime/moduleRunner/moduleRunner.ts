@@ -83,6 +83,9 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
         get moduleDirectories() {
           return options.getWorkerState().config.deps.moduleDirectories || []
         },
+        get setupFiles() {
+          return options.getWorkerState().config.setupFiles
+        },
         getCurrentTestFilepath() {
           return options.getWorkerState().filepath
         },
@@ -152,6 +155,7 @@ export class VitestModuleRunner extends viteModuleRunner.ModuleRunner implements
     metadata?: SSRImportMetadata,
   ) {
     this.vitestOptions.getWorkerState().dependencies?.add(module.id)
+    this.mocker.trackImport(module)
     return this.mocker.awaitEvaluation(module, () =>
       // @ts-expect-error "cachedRequest" is private
       super.cachedRequest(url, module, callstack, metadata),
