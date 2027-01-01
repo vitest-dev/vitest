@@ -1,4 +1,5 @@
 import type { ViteUserConfig } from 'vitest/config'
+import type { Vitest } from 'vitest/node'
 import { resolve } from 'pathe'
 import { describe, expect, test } from 'vitest'
 import { rolldownVersion } from 'vitest/node'
@@ -23,6 +24,16 @@ import { test } from 'vitest'
 
 test('other', () => {})
 `,
+}
+
+function getChunkRequests(vitest: Vitest) {
+  const requests: Record<string, number> = {}
+  for (const [url, durations] of Object.entries(vitest.state.metadata[''].duration)) {
+    if (url.startsWith('./')) {
+      requests[url.replace(/-[\w-]{8}\.js$/, '.js')] = durations.length
+    }
+  }
+  return requests
 }
 
 describe.skipIf(!rolldownVersion)('full bundle mode', () => {
@@ -219,6 +230,167 @@ export default {
         },
         "sum.test.ts": {
           "sum": "passed",
+        },
+      }
+    `)
+  })
+
+  test.for(['forks', 'threads', 'vmForks', 'vmThreads'] as const)(
+    'requests every chunk once per test file in %s',
+    async (pool) => {
+      const { ctx, stderr, testTree } = await runInlineTests(
+        {
+          'src/base.ts': 'export const base = 1',
+          'src/shared.ts': `import { base } from './base'; export const shared = base + 1`,
+          'base.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { base } from './src/base'
+
+test('base', () => expect(base).toBe(1))
+`,
+          'first.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { base } from './src/base'
+import { shared } from './src/shared'
+
+test('first', () => expect(shared).toBe(base + 1))
+`,
+          'second.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+import { base } from './src/base'
+import { shared } from './src/shared'
+
+test('second', () => expect(shared).toBe(base + 1))
+`,
+        },
+        { $viteConfig: bundled(), pool },
+      )
+
+      expect(stderr).toBe('')
+      expect(testTree()).toMatchInlineSnapshot(`
+        {
+          "base.test.ts": {
+            "base": "passed",
+          },
+          "first.test.ts": {
+            "first": "passed",
+          },
+          "second.test.ts": {
+            "second": "passed",
+          },
+        }
+      `)
+      expect(getChunkRequests(ctx!)).toMatchInlineSnapshot(`
+        {
+          "./base.js": 3,
+          "./shared.js": 2,
+        }
+      `)
+    },
+  )
+
+  test.for([{ isolate: true }, { isolate: false }])(
+    'reruns tests with the latest code when isolate is $isolate',
+    async ({ isolate }) => {
+      const { fs, vitest } = await runInlineTests(
+        {
+          'src/value.ts': `export const value = 'initial'`,
+          'src/lazy.ts': `export const lazy = 'initial'`,
+          'src/unchanged.ts': `export const unchanged = 'unchanged'`,
+          'first.test.ts': /* ts */ `
+import { test } from 'vitest'
+import { unchanged } from './src/unchanged'
+import { value } from './src/value'
+
+test('first', async () => {
+  const { lazy } = await import('./src/lazy')
+  console.log('first:', value, lazy, unchanged)
+})
+`,
+          'second.test.ts': /* ts */ `
+import { test } from 'vitest'
+import { unchanged } from './src/unchanged'
+import { value } from './src/value'
+
+test('second', async () => {
+  const { lazy } = await import('./src/lazy')
+  console.log('second:', value, lazy, unchanged)
+})
+`,
+        },
+        { $viteConfig: bundled(), watch: true, isolate, reporters: ['default'] },
+      )
+      const getLogs = () => vitest.stdout.match(/(?:first|second): .+/g)?.sort()
+
+      await vitest.waitForStdout('Waiting for file changes')
+      expect(getLogs()).toEqual([
+        'first: initial initial unchanged',
+        'second: initial initial unchanged',
+      ])
+
+      // the last edit restores the code that was already transformed
+      for (const value of ['edited', 'initial']) {
+        vitest.resetOutput()
+        fs.editFile('src/value.ts', () => `export const value = '${value}'`)
+        await vitest.waitForStdout('Waiting for file changes')
+        expect(getLogs()).toEqual([
+          `first: ${value} initial unchanged`,
+          `second: ${value} initial unchanged`,
+        ])
+      }
+
+      for (const lazy of ['edited', 'initial']) {
+        vitest.resetOutput()
+        fs.editFile('src/lazy.ts', () => `export const lazy = '${lazy}'`)
+        await vitest.waitForStdout('Waiting for file changes')
+        expect(getLogs()).toEqual([
+          `first: initial ${lazy} unchanged`,
+          `second: initial ${lazy} unchanged`,
+        ])
+      }
+      expect(vitest.stderr).toBe('')
+    },
+  )
+
+  test('reports the position in a file that several tests import dynamically', async () => {
+    const lazyTest = /* ts */ `
+import { test } from 'vitest'
+
+test('fails', async () => {
+  const { fail } = await import('./src/lazy')
+  fail()
+})
+`
+    const { errorTree } = await runInlineTests(
+      {
+        'src/lazy.ts': /* ts */ `
+interface Removed { value: number }
+
+export function fail() {
+  throw new Error('lazy')
+}
+`,
+        'first.test.ts': lazyTest,
+        'second.test.ts': lazyTest,
+      },
+      { $viteConfig: bundled() },
+    )
+
+    expect(errorTree({ stackTrace: true })).toMatchInlineSnapshot(`
+      {
+        "first.test.ts": {
+          "fails": [
+            "lazy
+          at fail (src/lazy.ts:5:9)
+          at first.test.ts:6:3",
+          ],
+        },
+        "second.test.ts": {
+          "fails": [
+            "lazy
+          at fail (src/lazy.ts:5:9)
+          at second.test.ts:6:3",
+          ],
         },
       }
     `)

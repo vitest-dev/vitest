@@ -27,18 +27,21 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { isExternalUrl, unwrapId } from '@vitest/utils/helpers'
-import { dirname, isAbsolute, join } from 'pathe'
+import { dirname, isAbsolute, join, resolve } from 'pathe'
 import c from 'tinyrainbow'
-import { fetchModule } from 'vite'
+import { fetchModule, moduleRunnerTransform } from 'vite'
 import { createDebugger } from '../../utils/debugger'
 import { detectModuleType } from '../resolver'
 import { fsPathFromId } from '../vite'
 import {
+  getBundledChunkVersion,
   isPayloadUrl,
+  PAYLOAD_FILE,
   resolveSourceMapSources,
   setExecutedChunk,
   waitForLatestBundle,
 } from './bundledEnvironments'
+import { BundledTransformCache } from './bundledTransformCache'
 import { normalizeResolvedIdToUrl } from './normalizeUrl'
 import { getStaticMocks } from './staticMocks'
 
@@ -52,6 +55,10 @@ const readFilePromises = new Map<string, Promise<string | null>>()
 
 export class ModuleTransformService {
   private tmpDirectories = new Set<string>()
+  private bundledCaches = new WeakMap<
+    DevEnvironment,
+    BundledTransformCache<FetchResult, BundledPayload>
+  >()
   private fsCacheEnabled: boolean
   // the module type is only needed by the evaluator to decide if CJS
   // variables should be provided to the module, so don't waste time
@@ -274,8 +281,7 @@ export class ModuleTransformService {
     options?: FetchFunctionOptions,
   ): Promise<FetchResult> {
     if (isPayloadUrl(url)) {
-      const result = await fetchModule(environment, url, importer, options)
-      return this.processBundledResult(environment, result)
+      return this.fetchBundledPayload(environment, url)
     }
     if (!importer) {
       await waitForLatestBundle(environment)
@@ -291,13 +297,67 @@ export class ModuleTransformService {
         return { externalize, type: 'module' }
       }
     }
-    const result = await fetchModule(environment, url, importer, options).catch(handleRollupError)
-    return this.processBundledResult(environment, result)
+    const fetchChunk = async () => {
+      const result = await fetchModule(environment, url, importer, options).catch(handleRollupError)
+      return this.processBundledChunk(environment, result)
+    }
+    const version = await getBundledChunkVersion(environment, unwrapId(url), importer)
+    if (!version) {
+      return fetchChunk()
+    }
+    const { generation } = version
+    // coverage needs the code of every chunk, but it can be enabled after the chunk is cached
+    const key = `${this.config.coverage.enabled}:${version.key}`
+    const cache = this.getBundledCache(environment)
+    const result = await cache.getChunk(key, generation, async () => {
+      const chunk = await fetchChunk()
+      // a new build finished in the meantime, so the code might not match the key
+      if ('rolldownGeneration' in chunk && chunk.rolldownGeneration !== generation) {
+        cache.deleteChunk(key)
+      }
+      return chunk
+    })
+    const chunk = { ...result, rolldownGeneration: generation }
+    return chunk
+  }
+
+  private getBundledCache(
+    environment: DevEnvironment,
+  ): BundledTransformCache<FetchResult, BundledPayload> {
+    let cache = this.bundledCaches.get(environment)
+    if (!cache) {
+      cache = new BundledTransformCache()
+      this.bundledCaches.set(environment, cache)
+    }
+    return cache
+  }
+
+  private async fetchBundledPayload(
+    environment: DevEnvironment,
+    url: string,
+  ): Promise<FetchResult> {
+    const { payload } = await environment.bundledDev!.renderPatch(url.slice(url.indexOf('?') + 1))
+    const { root, build } = environment.config
+    const directory = resolve(root, build.outDir)
+    const file = join(directory, PAYLOAD_FILE)
+    const content = payload.code + (payload.map ?? '')
+    const { code, sourceMap } = await this.getBundledCache(environment).getPayload(
+      hash('sha1', content, 'hex'),
+      content.length,
+      () => transformPayload(payload, file),
+    )
+    // every payload has the same file name, only the query is different
+    const id = join(directory, `payload-${hash('sha1', url, 'hex')}.js`)
+    if (this.config.coverage.enabled && sourceMap) {
+      setExecutedChunk(environment, id, { code, map: JSON.parse(sourceMap) })
+    }
+    const result: VitestFetchResult = { code, sourceMap, url, id, file, invalidate: false }
+    return result
   }
 
   // Vite names chunks relative to the output directory and inlines their source maps,
   // stack traces and coverage need absolute paths
-  private processBundledResult(environment: DevEnvironment, result: FetchResult): FetchResult {
+  private processBundledChunk(environment: DevEnvironment, result: FetchResult): FetchResult {
     if (!('code' in result) || !result.file) {
       return result
     }
@@ -305,12 +365,8 @@ export class ModuleTransformService {
     if (!map) {
       return result
     }
-    const directory = dirname(result.file)
-    // every payload has the same file name, only the query is different
-    const id = isPayloadUrl(result.url)
-      ? join(directory, `payload-${hash('sha1', result.url, 'hex')}.js`)
-      : result.file
-    const sourceMap = resolveSourceMapSources(map, directory)
+    const id = result.file
+    const sourceMap = resolveSourceMapSources(map, dirname(id))
     if (this.config.coverage.enabled) {
       setExecutedChunk(environment, id, { code, map: sourceMap })
     }
@@ -692,6 +748,34 @@ function processResultSource(environment: DevEnvironment, result: FetchResult): 
     ...result,
     code: node?.transformResult?.code || result.code,
     sourceMap,
+  }
+}
+
+interface BundledPayload {
+  code: string
+  sourceMap: string | undefined
+}
+
+async function transformPayload(
+  payload: { code: string; map: string | undefined },
+  file: string,
+): Promise<BundledPayload> {
+  const result = await moduleRunnerTransform(
+    payload.code,
+    payload.map ? JSON.parse(payload.map) : null,
+    file,
+    payload.code,
+  )
+  if (!result) {
+    throw new Error(`Cannot transform the dynamically imported modules in "${file}".`)
+  }
+  const { code, map } = result
+  return {
+    code,
+    sourceMap:
+      map && 'version' in map
+        ? JSON.stringify(resolveSourceMapSources(map, dirname(file)))
+        : undefined,
   }
 }
 

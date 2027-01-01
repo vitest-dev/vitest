@@ -9,7 +9,7 @@ import type {
 import type { ResolvedConfig } from '../types/config'
 import { readFile } from 'node:fs/promises'
 import { cleanUrl } from '@vitest/utils/helpers'
-import { basename, dirname, normalize, resolve } from 'pathe'
+import { basename, dirname, normalize, relative, resolve } from 'pathe'
 import { version as viteVersion } from 'vite'
 import { detectCodeBlock } from '../../utils/test-helpers'
 import { parseFilter } from '../cli/filter'
@@ -195,12 +195,49 @@ export function getTransformEnvironment(
   return environment.bundledDev ? server.environments.__vitest__ : environment
 }
 
+interface BundledChunkVersion {
+  key: string
+  generation: number | undefined
+}
+
+/**
+ * Identifies the chunk by its content, because a new build doesn't change every chunk.
+ */
+export async function getBundledChunkVersion(
+  environment: DevEnvironment,
+  url: string,
+  importer: string | undefined,
+): Promise<BundledChunkVersion | undefined> {
+  const { bundledDev, config } = environment
+  if (!bundledDev) {
+    return
+  }
+  const { facadeToChunk, memoryFiles } = bundledDev
+  let name: string | undefined = url
+  if (!importer) {
+    const facade = facadeToChunk.has(url) ? url : await bundledDev.resolveEntryFacade(url)
+    name = facade && facadeToChunk.get(facade)
+  } else if (url[0] === '.') {
+    name = relative(resolve(config.root, config.build.outDir), resolve(dirname(importer), url))
+  }
+  const file = name && memoryFiles.get(name)
+  if (!file || !file.etag) {
+    return
+  }
+  const map = file.sourcemapPath ? memoryFiles.get(file.sourcemapPath) : undefined
+  return {
+    // Vite returns additional information about the chunk when it is requested as an entry
+    key: JSON.stringify([importer ? null : url, name, file.etag, map?.etag]),
+    generation: bundledDev.outputGeneration,
+  }
+}
+
 export interface BundledScript {
   code: string
   map: Rollup.SourceMap
 }
 
-const PAYLOAD_FILE = '__rolldown_hmr_patch.js'
+export const PAYLOAD_FILE = '__rolldown_hmr_patch.js'
 
 // the code of the chunks that workers run, it is different from the code in the bundle
 const executedChunks = new WeakMap<DevEnvironment, Map<string, BundledScript>>()
