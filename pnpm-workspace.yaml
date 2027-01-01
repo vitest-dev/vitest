@@ -84,7 +84,7 @@ catalog:
   pathe: ^2.0.3
   playwright: ^1.66.1
   pure-rand: ^8.4.2
-  rollup: ^4.71.1
+  rollup: ^5.2.1
   semver: ^7.8.6
   sinon: ^22.1.0
   sinon-chai: ^4.0.1
