@@ -96,7 +96,7 @@ function isSameCause(a: unknown, b: unknown): boolean {
 }
 
 function isErrorLike(value: unknown): value is Partial<TestError> {
-  return typeof value === 'object' && value !== null && 'message' in value
+  return typeof value === 'object' && value !== null && 'message' in value && 'stack' in value
 }
 
 interface ErrorSource {

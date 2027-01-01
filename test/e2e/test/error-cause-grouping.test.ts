@@ -32,6 +32,15 @@ test('prints every cause of errors with the same message', async () => {
   ])
 })
 
+test('prints every plain object cause with the same message', async () => {
+  const { stderr } = await runInlineTests({
+    'error.js': errorFile,
+    'a.test.js': failure(`{ message: 'request failed', code: 'FIRST_CODE' }`),
+    'b.test.js': failure(`{ message: 'request failed', code: 'SECOND_CODE' }`),
+  })
+  expect(stderr.match(/\w+_CODE/g)?.sort()).toEqual(['FIRST_CODE', 'SECOND_CODE'])
+})
+
 test('merges errors with the same cause', async () => {
   const { stderr } = await runInlineTests({
     'error.js': errorFile,
