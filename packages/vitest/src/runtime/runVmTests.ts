@@ -13,7 +13,12 @@ import { setupChaiConfig } from '../integrations/chai/config'
 import { startCoverageInsideWorker, stopCoverageInsideWorker } from '../integrations/coverage'
 import { resolveSnapshotEnvironment } from '../integrations/snapshot/environments/resolveSnapshotEnvironment'
 import * as VitestIndex from '../public/index'
-import { collectDependencies, getEvaluatedImports } from '../utils/module-dependencies'
+import {
+  collectDependencies,
+  createPendingImportsError,
+  getEvaluatedImports,
+  getPendingImports,
+} from '../utils/module-dependencies'
 import { detectAsyncLeaks } from './detect-async-leaks'
 import { closeInspector } from './inspector'
 import { reportUnhandledError } from './moduleRunner/errorCatcher'
@@ -90,7 +95,9 @@ export async function run(
   // the callback captures this file's runner: unsubscribe once the run is
   // over, or every finished file's world stays reachable from the worker's
   // cancel listeners for the lifetime of the worker
+  let isCancelled = false
   const offCancel = workerState.onCancel((reason) => {
+    isCancelled = true
     closeInspector(config)
     testRunner.cancel?.(reason)
   })
@@ -103,7 +110,7 @@ export async function run(
 
   const { vi } = VitestIndex
   // modules loaded before the first file are shared by every file in this worker
-  const dependencies = workerState.dependencies
+  let dependencies = workerState.dependencies
   const preparedModules = new Set(dependencies)
   const getImports = getEvaluatedImports(workerState.evaluatedModules)
 
@@ -118,17 +125,34 @@ export async function run(
             ? detectAsyncLeaks(file.filepath, workerState.ctx.projectName)
             : undefined
 
-          await traces.$(
+          const state = await traces.$(
             `vitest.test.runner.${method}.module`,
             { attributes: { 'code.file.path': file.filepath } },
-            () => startTests([file], testRunner),
+            // return only the state, a finished file must not stay in memory
+            async () => (await startTests([file], testRunner))[0].result?.state,
           )
 
-          if (dependencies) {
-            workerState.rpc.onTestModuleDependencies(
-              file.filepath,
-              collectDependencies(getImports, preparedModules, dependencies),
-            )
+          if (config.experimental.recordDependencies) {
+            const pending = dependencies && getPendingImports(workerState, dependencies)
+            if (pending?.length) {
+              // the rest of these imports would be recorded for the next file
+              dependencies = workerState.dependencies = undefined
+              // a test that timed out or was cancelled can stop while it awaits an import
+              if (!isCancelled && state !== 'fail') {
+                reportUnhandledError(
+                  workerState,
+                  createPendingImportsError(config.root, file.filepath, pending),
+                  'Unhandled Error',
+                )
+              }
+            }
+            // a file interrupted while it loads keeps its previous record
+            if (dependencies || !isCancelled) {
+              workerState.rpc.onTestModuleDependencies(
+                file.filepath,
+                dependencies && collectDependencies(getImports, preparedModules, dependencies),
+              )
+            }
           }
 
           const leaks = await collectAsyncLeaks?.()

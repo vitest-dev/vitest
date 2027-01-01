@@ -266,6 +266,8 @@ export default defineConfig({
 
 The records are stored in `dependencies.json` next to the [results cache](/config/cache) in Vite's `cacheDir`, so this option has no effect if `cache` is disabled. Every `vitest run` with the option enabled updates the records of the test files it ran. A run that skips some tests of a file, for example with [`-t`](/config/testnamepattern) or `.only`, can miss their dynamic imports, so it only adds files to an existing record and never creates one. A test file without a record, for example a new test file or a file that ran in a browser or [typecheck](/guide/testing-types) pool, always runs.
 
+If the tests of a file finish while one of its imports is still loading, Vitest reports an error and removes the record of the file, because it would miss that import and everything it imports.
+
 A record contains:
 
 - the test file and every module it imported, including dynamic imports that ran
