@@ -393,6 +393,7 @@ export class BaseCoverageProvider {
           root: this.ctx.config.root,
           changedSince: this.options.changed,
           resolver: createModulesResolver(this.ctx, specifications),
+          forceRerunTriggers: this.ctx.config.forceRerunTriggers,
         })
 
         this.changedFiles = changedFiles

@@ -7,6 +7,7 @@ import { cleanUrl } from '@vitest/utils/helpers'
 import { dirname, isAbsolute, resolve } from 'pathe'
 import { createDebugger } from '../../utils/debugger'
 import { getEnvFiles } from '../affected-modules'
+import { findForceRerunTriggers } from '../vcs/force-rerun-triggers'
 import { tagCacheDir } from './cachedirTag'
 import { atomicWriteFile } from './fsModuleCache'
 import { getFileStamp, getRootRelativePath, isPartialRun } from './results'
@@ -26,7 +27,7 @@ export interface ProjectDependencies {
   /** Absolute paths without a query, referenced by index. */
   modules: string[]
   moduleIndex: Map<string, number>
-  /** The config file, its imports and the `.env` files. */
+  /** The config file, its imports, the `.env` files and the `forceRerunTriggers` files. */
   config?: DependencyRecord
   globalSetup?: DependencyRecord
   /** Keyed by the root-relative test file path. */
@@ -127,11 +128,15 @@ export class DependenciesCache {
 
     const projects = new Set(specifications.map((spec) => spec.project))
     projects.add(this.vitest.getRootProject())
+    const triggers = await findForceRerunTriggers(
+      this.vitest.config.root,
+      this.vitest.config.forceRerunTriggers,
+    )
     for (const project of projects) {
       const dependencies = this.getProjectDependencies(project.name)
       dependencies.config = {
         at: startTime,
-        deps: this.intern(dependencies, getConfigFiles(project)),
+        deps: this.intern(dependencies, [...getConfigFiles(project), ...triggers]),
       }
     }
 

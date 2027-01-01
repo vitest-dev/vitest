@@ -180,6 +180,78 @@ test('--since-last-run records the dependencies and runs the affected tests', as
   expect(unchanged.ctx!._sourceFilterResult).toEqual({ affected: 0, total: 2, failed: 0 })
 })
 
+test('--since-last-run reruns the suite when a forceRerunTriggers file changes', async () => {
+  const config = { ...sinceLastRun, forceRerunTriggers: ['**/fixtures/**'] }
+  const { fs, stderr } = await runInlineTests(
+    {
+      ...files,
+      'fixtures/data.json': JSON.stringify({ expected: 1 }),
+      'reads-fixture.test.js': `
+        import { readFileSync } from 'node:fs'
+        import { expect, test } from 'vitest'
+        test('reads fixture', () => {
+          const fixture = readFileSync(new URL('./fixtures/data.json', import.meta.url), 'utf-8')
+          expect(JSON.parse(fixture).expected).toBe(1)
+        })
+      `,
+    },
+    config,
+  )
+  expect(stderr).toBe('')
+
+  fs.editFile('fixtures/data.json', () => JSON.stringify({ expected: 2 }))
+  const changed = await runVitest({ root: fs.root, ...config })
+  expect(changed.errorTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.js": {
+        "a": "passed",
+      },
+      "b.test.js": {
+        "b": "passed",
+      },
+      "reads-fixture.test.js": {
+        "reads fixture": [
+          "expected 2 to be 1 // Object.is equality",
+        ],
+      },
+    }
+  `)
+})
+
+test('--since-last-run reruns the suite when a forceRerunTriggers file is deleted', async () => {
+  const config = { ...sinceLastRun, forceRerunTriggers: ['**/fixtures/**'] }
+  const { fs, stderr } = await runInlineTests(
+    {
+      ...files,
+      'fixtures/data.json': JSON.stringify({ expected: 1 }),
+      'reads-fixture.test.js': `
+        import { readFileSync } from 'node:fs'
+        import { test } from 'vitest'
+        test('reads fixture', () => {
+          readFileSync(new URL('./fixtures/data.json', import.meta.url), 'utf-8')
+        })
+      `,
+    },
+    config,
+  )
+  expect(stderr).toBe('')
+
+  rmSync(fs.resolveFile('fixtures/data.json'))
+  const changed = await runVitest({ root: fs.root, ...config })
+  expect(Object.keys(changed.testTree()).sort()).toEqual([
+    'a.test.js',
+    'b.test.js',
+    'reads-fixture.test.js',
+  ])
+  expect(changed.errorTree()['reads-fixture.test.js']).toMatchInlineSnapshot(`
+    {
+      "reads fixture": [
+        "ENOENT: no such file or directory, open '<root>/fixtures/data.json'",
+      ],
+    }
+  `)
+})
+
 test('--since-last-run ignores virtual modules with an absolute id', async () => {
   const { fs, stderr, testTree } = await runInlineTests(
     {

@@ -136,6 +136,7 @@ export class VitestSpecifications {
         root: this.vitest.config.root,
         changedSince: this.vitest.config.changed,
         resolver,
+        forceRerunTriggers: this.vitest.config.forceRerunTriggers,
       })
       this.vitest.config.related = Array.from(new Set(related))
     }

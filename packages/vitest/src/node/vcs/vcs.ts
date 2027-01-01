@@ -31,6 +31,10 @@ export interface VCSProviderOptions {
    * Resolves the dependencies of the test files of the run.
    */
   resolver: ModulesResolver
+  /**
+   * Glob patterns of files that trigger the whole suite rerun.
+   */
+  forceRerunTriggers?: string[]
 }
 
 export interface VCSProvider {
