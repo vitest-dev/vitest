@@ -17,6 +17,7 @@ import { isWindows } from '../utils/env'
 import { getWorkerMemoryLimit, stringToBytes } from '../utils/memory-limit'
 import { getSpecificationsOptions } from '../utils/test-helpers'
 import { createBrowserPool } from './pools/browser'
+import { supportsReadOnlyCompileCache } from './pools/compileCache'
 import { Pool } from './pools/pool'
 
 const suppressWarningsPath = resolve(rootDir, './suppress-warnings.cjs')
@@ -78,7 +79,7 @@ export function createPool(ctx: Vitest): ProcessPool {
 
     const projectEnvs = new WeakMap<TestProject, Partial<NodeJS.ProcessEnv>>()
     const projectExecArgvs = new WeakMap<TestProject, string[]>()
-    const forksFiles = countForksFiles(specs)
+    const compileCacheFiles = countCompileCacheFiles(specs)
 
     for (const group of groups) {
       if (!group) {
@@ -133,11 +134,15 @@ export function createPool(ctx: Vitest): ProcessPool {
           const compileCacheDir = join(project.tmpDir, 'compile-cache')
           if (
             process.platform === 'linux' &&
-            getFilePoolName(project) === 'forks' &&
+            !process.versions.bun &&
+            !process.versions.deno &&
+            isCompileCachePool(getFilePoolName(project)) &&
             project.config.isolate &&
             !env.NODE_COMPILE_CACHE &&
-            !env.NODE_DISABLE_COMPILE_CACHE &&
-            ((forksFiles.get(project) ?? 0) >=
+            !env.NODE_COMPILE_CACHE_READONLY &&
+            !env.NODE_COMPILE_CACHE_PORTABLE &&
+            env.NODE_DISABLE_COMPILE_CACHE === undefined &&
+            ((compileCacheFiles.get(project) ?? 0) >=
               COMPILE_CACHE_MIN_FILES_RATIO * project.config.maxWorkers ||
               existsSync(compileCacheDir))
           ) {
@@ -335,10 +340,14 @@ function getMemoryLimit(config: ResolvedConfig, pool: string) {
   return null
 }
 
-function countForksFiles(specs: TestSpecification[]) {
+function isCompileCachePool(pool: string) {
+  return pool === 'forks' || (supportsReadOnlyCompileCache && pool === 'threads')
+}
+
+function countCompileCacheFiles(specs: TestSpecification[]) {
   const counts = new Map<TestProject, number>()
   for (const spec of specs) {
-    if (spec.pool === 'forks') {
+    if (isCompileCachePool(spec.pool)) {
       counts.set(spec.project, (counts.get(spec.project) ?? 0) + 1)
     }
   }
@@ -404,6 +413,30 @@ function groupSpecs(
     return getSerializedOptions(aEnv) === getSerializedOptions(bEnv)
   }
 
+  // A non-isolated worker is reused only if the next file has the same project and environment
+  function groupByEnvironment(specs: SpecsForRunner[]) {
+    const environmentGroups: SpecsForRunner[][] = []
+
+    for (const runnerSpecs of specs) {
+      const { project, pool } = runnerSpecs[0]
+      const canShareWorker =
+        !project.config.isolate && pool !== 'browser' && pool !== 'vmThreads' && pool !== 'vmForks'
+      const environmentGroup =
+        canShareWorker &&
+        environmentGroups.find(
+          ([[spec]]) => spec.project === project && isEqualEnvironments(spec, runnerSpecs[0]),
+        )
+
+      if (environmentGroup) {
+        environmentGroup.push(runnerSpecs)
+      } else {
+        environmentGroups.push([runnerSpecs])
+      }
+    }
+
+    return environmentGroups.flat()
+  }
+
   specs.forEach((spec) => {
     if (spec.pool === 'typescript') {
       typechecks[spec.project.name] ||= []
@@ -454,6 +487,10 @@ function groupSpecs(
     }
 
     groups[order].specs.push([spec])
+  })
+
+  groups.forEach((group) => {
+    group.specs = groupByEnvironment(group.specs)
   })
 
   let order = Math.max(0, ...groups.keys()) + 1

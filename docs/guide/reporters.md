@@ -46,6 +46,14 @@ When `reporters` is not configured, Vitest uses the following reporters:
 - [`minimal`](#minimal-reporter) when Vitest detects an AI coding agent
 - [`github-actions`](#github-actions-reporter) is added when `process.env.GITHUB_ACTIONS === 'true'`
 
+### Disabling Agent Detection <Version>5.2.0</Version> {#disabling-agent-detection}
+
+Vitest detects an AI coding agent with [`std-env`](https://github.com/unjs/std-env), which recognizes popular agents and the `AI_AGENT` environment variable. Set the `VITEST_NO_AGENT` environment variable to any non-empty value to turn the detection off. Vitest then uses the same defaults as in a normal terminal run:
+
+```bash
+VITEST_NO_AGENT=1 vitest
+```
+
 If you configure your own reporters, the configured list replaces the default list. To add a reporter while keeping Vitest's defaults, extend `configDefaults.reporters`:
 
 ```ts

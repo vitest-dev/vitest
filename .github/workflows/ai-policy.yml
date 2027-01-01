@@ -35,13 +35,36 @@ jobs:
     name: AgentScan Alert
     timeout-minutes: 5
     permissions:
+      contents: read # to check out the script and read the list of approved contributors
       pull-requests: write # comment, label and close PRs
     outputs:
       closed: ${{ steps.close.outcome == 'success' }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          ref: main
+
+      # approved contributors and PRs reopened by a maintainer are not scanned
+      - name: Check trusted authors
+        id: trusted
+        # AgentScan still runs if the list cannot be read
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { findReasonToSkipAgentScan } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-redirect.js`)
+            const reason = await findReasonToSkipAgentScan({ github, context, core })
+            if (reason) {
+              core.info(`AgentScan is skipped: ${reason}`)
+              core.setOutput('skip', 'true')
+            }
+
       - name: AgentScan
         id: agentscan
-        uses: MatteoGabriele/agentscan-action@7ad606f1e21df2119da8be99b763f282a670a1c5 # v2.8.0
+        if: steps.trusted.outputs.skip != 'true'
+        uses: MatteoGabriele/agentscan-action@cf04c35d68aaf0f556a82d91f02d455a6e6d8823 # v2.8.1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # the `labels` mode also labels accounts with mixed signals,

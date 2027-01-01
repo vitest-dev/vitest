@@ -17,17 +17,13 @@ test('provided context of previous files is released', async () => {
     ...previous,
     { file: basename(expect.getState().testPath), ref: new WeakRef(inject('payload')) },
   ]
-  let retained = []
-  for (let attempt = 0; attempt < 10; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    gc()
-    // the module runner keeps the state of the first file in the worker
-    retained = previous.slice(1).filter(({ ref }) => ref.deref()).map(({ file }) => file)
-    if (retained.length === 0) {
-      break
-    }
-  }
+  await new Promise((resolve) => setImmediate(resolve))
+  gc()
+  // the module runner keeps the state of the first file in the worker
+  const retained = previous.slice(1).filter(({ ref }) => ref.deref()).map(({ file }) => file)
   expect(retained).toEqual([])
+  // outlive the task update throttle so the next file starts while an update is pending
+  await new Promise((resolve) => setTimeout(resolve, 150))
 })
 `
 

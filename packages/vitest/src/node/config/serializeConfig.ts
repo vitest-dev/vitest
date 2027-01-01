@@ -146,10 +146,13 @@ export function serializeConfig(project: TestProject): SerializedConfig {
     },
     // the browser initialized them via `@vite/env` import
     serializedDefines: config.browser.enabled ? '' : project._serializedDefines || '',
+    bundledEnvironments: Object.keys(viteConfig.environments).filter(
+      (name) => viteConfig.environments[name].isBundled,
+    ),
     fsModuleCache: config.fsModuleCache ?? false,
     openTelemetry: config.openTelemetry,
+    importDurations: config.importDurations,
     experimental: {
-      importDurations: config.experimental.importDurations,
       viteModuleRunner: config.experimental.viteModuleRunner ?? true,
       nodeLoader: config.experimental.nodeLoader ?? true,
       recordDependencies: !!globalConfig.experimental.recordDependencies && !!globalConfig.cache,

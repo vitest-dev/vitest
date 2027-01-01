@@ -62,7 +62,7 @@ export const _recordBrowserTrace: BrowserCommand<
   [payload: { testId: string; data: BrowserTraceData }]
 > = async ({ project }, { testId, data }) => {
   await project.vitest._testRun.recordArtifact(testId, {
-    type: 'internal:browserTrace',
+    type: 'vitest:browserTrace',
     data,
   })
 }

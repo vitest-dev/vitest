@@ -365,6 +365,11 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
       __vite_track_exportName__ || __vite_ssr_exportName__,
     ]
 
+    if ('__rolldown_runtime__' in context && context.__rolldown_runtime__) {
+      argumentsList.push('__rolldown_runtime__')
+      argumentsValues.push(context.__rolldown_runtime__)
+    }
+
     // TODO@discuss switch the default in Vitest 6(?)
     // backwards compat for vite-node
     const injectCjsGlobals =
@@ -454,7 +459,9 @@ export class VitestModuleEvaluator implements ModuleEvaluator {
   }
 
   private createRequire(url: string) {
-    if (url.startsWith('data:')) {
+    // on Windows, a virtual module like `/@virtual` has a file url without a drive letter
+    const isVirtual = isWindows && /^file:\/\/\/(?![a-z]:)/i.test(url)
+    if (isVirtual || url.startsWith('data:')) {
       const _require = (id: string) => {
         throw new SyntaxError(
           `require() is not supported in virtual modules. Trying to call require("${id}") in ${url}`,

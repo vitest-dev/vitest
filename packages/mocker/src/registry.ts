@@ -3,6 +3,11 @@ export class MockerRegistry {
   private readonly registryById: Map<string, MockedModule> = new Map()
 
   clear(): void {
+    for (const mock of this.registryByUrl.values()) {
+      if (mock.type === 'manual') {
+        mock.cache = undefined
+      }
+    }
     this.registryByUrl.clear()
     this.registryById.clear()
   }
@@ -118,11 +123,25 @@ export class MockerRegistry {
   }
 
   public delete(id: string): void {
-    this.registryByUrl.delete(id)
+    const mock = this.registryByUrl.get(id)
+    if (mock) {
+      this.registryByUrl.delete(id)
+      this.registryById.delete(mock.id)
+      if (mock.type === 'manual') {
+        mock.cache = undefined
+      }
+    }
   }
 
   public deleteById(id: string): void {
-    this.registryById.delete(id)
+    const mock = this.registryById.get(id)
+    if (mock) {
+      this.registryById.delete(id)
+      this.registryByUrl.delete(mock.url)
+      if (mock.type === 'manual') {
+        mock.cache = undefined
+      }
+    }
   }
 
   public get(id: string): MockedModule | undefined {

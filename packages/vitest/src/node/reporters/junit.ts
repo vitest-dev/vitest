@@ -254,7 +254,6 @@ export class JUnitReporter implements Reporter {
   private reportFile?: string
   private baseLog!: (text: string) => Promise<void>
   private logger!: IndentedLogger<Promise<void>>
-  private _timeStart = new Date()
   private fileFd?: fs.FileHandle
   private options: JUnitOptions
 
@@ -296,7 +295,6 @@ export class JUnitReporter implements Reporter {
       this.baseLog = async (text: string) => this.ctx.logger.log(text)
     }
 
-    this._timeStart = new Date()
     this.logger = new IndentedLogger(this.baseLog)
   }
 

@@ -8,6 +8,7 @@ import { isContext, runInContext } from 'node:vm'
 import { resolve } from 'pathe'
 import { loadEnvironment } from '../../integrations/env/loader'
 import { distDir } from '../../paths'
+import { getEnvironmentPackageName } from '../../utils/environments'
 import { createCustomConsole } from '../console'
 import { ExternalModulesExecutor } from '../external-executor'
 import { emitModuleRunner } from '../listeners'
@@ -65,7 +66,7 @@ export async function runVmTests(
 
   if (!environment.setupVM) {
     const envName = ctx.environment.name
-    const packageId = envName[0] === '.' ? envName : `vitest-environment-${envName}`
+    const packageId = envName[0] === '.' ? envName : getEnvironmentPackageName(envName)
     throw new TypeError(
       `Environment "${ctx.environment.name}" is not a valid environment. ` +
         `Path "${packageId}" doesn't support vm environment because it doesn't provide "setupVM" method.`,

@@ -247,8 +247,6 @@ export class TestCase extends ReportedTaskImplementation {
   }
 
   /**
-   * @experimental
-   *
    * Test artifacts recorded via the `recordArtifact` API during the test execution.
    */
   public artifacts(): ReadonlyArray<TestArtifact> {

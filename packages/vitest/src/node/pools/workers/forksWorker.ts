@@ -1,9 +1,11 @@
 import type { ChildProcess } from 'node:child_process'
 import type { Writable } from 'node:stream'
+import type { TestProject } from '../../project'
 import type { PoolOptions, PoolWorker, WorkerRequest } from '../types'
 import { fork } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { resolve } from 'node:path'
+import { acquireCompileCache } from '../compileCache'
 import { watchProcess } from '../watchdog'
 import { streamFlushed } from './utils'
 
@@ -21,6 +23,7 @@ export class ForksPoolWorker implements PoolWorker {
   protected execArgv: string[]
   protected env: Partial<NodeJS.ProcessEnv>
   private distPath: string
+  private _project: TestProject
 
   private _fork?: ChildProcess
   private stdout: NodeJS.WriteStream | Writable
@@ -32,6 +35,7 @@ export class ForksPoolWorker implements PoolWorker {
   constructor(options: PoolOptions) {
     this.execArgv = options.execArgv
     this.env = options.env
+    this._project = options.project
     this.stdout = options.project.vitest.logger.outputStream
     this.stderr = options.project.vitest.logger.errorStream
     this.distPath = options.distPath
@@ -61,12 +65,17 @@ export class ForksPoolWorker implements PoolWorker {
   }
 
   async start(): Promise<void> {
-    this._fork ||= fork(this.entrypoint, [], {
-      env: this.env,
-      execArgv: this.execArgv,
-      stdio: 'pipe',
-      serialization: 'advanced',
-    })
+    if (!this._fork) {
+      const { env, release } = acquireCompileCache(this.name, this.env, this._project)
+      this.env = env
+      this._fork = fork(this.entrypoint, [], {
+        env,
+        execArgv: this.execArgv,
+        stdio: 'pipe',
+        serialization: 'advanced',
+      })
+      this._fork.once('exit', release)
+    }
 
     this._fork.on('error', this.emitError)
 

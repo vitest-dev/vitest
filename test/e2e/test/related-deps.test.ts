@@ -1837,3 +1837,60 @@ test('the run uses the environment comment read when filtering', async () => {
   const { testModules } = await vitest.runTestSpecifications(specifications)
   expect(testModules.map((testModule) => testModule.state())).toEqual(['passed'])
 })
+
+describe('no affected test files', () => {
+  const files = {
+    'src/unused.js': 'export {}',
+    'src/unused-too.js': 'export {}',
+    'src/used.js': 'export {}',
+    'a.test.js': testFile('a', `import './src/used.js'`),
+    'b.test.js': testFile('b'),
+  }
+
+  function getMessage(output: string) {
+    return output.slice(output.indexOf('No affected')).trim()
+  }
+
+  test('reports files that no test depends on', async () => {
+    const { stdout, stderr, exitCode } = await runInlineTests(files, {
+      related: ['src/unused.js', 'src/unused-too.js'],
+      passWithNoTests: true,
+    })
+
+    expect(stderr).toBe('')
+    expect(exitCode).toBe(0)
+    expect(getMessage(stdout)).toMatchInlineSnapshot(`
+      "No affected test files found, exiting with code 0
+
+      None of the 2 test files depend on src/unused.js, src/unused-too.js, directly or through other modules."
+    `)
+  })
+
+  test('reports files that do not exist', async () => {
+    const { stdout, stderr } = await runInlineTests(files, {
+      related: ['src/unused.js', 'src/missing.js'],
+      passWithNoTests: true,
+    })
+
+    expect(stderr).toBe('')
+    expect(getMessage(stdout)).toMatchInlineSnapshot(`
+      "No affected test files found, exiting with code 0
+
+      None of the 2 test files depend on src/unused.js, directly or through other modules.
+      Files that do not exist: src/missing.js"
+    `)
+  })
+
+  test('reports the reason to stderr when the run fails', async () => {
+    const { stderr } = await runInlineTests(
+      { 'src/unused.js': 'export {}', 'a.test.js': testFile('a') },
+      { related: ['src/unused.js'], passWithNoTests: false },
+    )
+
+    expect(getMessage(stderr)).toMatchInlineSnapshot(`
+      "No affected test files found, exiting with code 1
+
+      The only test file does not depend on src/unused.js, directly or through other modules."
+    `)
+  })
+})

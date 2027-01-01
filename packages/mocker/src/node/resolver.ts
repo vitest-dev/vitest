@@ -59,7 +59,10 @@ export class ServerMockResolver {
   }
 
   public async resolveId(id: string, importer?: string): Promise<ServerIdResolution | null> {
-    const resolved = await this.server.environments.client.pluginContainer.resolveId(id, importer)
+    const resolved = await this.server.environments.client.pluginContainer.resolveId(
+      id,
+      importer && this.resolveImporter(importer),
+    )
     if (!resolved) {
       return null
     }
@@ -96,16 +99,21 @@ export class ServerMockResolver {
   }
 
   private async resolveMockId(rawId: string, importer: string) {
-    if (
-      !this.server.moduleGraph.getModuleById(importer) &&
-      !importer.startsWith(this.server.config.root)
-    ) {
-      importer = join(this.server.config.root, importer)
-    }
-    const resolved = await this.server.pluginContainer.resolveId(rawId, importer, {
-      ssr: false,
-    })
+    const resolved = await this.server.pluginContainer.resolveId(
+      rawId,
+      this.resolveImporter(importer),
+      { ssr: false },
+    )
     return this.resolveModule(rawId, resolved)
+  }
+
+  // the browser reports files inside the root by their URL, like `/src/file.ts`
+  private resolveImporter(importer: string) {
+    const { root } = this.server.config
+    if (this.server.moduleGraph.getModuleById(importer) || importer.startsWith(root)) {
+      return importer
+    }
+    return join(root, importer)
   }
 
   private resolveModule(rawId: string, resolved: Rollup.PartialResolvedId | null) {

@@ -59,6 +59,8 @@ vitest utils -t "handles empty input"
 
 This runs only tests whose name matches `"handles empty input"` inside files matching `utils`.
 
+If no test matches the pattern, Vitest suggests similar test names and exits with code 1. Use [`--passWithNoTests`](/config/passwithnotests) to exit with code 0 instead, for example when you run the same command in every package of a monorepo.
+
 ## Filtering by Line Number
 
 When you're looking at a specific test in your editor, you often just want to run _that one test_. You can point directly to a line number:

@@ -9,7 +9,7 @@ import type { BrowserProviderCloseOptions, CDPSession } from '../types/browser'
 import crypto from 'node:crypto'
 import { statfsSync } from 'node:fs'
 import { createDefer } from '@vitest/utils/helpers'
-import { stringify } from 'flatted'
+import { stringifyStructured } from '@vitest/utils/serialize'
 import { createDebugger } from '../../utils/debugger'
 import { getSpecificationDocblock } from '../../utils/test-helpers'
 import { BrowserConnectionError } from '../errors'
@@ -460,6 +460,8 @@ class BrowserWorker {
 
   async runTests(method: 'run' | 'collect', files: FileSpecification[]): Promise<void> {
     const promise = (this._promise ??= createDefer<void>())
+    // a page can fail while the other pages are still opening, before the promise is awaited
+    promise.catch(() => {})
 
     if (!files.length) {
       debug?.('no tests found, finishing test run immediately')
@@ -484,7 +486,9 @@ class BrowserWorker {
     // decided once per instance: the budget can add pages later, and a provider
     // that cannot share state between pages (persistent context) needs to know upfront
     this._parallel = this._maxPages > 1
-    this._providedContext = stringify(this.project.getProvidedContext())
+    this._providedContext = stringifyStructured(this.project.getProvidedContext(), {
+      keepUndefined: true,
+    })
 
     for (const sessionId of [...this.readySessions]) {
       if (!this._queue.length) {
@@ -690,12 +694,15 @@ class BrowserWorker {
 
     // warm the transform cache while the iframe is booting so the test
     // file import doesn't wait for the transform; mirrors the URL the
-    // tester will request (see `importFile` in the browser runner)
-    const fileUrl = `/${/^\w:/.test(file.filepath) ? '@fs/' : ''}${file.filepath}`.replace(
-      /\/+/g,
-      '/',
-    )
-    void this.project.vite.transformRequest(fileUrl).catch(() => {})
+    // tester will request (see `importFile` in the browser runner);
+    // the bundle serves test files from their chunks instead
+    if (!this.project.vite.environments.client.bundledDev) {
+      const fileUrl = `/${/^\w:/.test(file.filepath) ? '@fs/' : ''}${file.filepath}`.replace(
+        /\/+/g,
+        '/',
+      )
+      void this.project.vite.transformRequest(fileUrl).catch(() => {})
+    }
 
     this.setBreakpoint(sessionId, file.filepath)
       .then(() => {

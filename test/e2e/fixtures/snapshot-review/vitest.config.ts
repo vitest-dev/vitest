@@ -10,12 +10,15 @@ export default defineConfig({
         test: {
           name: 'node',
           include: ['first.test.ts'],
+          sequence: { groupOrder: 2 },
         },
       },
       {
         test: {
           name: 'browser',
           include: ['second.test.ts'],
+          // the snapshots are reviewed in the order the projects report them
+          sequence: { groupOrder: 1 },
           testTimeout: 15_000,
           browser: {
             enabled: true,

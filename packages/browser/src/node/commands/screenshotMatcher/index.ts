@@ -1,7 +1,6 @@
-import type { SerializedLocator } from '@vitest/browser'
 import type { SnapshotUpdateState } from 'vitest'
 import type { ScreenshotMatcherOptions } from 'vitest/browser'
-import type { BrowserCommand, BrowserCommandContext, TestProject } from 'vitest/node'
+import type { BrowserCommand, TestProject } from 'vitest/node'
 import type {
   ScreenshotMatcherArguments,
   ScreenshotMatcherOutput,
@@ -9,25 +8,24 @@ import type {
 import type { AnyCodec } from './codecs'
 import type { AnyComparator } from './comparators'
 import type { TypedArray } from './types'
-import type { ResolvedOptions } from './utils'
+import type { DecodedImage, ResolvedOptions, Screenshot } from './utils'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname } from 'pathe'
 import { assertBrowserApiWrite, assertBrowserFileAccess } from '../../utils'
-import { asyncTimeout, resolveOptions, takeDecodedScreenshot, takeScreenshotBuffer } from './utils'
+import { asyncTimeout, createScreenshot, resolveOptions, takeScreenshot } from './utils'
 
-/** Decoded image data with dimensions metadata. */
-type DecodedImage = Awaited<ReturnType<AnyCodec['decode']>>
-
-/** Bundle of an image with its filesystem path. */
-interface ScreenshotData {
-  image: DecodedImage
+interface ScreenshotFile {
   path: string
-  buffer?: Buffer<ArrayBufferLike>
+  encoded: Buffer<ArrayBufferLike>
 }
 
-interface CapturedScreenshot {
+interface ScreenshotData extends ScreenshotFile {
+  metadata: DecodedImage['metadata']
+}
+
+interface DiffData {
+  path: string
   image: DecodedImage
-  buffer: Buffer<ArrayBufferLike>
 }
 
 /**
@@ -54,7 +52,7 @@ type MatchOutcome =
     }
   | {
       type: 'update-reference'
-      reference: ScreenshotData
+      reference: ScreenshotFile
     }
   | { type: 'matched-immediately' }
   | { type: 'matched-after-comparison' }
@@ -62,7 +60,7 @@ type MatchOutcome =
       type: 'mismatch'
       reference: ScreenshotData
       actual: ScreenshotData
-      diff: ScreenshotData | null
+      diff: DiffData | null
       message: string | null
     }
 
@@ -92,57 +90,27 @@ export const screenshotMatcher: BrowserCommand<ScreenshotMatcherArguments> = asy
     codec,
     comparator,
     paths,
-    resolvedOptions: { comparatorName, comparatorOptions, screenshotOptions, timeout },
+    resolvedOptions: { comparatorOptions, screenshotOptions, timeout },
   } = resolveOptions({ context, name, testName, options })
 
-  const screenshotName = `${Date.now()}-${basename(paths.reference)}`
-  const screenshotCaptureOptions = {
+  const referenceFile = await readFile(paths.reference).catch(() => null)
+  const reference = referenceFile && createScreenshot(referenceFile, codec)
+
+  const captureOptions = {
+    codec,
     context,
     element,
-    name: screenshotName,
+    name: `${Date.now()}-${basename(paths.reference)}`,
     screenshotOptions,
     target,
-  } satisfies Parameters<typeof takeScreenshotBuffer>[0]
-
-  const referenceFile = await readFile(paths.reference).catch(() => null)
-  let reference: DecodedImage | null = null
-  let initialScreenshot: CapturedScreenshot | null = null
-
-  if (referenceFile) {
-    // Reuse this capture in the stability loop so the byte fast path doesn't add another screenshot.
-    const initialScreenshotBuffer = await takeScreenshotBuffer(screenshotCaptureOptions)
-
-    // Keep custom comparator semantics intact: only the built-in pixelmatch
-    // comparator is known to pass byte-identical PNGs without side effects.
-    if (
-      comparatorName === 'pixelmatch' &&
-      Buffer.compare(referenceFile, initialScreenshotBuffer) === 0
-    ) {
-      return buildOutput({ type: 'matched-immediately' }, timeout)
-    }
-
-    ;[reference, initialScreenshot] = await Promise.all([
-      codec.decode(referenceFile, {}),
-      takeScreenshotData({
-        ...screenshotCaptureOptions,
-        buffer: initialScreenshotBuffer,
-        codec,
-      }),
-    ])
   }
 
   const screenshotResult = await waitForStableScreenshot(
     {
-      codec,
+      capture: () => takeScreenshot(captureOptions),
       comparator,
       comparatorOptions,
-      context,
-      element,
-      initialScreenshot,
-      name: screenshotName,
       reference,
-      screenshotOptions,
-      target,
     },
     timeout,
   )
@@ -150,7 +118,6 @@ export const screenshotMatcher: BrowserCommand<ScreenshotMatcherArguments> = asy
   const outcome = await determineOutcome({
     reference,
     screenshot: screenshotResult && screenshotResult.actual,
-    screenshotBuffer: screenshotResult?.buffer,
     retries: screenshotResult?.retries ?? 0,
     updateSnapshot: context.project.serializedConfig.snapshotOptions.updateSnapshot,
     paths,
@@ -177,23 +144,18 @@ async function determineOutcome({
   reference,
   retries,
   screenshot,
-  screenshotBuffer,
   updateSnapshot,
 }: Pick<ResolvedOptions, 'comparator' | 'paths'> & {
   comparatorOptions: ResolvedOptions['resolvedOptions']['comparatorOptions']
-  reference: DecodedImage | null
+  reference: Screenshot | null
   retries: number
-  screenshot: DecodedImage | null
-  screenshotBuffer?: Buffer<ArrayBufferLike>
+  screenshot: Screenshot | null
   updateSnapshot: SnapshotUpdateState
 }): Promise<MatchOutcome> {
   if (screenshot === null) {
     return {
       type: 'unstable-screenshot',
-      reference: reference && {
-        image: reference,
-        path: paths.reference,
-      },
+      reference: reference && (await getScreenshotData(reference, paths.reference)),
     }
   }
 
@@ -203,9 +165,8 @@ async function determineOutcome({
       return {
         type: 'update-reference',
         reference: {
-          image: screenshot,
           path: paths.reference,
-          buffer: screenshotBuffer,
+          encoded: screenshot.encoded,
         },
       }
     }
@@ -215,11 +176,10 @@ async function determineOutcome({
     return {
       type: 'missing-reference',
       location,
-      reference: {
-        image: screenshot,
-        path: location === 'reference' ? paths.reference : paths.diffs.reference,
-        buffer: screenshotBuffer,
-      },
+      reference: await getScreenshotData(
+        screenshot,
+        location === 'reference' ? paths.reference : paths.diffs.reference,
+      ),
     }
   }
 
@@ -241,34 +201,34 @@ async function determineOutcome({
     return {
       type: 'update-reference',
       reference: {
-        image: screenshot,
         path: paths.reference,
-        buffer: screenshotBuffer,
+        encoded: screenshot.encoded,
       },
     }
   }
 
+  const referenceData = await getScreenshotData(reference, paths.reference)
+
   return {
     type: 'mismatch',
-    reference: {
-      image: reference,
-      path: paths.reference,
-    },
-    actual: {
-      image: screenshot,
-      path: paths.diffs.actual,
-      buffer: screenshotBuffer,
-    },
+    reference: referenceData,
+    actual: await getScreenshotData(screenshot, paths.diffs.actual),
     diff: comparisonResult.diff && {
       image: {
         data: comparisonResult.diff,
         // `comparator` only returns pixel data; diff dimensions always match reference
-        metadata: reference.metadata,
+        metadata: referenceData.metadata,
       },
       path: paths.diffs.diff,
     },
     message: comparisonResult.message,
   }
+}
+
+async function getScreenshotData(screenshot: Screenshot, path: string): Promise<ScreenshotData> {
+  const { metadata } = await screenshot.decoded
+
+  return { path, encoded: screenshot.encoded, metadata }
 }
 
 /**
@@ -284,21 +244,13 @@ async function performSideEffects(
   switch (outcome.type) {
     case 'missing-reference':
     case 'update-reference': {
-      await writeScreenshot(
-        outcome.reference.path,
-        await encodeScreenshot(outcome.reference, codec),
-        project,
-      )
+      await writeScreenshot(outcome.reference.path, outcome.reference.encoded, project)
 
       break
     }
 
     case 'mismatch': {
-      await writeScreenshot(
-        outcome.actual.path,
-        await encodeScreenshot(outcome.actual, codec),
-        project,
-      )
+      await writeScreenshot(outcome.actual.path, outcome.actual.encoded, project)
 
       if (outcome.diff) {
         await writeScreenshot(
@@ -311,10 +263,6 @@ async function performSideEffects(
       break
     }
   }
-}
-
-function encodeScreenshot(screenshot: ScreenshotData, codec: AnyCodec) {
-  return screenshot.buffer ?? codec.encode(screenshot.image, {})
 }
 
 /**
@@ -330,8 +278,8 @@ function buildOutput(outcome: MatchOutcome, timeout: number): Awaited<Screenshot
         outcome: outcome.type,
         reference: outcome.reference && {
           path: outcome.reference.path,
-          width: outcome.reference.image.metadata.width,
-          height: outcome.reference.image.metadata.height,
+          width: outcome.reference.metadata.width,
+          height: outcome.reference.metadata.height,
         },
         actual: null,
         diff: null,
@@ -344,8 +292,8 @@ function buildOutput(outcome: MatchOutcome, timeout: number): Awaited<Screenshot
         outcome: outcome.type,
         reference: {
           path: outcome.reference.path,
-          width: outcome.reference.image.metadata.width,
-          height: outcome.reference.image.metadata.height,
+          width: outcome.reference.metadata.width,
+          height: outcome.reference.metadata.height,
         },
         actual: null,
         diff: null,
@@ -367,13 +315,13 @@ function buildOutput(outcome: MatchOutcome, timeout: number): Awaited<Screenshot
         outcome: outcome.type,
         reference: {
           path: outcome.reference.path,
-          width: outcome.reference.image.metadata.width,
-          height: outcome.reference.image.metadata.height,
+          width: outcome.reference.metadata.width,
+          height: outcome.reference.metadata.height,
         },
         actual: {
           path: outcome.actual.path,
-          width: outcome.actual.image.metadata.width,
-          height: outcome.actual.image.metadata.height,
+          width: outcome.actual.metadata.width,
+          height: outcome.actual.metadata.height,
         },
         diff: outcome.diff && {
           path: outcome.diff.path,
@@ -403,16 +351,15 @@ function buildOutput(outcome: MatchOutcome, timeout: number): Awaited<Screenshot
 
 /** Configuration for stable screenshot capture. */
 interface StableScreenshotOptions {
-  codec: AnyCodec
+  capture: () => Promise<Screenshot>
   comparator: AnyComparator
   comparatorOptions: ScreenshotMatcherOptions['comparatorOptions']
-  context: BrowserCommandContext
-  element?: SerializedLocator
-  initialScreenshot: CapturedScreenshot | null
-  name: string
-  reference: ReturnType<AnyCodec['decode']> | null
-  screenshotOptions: ScreenshotMatcherArguments[2]['screenshotOptions']
-  target?: ScreenshotMatcherArguments[2]['target']
+  reference: Screenshot | null
+}
+
+interface StableScreenshot {
+  actual: Screenshot
+  retries: number
 }
 
 /**
@@ -423,7 +370,7 @@ interface StableScreenshotOptions {
 async function waitForStableScreenshot(
   options: StableScreenshotOptions,
   timeout: number,
-): Promise<{ actual: DecodedImage; buffer: Buffer<ArrayBufferLike>; retries: number } | null> {
+): Promise<StableScreenshot | null> {
   const abortController = new AbortController()
 
   const stableScreenshot = getStableScreenshot(options, abortController.signal)
@@ -460,108 +407,34 @@ async function waitForStableScreenshot(
  * @returns `Promise` resolving to an object containing the retry count and final screenshot
  */
 async function getStableScreenshot(
-  {
-    codec,
-    context,
-    comparator,
-    comparatorOptions,
-    element,
-    initialScreenshot,
-    name,
-    reference,
-    screenshotOptions,
-    target,
-  }: StableScreenshotOptions,
+  { capture, comparator, comparatorOptions, reference }: StableScreenshotOptions,
   signal: AbortSignal,
-): Promise<{
-  retries: number
-  actual: DecodedImage
-  buffer: Buffer<ArrayBufferLike>
-}> {
-  const screenshotArgument = {
-    codec,
-    context,
-    element,
-    name,
-    screenshotOptions,
-    target,
-  } satisfies Parameters<typeof takeDecodedScreenshot>[0]
-
+): Promise<StableScreenshot | null> {
   let retries = 0
-
-  let decodedBaseline = reference
-  let nextScreenshot = initialScreenshot
-  let lastCapturedScreenshot: CapturedScreenshot | null = null
+  let baseline = reference
 
   while (signal.aborted === false) {
-    if (decodedBaseline === null) {
-      decodedBaseline = takeDecodedScreenshot(screenshotArgument)
+    const [previous, actual] = await Promise.all([baseline ?? capture(), capture()])
+
+    if (signal.aborted) {
+      return null
     }
 
-    const [image1, capturedScreenshot] = await Promise.all([
-      decodedBaseline,
-      nextScreenshot ?? takeScreenshotData(screenshotArgument),
-    ])
-    const { image: image2 } = capturedScreenshot
-    lastCapturedScreenshot = capturedScreenshot
+    const result = await comparator(previous, actual, { ...comparatorOptions, createDiff: false })
 
-    const isStable = (await comparator(image1, image2, { ...comparatorOptions, createDiff: false }))
-      .pass
-
-    decodedBaseline = image2
-    nextScreenshot = null
-
-    if (isStable) {
+    if (result.pass) {
       return {
         retries,
-        actual: image2,
-        buffer: capturedScreenshot.buffer,
+        // Identical buffers can reuse the previous screenshot's decoded image.
+        actual: result.byteIdentical ? previous : actual,
       }
     }
 
+    baseline = actual
     retries += 1
   }
 
-  lastCapturedScreenshot ??= await takeScreenshotData(screenshotArgument)
-
-  return {
-    retries,
-    actual: lastCapturedScreenshot.image,
-    buffer: lastCapturedScreenshot.buffer,
-  }
-}
-
-async function takeScreenshotData({
-  buffer,
-  codec,
-  context,
-  element,
-  name,
-  screenshotOptions,
-  target,
-}: {
-  buffer?: Buffer<ArrayBufferLike>
-  codec: AnyCodec
-  context: BrowserCommandContext
-  element?: SerializedLocator
-  name: string
-  screenshotOptions: ScreenshotMatcherArguments[2]['screenshotOptions']
-  target?: ScreenshotMatcherArguments[2]['target']
-}): Promise<CapturedScreenshot> {
-  const screenshot =
-    buffer ??
-    (await takeScreenshotBuffer({
-      context,
-      element,
-      name,
-      screenshotOptions,
-      target,
-    }))
-
-  return {
-    buffer: screenshot,
-    image: await codec.decode(screenshot, {}),
-  }
+  return null
 }
 
 /** Writes encoded images to disk, creating parent directories as needed. */

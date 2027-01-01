@@ -33,7 +33,7 @@ function createVitestClient(): VitestClient {
       handlers: {
         onTestAnnotate(testId: string, annotation: TestAnnotation) {
           explorerTree.recordTestArtifact(testId, {
-            type: 'internal:annotation',
+            type: 'vitest:annotation',
             annotation,
             location: annotation.location,
           })

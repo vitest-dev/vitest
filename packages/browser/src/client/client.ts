@@ -4,9 +4,8 @@ import type { CancelReason } from 'vitest'
 import type { MarkOptions } from 'vitest/browser'
 import type { WebSocketBrowserEvents, WebSocketBrowserHandlers } from '../types'
 import type { IframeOrchestrator } from './orchestrator'
+import { parseStructured, stringifyStructured } from '@vitest/utils/serialize'
 import { createBirpc } from 'birpc'
-import { parse, stringify } from 'flatted'
-import { replaceUndefined, reviveUndefined } from '../shared/serialization'
 import { getBrowserState } from './utils'
 
 const PAGE_TYPE = getBrowserState().type
@@ -126,18 +125,8 @@ function createClient() {
     {
       post: (msg) => ctx.ws.send(msg),
       on: (fn) => (onMessage = fn),
-      serialize: (e) =>
-        stringify(e, (_, v) => {
-          if (v instanceof Error) {
-            return {
-              name: v.name,
-              message: v.message,
-              stack: v.stack,
-            }
-          }
-          return replaceUndefined(v)
-        }),
-      deserialize: (e) => parse(e, reviveUndefined),
+      serialize: (e) => stringifyStructured(e, { keepUndefined: true }),
+      deserialize: (e) => parseStructured(e),
       timeout: -1, // createTesters can take a while
     },
   )

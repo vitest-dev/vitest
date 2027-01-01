@@ -565,6 +565,69 @@ test('a module starts to wait after the original module imports it', async () =>
   `)
 })
 
+test('resolves paths when the calling function is named after the mocking method', async () => {
+  const { stderr, testTree } = await runInlineTests({
+    './src/dep.js': `export const getValue = () => 'original'`,
+    './src/helper.js': `
+import { vi } from 'vitest'
+
+export function importActual() {
+  const result = vi.importActual('./dep.js')
+  return result
+}
+
+export function importMock() {
+  const result = vi.importMock('./dep.js')
+  return result
+}
+
+export function doMock() {
+  vi.doMock('./dep.js', () => ({ getValue: () => 'mocked' }))
+}
+
+export function doUnmock() {
+  vi.doUnmock('./dep.js')
+}
+    `,
+    './basic.test.js': `
+import { expect, test, vi } from 'vitest'
+import { doMock, doUnmock, importActual, importMock } from './src/helper.js'
+
+test('importActual', async () => {
+  const { getValue } = await importActual()
+  expect(getValue()).toBe('original')
+})
+
+test('importMock', async () => {
+  const { getValue } = await importMock()
+  expect(getValue()).toBe(undefined)
+})
+
+test('doMock and doUnmock', async () => {
+  doMock()
+  const mocked = await import('./src/dep.js')
+  expect(mocked.getValue()).toBe('mocked')
+
+  vi.resetModules()
+  doUnmock()
+  const original = await import('./src/dep.js')
+  expect(original.getValue()).toBe('original')
+})
+    `,
+  })
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "basic.test.js": {
+        "doMock and doUnmock": "passed",
+        "importActual": "passed",
+        "importMock": "passed",
+      },
+    }
+  `)
+})
+
 test('invalid packages', async () => {
   const { stderr, errorTree } = await runVitest({
     root: path.join(import.meta.dirname, '../fixtures/invalid-package'),
@@ -1575,3 +1638,65 @@ test('importMock', async () => {
     }
   `)
 })
+
+test.for(['forks', 'vmThreads'])(
+  'a spy that cannot be restored is reported once and other files still run (%s)',
+  async (pool) => {
+    const passing = `
+import { expect, test } from 'vitest'
+test('runs', () => {
+  expect(1).toBe(1)
+})
+    `
+    const { errorTree, ctx } = await runInlineTests(
+      {
+        './a-frozen.test.ts': `
+import { expect, test, vi } from 'vitest'
+const target = { read: () => 'real' }
+test('spies on a method, then freezes its object', () => {
+  vi.spyOn(target, 'read')
+  Object.freeze(target)
+  expect(target.read()).toBe('real')
+})
+    `,
+        './b.test.ts': passing,
+        './c.test.ts': passing,
+      },
+      {
+        pool,
+        isolate: false,
+        sequence: { sequencer: StableTestFileOrderSorter },
+      },
+    )
+
+    expect(errorTree()).toMatchInlineSnapshot(`
+      {
+        "__unhandled_errors__": [
+          "Cannot redefine property: read",
+        ],
+        "a-frozen.test.ts": {
+          "spies on a method, then freezes its object": "passed",
+        },
+        "b.test.ts": {
+          "runs": "passed",
+        },
+        "c.test.ts": {
+          "runs": "passed",
+        },
+      }
+    `)
+    expect(
+      ctx!.state.getUnhandledErrors().map((error: any) => ({
+        message: error.message,
+        file: path.basename(error.VITEST_TEST_PATH),
+      })),
+    ).toMatchInlineSnapshot(`
+      [
+        {
+          "file": "a-frozen.test.ts",
+          "message": "Cannot redefine property: read",
+        },
+      ]
+    `)
+  },
+)

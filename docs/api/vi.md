@@ -1484,7 +1484,7 @@ vi.addRandomAdapter({
 })
 ```
 
-See [Property-Based Tests with the Vitest Seed](/guide/recipes/property-based-seed) for the full adapter of fast-check.
+See [Property-Based Tests with fast-check](/guide/recipes/property-based-seed) for the full adapter of fast-check.
 
 - `generate` and `shrink` cannot be async, and they must return the same result for the same input. To replay a [tape](/guide/seeded-tests/kept-seeds#seeds), Vitest calls `generate` again and follows the recorded shrink steps.
 - Return any data that `shrink` needs for a value in `context`. Each candidate can have its own `context` for the next `shrink` call.

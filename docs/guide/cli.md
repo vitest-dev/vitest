@@ -114,6 +114,12 @@ vitest list filename.spec.ts -t="some-test" --json=./file.json
 
 If `--json` flag doesn't receive a value, it will output the JSON into stdout.
 
+The path must end with `.json`. When printing to stdout, put file filters before the flag, otherwise the filter is treated as the output path and Vitest throws an error:
+
+```bash
+vitest list filename.spec.ts --json
+```
+
 You also can pass down `--filesOnly` flag to print the test files only:
 
 ```bash
