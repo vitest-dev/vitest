@@ -1,6 +1,6 @@
 import { readFileSync, rmSync } from 'node:fs'
 import { expect, onTestFinished, test } from 'vitest'
-import { runVitestCli } from '../../test-utils'
+import { runVitestCli, useTmpFS } from '../../test-utils'
 
 test.each([
   ['--pool=threads'],
@@ -136,7 +136,7 @@ test('correctly outputs files only json', async () => {
 })
 
 test('correctly saves json', async () => {
-  const { stdout, exitCode } = await runVitestCli(
+  const { stdout, stderr, exitCode } = await runVitestCli(
     'list',
     '-r=./fixtures/list',
     '--json=./list.json',
@@ -146,6 +146,10 @@ test('correctly saves json', async () => {
   })
   const json = readFileSync('./fixtures/list/list.json', 'utf-8')
   expect(stdout).toBe('')
+  expect(relative(stderr)).toMatchInlineSnapshot(`
+    "JSON written to <root>/fixtures/list/list.json
+    "
+  `)
   expect(relative(json)).toMatchInlineSnapshot(`
     "[
       {
@@ -202,7 +206,7 @@ test('correctly saves json', async () => {
 })
 
 test('correctly saves files only json', async () => {
-  const { stdout, exitCode } = await runVitestCli(
+  const { stdout, stderr, exitCode } = await runVitestCli(
     'list',
     '-r=./fixtures/list',
     '--json=./list.json',
@@ -213,6 +217,10 @@ test('correctly saves files only json', async () => {
   })
   const json = readFileSync('./fixtures/list/list.json', 'utf-8')
   expect(stdout).toBe('')
+  expect(relative(stderr)).toMatchInlineSnapshot(`
+    "JSON written to <root>/fixtures/list/list.json
+    "
+  `)
   expect(relative(json)).toMatchInlineSnapshot(`
     "[
       {
@@ -222,6 +230,49 @@ test('correctly saves files only json', async () => {
         "file": "<root>/fixtures/list/math.test.ts"
       }
     ]"
+  `)
+  expect(exitCode).toBe(0)
+})
+
+test.each([['--static-parse'], ['--filesOnly']])(
+  'does not overwrite a test file passed after --json with args: "%s"',
+  async (...args) => {
+    const content = `import { test } from 'vitest'\ntest('example', () => {})\n`
+    const { root } = useTmpFS({ 'example.test.ts': content, 'vitest.config.js': '' })
+
+    const { stdout, stderr, exitCode } = await runVitestCli(
+      'list',
+      `-r=${root}`,
+      ...args,
+      '--json',
+      'example.test.ts',
+    )
+
+    expect(stdout).toBe('')
+    expect(stderr.match(/^Error: .+$/m)?.[0]).toMatchInlineSnapshot(
+      `"Error: Expected "--json" to receive a path to a ".json" file, received "example.test.ts". To filter tests by file, put the filter before the flag: "vitest list example.test.ts --json". To write the output to a file, use the ".json" extension: "--json=./tests.json"."`,
+    )
+    expect(exitCode).toBe(1)
+    expect(readFileSync(`${root}/example.test.ts`, 'utf-8')).toBe(content)
+  },
+)
+
+test('--json=true prints json to stdout', async () => {
+  const { stdout, stderr, exitCode } = await runVitestCli(
+    'list',
+    '-r=./fixtures/list',
+    '--json=true',
+    '--filesOnly',
+    'math.test.ts',
+  )
+  expect(stderr).toBe('')
+  expect(relative(stdout)).toMatchInlineSnapshot(`
+    "[
+      {
+        "file": "<root>/fixtures/list/math.test.ts"
+      }
+    ]
+    "
   `)
   expect(exitCode).toBe(0)
 })

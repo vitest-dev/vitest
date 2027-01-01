@@ -97,7 +97,9 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
     }
 
     const sourceMap = pluginCtx.getCombinedSourcemap()
-    sourceMap.sources = sourceMap.sources.map(removeQueryParameters)
+    sourceMap.sources = sourceMap.sources.map((source) =>
+      source == null ? source : removeQueryParameters(source),
+    )
 
     sourceCode = sourceCode
       // Exclude SWC's decorators that are left in source maps
@@ -122,6 +124,15 @@ export class IstanbulCoverageProvider extends BaseCoverageProvider implements Co
     this.transformedModuleIds.add(id)
 
     return { code, map }
+  }
+
+  getModuleCacheKey(): string {
+    const { ignoreClassMethods, mcdc } = this.options
+
+    return JSON.stringify({
+      ignoreClassMethods,
+      mcdc,
+    })
   }
 
   getModuleCacheData(environment: Vite.Environment, id: string): InputSourceMap | undefined {

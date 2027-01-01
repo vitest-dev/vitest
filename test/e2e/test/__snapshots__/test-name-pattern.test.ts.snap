@@ -1,0 +1,44 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`when no test matches testNamePattern > fails and suggests similar names: different case 1`] = `
+"No tests matched the name pattern /Creates A User/ (5 tests in 2 files), exiting with code 1
+
+Did you mean:
+  creates a user
+
+"
+`;
+
+exports[`when no test matches testNamePattern > fails and suggests similar names: names joined with a space 1`] = `
+"No tests matched the name pattern /math adds/ (5 tests in 2 files), exiting with code 1
+
+Did you mean:
+  math > adds numbers
+
+"
+`;
+
+exports[`when no test matches testNamePattern > fails and suggests similar names: nothing similar 1`] = `
+"No tests matched the name pattern /does-not-exist/ (5 tests in 2 files), exiting with code 1
+
+"
+`;
+
+exports[`when no test matches testNamePattern > fails and suggests similar names: typo 1`] = `
+"No tests matched the name pattern /adds nubmers/ (5 tests in 2 files), exiting with code 1
+
+Did you mean:
+  math > adds numbers
+
+"
+`;
+
+exports[`when no test matches testNamePattern > fails and suggests similar names: unescaped special characters 1`] = `
+"No tests matched the name pattern /rounds (up)/ (5 tests in 2 files), exiting with code 1
+
+Did you mean:
+  math > rounds (up)
+The pattern is a regular expression, escape special characters like "(" with "\\".
+
+"
+`;

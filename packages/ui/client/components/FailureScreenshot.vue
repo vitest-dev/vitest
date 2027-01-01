@@ -16,7 +16,7 @@ const artifact = computed(() => {
   if (task.type === 'test') {
     // TODO: show each attempt's screenshot next to that attempt's errors, not only the last one
     const artifact = task.artifacts.findLast(
-      (artifact) => artifact.type === 'internal:failureScreenshot',
+      (artifact) => artifact.type === 'vitest:failureScreenshot',
     )
 
     if (artifact !== undefined) {

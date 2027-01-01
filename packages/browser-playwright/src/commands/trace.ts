@@ -203,7 +203,7 @@ export const annotateTraces: BrowserCommand<[{ traces: string[]; testId: string 
           }
         : undefined
       return vitest._testRun.recordArtifact(testId, {
-        type: 'internal:annotation',
+        type: 'vitest:annotation',
         annotation: {
           message: relative(project.config.root, trace),
           type: 'traces',

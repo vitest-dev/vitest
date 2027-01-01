@@ -339,6 +339,51 @@ describe('vi.fn() state', () => {
 
     assertStateEmpty(state)
   })
+
+  test('mockClear() and mockReset() truncate state arrays in place', async () => {
+    class Target {
+      value = 1
+    }
+    const Mock = vi.fn(function (this: unknown, arg?: unknown): unknown {
+      if (new.target) {
+        return new Target()
+      }
+      return arg
+    })
+    const { calls, contexts, instances, invocationCallOrder, results, settledResults } = Mock.mock
+
+    const ctx = { id: 'ctx' }
+    Mock.call(ctx, 'first')
+    const constructed = new Mock('ctor')
+    Mock.mockImplementationOnce(() => Promise.resolve('async'))
+    await Mock('third')
+
+    expect(calls).toHaveLength(3)
+    expect(instances[1]).toBe(constructed)
+
+    Mock.mockClear()
+
+    expect(Mock.mock.calls).toBe(calls)
+    expect(Mock.mock.contexts).toBe(contexts)
+    expect(Mock.mock.instances).toBe(instances)
+    expect(Mock.mock.invocationCallOrder).toBe(invocationCallOrder)
+    expect(Mock.mock.results).toBe(results)
+    expect(Mock.mock.settledResults).toBe(settledResults)
+    assertStateEmpty(Mock.mock)
+
+    Mock('after-clear')
+    expect(calls).toEqual([['after-clear']])
+
+    Mock.mockReset()
+
+    expect(Mock.mock.calls).toBe(calls)
+    expect(Mock.mock.contexts).toBe(contexts)
+    expect(Mock.mock.instances).toBe(instances)
+    expect(Mock.mock.invocationCallOrder).toBe(invocationCallOrder)
+    expect(Mock.mock.results).toBe(results)
+    expect(Mock.mock.settledResults).toBe(settledResults)
+    assertStateEmpty(Mock.mock)
+  })
 })
 
 describe('vi.fn() configuration', () => {

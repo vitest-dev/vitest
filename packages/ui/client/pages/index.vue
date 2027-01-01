@@ -17,10 +17,13 @@ import {
   detailSizes,
   detailsPanelVisible,
   detailsPosition,
+  disablePanelDetailsResizing,
   explorerVisible,
+  hideDetailsPanel,
   initializeNavigation,
   mainSizes,
   panels,
+  showDetailsPanel,
   traceOnly,
   workspaceView,
 } from '~/composables/navigation'
@@ -51,9 +54,11 @@ const onMainResized = useDebounceFn(({ panes }: { panes: { size: number }[] }) =
 }, 0)
 
 const onModuleResized = useDebounceFn(({ panes }: { panes: { size: number }[] }) => {
-  panes.forEach((e, i) => {
-    detailSizes.value[i] = e.size
-  })
+  if (!disablePanelDetailsResizing.value) {
+    panes.forEach((e, i) => {
+      detailSizes.value[i] = e.size
+    })
+  }
   recordDetailsResize(panes)
   allowBrowserEvents()
 }, 0)
@@ -71,6 +76,9 @@ function recordMainResize(panes: { size: number }[]) {
 }
 
 function recordDetailsResize(panes: { size: number }[]) {
+  if (disablePanelDetailsResizing.value) {
+    return
+  }
   panels.details.browser = panes[0].size
   if (panes[1]) {
     panels.details.main = panes[1].size
@@ -88,6 +96,14 @@ function allowBrowserEvents() {
   const tester = document.querySelector<HTMLDivElement>('#tester-ui')
   if (tester) {
     tester.style.pointerEvents = ''
+  }
+}
+
+async function toggleDetailsPanel() {
+  if (detailsPanelVisible.value) {
+    await hideDetailsPanel()
+  } else {
+    await showDetailsPanel()
   }
 }
 </script>
@@ -126,14 +142,18 @@ function allowBrowserEvents() {
               @resized="onModuleResized"
             >
               <!-- Keep the tester mounted across report navigation so its document survives. -->
-              <Pane v-show="!reportOnly" :size="detailSizes[0]" min-size="10">
-                <TraceViewPane />
+              <Pane v-show="!reportOnly" :size="panels.details.browser" min-size="10">
+                <TraceViewPane @toggle-details-panel="toggleDetailsPanel()" />
               </Pane>
-              <Pane v-show="showDetails" :size="detailSizes[1]" min-size="10">
+              <Pane v-show="showDetails" :size="panels.details.main" min-size="10">
                 <div class="h-full overflow-hidden">
                   <Dashboard v-if="workspaceView === 'dashboard'" key="summary" />
                   <Coverage v-else-if="workspaceView === 'coverage'" key="coverage" />
-                  <FileDetails v-else-if="showDetails" key="details" />
+                  <FileDetails
+                    v-else-if="showDetails"
+                    key="details"
+                    @toggle-details-panel="toggleDetailsPanel()"
+                  />
                 </div>
               </Pane>
             </Splitpanes>
@@ -141,6 +161,7 @@ function allowBrowserEvents() {
               v-if="
                 workspaceView === 'file' && detailsPosition === 'bottom' && !detailsPanelVisible
               "
+              @toggle-details-panel="toggleDetailsPanel()"
             />
           </div>
         </template>

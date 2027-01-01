@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { resolve } from 'pathe'
 import { EvaluatedModules, ModuleRunner } from 'vite/module-runner'
 import { VitestTransport } from '../../runtime/moduleRunner/moduleTransport'
+import { getEnvironmentPackageName } from '../../utils/environments'
 import { splitSourceMap } from '../../utils/moduleSourceMap'
 import { environments } from './index'
 
@@ -68,7 +69,7 @@ async function loadNativeEnvironment(
   const packageId =
     name[0] === '.' || name[0] === '/'
       ? pathToFileURL(resolve(root, name)).toString()
-      : import.meta.resolve(`vitest-environment-${name}`, pathToFileURL(root).toString())
+      : import.meta.resolve(getEnvironmentPackageName(name), pathToFileURL(`${root}/`).toString())
   const pkg = await traces.$(
     'vitest.runtime.environment.import',
     () => import(packageId) as Promise<{ default: Environment }>,
@@ -127,7 +128,7 @@ export async function loadEnvironment(
       ? resolve(root, name)
       : ((
           await traces.$('vitest.runtime.environment.resolve', () =>
-            rpc.resolve(`vitest-environment-${name}`, undefined, '__vitest__'),
+            rpc.resolve(getEnvironmentPackageName(name), undefined, '__vitest__'),
           )
         )?.id ?? resolve(root, name))
   const pkg = await traces.$(

@@ -24,6 +24,10 @@ import ViewEditor from './views/ViewEditor.vue'
 import ViewReport from './views/ViewReport.vue'
 import ViewTestReport from './views/ViewTestReport.vue'
 
+const emit = defineEmits<{
+  (evt: 'toggleDetailsPanel'): void
+}>()
+
 const draft = ref(false)
 
 const failedSnapshot = computed(() => {
@@ -142,7 +146,10 @@ const tags = computed(() => {
             :disabled="!current?.filepath"
             @click="open"
           />
-          <DetailsHeaderButtons v-if="browserState" />
+          <DetailsHeaderButtons
+            v-if="browserState"
+            @toggle-details-panel="emit('toggleDetailsPanel')"
+          />
         </div>
       </div>
       <div class="tabs flex flex-wrap items-center gap-1 px-2 py-1.5 border-base border-b">

@@ -17,3 +17,7 @@ export function getTestFileEnvironment(
     }
   }
 }
+
+export function getEnvironmentPackageName(name: string): string {
+  return name[0] === '@' ? name : `vitest-environment-${name}`
+}

@@ -101,6 +101,32 @@ test('live preview in the orchestrator', async () => {
     await expect(live).toBeFocused()
     await expect(counter).toHaveText('Clicks: 2')
 
+    const playback = trace.getByTestId('trace-playback-toggle')
+    await playback.click()
+    await expect(recorded).toHaveAttribute('aria-selected', 'true')
+    await expect(trace.getByRole('option', { name: /test finished/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(playback).toHaveText('Play')
+    await live.click()
+    await expect(counter).toHaveText('Clicks: 2')
+
+    const details = page.getByTestId('file-detail')
+    const detailsSize = await details.boundingBox()
+    await page.getByRole('button', { name: 'Hide Bottom Panel' }).click()
+    await expect(details).toBeHidden()
+    await page.getByRole('button', { name: 'Show Bottom Panel' }).click()
+    await expect.poll(() => details.boundingBox()).toEqual(detailsSize)
+    await page.getByRole('button', { name: 'Switch panel position (right)' }).click()
+    await page.getByRole('button', { name: 'Hide Right Panel' }).click()
+    await expect(details).toBeHidden()
+    await trace.getByRole('button', { name: 'Show Details Panel' }).click()
+    await expect(details).toBeVisible()
+    await page.getByRole('button', { name: 'Switch panel position (bottom)' }).click()
+    await expect.poll(() => details.boundingBox()).toEqual(detailsSize)
+    await expect(counter).toHaveText('Clicks: 2')
+
     await attempts.selectOption('0:0')
     await expect(live).toHaveCount(0)
     await expect(tester).toBeHidden()

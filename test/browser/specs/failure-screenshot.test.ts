@@ -206,7 +206,7 @@ describe('failure screenshots', () => {
         const [testCase] = module.children.allTests()
         const screenshot = testCase
           .artifacts()
-          .find((artifact) => artifact.type === 'internal:failureScreenshot')
+          .find((artifact) => artifact.type === 'vitest:failureScreenshot')
         return [module.project.name, screenshot?.attachments[0]?.originalPath]
       }),
     )

@@ -375,6 +375,16 @@ export default CustomCoverageProviderModule
 
 Please refer to the type definition for more details.
 
+If your provider implements `requiresTransform` to instrument files in `onFileTransform`, also implement `getModuleCacheKey`. It should return a string that includes every option that changes the instrumented code. Otherwise [`fsModuleCache`](/config/fsmodulecache) can return code that was instrumented with different options:
+
+```ts
+class CustomCoverageProvider implements CoverageProvider {
+  getModuleCacheKey() {
+    return JSON.stringify({ ignoreClassMethods: this.options.ignoreClassMethods })
+  }
+}
+```
+
 ## Ignoring Code
 
 Both coverage providers have their own ways how to ignore code from coverage reports:
@@ -577,6 +587,8 @@ export default defineConfig({
 })
 ```
 
+When the [HTML reporter](/guide/reporters#html-reporter) also uses `singleFile`, the coverage report is embedded into its `index.html`. See [Share as a Single File](/guide/ui#share-as-a-single-file).
+
 ## Vitest UI
 
 You can check your coverage report in [Vitest UI](/guide/ui) and [HTML reporter](/guide/reporters#html-reporter).
@@ -596,4 +608,4 @@ When Vitest detects it is running inside an AI coding agent, it automatically ad
 - `skipFull: true` is set on the `text` reporter, so files with 100% coverage are omitted from the terminal output.
 - The [`text-summary`](/config/coverage#coverage-reporter) reporter is added automatically, so the agent always sees a concise totals table even when `skipFull` hides all individual files.
 
-These adjustments only apply when the `text` reporter is already part of the active reporter list (it is included in the default). Explicitly configured reporters are never removed.
+These adjustments only apply when the `text` reporter is already part of the active reporter list (it is included in the default). Explicitly configured reporters are never removed. Set `VITEST_NO_AGENT=1` to [turn off the detection](/guide/reporters#disabling-agent-detection).

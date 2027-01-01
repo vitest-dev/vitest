@@ -6,7 +6,6 @@ import { isShrinkSearchRun } from './test-state'
 import { findTestFileStackTrace } from './utils/collect'
 
 /**
- * @experimental
  * @advanced
  *
  * Records a custom test artifact during test execution.
@@ -50,7 +49,11 @@ export async function recordArtifact<Artifact extends TestArtifact>(
 
   const runner = getRunner()
 
-  const stack = findTestFileStackTrace(task.file.filepath, new Error('STACK_TRACE'))
+  const filepath = task.file.filepath
+  const stack = findTestFileStackTrace(
+    runner.getTestFileStackPath?.(filepath) ?? filepath,
+    new Error('STACK_TRACE'),
+  )
 
   if (stack) {
     artifact.location = {
@@ -59,7 +62,7 @@ export async function recordArtifact<Artifact extends TestArtifact>(
       column: stack.column,
     }
 
-    if (artifact.type === 'internal:annotation') {
+    if (artifact.type === 'vitest:annotation') {
       artifact.annotation.location = artifact.location
     }
   }
@@ -71,7 +74,7 @@ export async function recordArtifact<Artifact extends TestArtifact>(
   }
 
   // annotations won't resolve as artifacts for backwards compatibility until next major
-  if (artifact.type === 'internal:annotation') {
+  if (artifact.type === 'vitest:annotation') {
     return artifact
   }
 

@@ -1,18 +1,20 @@
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 84dcb6642e6633419d94a81f5764f90d10273cfc..6c037dc155bea3ce376afb80bd726aff97f48a9b 100644
+index 84dcb6642e6633419d94a81f5764f90d10273cfc..e069bf7608e3b9fcbcf3b759535be1110cac8d0e 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -2,7 +2,8 @@ import { EventEmitter } from 'events';
+@@ -2,7 +2,10 @@ import { EventEmitter } from 'events';
  
  interface OptionConfig {
      default?: any;
 -    type?: any[];
 +    type?: any;
 +    string?: boolean;
++    /** Returns the declared name of a nested option or `null` if it is unknown. */
++    resolveNestedName?: (name: string) => string | null;
  }
  declare class Option {
      rawName: string;
-@@ -173,7 +174,7 @@ declare class CAC extends EventEmitter {
+@@ -173,7 +176,7 @@ declare class CAC extends EventEmitter {
      /**
       * Parse argv
       */
@@ -22,12 +24,14 @@ index 84dcb6642e6633419d94a81f5764f90d10273cfc..6c037dc155bea3ce376afb80bd726aff
      run, }?: {
          run?: boolean | undefined;
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 7c1c4440c6ed22a3829f828364b06669c56b31c9..fd64ae74f4b59a19d67e91980934a5c11ed3b1ed 100644
+index 7c1c4440c6ed22a3829f828364b06669c56b31c9..b75b97834a5f9c6bbd5a4a6d33f3c2463c9ae960 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -149,11 +149,16 @@ const findAllBrackets = (v) => {
+@@ -148,12 +148,18 @@ const findAllBrackets = (v) => {
+   }
    return res;
  };
++const kebabcase = (input) => input.replace(/[A-Z]/g, (char) => "-" + char.toLowerCase());
  const getMriOptions = (options) => {
 -  const result = {alias: {}, boolean: []};
 +  const result = {alias: {}, boolean: [], string: []};
@@ -37,13 +41,24 @@ index 7c1c4440c6ed22a3829f828364b06669c56b31c9..fd64ae74f4b59a19d67e91980934a5c1
      }
 +    if (option.config.string) {
 +      for (const name of option.names) {
-+        result.string.push(name, name.replace(/[A-Z]/g, (char) => "-" + char.toLowerCase()));
++        result.string.push(name, kebabcase(name));
 +      }
 +    }
      if (option.isBoolean) {
        if (option.negated) {
          const hasStringTypeOption = options.some((o, i) => {
-@@ -182,25 +187,24 @@ const camelcase = (input) => {
+@@ -163,7 +169,9 @@ const getMriOptions = (options) => {
+           result.boolean.push(option.names[0]);
+         }
+       } else {
+-        result.boolean.push(option.names[0]);
++        for (const name of option.names) {
++          result.boolean.push(name, kebabcase(name));
++        }
+       }
+     }
+   }
+@@ -182,25 +190,24 @@ const camelcase = (input) => {
      return p1 + p2.toUpperCase();
    });
  };
@@ -81,7 +96,17 @@ index 7c1c4440c6ed22a3829f828364b06669c56b31c9..fd64ae74f4b59a19d67e91980934a5c1
    }
  };
  const getFileName = (input) => {
-@@ -406,7 +410,11 @@ ${section.body}` : section.body;
+@@ -395,6 +402,9 @@ ${section.body}` : section.body;
+   checkUnknownOptions() {
+     const {options, globalCommand} = this.cli;
+     if (!this.config.allowUnknownOptions) {
++      for (const name of this.cli.unknownNestedOptions) {
++        throw new CACError(`Unknown option \`--${name}\``);
++      }
+       for (const name of Object.keys(options)) {
+         if (name !== "--" && !this.hasOption(name) && !globalCommand.hasOption(name)) {
+           throw new CACError(`Unknown option \`${name.length > 1 ? `--${name}` : `-${name}`}\``);
+@@ -406,7 +416,11 @@ ${section.body}` : section.body;
      const {options: parsedOptions, globalCommand} = this.cli;
      const options = [...globalCommand.options, ...this.options];
      for (const option of options) {
@@ -94,7 +119,50 @@ index 7c1c4440c6ed22a3829f828364b06669c56b31c9..fd64ae74f4b59a19d67e91980934a5c1
        if (option.required) {
          const hasNegated = options.some((o) => o.negated && o.names.includes(option.name));
          if (value === true || value === false && !hasNegated) {
-@@ -571,19 +579,17 @@ class CAC extends EventEmitter {
+@@ -431,6 +445,7 @@ class CAC extends EventEmitter {
+     this.rawArgs = [];
+     this.args = [];
+     this.options = {};
++    this.unknownNestedOptions = [];
+     this.globalCommand = new GlobalCommand(this);
+     this.globalCommand.usage("<command> [options]");
+   }
+@@ -473,8 +488,9 @@ class CAC extends EventEmitter {
+   outputVersion() {
+     this.globalCommand.outputVersion();
+   }
+-  setParsedInfo({args, options}, matchedCommand, matchedCommandName) {
++  setParsedInfo({args, options, unknownNestedOptions = []}, matchedCommand, matchedCommandName) {
+     this.args = args;
++    this.unknownNestedOptions = unknownNestedOptions;
+     this.options = options;
+     if (matchedCommand) {
+       this.matchedCommand = matchedCommand;
+@@ -554,9 +570,22 @@ class CAC extends EventEmitter {
+       argv = argv.slice(0, doubleDashesIndex);
+     }
+     let parsed = mri2(argv, mriOptions);
++    const unknownNestedOptions = [];
+     parsed = Object.keys(parsed).reduce((res, name) => {
++      let optionName = camelcaseOptionName(name);
++      if (optionName.includes(".")) {
++        const root = optionName.split(".")[0];
++        const option = cliOptions.find((o) => o.config.resolveNestedName && o.names.includes(root));
++        const resolvedName = option ? option.config.resolveNestedName(optionName) : optionName;
++        if (resolvedName != null) {
++          optionName = resolvedName;
++        } else if (!command || !command.config.allowUnknownOptions) {
++          unknownNestedOptions.push(optionName);
++          return res;
++        }
++      }
+       return __assign(__assign({}, res), {
+-        [camelcaseOptionName(name)]: parsed[name]
++        [optionName]: parsed[name]
+       });
+     }, {_: []});
+     const args = parsed._;
+@@ -571,24 +600,23 @@ class CAC extends EventEmitter {
            options[name] = cliOption.config.default;
          }
        }
@@ -118,3 +186,10 @@ index 7c1c4440c6ed22a3829f828364b06669c56b31c9..fd64ae74f4b59a19d67e91980934a5c1
        }
      }
      return {
+       args,
+-      options
++      options,
++      unknownNestedOptions
+     };
+   }
+   runMatchedCommand() {

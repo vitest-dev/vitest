@@ -17,6 +17,10 @@ const serialTests = [
   'test/watch/related.test.ts',
 ]
 
+// an AI agent changes the default reporter and colors, workers inherit `process.env`,
+// so tests behave the same when an agent runs them
+process.env.VITEST_NO_AGENT = '1'
+
 export default defineConfig({
   test: {
     fsModuleCache: true,

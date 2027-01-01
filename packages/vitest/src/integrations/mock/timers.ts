@@ -37,7 +37,6 @@ export interface FakeTimersConfig extends SinonFakeTimersConfig {
 type TimerTickMode = 'manual' | 'nextTimerAsync' | 'interval'
 
 export class FakeTimers {
-  private _global: typeof globalThis
   private _clock!: Clock
   // | _fakingTime | _fakingDate |
   // +-------------+-------------+
@@ -58,7 +57,6 @@ export class FakeTimers {
 
     this._fakingTime = false
     this._fakeTimers = withGlobal(global)
-    this._global = global
   }
 
   clearAllTimers(): void {

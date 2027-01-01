@@ -5,6 +5,42 @@ import { runInlineTests } from '../../test-utils'
 const tracksCurrentTask = Number(process.versions.node.split('.')[0]) >= 24
 const testWithTaskContext = test.runIf(tracksCurrentTask)
 
+test.for(['forks', 'threads', 'vmForks', 'vmThreads'])(
+  'tracksConcurrentTask tells if getCurrentTest works in concurrent tests in %s',
+  async (pool) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        'basic.test.ts': /* ts */ `
+      import { test, TestRunner } from 'vitest'
+
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+      test.concurrent('a', async ({ expect, task }) => {
+        await sleep(10)
+        expect(TestRunner.tracksConcurrentTask()).toBe(${tracksCurrentTask})
+        expect(TestRunner.getCurrentTest() === task).toBe(${tracksCurrentTask})
+      })
+
+      test.concurrent('b', async () => {
+        await sleep(20)
+      })
+    `,
+      },
+      { pool },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "basic.test.ts": {
+          "a": "passed",
+          "b": "passed",
+        },
+      }
+    `)
+  },
+)
+
 testWithTaskContext('attributes .resolves to its own concurrent test', async () => {
   const { errorTree } = await runInlineTests({
     'basic.test.ts': /* ts */ `

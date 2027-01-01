@@ -80,6 +80,14 @@ export interface CoverageProvider {
   version?: string
 
   /**
+   * Return a string that identifies the options that change the code returned by `onFileTransform`.
+   * `fsModuleCache` transforms the files again when the string changes.
+   * The `name` and `version` of the provider are always part of the cache key.
+   * @experimental
+   */
+  getModuleCacheKey?: () => string
+
+  /**
    * Return data that should be stored with the transformed module in `fsModuleCache`,
    * e.g. data collected in `onFileTransform`. The data must be JSON serializable.
    * When the module is later loaded from `fsModuleCache`, `onFileTransform` is not called.

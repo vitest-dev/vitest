@@ -1,4 +1,4 @@
-import type { InlineConfig, ResolvedConfig, ViteDevServer } from 'vite'
+import type { InlineConfig, ResolvedConfig, ResolvedEnvironmentOptions, ViteDevServer } from 'vite'
 import { cleanUrl } from '@vitest/utils/helpers'
 import { createServer, isFileLoadingAllowed, normalizePath } from 'vite'
 
@@ -41,7 +41,7 @@ export function isFileServingAllowed(
     return true
   }
   const filePath = fsPathFromUrl(url)
-  return isFileLoadingAllowed(config, filePath)
+  return isFileLoadingAllowed(config as ResolvedConfig & ResolvedEnvironmentOptions, filePath)
 }
 
 const FS_PREFIX = '/@fs/'

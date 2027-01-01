@@ -71,7 +71,7 @@ export const showTraceSelectorHighlight = useLocalStorage(
 
 function getTraceData(artifacts: TestArtifact[]) {
   return artifacts.flatMap((artifact) =>
-    artifact.type === 'internal:browserTrace' ? [artifact.data as BrowserTraceData] : [],
+    artifact.type === 'vitest:browserTrace' ? [artifact.data as BrowserTraceData] : [],
   )
 }
 
@@ -279,7 +279,7 @@ watch(selectedTestTask, (test) => {
 
 // Outside the browser, 'on' mode opens the viewer before the first step arrives.
 function hasTraceView(test: RunnerTestCase): boolean {
-  if (test.artifacts.some((artifact) => artifact.type === 'internal:browserTrace')) {
+  if (test.artifacts.some((artifact) => artifact.type === 'vitest:browserTrace')) {
     return true
   }
   if (browserState && layoutMode.value !== 'trace') {

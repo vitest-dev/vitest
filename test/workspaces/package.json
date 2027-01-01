@@ -10,7 +10,7 @@
   "devDependencies": {
     "@jridgewell/remapping": "catalog:",
     "@vitest/istanbul-lib-coverage": "catalog:",
-    "jsdom": "^31.0.1",
+    "jsdom": "^31.3.0",
     "magic-string": "catalog:",
     "pathe": "catalog:",
     "vite": "latest",

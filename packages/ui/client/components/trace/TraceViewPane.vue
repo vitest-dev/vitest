@@ -28,6 +28,10 @@ import { getNames } from '../../../../vitest/src/utils/tasks.ts'
 import TraceView from './TraceView.vue'
 import TraceZoomControl from './TraceZoomControl.vue'
 
+const emit = defineEmits<{
+  (evt: 'toggleDetailsPanel'): void
+}>()
+
 const { width } = useElementSize(useTemplateRef('pane'))
 const tester = useTemplateRef<HTMLDivElement>('tester-ui')
 const attemptLabel = computed(() =>
@@ -192,7 +196,7 @@ const traceLayoutPageUrl = computed(() => {
           v-tooltip.bottom="'Show Details Panel'"
           title="Show Details Panel"
           icon="i-carbon:side-panel-close"
-          @click="detailsPanelVisible = true"
+          @click="emit('toggleDetailsPanel')"
         />
         <template v-if="selection && layoutMode !== 'trace'">
           <span class="h-4 border-l border-base mx-0.5" />

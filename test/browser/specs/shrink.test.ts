@@ -42,7 +42,7 @@ test('shrinks the random values of a failed test in the browser', async () => {
     // the runs of smaller inputs take no screenshots
     const screenshots = testCase
       .artifacts()
-      .filter((artifact) => artifact.type === 'internal:failureScreenshot')
+      .filter((artifact) => artifact.type === 'vitest:failureScreenshot')
     expect(screenshots).toHaveLength(1)
     // only the failed attempt and the run of the smallest input report them
     expect(testCase.annotations().map((annotation) => annotation.message)).toEqual([

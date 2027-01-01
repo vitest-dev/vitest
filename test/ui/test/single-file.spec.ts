@@ -57,4 +57,20 @@ test.describe('html singleFile', () => {
     // validate index.html is the only origin request
     expect(requestUrls).toEqual([baseURL])
   })
+
+  test('coverage', async ({ page }) => {
+    const requestUrls: string[] = []
+    page.on('request', (request) => {
+      requestUrls.push(request.url())
+    })
+
+    await page.goto(baseURL)
+    await page.getByLabel('Show coverage').click()
+    const coverage = page.frameLocator('#vitest-ui-coverage')
+    await expect(coverage.getByRole('heading', { name: 'All files' })).toBeVisible()
+    await coverage.getByRole('link', { name: 'sum.ts' }).click()
+    await expect(coverage.getByText('return a + b')).toBeVisible()
+
+    expect(requestUrls.filter((url) => !url.startsWith('blob:'))).toEqual([baseURL])
+  })
 })

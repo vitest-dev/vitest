@@ -26,6 +26,8 @@ Sharding is happening before sorting, and only if `--shard` option is provided.
 
 If [`sequence.groupOrder`](#sequence-grouporder) is specified, the sequencer will be called once for each group and pool.
 
+If [`isolate`](/config/isolate) is disabled in `threads` or `forks` pools, Vitest groups the sorted files by project and [`environment`](/config/environment) to reuse workers. The order returned by the sequencer is preserved inside each group.
+
 ## sequence.groupOrder
 
 - **Type:** `number`

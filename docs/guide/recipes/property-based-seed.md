@@ -1,9 +1,9 @@
 ---
-title: Property-Based Tests with the Vitest Seed | Recipes
+title: Property-Based Tests with fast-check | Recipes
 description: "Use fast-check generators with `random.draw`, so that the Vitest seed repeats a failure and shrinking uses the shrinker of fast-check."
 ---
 
-# Property-Based Tests with the Vitest Seed
+# Property-Based Tests with fast-check
 
 [fast-check](https://fast-check.dev/) has generators for many kinds of data, and each generator has its own shrinker. With [`random.draw`](/api/random#draw), a test gets its values from these generators, and Vitest controls the runs:
 
@@ -11,6 +11,8 @@ description: "Use fast-check generators with `random.draw`, so that the Vitest s
 - [`repeats`](/guide/seeded-tests/many-seeds) sets the count of inputs.
 - A failure prints a [replay command](/guide/seeded-tests/failed-seeds#replay-a-seed).
 - [Shrinking](/guide/seeded-tests/shrinking) uses the shrinker of fast-check, and the `Keep` row shows the shrunk value as an [example](/guide/seeded-tests/kept-seeds#examples).
+
+To write generators with `context.random` and plain functions instead, see [Property-Based Tests without a Library](/guide/recipes/random-generators).
 
 ## The Adapter
 

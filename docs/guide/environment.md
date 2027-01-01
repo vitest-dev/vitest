@@ -39,9 +39,11 @@ test('test', () => {
 })
 ```
 
+If [`isolate`](/config/isolate) is disabled, files with different environments still run in different workers. Vitest groups files by their environment, so a worker is reused for the next files with the same environment.
+
 ## Custom Environment
 
-You can create your own package to extend Vitest environment. To do so, create package with the name `vitest-environment-${name}` or specify a path to a valid JS/TS file. That package should export an object with the shape of `Environment`:
+You can create your own package to extend Vitest environment. To do so, create package with the name `vitest-environment-${name}`, use a scoped package name like `@scope/vitest-environment` <Version>5.2.0</Version>, or specify a path to a valid JS/TS file. That package should export an object with the shape of `Environment`:
 
 ```ts
 import type { Environment } from 'vitest/runtime'
