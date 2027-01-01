@@ -32,6 +32,9 @@ const nativeResolve = import.meta.resolve!
 // to a conservative charset so anything URL-special falls back to Node.
 const SIMPLE_RELATIVE_SPECIFIER_RE = /^\.{1,2}\/[\w\-./]+$/
 
+// these modules keep worker-wide state, so all vm contexts must use the same instance
+const WORKER_MODULES = new Set(['@vitest/coverage-v8'])
+
 export interface ExternalModulesExecutorOptions {
   context: vm.Context
   fileMap: FileMap
@@ -242,6 +245,10 @@ export class ExternalModulesExecutor {
 
     if (identifier instanceof Promise) {
       identifier = await identifier
+    }
+
+    if (WORKER_MODULES.has(specifier)) {
+      return await this.esm.createNativeModule(identifier)
     }
 
     return await this.createModule(identifier)

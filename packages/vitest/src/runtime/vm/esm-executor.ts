@@ -163,6 +163,32 @@ export class EsmExecutor {
     return promise
   }
 
+  public async createNativeModule(fileURL: string): Promise<VMModule> {
+    const cached = this.moduleCache.get(fileURL)
+    if (cached) {
+      return cached
+    }
+    const promise = this.loadNativeModule(fileURL)
+    this.moduleCache.set(fileURL, promise)
+    return promise
+  }
+
+  private async loadNativeModule(fileURL: string): Promise<VMSyntheticModule> {
+    const namespace: Record<string, unknown> = await import(/* @vite-ignore */ fileURL)
+    const keys = Object.keys(namespace)
+    const module = new SyntheticModule(
+      keys,
+      () => {
+        for (const key of keys) {
+          module.setExport(key, namespace[key])
+        }
+      },
+      { context: this.context, identifier: fileURL },
+    )
+    this.moduleCache.set(fileURL, module)
+    return module
+  }
+
   private loadEsModule(fileURL: string, getCode: () => string | Promise<string>) {
     const code = getCode()
     if (code instanceof Promise) {
