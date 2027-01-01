@@ -2,7 +2,7 @@ import type { Span } from '@opentelemetry/api'
 import type { ContextTestEnvironment } from '../../types/worker'
 import type { Logger } from '../logger'
 import type { StateManager } from '../state'
-import type { PoolOptions, PoolTask, WorkerResponse } from './types'
+import type { PoolOptions, PoolRunnerInitializer, PoolTask, WorkerResponse } from './types'
 import { PoolRunner } from './poolRunner'
 import { stopWatchdog } from './watchdog'
 import { ForksPoolWorker } from './workers/forksWorker'
@@ -38,11 +38,16 @@ export class Pool {
   private sharedRunners: PoolRunner[] = []
   private exitPromises: Promise<void>[] = []
   private _isCancelling: boolean = false
+  private builtinPoolRunners = new Map<string, PoolRunnerInitializer>()
 
   constructor(
     private options: Options,
     private logger: Logger,
   ) {}
+
+  registerPoolRunner(initializer: PoolRunnerInitializer): void {
+    this.builtinPoolRunners.set(initializer.name, initializer)
+  }
 
   setMaxWorkers(maxWorkers: number): void {
     this.maxWorkers = maxWorkers
@@ -76,26 +81,31 @@ export class Pool {
     }
 
     const { task, resolver, method } = this.queue.shift()!
+    let runner: PoolRunner | undefined
+    let span: Span | undefined
+    let workerIds: Map<number, boolean> | undefined
+    let poolId: number | undefined
+    let activeTask: ActiveTask | undefined
 
     try {
       let isMemoryLimitReached = false
-      const runner = this.getPoolRunner(task, method)
+      runner = this.getPoolRunner(task, method)
 
       // `setMaxWorkers` can replace the map for the next group before this id is freed
-      const workerIds = this.workerIds
-      const poolId = runner.poolId ?? this.getConcurrencyId()
+      workerIds = this.workerIds
+      poolId = runner.poolId ?? this.getConcurrencyId()
       runner.poolId = poolId
 
-      const activeTask = { task, resolver, method, cancelTask }
+      activeTask = { task, resolver, method, cancelTask }
       this.activeTasks.push(activeTask)
 
       // active tasks receive cancel signal and shut down gracefully
       async function cancelTask(options?: { force: boolean }) {
         if (options?.force) {
-          await runner.stop({ force: true })
+          await runner!.stop({ force: true })
         }
 
-        await runner.waitForTerminated()
+        await runner!.waitForTerminated()
         resolver.reject(new Error('Cancelled'))
       }
 
@@ -108,15 +118,15 @@ export class Pool {
             this.options.state.catchError(message.error, 'Test Run Error')
           }
 
-          runner.off('message', onFinished)
-          runner.off('error', onTaskError)
+          runner!.off('message', onFinished)
+          runner!.off('error', onTaskError)
           resolver.resolve()
         }
       }
 
       function onTaskError(error: unknown) {
-        runner.off('message', onFinished)
-        runner.off('error', onTaskError)
+        runner!.off('message', onFinished)
+        runner!.off('error', onTaskError)
         resolver.reject(
           new Error(`[vitest-pool]: Worker ${task.worker} emitted error.`, { cause: error }),
         )
@@ -147,8 +157,6 @@ export class Pool {
           .finally(() => clearTimeout(id))
       }
 
-      let span: Span | undefined
-
       if (!resolver.isRejected) {
         span = runner.startTracesSpan(`vitest.worker.${method}`)
 
@@ -158,7 +166,10 @@ export class Pool {
 
       await resolver.promise
         .catch((error) => span?.recordException(error))
-        .finally(() => span?.end())
+        .finally(() => {
+          span?.end()
+          span = undefined
+        })
 
       const index = this.activeTasks.indexOf(activeTask)
       if (index !== -1) {
@@ -205,7 +216,35 @@ export class Pool {
 
     // This is mostly to avoid zombie workers when/if Vitest internals run into errors
     catch (error) {
-      return resolver.reject(error)
+      if (span) {
+        span.recordException(error instanceof Error ? error : String(error))
+        span.end()
+        span = undefined
+      }
+      if (activeTask) {
+        const index = this.activeTasks.indexOf(activeTask)
+        if (index !== -1) {
+          this.activeTasks.splice(index, 1)
+        }
+      }
+      if (runner && !runner.isTerminated) {
+        this.exitPromises.push(
+          runner
+            .stop({ force: true })
+            .catch((stopError) =>
+              this.logger.error(
+                `[vitest-pool]: Failed to terminate ${task.worker} worker for test files ${formatFiles(task)}.`,
+                stopError,
+              ),
+            ),
+        )
+      }
+      if (workerIds && poolId !== undefined) {
+        workerIds.set(poolId, true)
+      }
+      resolver.reject(error)
+      queueMicrotask(() => void this.schedule())
+      return
     }
 
     return this.schedule()
@@ -286,6 +325,11 @@ export class Pool {
     const customPool = task.project.config.poolRunner
     if (customPool != null && customPool.name === task.worker) {
       return new PoolRunner(options, customPool.createPoolWorker(options))
+    }
+
+    const builtinPool = this.builtinPoolRunners.get(task.worker)
+    if (builtinPool != null) {
+      return new PoolRunner(options, builtinPool.createPoolWorker(options))
     }
 
     throw new Error(`Runner ${task.worker} is not supported. Test files: ${formatFiles(task)}.`)

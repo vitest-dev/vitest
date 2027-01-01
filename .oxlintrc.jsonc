@@ -282,7 +282,7 @@
     },
     {
       // these packages declare vitest as a peer dependency
-      "files": ["packages/{coverage-*,ui,browser,web-worker,browser-*}/**"],
+      "files": ["packages/{coverage-*,ui,browser,web-worker,browser-*,pool-node-instances}/**"],
       "rules": {
         "no-restricted-imports": ["error", { "paths": ["path"] }],
       },

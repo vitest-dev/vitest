@@ -177,7 +177,9 @@ export class PoolRunner {
     const environment = viteEnvironment && this.project.vite.environments[viteEnvironment]
     if (
       !environment ||
-      (this.worker.name !== 'forks' && this.worker.name !== 'threads') ||
+      (this.worker.name !== 'forks' &&
+        this.worker.name !== 'threads' &&
+        this.worker.name !== 'node-instances') ||
       this.project.config.experimental.viteModuleRunner === false ||
       // a single non-isolated worker receives all test files in one task
       (this.project.config.isolate === false && this.project.config.maxWorkers === 1)

@@ -43,9 +43,16 @@ jobs:
             echo "No release commit found at HEAD"
           fi
 
-  publish:
+  node-instances:
     if: needs.detect.outputs.release == 'true'
     needs: detect
+    permissions:
+      contents: read
+    uses: $/.github/workflows/node-instances.yml
+
+  publish:
+    if: needs.detect.outputs.release == 'true'
+    needs: [detect, node-instances]
     name: Publish Vitest
     runs-on: ubuntu-latest
     permissions:
@@ -87,6 +94,23 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Download the native addons from this release run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: node-instances-*
+          merge-multiple: true
+          path: packages/pool-node-instances/prebuilds
+
+      - name: Check the native addons before staging
+        run: node packages/pool-node-instances/scripts/check-prebuilds.mjs
+
+      - name: Check that @vitest/pool-node-instances is registered on npm
+        run: |
+          if ! npm view @vitest/pool-node-instances version >/dev/null 2>&1; then
+            echo "::error::@vitest/pool-node-instances is not registered on npm yet. Bootstrap an initial 0.0.0 package under @vitest and configure Trusted Publishing (vitest-dev/vitest, publish.yml, environment Release) before running Publish Vitest."
+            exit 1
+          fi
 
       - name: Stage publish to npm (dry run)
         env:

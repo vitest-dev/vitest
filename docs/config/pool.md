@@ -5,11 +5,11 @@ outline: deep
 
 # pool
 
-- **Type:** `'threads' | 'forks' | 'vmThreads' | 'vmForks'`
+- **Type:** `'threads' | 'forks' | 'vmThreads' | 'vmForks' | 'node-instances' | PoolRunnerInitializer`
 - **Default:** `'forks'`
 - **CLI:** `--pool=threads`
 
-Pool used to run tests in.
+Choose how Vitest runs test files. In a configuration file, you can also pass a [custom pool initializer](/guide/advanced/pool) instead of a built-in pool name.
 
 ## threads
 
@@ -18,6 +18,43 @@ Enable multi-threading. When using threads you are unable to use process related
 ## forks
 
 Similar as `threads` pool but uses `child_process` instead of `worker_threads`. Communication between tests and main process is not as fast as with `threads` pool. Process related APIs such as `process.chdir()` are available in `forks` pool.
+
+## Node instances <Version>5.2.0</Version> {#node-instances}
+
+If you have many short test files, try `'node-instances'` to reduce the cost of starting a process for each file. With the default [`isolate: true`](/config/isolate), each file gets a fresh Node.js environment with its own globals, module instances, and `process` object. Vitest reuses the child process and compiled code across files.
+
+Install the same version of `@vitest/pool-node-instances` as `vitest` (or let Vitest prompt to install it when you run tests):
+
+```sh
+npm install -D @vitest/pool-node-instances
+```
+
+```ts twoslash [vitest.config.ts]
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    pool: 'node-instances',
+  },
+})
+```
+
+You can also enable it from the CLI with `--pool=node-instances`.
+
+### Requirements
+
+The package includes a native addon for Node.js 26.11.0 and later 26.x releases. It supports Linux (x64 and arm64, glibc and musl), macOS (x64 and arm64), and Windows (x64).
+
+Vitest throws an error if the Node.js version is unsupported, the native addon cannot load, or an incompatible flag (such as `--no-node-snapshot` or `--process-timeout`) is set. Debug sessions (such as `--inspect` or VS Code debugging) automatically use `forks` so that the debugger can attach.
+
+### Differences from forks
+
+- Files can share a process ID, memory, and V8 flags. The pool restores the working directory, environment variables, and file creation mask between isolated files, and recycles a child process when its resident memory exceeds available memory divided by the worker count (halved in watch mode).
+- Native addons must support multiple Node.js contexts and clean up when each environment ends. If an addon fails to register, leaks memory, or crashes on a later file, use `forks` for that [project](/guide/projects).
+- A module in `--require` or `--import` also runs when the child process starts. Use [setup files](/config/setupfiles) for code that reads standard input. Use `afterAll` for cleanup because a file's `exit` and `beforeExit` listeners do not run when its environment ends.
+- The pool caches dependency resolution and sources in `node_modules` and checks them again on the next run. If tests rewrite dependency files or mutate module resolution (such as `module.paths`) during a run, use `forks` for that [project](/guide/projects).
+- Child processes start from a startup snapshot of Node.js built-in modules. If a test spawns a `worker_threads` `Worker` with a very small `resourceLimits.maxOldGenerationSizeMb` limit, use `forks` for that [project](/guide/projects).
+- Environments are created without a V8 inspector unless coverage is enabled with a provider other than `istanbul` (such as `v8`). If a test uses `node:inspector` directly, use `forks` for that [project](/guide/projects).
 
 ## vmThreads
 

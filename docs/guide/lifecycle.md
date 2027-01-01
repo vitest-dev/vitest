@@ -79,10 +79,11 @@ After global setup completes, Vitest creates test workers based on your [pool co
 
 **What happens:**
 
-- Workers are spawned according to the `browser.enabled` or `pool` setting (`threads`, `forks`, `vmThreads`, or `vmForks`)
+- Workers are spawned according to the `browser.enabled` or `pool` setting (`threads`, `forks`, `node-instances`, `vmThreads`, or `vmForks`)
 - Each worker gets its own isolated environment (unless [isolation](/config/isolate) is disabled)
-- By default, workers are not reused to provide isolation. Workers are reused only if:
+- By default, workers are not reused to provide isolation. Worker processes or threads are reused only if:
   - [isolation](/config/isolate) is disabled
+  - pool is `node-instances` (reuses child processes while creating a fresh isolated Node.js environment for each file)
   - OR pool is `vmThreads` or `vmForks` because [VM](https://nodejs.org/api/vm.html) provides enough isolation
 
 **Scope:** Worker processes/threads

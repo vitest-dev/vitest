@@ -127,6 +127,7 @@
     "@vitest/browser-webdriverio": "^5.0.0-beta.5 || >=5.0.0",
     "@vitest/coverage-istanbul": "workspace:*",
     "@vitest/coverage-v8": "workspace:*",
+    "@vitest/pool-node-instances": "workspace:*",
     "@vitest/ui": "workspace:*",
     "happy-dom": "*",
     "jsdom": "*",
@@ -155,6 +156,9 @@
       "optional": true
     },
     "@vitest/coverage-v8": {
+      "optional": true
+    },
+    "@vitest/pool-node-instances": {
       "optional": true
     },
     "@vitest/ui": {

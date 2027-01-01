@@ -16,6 +16,7 @@ export async function setupTabCompletions(cli: CAC): Promise<void> {
         complete('forks', 'Forks pool')
         complete('vmThreads', 'VM threads pool')
         complete('vmForks', 'VM forks pool')
+        complete('node-instances', 'Node instances pool')
       },
       reporter(complete) {
         complete('default', 'Default reporter')
