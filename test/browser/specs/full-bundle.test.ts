@@ -122,6 +122,66 @@ test('fails', async () => {
   `)
 })
 
+test.skipIf(!rolldownVersion)('imports setup files and serializers from the bundle', async () => {
+  const { stderr, buildTree } = await runInlineBrowserTests(
+    {
+      'setup.ts': `globalThis.setupRuns = (globalThis.setupRuns ?? 0) + 1`,
+      'serializer.ts': /* ts */ `
+export default {
+  test: (value) => value?.type === 'file',
+  serialize: () => 'file serializer',
+}
+`,
+      'first.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+
+test('runs the setup file', () => {
+  expect(globalThis.setupRuns).toBe(1)
+  expect({ type: 'file' }).toMatchInlineSnapshot('file serializer')
+})
+`,
+      'second.test.ts': /* ts */ `
+import { expect, test } from 'vitest'
+
+test('runs the setup file again', () => {
+  expect(globalThis.setupRuns).toBe(2)
+})
+`,
+    },
+    {
+      $viteConfig: { experimental: { bundledDev: true } },
+      isolate: false,
+      fileParallelism: false,
+      includeTaskLocation: true,
+      setupFiles: ['./setup.ts'],
+      snapshotSerializers: ['./serializer.ts'],
+      browser: { instances: [instances[0]] },
+    },
+  )
+
+  expect(stderr).toBe('')
+  const tree = buildTree((testCase) => ({
+    state: testCase.result().state,
+    line: testCase.location?.line,
+  }))
+  expect(tree).toMatchInlineSnapshot(`
+    {
+      "first.test.ts": {
+        "runs the setup file": {
+          "line": 4,
+          "state": "passed",
+        },
+      },
+      "second.test.ts": {
+        "runs the setup file again": {
+          "line": 4,
+          "state": "passed",
+        },
+      },
+    }
+  `)
+})
+
 test.skipIf(!rolldownVersion)("doesn't reload the page while rerunning tests", async () => {
   const { fs, vitest } = await runInlineBrowserTests(
     {

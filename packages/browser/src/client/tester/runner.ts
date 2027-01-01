@@ -32,7 +32,7 @@ import { getRepeatRun, getTestName, isSeedReplay } from '../../../../vitest/src/
 import { getUiAPI } from '../ui'
 import {
   getBrowserState,
-  getBundledEntryUrl,
+  getChunkUrl,
   getWorkerState,
   importModule,
   moduleRunner,
@@ -86,7 +86,7 @@ function createBrowserRunner(
     }
 
     getTestFileStackPath = (filepath: string): string => {
-      return getBundledEntryUrl(filepath) ?? filepath
+      return getChunkUrl(filepath) ?? filepath
     }
 
     private traces = new Map<string, string[]>()
@@ -266,7 +266,7 @@ function createBrowserRunner(
           this.sourceMapPrefetches.delete(suite.filepath)
           this.sourceMapCache.set(suite.filepath, map)
           // stack traces point to the chunk of the test file
-          const chunkUrl = getBundledEntryUrl(suite.filepath)
+          const chunkUrl = getChunkUrl(suite.filepath)
           if (chunkUrl) {
             this.sourceMapCache.set(chunkUrl, map)
           }

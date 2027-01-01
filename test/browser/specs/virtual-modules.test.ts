@@ -216,7 +216,8 @@ test('does not load files that "server.fs" denies', async () => {
           test('imports the file', async () => {
             const id = encodeURIComponent(${JSON.stringify(file)})
             const url = '/__vitest_module__/import.js?id=' + id
-            const { module } = await import(/* @vite-ignore */ url)
+            const { load } = await import(/* @vite-ignore */ url)
+            const module = await load()
             expect(module.secret).toBe('secret')
           })
         `,

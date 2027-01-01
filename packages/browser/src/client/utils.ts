@@ -1,4 +1,3 @@
-import type { BrowserRPC } from '@vitest/browser/client'
 import type { Ivya } from 'ivya'
 import type { SerializedConfig, VitestTestRunner, WorkerGlobalState } from 'vitest'
 import type { OTELCarrier, Traces } from 'vitest/internal/traces'
@@ -6,46 +5,28 @@ import type { IframeOrchestrator } from './orchestrator'
 import type { CommandsManager } from './tester/tester-utils'
 import type { BrowserTraceAttempt } from './tester/trace'
 
+const chunkUrls = new Map<string, string>()
+
 /**
  * Imports a module by its file path or package name. A module is evaluated again
  * for every new `version`.
  */
 export async function importModule(id: string, version = ''): Promise<any> {
-  if (isBundled()) {
-    return importBundledEntry(id, version && `browserv=${version}`)
-  }
   const query = new URLSearchParams({ id, version })
-  const { module } = await import(/* @vite-ignore */ `/__vitest_module__/import.js?${query}`)
-  return module
-}
-
-function isBundled(): boolean {
-  return getConfig().bundledEnvironments.includes('client')
-}
-
-const bundledEntryUrls = new Map<string, string>()
-
-/**
- * The bundle serves every file from its entry chunk.
- * A new `query` evaluates the chunk again.
- */
-async function importBundledEntry(file: string, query?: string): Promise<any> {
-  const rpc = getWorkerState().rpc as unknown as BrowserRPC
-  const url = await rpc.resolveBundledEntry(file)
-  if (!url) {
-    throw new Error(
-      `Cannot import "${file}" because it is not an entry point of the bundle. Restart Vitest to bundle new files.`,
-    )
+  const { chunkUrl, load } = await import(
+    /* @vite-ignore */ `/__vitest_module__/import.js?${query}`
+  )
+  if (chunkUrl) {
+    chunkUrls.set(id, chunkUrl)
   }
-  bundledEntryUrls.set(file, url)
-  return query ? import(/* @vite-ignore */ `${url}?${query}`) : import(/* @vite-ignore */ url)
+  return load()
 }
 
 /**
  * Stack traces point to the chunk that bundled the file.
  */
-export function getBundledEntryUrl(file: string): string | undefined {
-  return bundledEntryUrls.get(file)
+export function getChunkUrl(file: string): string | undefined {
+  return chunkUrls.get(file)
 }
 
 export const moduleRunner = {

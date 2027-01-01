@@ -6,6 +6,9 @@ import { markExplicitImport } from '../utils'
 /**
  * Serves a module that imports a file or a package by its id,
  * so the browser doesn't need to know how the server builds URLs.
+ *
+ * Stack traces point to the chunk if the file is bundled. The tests read their
+ * location while the file is loading, so the chunk is known before that.
  */
 export function createImportMiddleware(
   browserServer: ParentBrowserProject,
@@ -20,8 +23,10 @@ export function createImportMiddleware(
       return next()
     }
 
-    const code = await resolveImportUrl(browserServer, id, searchParams.get('version')).then(
-      (url) => `export const module = await import(${JSON.stringify(url)})`,
+    const code = await resolveImport(browserServer, id, searchParams.get('version')).then(
+      ({ url, chunkUrl }) =>
+        `export const chunkUrl = ${JSON.stringify(chunkUrl)}\n` +
+        `export const load = () => import(${JSON.stringify(url)})`,
       (error: Error) => `throw new Error(${JSON.stringify(error.message)})`,
     )
     res.setHeader('Cache-Control', 'no-cache')
@@ -30,20 +35,30 @@ export function createImportMiddleware(
   }
 }
 
-async function resolveImportUrl(
+async function resolveImport(
   browserServer: ParentBrowserProject,
   id: string,
   version: string | null,
-): Promise<string> {
+): Promise<{ url: string; chunkUrl?: string }> {
+  const environment = browserServer.vite.environments.client
+  if (environment.bundledDev) {
+    await browserServer.waitForBundle()
+    const chunkUrl = await browserServer.resolveBundledEntryUrl(id)
+    if (!chunkUrl) {
+      throw new Error(
+        `Cannot import "${id}" because it is not an entry point of the bundle. Restart Vitest to bundle new files.`,
+      )
+    }
+    return { url: version ? `${chunkUrl}?browserv=${version}` : chunkUrl, chunkUrl }
+  }
   // the runtime finds test files in stack traces by their full path
   if (version) {
     const prefix = /^\w:/.test(id) ? '/@fs/' : ''
-    return `${prefix}${id}?browserv=${version}`
+    return { url: `${prefix}${id}?browserv=${version}` }
   }
-  const { pluginContainer } = browserServer.vite.environments.client
-  const resolvedId = isAbsolute(id) ? id : (await pluginContainer.resolveId(id))?.id
+  const resolvedId = isAbsolute(id) ? id : (await environment.pluginContainer.resolveId(id))?.id
   if (!resolvedId) {
     throw new Error(`Cannot find module "${id}"`)
   }
-  return markExplicitImport(browserServer.toUrl(resolvedId))
+  return { url: markExplicitImport(browserServer.toUrl(resolvedId)) }
 }
