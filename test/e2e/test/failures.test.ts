@@ -55,7 +55,7 @@ test('shard must be positive number', async () => {
 test('shard index must be smaller than count', async () => {
   const { stderr } = await runVitest({ shard: '2/1' })
 
-  expect(stderr).toMatch('Error: --shard <index> must be a positive number less then <count>')
+  expect(stderr).toMatch('Error: --shard <index> must be a positive number less than <count>')
 })
 
 test('shard count must be smaller than count of test files', async () => {
