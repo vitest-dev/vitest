@@ -199,10 +199,13 @@ export const createBrowserServer: BrowserServerFactory = async () => {
       const immutablePrefixes = ['/__vitest_browser__/', `/@fs${vitestDist}`, `/@fs${distRoot}`]
 
       // request interception serves a mocked dependency at the original URL,
-      // so a cached original would never reach the mock; import map mocks
-      // have their own URLs and keep Vite's immutable caching
-      const interceptsMocks = () =>
-        Array.from(parentServer.children).some((child) => !child.state.usesImportMaps(child.config))
+      // so a cached original would never reach the mock, unless the provider
+      // bypasses the cache; import map mocks have their own URLs and keep
+      // Vite's immutable caching
+      const needsRevalidation = () =>
+        Array.from(parentServer.children).some((child) =>
+          child.state.needsRevalidation(child.config),
+        )
 
       // modules don't change during `vitest run`, so a new tester iframe can reuse
       // the cached ones instead of revalidating each of them
@@ -226,7 +229,7 @@ export const createBrowserServer: BrowserServerFactory = async () => {
             !versionRegexp.test(url) &&
             !manualMockRegexp.test(url) &&
             !cacheOutlivesProcess() &&
-            !interceptsMocks()
+            !needsRevalidation()
           ) {
             pinCacheControl(res, 'private,max-age=31536000')
           }
@@ -235,7 +238,11 @@ export const createBrowserServer: BrowserServerFactory = async () => {
           // them in _some_ tests, while keeping original modules in others;
           // there is no way to configure that in Vite, so we pin no-cache
           // and ignore the cache-control Vite sets in the next middleware
-          else if (versionRegexp.test(url) && !isOptimizedChunk(server, url) && interceptsMocks()) {
+          else if (
+            versionRegexp.test(url) &&
+            !isOptimizedChunk(server, url) &&
+            needsRevalidation()
+          ) {
             pinCacheControl(res, 'no-cache')
           }
         }

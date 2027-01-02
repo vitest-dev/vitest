@@ -16,4 +16,18 @@ export class BrowserServerState implements IBrowserServerState {
     }
     return option !== false && this.lateImportMaps === true && config.isolate
   }
+
+  // a module served at its original url can be replaced by a mock in another test file
+  public needsRevalidation(config: TestProject['config']): boolean {
+    // playwright ignores the HTTP cache while a mock is intercepted
+    if (config.browser.provider?.name === 'playwright') {
+      return false
+    }
+    const canUseImportMaps = config.browser.importMapMocks !== false && config.isolate
+    // the instance has not started, so it has not loaded any test modules yet
+    if (canUseImportMaps && this.lateImportMaps === undefined) {
+      return false
+    }
+    return !this.usesImportMaps(config)
+  }
 }
