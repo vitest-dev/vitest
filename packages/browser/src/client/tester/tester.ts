@@ -118,7 +118,12 @@ channel.addEventListener('message', async (e) => {
         traces.recordInitSpan(tracesContext)
         rootTesterSpan = traces.startContextSpan(`vitest.browser.tester.run`, tracesContext)
         traces.bind(rootTesterSpan.context)
-        await prepare(data).catch((err) => unhandledError(err, 'Prepare Error'))
+        await prepare(data).catch((err) => {
+          if (err instanceof Error && data.iframeId) {
+            err.message = `[iframe:${data.iframeId}] ${err.message}`
+          }
+          return unhandledError(err, 'Prepare Error')
+        })
         break
       }
       case 'viewport:done':

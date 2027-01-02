@@ -14,12 +14,20 @@ export async function setupCommonEnv(config: SerializedConfig): Promise<void> {
     return
   }
 
-  globalSetup = true
   setSafeTimers()
 
   if (config.globals) {
-    ;(await import('../integrations/globals')).registerApiGlobally()
+    let globals: typeof import('../integrations/globals')
+    try {
+      globals = await import('../integrations/globals')
+    } catch {
+      // Retry once in case a browser dynamic import fails transiently (e.g. Firefox chunk fetch)
+      globals = await import('../integrations/globals')
+    }
+    globals.registerApiGlobally()
   }
+
+  globalSetup = true
 }
 
 function setupDefines(config: SerializedConfig) {
