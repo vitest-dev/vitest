@@ -35,6 +35,13 @@ import c from 'tinyrainbow'
 import { BrowserConnectionError, createDebugger, isCSSRequest } from 'vitest/node'
 import commands from './commands'
 import { distRoot } from './constants'
+import {
+  addIdleContext,
+  launchDiskContext,
+  resetContext,
+  takeIdleContext,
+  trackOrigins,
+} from './instanceContexts'
 
 const debug = createDebugger('vitest:browser:playwright')
 
@@ -83,11 +90,38 @@ export interface PlaywrightProviderOptions {
    * @see {@link https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context}
    */
   persistentContext?: boolean | string
+
+  /**
+   * Let an instance take over the browser context of an instance that has finished, if both have the same launch and context options.
+   * The modules that the context has already downloaded are not downloaded again.
+   *
+   * Cookies, permissions and storage are reset in between. Other changes that custom commands make to the context, like `addInitScript`, are kept.
+   * @default false
+   * @experimental
+   */
+  reuseInstanceContext?: boolean
+
+  /**
+   * Keep the HTTP cache of the browser on the disk instead of in memory. This is faster only if the modules do not fit in the memory cache.
+   *
+   * Every page gets its own browser process with a temporary profile, which is removed when Vitest closes.
+   * This also enables `reuseInstanceContext`.
+   * @default false
+   * @experimental
+   */
+  diskCache?: boolean
 }
 
 export function playwright(
   options: PlaywrightProviderOptions = {},
 ): BrowserProviderOption<PlaywrightProviderOptions> {
+  for (const name of ['persistentContext', 'connectOptions'] as const) {
+    if (options.diskCache && options[name]) {
+      throw new Error(
+        `The playwright provider does not support "diskCache" together with "${name}".`,
+      )
+    }
+  }
   return defineBrowserProvider({
     name: 'playwright',
     initScripts: [resolve(distRoot, 'locators.js')],
@@ -131,6 +165,7 @@ function prewarmBrowser(project: LaunchContext, options: PlaywrightProviderOptio
   if (
     options.connectOptions ||
     options.persistentContext ||
+    options.diskCache ||
     // don't speculate on debugging flows
     project.vitest.config.inspector.enabled
   ) {
@@ -306,6 +341,8 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
   // set for a locally launched browser, which can be kept warm for another project
   private launchOptionsJson: string | null = null
   private closing = false
+  // an invalidated module stays in the HTTP cache of the contexts that loaded it
+  private contextCacheVersions = new WeakMap<BrowserContext, number>()
   private armedContexts = new WeakMap<BrowserContext, Promise<void>>()
 
   public tracingContexts: Set<string> = new Set()
@@ -324,6 +361,15 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
 
     // make sure the traces are finished if the test hangs
     process.on('SIGTERM', this.onSIGTERM)
+  }
+
+  private get usesDiskCache(): boolean {
+    // every page has its own browser process, and they cannot share the debugging port
+    return !!this.options.diskCache && !this.project.vitest.config.inspector.enabled
+  }
+
+  private get reusesContext(): boolean {
+    return this.options.reuseInstanceContext ?? this.usesDiskCache
   }
 
   private onSIGTERM = () => {
@@ -358,12 +404,7 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     this.browserPromise = (async () => {
       const playwright = await import('playwright')
 
-      const launchOptions = resolveLaunchOptions(
-        this.project.config.browser,
-        this.project.vitest.config.inspector,
-        this.options,
-        this.browserName,
-      )
+      const launchOptions = this.getLaunchOptions()
 
       const inspector = this.project.vitest.config.inspector
       if (inspector.enabled) {
@@ -660,6 +701,10 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
       return this.contexts.get(sessionId)!
     }
 
+    if (this.usesDiskCache) {
+      return this.createDiskContext(sessionId)
+    }
+
     const browser = await this.openBrowser(openBrowserOptions)
     await this._throwIfClosing(browser)
     const actionTimeout = this.options.actionTimeout
@@ -669,7 +714,12 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     // if UI is disabled, keep the iframe scale to 1
     // options.viewport ??= this.project.config.browser.viewport
     // }
-    const context = this.persistentContext ?? (await browser.newContext(options))
+    const cacheVersion = this.project.vitest._browserCacheVersion
+    const context =
+      this.persistentContext ??
+      (await takeIdleContext(browser, this.getContextOptionsJson(), cacheVersion)) ??
+      (await browser.newContext(options))
+    this.contextCacheVersions.set(context, cacheVersion)
     await this._throwIfClosing(context)
     if (actionTimeout != null) {
       context.setDefaultTimeout(actionTimeout)
@@ -677,6 +727,43 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     debug?.('[%s][%s] the context is ready', sessionId, this.browserName)
     this.contexts.set(sessionId, context)
     return context
+  }
+
+  private async createDiskContext(sessionId: string): Promise<BrowserContext> {
+    const { vitest } = this.project
+    const cacheVersion = vitest._browserCacheVersion
+    const context =
+      (await takeIdleContext(vitest, this.getContextOptionsJson(), cacheVersion)) ??
+      (await launchDiskContext(vitest, this.browserName, {
+        ...this.getLaunchOptions(),
+        ...this.getContextOptions(),
+      }))
+    await this._throwIfClosing(context)
+    if (this.options.actionTimeout != null) {
+      context.setDefaultTimeout(this.options.actionTimeout)
+    }
+    this.contextCacheVersions.set(context, cacheVersion)
+    this.browser ??= context.browser()
+    this.contexts.set(sessionId, context)
+    return context
+  }
+
+  private getContextOptionsJson(): string {
+    return JSON.stringify([
+      this.getContextOptions(),
+      this.options.actionTimeout,
+      // contexts in memory are already separated by the browser they belong to
+      this.usesDiskCache && [this.browserName, this.getLaunchOptions()],
+    ])
+  }
+
+  private getLaunchOptions(): LaunchOptions {
+    return resolveLaunchOptions(
+      this.project.config.browser,
+      this.project.vitest.config.inspector,
+      this.options,
+      this.browserName,
+    )
   }
 
   private getContextOptions(): BrowserContextOptions {
@@ -738,7 +825,7 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     }
   }
 
-  private async openBrowserPage(sessionId: string, options: { parallel: boolean }) {
+  private async openBrowserPage(sessionId: string, url: string, options: { parallel: boolean }) {
     await this._throwIfClosing()
 
     if (this.pages.has(sessionId)) {
@@ -749,6 +836,9 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     }
 
     const context = await this.createContext(sessionId, options)
+    if (this.reusesContext) {
+      trackOrigins(context, new URL(url).origin)
+    }
     const page = await context.newPage()
     debug?.('[%s][%s] the page is ready', sessionId, this.browserName)
     await this._throwIfClosing(page)
@@ -784,7 +874,7 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
 
   async openPage(sessionId: string, url: string, options: { parallel: boolean }): Promise<void> {
     debug?.('[%s][%s] creating the browser page for %s', sessionId, this.browserName, url)
-    const browserPage = await this.openBrowserPage(sessionId, options)
+    const browserPage = await this.openBrowserPage(sessionId, url, options)
     debug?.('[%s][%s] browser page is created, opening %s', sessionId, this.browserName, url)
     await browserPage.goto(url, { timeout: 0 })
     await this._throwIfClosing(browserPage)
@@ -831,8 +921,16 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     }
     const browser = this.browser
     this.browser = null
-    const closed = this.closeContexts()
-    if (options?.keepWarm && browser && this.launchOptionsJson && browser.isConnected()) {
+    if (this.usesDiskCache) {
+      await (options?.keepWarm && this.reusesContext
+        ? this.releaseContexts(this.project.vitest)
+        : this.closeContexts())
+      return
+    }
+    const keepWarm = options?.keepWarm && browser && this.launchOptionsJson && browser.isConnected()
+    const closed =
+      keepWarm && this.reusesContext ? this.releaseContexts(browser) : this.closeContexts()
+    if (keepWarm && this.launchOptionsJson) {
       // registered before the contexts are closed, so the project that takes
       // over the pool slot finds the browser right away and waits for it
       const kept = closed.then(
@@ -850,6 +948,43 @@ export class PlaywrightBrowserProvider implements BrowserProvider {
     await closed
     await browser?.close()
     debug?.('[%s] provider is closed', this.browserName)
+  }
+
+  private async releaseContexts(owner: object): Promise<void> {
+    const options = this.getContextOptions()
+    const optionsJson = this.getContextOptionsJson()
+    const released = Array.from(this.contexts, async ([sessionId, context]) => {
+      const reset = this.releaseContext(sessionId, context, options)
+      const cacheVersion = this.contextCacheVersions.get(context)
+      // registered before the reset, so the next instance waits for it
+      if (cacheVersion === this.project.vitest._browserCacheVersion) {
+        addIdleContext(owner, { context: reset, optionsJson, cacheVersion })
+      } else {
+        await reset.then((context) => context?.close())
+      }
+      await reset
+    })
+    this.pages.clear()
+    this.contexts.clear()
+    await Promise.all(released)
+  }
+
+  private async releaseContext(
+    sessionId: string,
+    context: BrowserContext,
+    options: BrowserContextOptions,
+  ): Promise<BrowserContext | undefined> {
+    const page = this.pages.get(sessionId)
+    if (page && !this.tracingContexts.has(sessionId)) {
+      try {
+        if (await resetContext(context, page, options, this.browserName)) {
+          return context
+        }
+      } catch (error) {
+        debug?.('[%s][%s] failed to reset the context: %s', sessionId, this.browserName, error)
+      }
+    }
+    await context.close().catch(() => {})
   }
 
   private async closeContexts(): Promise<void> {

@@ -193,7 +193,7 @@ export class Vitest {
    */
   _rootBrowserParent: ParentProjectBrowser | undefined
   /** @internal */ _browserSessions = new BrowserSessions()
-  /** @internal */ _browserCacheStale = false
+  /** @internal */ _browserCacheVersion = 0
   /** @internal */ reporters: Reporter[] = []
   /** @internal */ runner!: TestModuleRunner
   /** @internal */ _testRun: TestRun
@@ -1714,7 +1714,7 @@ export class Vitest {
     // during `vitest run` the browser takes modules from its HTTP cache without asking the
     // server, so the browser pool opens new contexts before the next run
     if (!this.config.watch) {
-      this._browserCacheStale = true
+      this._browserCacheVersion++
     }
     this.projects.forEach(({ vite }) => {
       const environments = Object.values(vite.environments)

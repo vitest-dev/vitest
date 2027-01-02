@@ -46,6 +46,7 @@ export function createBrowserPool(vitest: Vitest): BrowserPool {
   const exitPromises = new Set<Promise<void>>()
   let maxWorkers = 1
   let exclusiveRunning = false
+  let cacheVersion = vitest._browserCacheVersion
 
   function getThreadsCount(project: TestProject) {
     const config = project.config.browser
@@ -207,8 +208,8 @@ export function createBrowserPool(vitest: Vitest): BrowserPool {
 
     // an invalidated module keeps its url, so a browser context that cached it
     // in an earlier run would serve the old code
-    if (vitest._browserCacheStale) {
-      vitest._browserCacheStale = false
+    if (cacheVersion !== vitest._browserCacheVersion) {
+      cacheVersion = vitest._browserCacheVersion
       // runs don't overlap (`runFiles` waits for the previous one), so no worker should be
       // active here; the check only keeps a running worker from being stopped
       Array.from(workers.values())
