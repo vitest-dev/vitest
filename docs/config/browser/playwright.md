@@ -214,3 +214,53 @@ export default defineConfig({
   },
 })
 ```
+
+## `reuseInstanceContext` <Version type="experimental">5.2.0</Version> <Experimental /> {#reuseinstancecontext}
+
+- **Type:** `boolean`
+- **Default:** `false`, or `true` if [`diskCache`](#diskcache) is enabled
+
+When a browser instance finishes, let the next one take over its browser context instead of creating a new one. The next instance can then load the modules from the HTTP cache. This makes runs faster if you have more [instances](/config/browser/instances) than [workers](/config/maxworkers) and they import the same modules.
+
+Only instances with the same browser, launch options and context options can take over a context. Two instances never use the same context at the same time.
+
+Vitest resets cookies, permissions and storage before the next instance starts. If it cannot reset everything, for example because a test loaded a page from another origin or recorded a [trace](/config/browser/trace), the next instance gets a new context.
+
+::: warning
+Vitest cannot undo every change that a [custom command](/api/browser/commands#custom-commands) makes to the context. For example, scripts added with `context.addInitScript` also run in the next instance.
+:::
+
+::: tip
+Only Chromium keeps its HTTP cache when another instance takes over the context. The option has no effect with `connectOptions` and `persistentContext`.
+:::
+
+## `diskCache` <Version type="experimental">5.2.0</Version> <Experimental /> {#diskcache}
+
+- **Type:** `boolean`
+- **Default:** `false`
+
+Keep the HTTP cache of the browser on the disk instead of in memory. This option also enables [`reuseInstanceContext`](#reuseinstancecontext).
+
+The memory cache has a limited size. If your tests import more code than fits into it, the browser downloads the same modules again for every test file. The disk cache avoids these downloads, but it is slower to read, so smaller projects run slower with this option. Compare the duration of your tests with and without it.
+
+Every page runs in its own browser process with a temporary profile. Vitest removes the profiles when it closes.
+
+```ts [vitest.config.js]
+import { playwright } from '@vitest/browser-playwright'
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    browser: {
+      provider: playwright({
+        diskCache: true,
+      }),
+      instances: [{ browser: 'chromium' }],
+    },
+  },
+})
+```
+
+::: warning
+This option cannot be used together with `connectOptions` or [`persistentContext`](#persistentcontext). It is ignored when you [debug](/guide/debugging) tests with `--inspect`.
+:::
