@@ -1,7 +1,7 @@
 import type { Plugin } from 'vite'
 import { basename } from 'pathe'
 import { expect, test } from 'vitest'
-import { runBrowserTests } from './utils'
+import { customProvider, instances, provider, runBrowserTests } from './utils'
 
 const versionedRequestRegexp = /[?&]v=\w{8}/
 
@@ -41,26 +41,27 @@ function summarize(responses: { kind: string; cacheControl: string }[]) {
   return summary
 }
 
-test('shared optimizer chunks keep immutable caching when mocks are served by request interception', async () => {
-  const { plugin, responses } = recordDependencyResponses()
-  const { stderr } = await runBrowserTests(
-    {
-      root: './fixtures/optimized-chunks-cache',
-      browser: { importMapMocks: false },
-    },
-    undefined,
-    { plugins: [plugin] },
-  )
+test.for([
+  { name: 'playwright', provider, entry: 'max-age=31536000,immutable' },
+  { name: 'custom', provider: customProvider, entry: 'no-cache' },
+])(
+  'shared optimizer chunks keep immutable caching when mocks are served by request interception - $name',
+  async ({ provider, entry }) => {
+    const { plugin, responses } = recordDependencyResponses()
+    const { stderr } = await runBrowserTests(
+      {
+        root: './fixtures/optimized-chunks-cache',
+        config: false,
+        browser: { enabled: true, provider, instances, importMapMocks: false },
+      },
+      undefined,
+      { cacheDir: './node_modules/.vite', plugins: [plugin] },
+    )
 
-  expect(stderr).toReportNoErrors()
-  expect(summarize(responses)).toMatchInlineSnapshot(`
-    {
-      "chunk": [
-        "max-age=31536000,immutable",
-      ],
-      "entry": [
-        "no-cache",
-      ],
-    }
-  `)
-})
+    expect(stderr).toReportNoErrors()
+    expect(summarize(responses)).toEqual({
+      chunk: ['max-age=31536000,immutable'],
+      entry: [entry],
+    })
+  },
+)

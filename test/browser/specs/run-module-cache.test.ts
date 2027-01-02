@@ -1,12 +1,13 @@
 import type { Plugin } from 'vite'
+import type { TestSpecification } from 'vitest/node'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { playwright } from '@vitest/browser-playwright'
 import { join } from 'pathe'
 import { expect, onTestFinished, test } from 'vitest'
-import { createVitest } from 'vitest/node'
+import { BaseSequencer, createVitest } from 'vitest/node'
 import { createFile, useTmpFS } from '../../test-utils'
-import { instances, provider, runInlineBrowserTests } from './utils'
+import { customProvider, instances, provider, runInlineBrowserTests } from './utils'
 
 const CACHED = 'private,max-age=31536000'
 
@@ -66,18 +67,85 @@ test.runIf(provider.name === 'playwright')(
 )
 
 test.runIf(provider.name === 'playwright')(
+  'an instance that waits for a worker does not disable the cache',
+  async () => {
+    const { plugin, responses } = recordResponses()
+    const { stderr } = await runInlineBrowserTests(sharedModuleTests, {
+      fileParallelism: false,
+      browser: {
+        provider: customProvider,
+        instances: [
+          { ...instances[0], name: 'a' },
+          { ...instances[0], name: 'b' },
+        ],
+      },
+      $viteConfig: { plugins: [plugin] },
+    })
+
+    expect(stderr).toReportNoErrors()
+    // every instance downloads the module once into its own cache
+    expect(responses).toEqual([
+      { status: 200, cacheControl: CACHED },
+      { status: 200, cacheControl: CACHED },
+    ])
+  },
+)
+
+test.runIf(provider.name === 'playwright')(
   'modules are revalidated when mocks are served by request interception',
   async () => {
     const { plugin, responses } = recordResponses()
     const { stderr } = await runInlineBrowserTests(sharedModuleTests, {
       fileParallelism: false,
-      browser: { instances: [instances[0]], importMapMocks: false },
+      browser: { provider: customProvider, instances: [instances[0]], importMapMocks: false },
       $viteConfig: { plugins: [plugin] },
     })
 
     expect(stderr).toReportNoErrors()
     // the second test file revalidates the module
     expect(responses).toEqual([{ status: 200, cacheControl: 'no-cache' }, { status: 304 }])
+  },
+)
+
+test.runIf(provider.name === 'playwright')(
+  'playwright intercepts a mocked module that is already cached',
+  async () => {
+    class AlphabeticalSequencer extends BaseSequencer {
+      async sort(files: TestSpecification[]) {
+        return files.toSorted((a, b) => a.moduleId.localeCompare(b.moduleId))
+      }
+    }
+    const { plugin, responses } = recordResponses()
+    const { stderr, errorTree } = await runInlineBrowserTests(
+      {
+        'shared.ts': sharedModuleTests['shared.ts'],
+        'a-original.test.ts': sharedModuleTests['first.test.ts'],
+        'b-mocked.test.ts': `
+          import { expect, test, vi } from 'vitest'
+          import { value } from './shared'
+          vi.mock('./shared', () => ({ value: 'mocked' }))
+          test('imports the mock', () => {
+            expect(value).toBe('mocked')
+          })
+        `,
+        'c-original.test.ts': sharedModuleTests['first.test.ts'],
+      },
+      {
+        fileParallelism: false,
+        sequence: { sequencer: AlphabeticalSequencer },
+        browser: { importMapMocks: false },
+        $viteConfig: { plugins: [plugin] },
+      },
+    )
+
+    expect(stderr).toReportNoErrors()
+    expect(Object.keys(errorTree())).toEqual([
+      'a-original.test.ts',
+      'b-mocked.test.ts',
+      'c-original.test.ts',
+    ])
+    expect(responses.length).toBeGreaterThan(0)
+    expect(responses.filter((response) => response.cacheControl !== CACHED)).toEqual([])
   },
 )
 

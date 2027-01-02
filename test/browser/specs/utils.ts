@@ -7,6 +7,9 @@ import { instances, provider } from '../settings'
 
 export { instances, provider } from '../settings'
 
+// Vitest knows that only the playwright provider bypasses the HTTP cache for intercepted mocks
+export const customProvider = { ...provider, name: 'custom' }
+
 // every browser instance is a worker, so `runVitest`'s default of a single
 // worker would run the instances one after another
 function getMaxWorkers(instanceCount: number) {
